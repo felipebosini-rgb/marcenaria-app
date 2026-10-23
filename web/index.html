@@ -4,7 +4,7 @@
 <title>Gestão Klistocch</title>
 <script src="shim.js"></script>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&family=Nunito+Sans:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="fonts/fonts.css">
 <style>
 /* Layout: faixa de 4 cores, logo no cabeçalho, abas Clientes/Projetos, lista de clientes com ficha lateral e quadro de projetos em 4 colunas */
 /* Marca Klistocch: coral, mostarda, turquesa e areia da logo; marrom do nome como cor de ação. Cada etapa do projeto usa uma cor do símbolo. */
@@ -264,7 +264,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .so-campo .side{height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);padding:10px 16px}
 .so-campo .shell{display:block}
 .so-campo .main{padding:12px max(14px,env(safe-area-inset-right,0px)) 80px max(14px,env(safe-area-inset-left,0px))}
-.so-campo .logo{max-width:180px}
+.so-campo .logo{max-width:128px}
 .campo{max-width:680px;margin:0 auto}
 .cc{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;display:grid;gap:4px}
 .cc a{color:var(--accent)}
@@ -916,7 +916,7 @@ async function subConcluir(f){
   }
   var gar=num(fd.get('garantia'));if(gar==null)gar=12;
   var okC=await save(function(){return db.doc('projetos/'+id).update({status:'finalizado',entregueEm:fd.get('entregueEm')||todayISO(),garantiaMeses:gar,fotos:(p.fotos||[]).concat(ids)})},
-    ids.length?'Projeto concluído com foto registrada.':'Projeto concluído. Falta anexar a foto.');
+    (ids.length||(p.fotos||[]).length)?'Projeto concluído com foto registrada.':'Projeto concluído. Falta anexar a foto.');
   if(okC)gcalSoon(id);
   return okC;
 }

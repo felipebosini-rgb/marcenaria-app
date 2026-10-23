@@ -183,7 +183,7 @@
   };
 
   // ---------- sincronização ----------
-  var rodando = false, outra = false;
+  var rodando = false, outra = false, pediuChave = false;
   async function enviarFila() {
     while (st.queue.length) {
       var q = st.queue[0], r;
@@ -214,7 +214,7 @@
   }
   async function buscar() {
     var r = await net('GET', '/api/changes?since=' + st.seq);
-    if (r.status === 401) { st.auth = true; st.online = false; return; }
+    if (r.status === 401) { st.auth = true; st.online = false; if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); } return; }
     if (r.status !== 200 || !r.json) throw new Error('resposta');
     st.auth = false;
     var j = r.json, tocadas = [];
@@ -257,7 +257,7 @@
     if (!btn) {
       btn = document.createElement('button');
       btn.type = 'button';
-      btn.setAttribute('style', 'position:fixed;left:12px;bottom:12px;z-index:90;border:1px solid var(--line,#ccc);background:var(--surface,#fff);color:var(--ink,#333);border-radius:999px;padding:8px 14px;font:600 13px var(--font-body,system-ui);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer;min-height:40px');
+      btn.setAttribute('style', (window.KL_CAMPO ? 'position:fixed;right:12px;top:calc(12px + env(safe-area-inset-top,0px));' : 'position:fixed;right:16px;bottom:16px;') + 'z-index:90;border:1px solid var(--line,#ccc);background:var(--surface,#fff);color:var(--ink,#333);border-radius:999px;padding:' + (window.KL_CAMPO ? '6px 11px' : '8px 14px') + ';font:600 ' + (window.KL_CAMPO ? '12px' : '13px') + ' var(--font-body,system-ui);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer;min-height:40px');
       btn.addEventListener('click', conexao);
       document.body.appendChild(btn);
     }

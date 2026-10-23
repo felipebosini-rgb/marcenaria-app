@@ -31,8 +31,10 @@ jobs:
       - name: Compilar o app Android
         run: |
           set -o pipefail
-          mkdir -p app/src/main/assets/web
-          cp web/index.html web/shim.js app/src/main/assets/web/
+          bash tools/fontes.sh
+          mkdir -p app/src/main/assets
+          rm -rf app/src/main/assets/web
+          cp -r web app/src/main/assets/web
           gradle --no-daemon --stacktrace assembleRelease 2>&1 | tee build.log
           cp app/build/outputs/apk/release/app-release.apk Klistocch-Campo.apk
 
@@ -59,6 +61,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fontes da marca
+        shell: bash
+        run: bash tools/fontes.sh
 
       - name: Montar o pacote do servidor
         shell: pwsh
