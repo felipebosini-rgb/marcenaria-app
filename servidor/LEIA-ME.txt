@@ -1,0 +1,18 @@
+SERVIDOR KLISTOCCH
+==================
+
+1. Descompacte esta pasta em um lugar fixo do computador da marcenaria (por exemplo C:\Klistocch).
+2. Dê dois cliques em "iniciar.bat". Uma janela preta abre e o sistema aparece no navegador.
+   - Na primeira vez o Windows pergunta sobre o Firewall: marque "Redes privadas" e clique em
+     "Permitir acesso". Sem isso os celulares não conseguem conectar.
+3. A janela mostra o endereço (ex.: 192.168.0.10:8787) e a CHAVE de acesso dos celulares.
+   Deixe a janela aberta enquanto o pessoal trabalha. Os dados ficam na pasta "dados".
+4. No celular do marceneiro: instale o app "Klistocch Campo" (arquivo .apk), abra, toque em
+   "Conectar ao servidor", "Procurar no Wi-Fi", digite a chave e salve.
+
+Para ligar sozinho com o Windows: aperte Win+R, digite shell:startup e coloque lá um atalho do iniciar.bat.
+
+BACKUP: a pasta "dados" tem tudo (clientes, projetos e fotos). O servidor também guarda uma cópia diária
+dos cadastros em dados\backup. Copie a pasta "dados" de vez em quando para um pendrive ou para a nuvem.
+
+Para atualizar: baixe o novo .zip, copie a pasta "dados" antiga para dentro da nova e use a nova.

@@ -1,0 +1,359 @@
+/*
+ * Camada de dados do Klistocch (PC e app Android).
+ * Dá ao programa a mesma interface de banco/fotos que ele usa, mas gravando no servidor Klistocch.
+ * Funciona "local primeiro": toda alteração e toda foto vai primeiro para uma fila guardada no aparelho
+ * e segue para o servidor assim que houver conexão. Sem internet, nada se perde.
+ */
+(function () {
+  'use strict';
+  var APP = !!window.KlApp;                  // dentro do app Android
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
+  window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
+
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var subs = [];
+
+  // ---------- armazenamento no aparelho (IndexedDB) ----------
+  var idb = null;
+  function abrirIdb() {
+    return new Promise(function (ok) {
+      try {
+        var r = indexedDB.open('klistocch', 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore('kv'); r.result.createObjectStore('fotos'); };
+        r.onsuccess = function () { idb = r.result; ok(); };
+        r.onerror = function () { ok(); };
+      } catch (e) { ok(); }
+    });
+  }
+  function idbGet(store, k) {
+    return new Promise(function (ok) {
+      if (!idb) return ok(undefined);
+      try { var q = idb.transaction(store).objectStore(store).get(k); q.onsuccess = function () { ok(q.result); }; q.onerror = function () { ok(undefined); }; } catch (e) { ok(undefined); }
+    });
+  }
+  function idbPut(store, k, v) {
+    return new Promise(function (ok) {
+      if (!idb) return ok();
+      try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).put(v, k); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; } catch (e) { ok(); }
+    });
+  }
+  function idbDel(store, k) {
+    return new Promise(function (ok) {
+      if (!idb) return ok();
+      try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).delete(k); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; } catch (e) { ok(); }
+    });
+  }
+  var tmrSalva = null;
+  function salvar() {
+    clearTimeout(tmrSalva);
+    tmrSalva = setTimeout(function () { idbPut('kv', 'estado', { cache: st.cache, queue: st.queue, seq: st.seq }); }, 250);
+  }
+
+  // ---------- comunicação com o servidor ----------
+  var pend = {}, nPend = 0;
+  window.KlNet = {
+    done: function (id, status, texto) { var p = pend[id]; if (!p) return; delete pend[id]; clearTimeout(p.t); p.ok({ status: status, texto: texto || '' }); },
+    achou: function (addr) { if (achouCb) { var f = achouCb; achouCb = null; f(addr); } },
+    agora: function () { tick(true); }
+  };
+  var achouCb = null;
+  function b64(str) { return btoa(unescape(encodeURIComponent(str))); }
+  function blobB64(blob) {
+    return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(blob); });
+  }
+  function chavePc() { try { return localStorage.getItem('kl_chave') || ''; } catch (e) { return ''; } }
+  // devolve {status, json} ou rejeita (sem conexão)
+  async function net(method, caminho, corpo, tipo, ms) {
+    ms = ms || 15000;
+    if (APP) {
+      var bodyB64 = '';
+      if (corpo != null) bodyB64 = (typeof corpo === 'string') ? b64(corpo) : await blobB64(corpo);
+      return new Promise(function (ok, no) {
+        var id = 'n' + (++nPend);
+        pend[id] = { ok: ok, t: setTimeout(function () { delete pend[id]; no(new Error('tempo')); }, ms) };
+        try { window.KlApp.req(id, method, caminho, tipo || '', bodyB64); } catch (e) { clearTimeout(pend[id].t); delete pend[id]; no(e); }
+      }).then(function (r) {
+        if (r.status === 0) throw new Error('sem conexão');
+        var j = null; try { j = r.texto ? JSON.parse(r.texto) : null; } catch (e) { j = null; }
+        return { status: r.status, json: j };
+      });
+    }
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, ms);
+    try {
+      var h = {}; var k = chavePc(); if (k) h['x-chave'] = k; if (tipo) h['content-type'] = tipo;
+      var r = await fetch(caminho, { method: method, headers: h, body: corpo == null ? undefined : corpo, signal: ctl.signal, cache: 'no-store' });
+      var j = null; try { j = await r.json(); } catch (e) { j = null; }
+      return { status: r.status, json: j };
+    } finally { clearTimeout(t); }
+  }
+
+  // ---------- cache e notificação ----------
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function docsDe(c) { return Object.keys(st.cache[c]).map(function (id) { return mkDoc(c, id); }); }
+  function mkDoc(c, id) {
+    var v = st.cache[c][id];
+    return { id: id, exists: v != null, data: function () { return clone(v); } };
+  }
+  function notificar(cols) {
+    if (!st.pronto) return;
+    subs.slice().forEach(function (s) {
+      if (cols && cols.indexOf(s.c) < 0) return;
+      try {
+        if (s.id) s.cb(mkDoc(s.c, s.id));
+        else s.cb({ docs: docsDe(s.c), metadata: { fromCache: !st.online, hasPendingWrites: st.queue.length > 0 } });
+      } catch (e) { console.error(e); }
+    });
+  }
+  function sub(c, id, cb) {
+    var o = { c: c, id: id, cb: cb };
+    subs.push(o);
+    if (st.pronto) setTimeout(function () { if (subs.indexOf(o) >= 0) { try { o.id ? cb(mkDoc(c, id)) : cb({ docs: docsDe(c), metadata: {} }); } catch (e) { console.error(e); } } }, 0);
+    return function () { var i = subs.indexOf(o); if (i >= 0) subs.splice(i, 1); };
+  }
+  function temPendente(c, id) { return st.queue.some(function (q) { return q.coll === c && q.id === id; }); }
+  function novoId() { var a = new Uint8Array(10); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return (b % 36).toString(36); }).join(''); }
+
+  function escrever(op, c, id, data) {
+    if (op === 'delete') delete st.cache[c][id];
+    else if (op === 'set') st.cache[c][id] = clone(data);
+    else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(data));
+    st.queue.push({ op: op, coll: c, id: id, data: op === 'delete' ? null : clone(data) });
+    salvar(); notificar([c]); pill(); setTimeout(function () { tick(true); }, 50);
+    return Promise.resolve();
+  }
+  function ref(c, id) {
+    return {
+      id: id,
+      set: function (d) { return escrever('set', c, id, d); },
+      update: function (d) { return escrever('update', c, id, d); },
+      delete: function () { return escrever('delete', c, id); },
+      onSnapshot: function (cb) { return sub(c, id, cb); }
+    };
+  }
+  var db = {
+    collection: function (c) { return { onSnapshot: function (cb) { return sub(c, null, cb); }, doc: function (id) { return ref(c, id || novoId()); } }; },
+    doc: function (path) { var p = String(path).split('/'); return ref(p[0], p[1]); }
+  };
+
+  // ---------- fotos ----------
+  function trocaTmp(tmp, real) {
+    st.queue = JSON.parse(JSON.stringify(st.queue).split(tmp).join(real));
+    var tocadas = [];
+    COLS.forEach(function (c) {
+      Object.keys(st.cache[c]).forEach(function (id) {
+        var js = JSON.stringify(st.cache[c][id]);
+        if (js.indexOf(tmp) >= 0) { st.cache[c][id] = JSON.parse(js.split(tmp).join(real)); if (tocadas.indexOf(c) < 0) tocadas.push(c); }
+      });
+    });
+    if (st.tmp[tmp]) { try { URL.revokeObjectURL(st.tmp[tmp]); } catch (e) { } delete st.tmp[tmp]; }
+    idbDel('fotos', tmp);
+    salvar(); notificar(tocadas);
+  }
+  var assets = {
+    upload: async function (blob, opts) {
+      var tipo = (blob && blob.type) || (opts && opts.type) || 'image/jpeg';
+      if (st.online && !st.auth) {
+        try {
+          var r = await net('POST', '/api/foto', blob, tipo, 25000);
+          if (r.status === 200 && r.json && r.json.id) return { id: r.json.id };
+        } catch (e) { st.online = false; pill(); }
+      }
+      var tmp = 'tmp-' + novoId();
+      await idbPut('fotos', tmp, { blob: blob, type: tipo });
+      st.tmp[tmp] = URL.createObjectURL(blob);
+      st.queue.push({ op: 'foto', tmp: tmp });
+      salvar(); pill();
+      return { id: tmp };
+    },
+    delete: async function (id) {
+      if (String(id).indexOf('tmp-') === 0) {
+        st.queue = st.queue.filter(function (q) { return q.tmp !== id; });
+        if (st.tmp[id]) { try { URL.revokeObjectURL(st.tmp[id]); } catch (e) { } delete st.tmp[id]; }
+        await idbDel('fotos', id); salvar(); pill(); return;
+      }
+      st.queue.push({ op: 'fotodel', id: id }); salvar(); setTimeout(function () { tick(true); }, 50);
+    }
+  };
+  window.blobUrl = function (id) {
+    id = String(id || '');
+    if (id.indexOf('tmp-') === 0) return st.tmp[id] || '';
+    if (APP) return '/blob/' + encodeURIComponent(id);
+    var k = chavePc();
+    return '/blob/' + encodeURIComponent(id) + (k ? '?k=' + encodeURIComponent(k) : '');
+  };
+
+  // ---------- sincronização ----------
+  var rodando = false, outra = false;
+  async function enviarFila() {
+    while (st.queue.length) {
+      var q = st.queue[0], r;
+      try {
+        if (q.op === 'foto') {
+          var reg = await idbGet('fotos', q.tmp);
+          if (!reg) { st.queue.shift(); continue; }
+          r = await net('POST', '/api/foto', reg.blob, reg.type, 40000);
+          if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); trocaTmp(q.tmp, r.json.id); continue; }
+        } else if (q.op === 'fotodel') {
+          r = await net('DELETE', '/api/foto/' + encodeURIComponent(q.id));
+          if (r.status < 500 && r.status !== 401) { st.queue.shift(); continue; }
+        } else {
+          r = await net('POST', '/api/op', JSON.stringify({ op: q.op, coll: q.coll, id: q.id, data: q.data }), 'application/json');
+          if (r.status === 200) { st.queue.shift(); salvar(); continue; }
+          if (r.status === 400) { st.queue.shift(); salvar(); continue; }   // pedido inválido: descarta
+        }
+        if (r && r.status === 401) { st.auth = true; return false; }
+        return false;
+      } catch (e) { return false; }
+    }
+    salvar();
+    return true;
+  }
+  function aplicarOp(o) {
+    if (temPendente(o.coll, o.id)) return;
+    if (o.doc == null) delete st.cache[o.coll][o.id]; else st.cache[o.coll][o.id] = o.doc;
+  }
+  async function buscar() {
+    var r = await net('GET', '/api/changes?since=' + st.seq);
+    if (r.status === 401) { st.auth = true; st.online = false; return; }
+    if (r.status !== 200 || !r.json) throw new Error('resposta');
+    st.auth = false;
+    var j = r.json, tocadas = [];
+    if (j.full) {
+      COLS.forEach(function (c) {
+        var novo = (j.cols && j.cols[c]) || {};
+        Object.keys(st.cache[c]).forEach(function (id) { if (!(id in novo) && !temPendente(c, id)) { delete st.cache[c][id]; } });
+        Object.keys(novo).forEach(function (id) { if (!temPendente(c, id)) st.cache[c][id] = novo[id]; });
+        tocadas.push(c);
+      });
+    } else (j.ops || []).forEach(function (o) { aplicarOp(o); if (tocadas.indexOf(o.coll) < 0) tocadas.push(o.coll); });
+    var mudou = st.seq !== j.seq || j.full;
+    st.seq = j.seq;
+    if (mudou) { salvar(); }
+    st.online = true;
+    if (tocadas.length) notificar(tocadas);
+  }
+  async function tick(forcar) {
+    if (rodando) { outra = true; return; }
+    rodando = true;
+    try {
+      if (APP && !cfgApp().addr) { st.online = false; return; }
+      var ok = await enviarFila();
+      await buscar();
+      if (!ok && st.online) { /* fila segue na próxima volta */ }
+    } catch (e) { st.online = false; }
+    finally {
+      rodando = false;
+      if (!st.pronto) { st.pronto = true; notificar(); }
+      pill();
+      if (outra) { outra = false; setTimeout(function () { tick(); }, 100); }
+    }
+  }
+
+  // ---------- indicador e tela de conexão ----------
+  function cfgApp() { try { return JSON.parse(window.KlApp.cfg()); } catch (e) { return { addr: '', key: '' }; } }
+  var btn = null;
+  function pill() {
+    if (!document.body) return;
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('style', 'position:fixed;left:12px;bottom:12px;z-index:90;border:1px solid var(--line,#ccc);background:var(--surface,#fff);color:var(--ink,#333);border-radius:999px;padding:8px 14px;font:600 13px var(--font-body,system-ui);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer;min-height:40px');
+      btn.addEventListener('click', conexao);
+      document.body.appendChild(btn);
+    }
+    var n = st.queue.length, cor = '#2e9d57', txt = 'Conectado';
+    if (st.auth) { cor = '#c0392b'; txt = 'Informe a chave'; }
+    else if (APP && !cfgApp().addr) { cor = '#c0392b'; txt = 'Conectar ao servidor'; }
+    else if (!st.online) { cor = '#d98a1c'; txt = 'Sem conexão'; }
+    if (n) txt += ' · ' + n + (n === 1 ? ' pendente' : ' pendentes');
+    btn.innerHTML = '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + cor + ';margin-right:8px"></span>' + txt;
+  }
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  async function conexao() {
+    var fundo = document.createElement('div');
+    fundo.setAttribute('style', 'position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px');
+    var caixa = document.createElement('div');
+    caixa.setAttribute('style', 'background:var(--surface,#fff);color:var(--ink,#333);border-radius:14px;padding:18px;max-width:440px;width:100%;font:15px var(--font-body,system-ui);display:grid;gap:10px;max-height:90vh;overflow:auto');
+    fundo.appendChild(caixa);
+    function fechar() { fundo.remove(); }
+    fundo.addEventListener('click', function (e) { if (e.target === fundo) fechar(); });
+    var inp = 'width:100%;box-sizing:border-box;padding:12px;border:1px solid var(--line,#ccc);border-radius:8px;font-size:16px;background:var(--bg,#fff);color:inherit';
+    var bt = 'padding:12px 14px;border-radius:8px;border:1px solid var(--line,#ccc);background:var(--surface,#fff);color:inherit;font:600 15px var(--font-body,system-ui);min-height:46px;cursor:pointer';
+    var btp = bt + ';background:var(--accent,#7A6449);color:#fff;border-color:transparent';
+    if (APP) {
+      var c = cfgApp();
+      caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Servidor da marcenaria</h2>' +
+        '<p style="margin:0;color:var(--ink-2,#666);font-size:14px">Com o celular no Wi-Fi da marcenaria, toque em Procurar. Ou digite o endereço que aparece na janela do servidor.</p>' +
+        '<button type="button" id="kl-achar" style="' + btp + '">Procurar no Wi-Fi</button><div id="kl-msg" style="font-size:14px;min-height:20px"></div>' +
+        '<label style="font-size:13px">Endereço do servidor<input id="kl-addr" style="' + inp + '" inputmode="url" autocapitalize="off" placeholder="192.168.0.10:8787" value="' + esc(c.addr) + '"></label>' +
+        '<label style="font-size:13px">Chave de acesso<input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="6 números" value="' + esc(c.key) + '"></label>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button><button type="button" id="kl-ok" style="' + btp + '">Salvar e conectar</button></div>' +
+        (st.queue.length ? '<div style="font-size:13px;color:var(--ink-2,#666)">' + st.queue.length + ' item(ns) guardado(s) no celular aguardando envio.</div>' : '');
+      document.body.appendChild(fundo);
+      var msg = caixa.querySelector('#kl-msg');
+      caixa.querySelector('#kl-x').onclick = fechar;
+      caixa.querySelector('#kl-achar').onclick = function () {
+        msg.textContent = 'Procurando no Wi-Fi…';
+        achouCb = function (addr) {
+          if (addr) { caixa.querySelector('#kl-addr').value = addr; msg.textContent = 'Servidor encontrado. Digite a chave e toque em Salvar.'; }
+          else msg.textContent = 'Não encontrei. Confira se o servidor está ligado e se o celular está no mesmo Wi-Fi.';
+        };
+        try { window.KlApp.procurar(); } catch (e) { msg.textContent = 'Busca indisponível.'; }
+      };
+      caixa.querySelector('#kl-ok').onclick = function () {
+        try { window.KlApp.salvarCfg(caixa.querySelector('#kl-addr').value.trim(), caixa.querySelector('#kl-key').value.trim()); } catch (e) { }
+        st.auth = false; fechar(); pill(); tick(true);
+      };
+    } else {
+      var info = null;
+      try { var r = await net('GET', '/api/info'); if (r.status === 200) info = r.json; } catch (e) { }
+      caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
+        (info ? '<p style="margin:0">Neste computador o acesso é automático. Nos celulares (app Klistocch Campo), use:</p><div style="font-size:17px;font-weight:700">' +
+          (info.ips || []).map(function (ip) { return esc(ip + ':' + info.porta); }).join('<br>') + '</div><div>Chave: <b style="font-size:17px">' + esc(info.chave) + '</b></div>'
+          : '<p style="margin:0">Informe a chave de acesso mostrada na janela do servidor.</p><input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="Chave" value="' + esc(chavePc()) + '">') +
+        '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button>' + (info ? '' : '<button type="button" id="kl-ok" style="' + btp + '">Conectar</button>') + '</div>';
+      document.body.appendChild(fundo);
+      caixa.querySelector('#kl-x').onclick = fechar;
+      var ok = caixa.querySelector('#kl-ok');
+      if (ok) ok.onclick = function () { try { localStorage.setItem('kl_chave', caixa.querySelector('#kl-key').value.trim()); } catch (e) { } st.auth = false; fechar(); tick(true); setTimeout(function () { location.reload(); }, 600); };
+    }
+  }
+
+  // ---------- capacidades entregues ao programa ----------
+  var user = { can: function () { return Promise.resolve(true); } };
+  var downloads = {
+    save: function (req) {
+      return new Promise(function (ok, no) {
+        try {
+          var blob = req.data instanceof Blob ? req.data : new Blob([req.data], { type: 'application/octet-stream' });
+          var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = req.filename; document.body.appendChild(a); a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000); ok({ status: 'saved' });
+        } catch (e) { no({ code: 'unavailable' }); }
+      });
+    }
+  };
+  var caps = { db: db, user: user, assets: assets, downloads: downloads };
+  window.claude = { use: function (n) { return Promise.resolve(caps[n] || null); } };
+
+  // ---------- partida ----------
+  (async function () {
+    await abrirIdb();
+    var e = await idbGet('kv', 'estado');
+    if (e && e.cache) {
+      COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
+      st.queue = e.queue || []; st.seq = e.seq || 0; st.temCache = true;
+      for (var i = 0; i < st.queue.length; i++) {
+        var q = st.queue[i];
+        if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
+      }
+    }
+    if (st.temCache) { st.pronto = true; notificar(); }
+    function inicia() { pill(); tick(true); setInterval(function () { tick(); }, 3000); }
+    if (document.body) inicia(); else document.addEventListener('DOMContentLoaded', inicia);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(true); });
+    window.addEventListener('online', function () { tick(true); });
+    // se o servidor não responder de primeira, libera a tela com o que há guardado
+    setTimeout(function () { if (!st.pronto) { st.pronto = true; notificar(); } }, 4000);
+  })();
+})();

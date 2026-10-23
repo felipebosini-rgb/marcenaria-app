@@ -1,0 +1,49 @@
+plugins {
+    id 'com.android.application'
+}
+
+def numero = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer
+
+android {
+    namespace 'br.com.klistocch.campo'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'br.com.klistocch.campo'
+        minSdk 26
+        targetSdk 35
+        versionCode numero
+        versionName '1.0.' + numero
+    }
+
+    // Chave fixa do app (repositório privado): mantém a mesma assinatura em toda atualização.
+    signingConfigs {
+        release {
+            storeFile file('klistocch.jks')
+            storePassword 'klistocch'
+            keyAlias 'klistocch'
+            keyPassword 'klistocch'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+}
