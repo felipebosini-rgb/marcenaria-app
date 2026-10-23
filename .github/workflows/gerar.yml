@@ -75,7 +75,7 @@ jobs:
         shell: pwsh
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /codepage:65001 /win32icon:instalador/klistocch.ico /out:instalador/pacote/Klistocch.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll launcher/Klistocch.cs *> build-win.log
+          & $csc /nologo /target:winexe /codepage:65001 '/win32icon:instalador\klistocch.ico' '/out:instalador\pacote\Klistocch.exe' /reference:System.Windows.Forms.dll /reference:System.Drawing.dll 'launcher\Klistocch.cs' *> build-win.log
           $codigo = $LASTEXITCODE
           Get-Content build-win.log
           if ($codigo -ne 0) { exit 1 }
@@ -84,7 +84,7 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress *>> build-win.log
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" instalador/klistocch.iss *>> build-win.log
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" 'instalador\klistocch.iss' *>> build-win.log
           $codigo = $LASTEXITCODE
           Get-Content build-win.log -Tail 40
           if ($codigo -ne 0) { exit 1 }
