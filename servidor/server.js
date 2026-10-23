@@ -12,11 +12,12 @@ const os = require('os');
 const crypto = require('crypto');
 
 const RAIZ = __dirname;
-const DADOS = path.join(RAIZ, 'dados');
+// Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
+const DADOS = process.env.KLISTOCCH_DADOS ? path.resolve(process.env.KLISTOCCH_DADOS) : path.join(RAIZ, 'dados');
 const FOTOS = path.join(DADOS, 'fotos');
 const BACKUP = path.join(DADOS, 'backup');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
-const CFG_ARQ = path.join(RAIZ, 'config.json');
+const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
 const COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -25,6 +26,7 @@ const MAX_JSON = 2 * 1024 * 1024;
 for (const d of [DADOS, FOTOS, BACKUP]) fs.mkdirSync(d, { recursive: true });
 
 // ---------- configuração (porta e chave de acesso) ----------
+for (const d of [DADOS, FOTOS, BACKUP]) fs.mkdirSync(d, { recursive: true });
 let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(CFG_ARQ, 'utf8')); } catch (e) { cfg = {}; }
 if (!cfg.porta) cfg.porta = 8787;

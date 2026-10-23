@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  gerar:
+  android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,40 +36,13 @@ jobs:
           gradle --no-daemon --stacktrace assembleRelease 2>&1 | tee build.log
           cp app/build/outputs/apk/release/app-release.apk Klistocch-Campo.apk
 
-      - name: Montar o servidor para Windows
-        run: |
-          NODE=v22.11.0
-          curl -fsSL -o node.zip "https://nodejs.org/dist/$NODE/node-$NODE-win-x64.zip"
-          mkdir -p pacote/Klistocch-Servidor
-          unzip -j node.zip "node-$NODE-win-x64/node.exe" -d pacote/Klistocch-Servidor
-          cp servidor/server.js servidor/iniciar.bat servidor/LEIA-ME.txt pacote/Klistocch-Servidor/
-          cp -r web pacote/Klistocch-Servidor/web
-          sed -i 's/$/\r/' pacote/Klistocch-Servidor/iniciar.bat pacote/Klistocch-Servidor/LEIA-ME.txt
-          (cd pacote && zip -qr ../Klistocch-Servidor.zip Klistocch-Servidor)
-
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: Klistocch
-          path: |
-            Klistocch-Campo.apk
-            Klistocch-Servidor.zip
+          name: apk
+          path: Klistocch-Campo.apk
           retention-days: 30
 
-      - name: Publicar na página de versões
-        if: success()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ultima
-          name: Última versão
-          body: |
-            - **Klistocch-Servidor.zip**: servidor para o computador da marcenaria (Windows). Leia o LEIA-ME.txt dentro.
-            - **Klistocch-Campo.apk**: app Android dos marceneiros.
-          files: |
-            Klistocch-Campo.apk
-            Klistocch-Servidor.zip
-
-      # o registro da compilação também vai para a branch "saida"
       - name: Publicar registro na branch saida
         if: always()
         run: |
@@ -81,3 +54,78 @@ jobs:
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "saida ${GITHUB_RUN_NUMBER}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" saida
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Montar o pacote do servidor
+        shell: pwsh
+        run: |
+          $node = 'v22.11.0'
+          Invoke-WebRequest "https://nodejs.org/dist/$node/node-$node-win-x64.zip" -OutFile node.zip
+          Expand-Archive node.zip -DestinationPath nodezip
+          New-Item -ItemType Directory -Force instalador/pacote | Out-Null
+          Copy-Item "nodezip/node-$node-win-x64/node.exe" instalador/pacote/
+          Copy-Item servidor/server.js instalador/pacote/
+          Copy-Item web instalador/pacote/web -Recurse
+
+      - name: Compilar a janela do servidor
+        shell: pwsh
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /codepage:65001 /win32icon:instalador/klistocch.ico /out:instalador/pacote/Klistocch.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll launcher/Klistocch.cs *> build-win.log
+          $codigo = $LASTEXITCODE
+          Get-Content build-win.log
+          if ($codigo -ne 0) { exit 1 }
+
+      - name: Gerar o instalador
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress *>> build-win.log
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" instalador/klistocch.iss *>> build-win.log
+          $codigo = $LASTEXITCODE
+          Get-Content build-win.log -Tail 40
+          if ($codigo -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: servidor
+          path: instalador/saida/Klistocch-Servidor-Setup.exe
+          retention-days: 30
+
+      - name: Publicar registro na branch saida-windows
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p /tmp/saida
+          tail -c 300000 build-win.log > /tmp/saida/build.log 2>/dev/null || true
+          echo "${{ job.status }} execucao=${GITHUB_RUN_NUMBER} commit=${GITHUB_SHA}" > /tmp/saida/status.txt
+          cd /tmp/saida
+          git init -q -b saida-windows
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "saida ${GITHUB_RUN_NUMBER}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" saida-windows
+
+  publicar:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: arquivos
+          merge-multiple: true
+
+      - name: Publicar na página de versões
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ultima
+          name: Última versão
+          body: |
+            - **Klistocch-Servidor-Setup.exe**: instalador do servidor para o computador da marcenaria (Windows).
+            - **Klistocch-Campo.apk**: app Android dos marceneiros.
+          files: |
+            arquivos/Klistocch-Servidor-Setup.exe
+            arquivos/Klistocch-Campo.apk
