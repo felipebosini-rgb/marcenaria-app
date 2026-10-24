@@ -1,0 +1,232 @@
+/*
+ * Demonstração do Klistocch: substitui o shim.js por dados fictícios guardados na memória do navegador.
+ * Nada vai para servidor nenhum. Gerado por tools/demo.js.
+ *   #campo  → mostra como o app do marceneiro (só Campo e Agenda)
+ */
+(function () {
+  'use strict';
+  var CAMPO = location.hash === '#campo';
+  window.KL_CAMPO = CAMPO;
+  window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
+  var CHAVE = 'kl_demo_v1';
+
+  // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
+  function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function dia(n) { var d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return iso(d); }
+  function util(n) { var d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); var w = d.getDay(); if (w === 6) d.setDate(d.getDate() + 2); if (w === 0) d.setDate(d.getDate() + 1); return iso(d); }
+
+  // ---------- fotos de exemplo desenhadas na hora ----------
+  var fotosEx = {};
+  function desenha(id, tipo) {
+    try {
+      var c = document.createElement('canvas'); c.width = 640; c.height = 480;
+      var g = c.getContext('2d');
+      var parede = g.createLinearGradient(0, 0, 0, 480); parede.addColorStop(0, '#efe8dc'); parede.addColorStop(1, '#d9cfbf');
+      g.fillStyle = parede; g.fillRect(0, 0, 640, 480);
+      g.fillStyle = '#b9a48a'; g.fillRect(0, 400, 640, 80); // piso
+      function madeira(x, y, w, h, base) {
+        g.fillStyle = base; g.fillRect(x, y, w, h);
+        g.strokeStyle = 'rgba(80,50,20,.18)'; g.lineWidth = 1;
+        for (var i = 0; i < h; i += 7) { g.beginPath(); g.moveTo(x, y + i); g.bezierCurveTo(x + w * .3, y + i + 3, x + w * .6, y + i - 3, x + w, y + i + 1); g.stroke(); }
+      }
+      if (tipo === 'tv') {
+        madeira(90, 70, 460, 300, '#9a6b43');
+        g.fillStyle = '#1d1f22'; g.fillRect(170, 120, 300, 170);
+        g.fillStyle = '#f4f1ea'; g.fillRect(110, 330, 420, 60);
+        g.fillStyle = '#d8d2c6'; g.fillRect(250, 345, 140, 30);
+      } else if (tipo === 'quarto') {
+        g.fillStyle = '#f7f5f0'; g.fillRect(60, 60, 520, 340);
+        for (var k = 0; k < 4; k++) { g.strokeStyle = '#cfc8bb'; g.lineWidth = 3; g.strokeRect(60 + k * 130, 60, 130, 340); g.fillStyle = '#a58a6c'; g.fillRect(60 + k * 130 + 112, 210, 6, 50); }
+      } else {
+        madeira(60, 60, 520, 120, '#c9a97f');
+        g.fillStyle = '#f2efe9'; g.fillRect(60, 240, 520, 160);
+        g.fillStyle = '#5b5f63'; g.fillRect(60, 232, 520, 10);
+        for (var j = 0; j < 4; j++) { g.strokeStyle = '#d7d1c6'; g.lineWidth = 2; g.strokeRect(60 + j * 130, 245, 130, 150); }
+      }
+      g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 446, 640, 34);
+      g.fillStyle = '#fff'; g.font = '600 16px system-ui,sans-serif'; g.fillText('Foto de exemplo · demonstração', 16, 469);
+      fotosEx[id] = c.toDataURL('image/jpeg', .82);
+    } catch (e) { fotosEx[id] = ''; }
+  }
+
+  // ---------- dados fictícios ----------
+  function semente() {
+    var cli = {
+      c1: { tipoPessoa: 'PF', cpfCnpj: '52998224725', nome: 'Mariana Kowalski', telefone: '(41) 99812-4471', email: 'mariana.k@exemplo.com', cep: '80240210', endereco: 'Rua Carlos de Carvalho, 1180, ap. 902', bairro: 'Batel', cidade: 'Curitiba', uf: 'PR', indicacao: true, indicadoPor: 'Arq. Paula Zanin', criadoEm: dia(-60) },
+      c2: { tipoPessoa: 'PF', cpfCnpj: '11144477735', nome: 'Rafael e Bianca Moretti', telefone: '(41) 98455-1032', email: 'moretti.casa@exemplo.com', cep: '81200100', endereco: 'Rua Prof. Pedro Viriato Parigot de Souza, 3500, casa 14', bairro: 'Mossunguê', cidade: 'Curitiba', uf: 'PR', criadoEm: dia(-45) },
+      c3: { tipoPessoa: 'PJ', cpfCnpj: '11222333000181', nome: 'Construtora Vale do Barigui Ltda', telefone: '(41) 3022-8800', email: 'compras@valebarigui.exemplo.com', cep: '80730000', endereco: 'Av. Cândido Hartmann, 570, sala 41', bairro: 'Bigorrilho', cidade: 'Curitiba', uf: 'PR', criadoEm: dia(-12) },
+      c4: { tipoPessoa: 'PF', cpfCnpj: '', nome: 'Helena Vasconcelos', telefone: '(41) 99107-6620', cidade: 'Curitiba', uf: 'PR', obs: 'Falta o CPF para emitir boleto.', criadoEm: dia(-5) },
+      c5: { tipoPessoa: 'PF', cpfCnpj: '12345678909', nome: 'Thiago Nakamura', telefone: '(41) 98872-3354', cep: '82590300', endereco: 'Rua Mateus Leme, 4120', bairro: 'São Lourenço', cidade: 'Curitiba', uf: 'PR', criadoEm: dia(-90) },
+      c6: { tipoPessoa: 'PF', cpfCnpj: '39053344705', nome: 'Irene Ferraz', telefone: '(41) 99641-0098', cep: '80050350', endereco: 'Rua Amintas de Barros, 240, ap. 51', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR', criadoEm: dia(-400) }
+    };
+    var linha = '74891.12114 00102.810004 70531.501045 9 ' + '0000' + '665000';
+    var proj = {
+      p1: { clienteId: 'c1', nome: 'Cozinha planejada', material: 'MDF Amadeirado', valor: 28500, status: 'producao', fechouEm: dia(-20), criadoEm: dia(-34), garantiaMeses: 12, fotos: [],
+        inicioProducao: util(-6), fimProducao: util(8), instalacaoEm: util(11), instalacaoHora: '08:00', instalacaoDias: 2, previsao: util(14), obs: 'Puxadores cava. Bancada em quartzo fornecida pelo cliente.',
+        parcelas: [{ tipo: 'Entrada', valor: 8550, vence: dia(-20), pagoEm: dia(-20) },
+          { tipo: 'Parcela 1/3', valor: 6650, vence: dia(10), pagoEm: null, cobranca: { ref: 'KL3f9a21c0', id: '262810005', status: 'aberta', url: '', linha: linha, emitidaEm: dia(-2) } },
+          { tipo: 'Parcela 2/3', valor: 6650, vence: dia(40), pagoEm: null },
+          { tipo: 'Parcela 3/3', valor: 6650, vence: dia(70), pagoEm: null }] },
+      p2: { clienteId: 'c2', nome: 'Dormitório casal e closet', material: 'MDF Branco TX', valor: 19800, status: 'instalacao', fechouEm: dia(-38), criadoEm: dia(-44), garantiaMeses: 12, fotos: ['ex-quarto'],
+        inicioProducao: util(-30), fimProducao: util(-3), instalacaoEm: dia(0), instalacaoHora: '08:30', instalacaoDias: 2, previsao: dia(1),
+        parcelas: [{ tipo: 'Entrada', valor: 5940, vence: dia(-38), pagoEm: dia(-38) },
+          { tipo: 'Parcela 1/2', valor: 6930, vence: dia(-8), pagoEm: dia(-7) },
+          { tipo: 'Parcela 2/2', valor: 6930, vence: dia(22), pagoEm: null }] },
+      p3: { clienteId: 'c5', nome: 'Home office', material: 'MDF Laqueado', valor: 7400, status: 'producao', fechouEm: dia(-55), criadoEm: dia(-60), garantiaMeses: 12, fotos: [],
+        inicioProducao: util(2), fimProducao: util(9), previsao: util(16),
+        parcelas: [{ tipo: 'Entrada', valor: 2220, vence: dia(-55), pagoEm: dia(-55) },
+          { tipo: 'Parcela 1/2', valor: 2590, vence: dia(-25), pagoEm: null, cobranca: { ref: 'KL77b0e412', id: '262810002', status: 'vencida', url: '', linha: '74891.12114 00102.810002 70531.501045 1 00000259000', emitidaEm: dia(-32) } },
+          { tipo: 'Parcela 2/2', valor: 2590, vence: dia(5), pagoEm: null }] },
+      p4: { clienteId: 'c3', nome: 'Recepção e copa do escritório', material: 'MDF Amadeirado', valor: 46000, status: 'orcamento', criadoEm: dia(-6), garantiaMeses: 12, fotos: [], obs: 'Enviar 2 opções de padrão de madeira.' },
+      p5: { clienteId: 'c4', nome: 'Banheiro da suíte', material: 'MDF Branco TX', valor: 5900, status: 'orcamento', criadoEm: dia(-3), garantiaMeses: 12, fotos: [] },
+      p6: { clienteId: 'c6', nome: 'Painel de TV e rack', material: 'Madeira maciça (Freijó)', valor: 12300, status: 'finalizado', fechouEm: dia(-120), entregueEm: dia(-75), criadoEm: dia(-130), garantiaMeses: 12, fotos: ['ex-tv'],
+        parcelas: [{ tipo: 'Entrada', valor: 6150, vence: dia(-120), pagoEm: dia(-120) }, { tipo: 'Parcela única', valor: 6150, vence: dia(-75), pagoEm: dia(-74) }] },
+      p7: { clienteId: 'c6', nome: 'Lavanderia', material: 'MDP', valor: 4800, status: 'finalizado', fechouEm: dia(-370), entregueEm: dia(-340), criadoEm: dia(-380), garantiaMeses: 12, fotos: ['ex-cozinha'] },
+      p8: { clienteId: 'c2', nome: 'Área gourmet', material: 'Compensado naval', valor: 15600, status: 'producao', fechouEm: dia(-9), criadoEm: dia(-15), garantiaMeses: 12, fotos: [],
+        inicioProducao: util(9), fimProducao: util(20), previsao: util(28),
+        parcelas: [{ tipo: 'Entrada', valor: 4680, vence: dia(-9), pagoEm: dia(-9) }, { tipo: 'Parcela 1/2', valor: 5460, vence: dia(21), pagoEm: null }, { tipo: 'Parcela 2/2', valor: 5460, vence: dia(51), pagoEm: null }] }
+    };
+    var oc = {
+      o1: { clienteId: 'c6', projetoId: 'p6', data: dia(-10), causa: 'apurar', descricao: 'Porta basculante do rack não fica aberta. Pistão pode estar fraco.', status: 'aberta', visitas: [], criadoEm: dia(-10) },
+      o2: { clienteId: 'c6', projetoId: 'p7', data: dia(-200), causa: 'mau_uso', descricao: 'Prateleira empenada por umidade (vazamento da máquina).', status: 'resolvida', visitas: [{ data: dia(-195), feito: 'Troca da prateleira, cobrado à parte.' }], criadoEm: dia(-200) }
+    };
+    return { clientes: cli, projetos: proj, ocorrencias: oc, config: { geral: { wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+  }
+
+  var cache;
+  try { cache = JSON.parse(sessionStorage.getItem(CHAVE) || 'null'); } catch (e) { cache = null; }
+  if (!cache || !cache.projetos) cache = semente();
+  COLS.forEach(function (c) { if (!cache[c]) cache[c] = {}; });
+  function guarda() { try { sessionStorage.setItem(CHAVE, JSON.stringify(cache)); } catch (e) { } }
+  desenha('ex-tv', 'tv'); desenha('ex-quarto', 'quarto'); desenha('ex-cozinha', 'cozinha');
+
+  // ---------- banco na memória, mesma interface do sistema ----------
+  var subs = [];
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function mkDoc(c, id) { var v = cache[c][id]; return { id: id, exists: v != null, data: function () { return clone(v); } }; }
+  function docs(c) { return Object.keys(cache[c]).map(function (id) { return mkDoc(c, id); }); }
+  function notificar(cols) {
+    subs.slice().forEach(function (s) {
+      if (cols && cols.indexOf(s.c) < 0) return;
+      try { s.id ? s.cb(mkDoc(s.c, s.id)) : s.cb({ docs: docs(s.c), metadata: {} }); } catch (e) { console.error(e); }
+    });
+  }
+  function sub(c, id, cb) {
+    var o = { c: c, id: id, cb: cb }; subs.push(o);
+    setTimeout(function () { if (subs.indexOf(o) >= 0) { try { id ? cb(mkDoc(c, id)) : cb({ docs: docs(c), metadata: {} }); } catch (e) { console.error(e); } } }, 0);
+    return function () { var i = subs.indexOf(o); if (i >= 0) subs.splice(i, 1); };
+  }
+  function escrever(op, c, id, data) {
+    if (op === 'delete') delete cache[c][id];
+    else if (op === 'set') cache[c][id] = clone(data);
+    else cache[c][id] = Object.assign({}, cache[c][id] || {}, clone(data));
+    guarda(); notificar([c]);
+    return Promise.resolve();
+  }
+  function novoId() { return 'd' + Math.random().toString(36).slice(2, 10); }
+  function ref(c, id) {
+    return { id: id, set: function (d) { return escrever('set', c, id, d); }, update: function (d) { return escrever('update', c, id, d); },
+      delete: function () { return escrever('delete', c, id); }, onSnapshot: function (cb) { return sub(c, id, cb); } };
+  }
+  var db = {
+    collection: function (c) { return { onSnapshot: function (cb) { return sub(c, null, cb); }, doc: function (id) { return ref(c, id || novoId()); } }; },
+    doc: function (p) { var a = String(p).split('/'); return ref(a[0], a[1]); }
+  };
+
+  // ---------- fotos ----------
+  var fotosNovas = {};
+  var assets = {
+    upload: function (blob) { var id = 'demo-' + novoId(); fotosNovas[id] = URL.createObjectURL(blob); return Promise.resolve({ id: id }); },
+    delete: function () { return Promise.resolve(); }
+  };
+  window.blobUrl = function (id) { id = String(id || ''); return fotosNovas[id] || fotosEx[id] || fotosEx['ex-cozinha'] || ''; };
+
+  // ---------- respostas simuladas do servidor (boleto, banco, certificado, backup) ----------
+  function resp(status, json) { return new Promise(function (ok) { setTimeout(function () { ok({ status: status, json: json }); }, 450); }); }
+  function parcela(pid, i) { var p = cache.projetos[pid]; return p && p.parcelas ? p.parcelas[i] : null; }
+  function gravaParcelas(pid, ps) { return escrever('update', 'projetos', pid, { parcelas: ps }); }
+  var nn = 262810010;
+  var bancoCfg = { banco: 'sicredi', asaas: { ambiente: 'sandbox', temChave: false, temToken: false },
+    sicredi: { ambiente: 'sandbox', beneficiario: '12345', cooperativa: '0710', posto: '08', temChave: true, temCodigo: true },
+    senhasProtegidas: true, ultimaVerificacao: { em: new Date(Date.now() - 95 * 60000).toISOString(), conferidas: 2, pagas: 0, erros: 0 } };
+  var certs = [{ id: 'sicoob-klistocch', nome: 'sicoob-klistocch', titular: 'KLISTOCCH MOVEIS PLANEJADOS LTDA', validade: dia(240), enviadoEm: dia(-125) }];
+  var backup = { pasta: 'E:\\', local: 'C:\\ProgramData\\Klistocch\\dados\\backup', ultimo: new Date(Date.now() - 38 * 60000).toISOString(), fotos: 0, erro: '' };
+
+  function api(m, caminho, obj) {
+    obj = obj || {};
+    if (caminho === '/api/cobranca/emitir') {
+      var p = cache.projetos[obj.projetoId], par = parcela(obj.projetoId, obj.indice);
+      if (!p || !par) return resp(404, { erro: 'nao_encontrado', mensagem: 'Parcela não encontrada.' });
+      var cli = cache.clientes[p.clienteId] || {};
+      if (!String(cli.cpfCnpj || '').replace(/\D/g, '')) return resp(422, { erro: 'sem_cpf', mensagem: 'Falta o CPF ou CNPJ do cliente. Cadastre-o no cliente antes de gerar o boleto.' });
+      if (par.pagoEm) return resp(409, { erro: 'ja_paga', mensagem: 'Esta parcela já está paga.' });
+      var n = String(++nn), centavos = String(Math.round(Number(par.valor) * 100)).padStart(10, '0');
+      var cob = { ref: 'KL' + novoId().slice(1, 9), id: n, status: 'aberta', url: '', linha: '74891.12114 00102.' + n.slice(0, 6) + ' 70531.501045 7 ' + '0000' + centavos.slice(-6), emitidaEm: dia(0) };
+      var ps = clone(p.parcelas); ps[obj.indice].cobranca = cob;
+      gravaParcelas(obj.projetoId, ps);
+      return resp(200, cob);
+    }
+    if (caminho === '/api/cobranca/verificar') {
+      // simula: o cliente com boleto vencido pagou
+      var conferidas = 0, pagas = 0;
+      Object.keys(cache.projetos).forEach(function (pid) {
+        var pp = cache.projetos[pid]; if (!pp.parcelas) return;
+        var ps2 = clone(pp.parcelas), mudou = false;
+        ps2.forEach(function (x) {
+          if (!x.cobranca || x.pagoEm || x.cobranca.status === 'cancelada') return;
+          conferidas++;
+          if (x.cobranca.status === 'vencida' || x.vence <= dia(0)) { x.pagoEm = dia(0); x.cobranca.status = 'paga'; x.cobranca.liquido = Math.round((x.valor - 1.89) * 100) / 100; pagas++; mudou = true; }
+        });
+        if (mudou) gravaParcelas(pid, ps2);
+      });
+      bancoCfg.ultimaVerificacao = { em: new Date().toISOString(), conferidas: conferidas, pagas: pagas, erros: 0 };
+      return resp(200, { conferidas: conferidas, pagas: pagas, erros: 0 });
+    }
+    if (caminho === '/api/cobranca/liberar') {
+      var p3 = cache.projetos[obj.projetoId]; if (!p3) return resp(404, {});
+      var ps3 = clone(p3.parcelas); delete ps3[obj.indice].cobranca; gravaParcelas(obj.projetoId, ps3); return resp(200, { ok: true });
+    }
+    if (caminho === '/api/cobranca/config') {
+      if (m === 'POST') {
+        bancoCfg.banco = obj.banco || bancoCfg.banco;
+        if (obj.sicredi) { ['ambiente', 'beneficiario', 'cooperativa', 'posto'].forEach(function (k) { if (obj.sicredi[k]) bancoCfg.sicredi[k] = obj.sicredi[k]; }); if (obj.sicredi.apiKey) bancoCfg.sicredi.temChave = true; if (obj.sicredi.codigoAcesso) bancoCfg.sicredi.temCodigo = true; }
+        if (obj.asaas) { if (obj.asaas.ambiente) bancoCfg.asaas.ambiente = obj.asaas.ambiente; if (obj.asaas.apiKey) bancoCfg.asaas.temChave = true; if (obj.asaas.webhookToken) bancoCfg.asaas.temToken = true; }
+      }
+      return resp(200, clone(bancoCfg));
+    }
+    if (caminho === '/api/cobranca/testar') return resp(200, { ok: true });
+    if (caminho === '/api/certificado') {
+      if (m === 'POST') { var c = { id: String(obj.nome || 'certificado').toLowerCase().replace(/[^a-z0-9]+/g, '-'), nome: obj.nome, titular: 'KLISTOCCH MOVEIS PLANEJADOS LTDA', validade: dia(365), enviadoEm: dia(0) }; certs = certs.filter(function (x) { return x.id !== c.id; }).concat([c]); return resp(200, c); }
+      return resp(200, { certificados: clone(certs) });
+    }
+    if (caminho.indexOf('/api/certificado/') === 0) { var idc = decodeURIComponent(caminho.split('/').pop()); certs = certs.filter(function (x) { return x.id !== idc; }); return resp(200, { ok: true }); }
+    if (caminho === '/api/backup') { if (m === 'POST') { backup.pasta = obj.pasta || ''; backup.ultimo = backup.pasta ? new Date().toISOString() : ''; } return resp(200, clone(backup)); }
+    if (caminho === '/api/backup/agora') { backup.ultimo = new Date().toISOString(); backup.fotos = 0; return resp(200, clone(backup)); }
+    return resp(404, { erro: 'rota' });
+  }
+  window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api };
+
+  // ---------- capacidades entregues ao programa ----------
+  var caps = { db: db, user: { can: function () { return Promise.resolve(true); } }, assets: assets };
+  window.claude = { use: function (n) { return Promise.resolve(caps[n] || null); } };
+
+  // ---------- faixa da demonstração ----------
+  function faixa() {
+    var b = document.createElement('div');
+    b.id = 'demo-faixa';
+    b.innerHTML = '<span class="demo-tag">Demonstração</span><span class="demo-txt">Dados fictícios. O que você mudar fica só nesta aba.</span>' +
+      '<span class="demo-sp"></span>' +
+      '<button type="button" id="demo-modo"><span class="l">' + (CAMPO ? 'Ver o sistema do escritório' : 'Ver o app do marceneiro') + '</span><span class="c">' + (CAMPO ? 'Escritório' : 'App da obra') + '</span></button>' +
+      '<button type="button" id="demo-zera" title="Volta aos dados de exemplo"><span class="l">Recomeçar</span><span class="c">Zerar</span></button>';
+    document.body.appendChild(b);
+    document.body.classList.add('com-demo');
+    if (CAMPO) document.body.classList.add('demo-celular');
+    document.getElementById('demo-modo').onclick = function () {
+      try { localStorage.setItem('kl_tab', CAMPO ? 'clientes' : 'campo'); } catch (e) { }
+      location.hash = CAMPO ? '' : 'campo'; location.reload();
+    };
+    document.getElementById('demo-zera').onclick = function () { try { sessionStorage.removeItem(CHAVE); } catch (e) { } location.reload(); };
+  }
+  if (document.body) faixa(); else document.addEventListener('DOMContentLoaded', faixa);
+})();
