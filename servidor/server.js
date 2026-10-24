@@ -32,6 +32,7 @@ let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(CFG_ARQ, 'utf8')); } catch (e) { cfg = {}; }
 if (!cfg.porta) cfg.porta = 8787;
 if (!cfg.chave) cfg.chave = String(crypto.randomInt(100000, 1000000));
+if (!cfg.chaveCampo || cfg.chaveCampo === cfg.chave) cfg.chaveCampo = String(crypto.randomInt(100000, 1000000));
 try { fs.writeFileSync(CFG_ARQ, JSON.stringify(cfg, null, 2)); } catch (e) { /* segue */ }
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
@@ -91,11 +92,40 @@ function local(req) {
   const a = req.socket.remoteAddress || '';
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
+function igual(k, esperado) {
+  const a = Buffer.from(String(k)), b = Buffer.from(String(esperado || ''));
+  return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+// 'admin' = escritório (computador e chave principal); 'campo' = celular da obra; null = sem acesso
 function autorizado(req, url) {
-  if (local(req)) return true;
+  if (local(req)) return 'admin';
   const k = req.headers['x-chave'] || url.searchParams.get('k') || '';
-  const a = Buffer.from(String(k)), b = Buffer.from(cfg.chave);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (igual(k, cfg.chave)) return 'admin';
+  if (igual(k, cfg.chaveCampo)) return 'campo';
+  return null;
+}
+
+// o que o celular da obra pode ver: clientes só com nome, telefone e endereço; projetos só em produção ou instalação
+const CAMPO_CLIENTE = ['nome', 'telefone', 'endereco', 'complemento', 'bairro', 'cidade', 'uf', 'cep'];
+const CAMPO_PROJETO = ['clienteId', 'nome', 'material', 'status', 'fotos', 'obs', 'inicioProducao', 'fimProducao', 'instalacaoEm', 'instalacaoHora', 'instalacaoDias', 'previsao', 'garantiaMeses', 'entregueEm', 'fechouEm', 'criadoEm'];
+const CAMPO_STATUS = ['producao', 'instalacao'];
+const CAMPO_EDITA = ['status', 'fechouEm', 'entregueEm', 'garantiaMeses', 'fotos'];
+function recorte(doc, campos) {
+  const o = {};
+  for (const k of campos) if (doc[k] !== undefined) o[k] = doc[k];
+  return o;
+}
+// devolve {op, doc} já recortado para o celular da obra, ou null se o celular não deve ver a mudança
+function paraCampo(coll, doc) {
+  if (coll === 'clientes') return doc ? recorte(doc, CAMPO_CLIENTE) : null;
+  if (coll === 'projetos') return doc && CAMPO_STATUS.includes(doc.status) ? recorte(doc, CAMPO_PROJETO) : null;
+  return undefined; // ocorrências e configurações não vão para a obra
+}
+function colsCampo(cols) {
+  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {} };
+  for (const id of Object.keys(cols.clientes)) r.clientes[id] = recorte(cols.clientes[id], CAMPO_CLIENTE);
+  for (const id of Object.keys(cols.projetos)) { const d = paraCampo('projetos', cols.projetos[id]); if (d) r.projetos[id] = d; }
+  return r;
 }
 function json(res, status, obj) {
   const corpo = JSON.stringify(obj);
@@ -138,11 +168,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p.startsWith('/api/') || p.startsWith('/blob/')) {
-      if (!autorizado(req, url)) return json(res, 401, { erro: 'chave' });
+      const papelDe = autorizado(req, url);
+      if (!papelDe) return json(res, 401, { erro: 'chave' });
+      const campo = papelDe === 'campo';
+      if (campo && (p.startsWith('/api/cobranca') || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       if (p === '/api/info' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
-        return json(res, 200, { porta: cfg.porta, chave: cfg.chave, ips: ips() });
+        return json(res, 200, { porta: cfg.porta, chave: cfg.chave, chaveCampo: cfg.chaveCampo, ips: ips() });
       }
       if (p === '/api/cobranca/emitir' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
@@ -159,18 +192,35 @@ const server = http.createServer(async (req, res) => {
         try { return json(res, 200, await cobranca.verificarPagamentos({ db, aplicar, asaas: cobranca.configAsaas(cfg) })); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
-      if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: db.cols });
+      if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: campo ? colsCampo(db.cols) : db.cols });
       if (p === '/api/changes' && req.method === 'GET') {
         const desde = Number(url.searchParams.get('since')) || 0;
         if (desde === db.seq) return json(res, 200, { seq: db.seq, full: false, ops: [] });
         const primeiro = log.length ? log[0].seq : db.seq + 1;
-        if (desde > db.seq || desde < primeiro - 1) return json(res, 200, { seq: db.seq, full: true, cols: db.cols });
-        return json(res, 200, { seq: db.seq, full: false, ops: log.filter((o) => o.seq > desde) });
+        if (desde > db.seq || desde < primeiro - 1) return json(res, 200, { seq: db.seq, full: true, cols: campo ? colsCampo(db.cols) : db.cols });
+        let ops = log.filter((o) => o.seq > desde);
+        if (campo) {
+          ops = ops.map((o) => {
+            const d = paraCampo(o.coll, o.doc);
+            if (d === undefined) return null;
+            if (d === null) return { seq: o.seq, coll: o.coll, id: o.id, doc: null };
+            return { seq: o.seq, coll: o.coll, id: o.id, doc: d };
+          }).filter(Boolean);
+        }
+        return json(res, 200, { seq: db.seq, full: false, ops });
       }
       if (p === '/api/op' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         if (!COLS.includes(m.coll) || !/^[A-Za-z0-9_-]{1,64}$/.test(String(m.id)) || !['set', 'update', 'delete'].includes(m.op)) return json(res, 400, { erro: 'op' });
         if (m.op !== 'delete' && (typeof m.data !== 'object' || m.data === null || Array.isArray(m.data))) return json(res, 400, { erro: 'dados' });
+        if (campo) {
+          // o celular da obra só mexe no andamento do projeto e nas fotos
+          if (m.coll !== 'projetos' || m.op !== 'update' || !db.cols.projetos[String(m.id)]) return json(res, 403, { erro: 'so_escritorio' });
+          if (!Object.keys(m.data).every((k) => CAMPO_EDITA.includes(k))) return json(res, 403, { erro: 'campo_nao_permitido' });
+          if (m.data.status !== undefined && !['producao', 'instalacao', 'finalizado'].includes(m.data.status)) return json(res, 400, { erro: 'status' });
+          const atual = db.cols.projetos[String(m.id)];
+          if (!CAMPO_STATUS.includes(atual.status) && atual.status !== 'finalizado') return json(res, 403, { erro: 'campo_nao_permitido' });
+        }
         aplicar(m.op, m.coll, String(m.id), m.data);
         return json(res, 200, { seq: db.seq });
       }
@@ -234,7 +284,8 @@ server.listen(cfg.porta, '0.0.0.0', () => {
   console.log(' Neste computador:  http://localhost:' + cfg.porta);
   console.log(' Nos celulares (Wi-Fi da marcenaria):');
   for (const ip of ips()) console.log('     ' + ip + ':' + cfg.porta);
-  console.log(' Chave de acesso dos celulares: ' + cfg.chave);
+  console.log(' Chave dos celulares (obra): ' + cfg.chaveCampo);
+  console.log(' Chave do escritório (outros computadores): ' + cfg.chave);
   console.log(' Dados guardados em: ' + DADOS);
   console.log('==============================================');
   console.log(' Deixe esta janela aberta. Para desligar, feche-a.');

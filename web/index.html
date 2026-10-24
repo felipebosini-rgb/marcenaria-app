@@ -260,7 +260,8 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .mod p{margin:0;color:var(--ink-2);font-size:14px;max-width:62ch}
 .cfg{max-width:880px}
 .cfg > h2{font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-2);font-weight:600;margin:24px 0 8px}
-.so-campo .side nav,.so-campo .side .resumo,.so-campo .side-foot,.so-campo .side-sub,.so-campo .main-head,.so-campo .ruler{display:none}
+.so-campo #tab-clientes,.so-campo #tab-projetos,.so-campo #tab-config{display:none!important}
+.so-campo .side .resumo,.so-campo .side-foot,.so-campo .side-sub,.so-campo .main-head,.so-campo .ruler{display:none}
 .so-campo .side{height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);padding:10px 16px}
 .so-campo .shell{display:block}
 .so-campo .main{padding:12px max(14px,env(safe-area-inset-right,0px)) 80px max(14px,env(safe-area-inset-left,0px))}
@@ -704,7 +705,7 @@ function renderSide(){
 /* ---------- render geral ---------- */
 function render(){
   derive();
-  if(S.tab==='agenda'&&!modOn('agenda')){S.tab='clientes';renderControls()}
+  if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
   $('#page-title').textContent={clientes:'Clientes',projetos:'Projetos',agenda:'Agenda da fábrica',campo:'Campo',config:'Configurações'}[S.tab];
   $('#tab-agenda').hidden=!modOn('agenda');
   renderSide();
@@ -969,7 +970,7 @@ async function apagar(kind,id){
 }
 
 /* ---------- eventos ---------- */
-function setTab(t){if(window.KL_CAMPO)t="campo";S.tab=t;if(t!=="clientes")S.clienteId=null;try{localStorage.setItem("kl_tab",t)}catch(e){}renderControls();render()}
+function setTab(t){if(window.KL_CAMPO&&t!=="agenda")t="campo";S.tab=t;if(t!=="clientes")S.clienteId=null;try{localStorage.setItem("kl_tab",t)}catch(e){}renderControls();render()}
 async function act(a,el,e){
   var id=el.dataset.id;
   switch(a){
@@ -1026,8 +1027,8 @@ async function act(a,el,e){
     case 'pg-del':{var rw=el.closest('.pg-row');if(rw)rw.remove();pgSum();break}
     case 'pg-hoje':{var r2=el.closest('.pg-row');if(r2){r2.querySelector('[name=pg_pago]').value=todayISO()}break}
     case 'pg-gerar':pgGerar();break;
-    case 'agendar':modalAgendar(id);break;
-    case 'evento':{var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
+    case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
+    case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
     case 'ag-prev':S.semana-=1;render();break;
     case 'ag-next':S.semana+=1;render();break;
     case 'ag-hoje':S.semana=0;render();break;
@@ -1349,19 +1350,19 @@ function agendaControls(){
     '<button class="btn sm" data-action="ag-view" data-v="semana" aria-pressed="'+(S.agView==='semana')+'">Semana</button>'+
     '<button class="btn sm" data-action="ag-view" data-v="cronograma" aria-pressed="'+(S.agView==='cronograma')+'">Cronograma</button></div>'+
     '<button class="btn sm" data-action="ag-prev">‹ Anterior</button><button class="btn sm" data-action="ag-hoje">Hoje</button><button class="btn sm" data-action="ag-next">Próxima ›</button>'+
-    (S.downloads?'<button class="btn sm" data-action="ag-csv">Baixar agenda (.csv)</button>':'')+
+    (S.downloads&&!window.KL_CAMPO?'<button class="btn sm" data-action="ag-csv">Baixar agenda (.csv)</button>':'')+
     (modOn('gcal')&&S.mcp&&S.canWrite?'<button class="btn sm" data-action="gcal-sync"'+(S.gcalRun?' disabled':'')+'>'+(S.gcalRun?'Sincronizando…':'Sincronizar Google Agenda')+'</button>':'')+'</div>';
 }
 function viewAgenda(){return S.agView==='cronograma'?viewGantt():viewSemana()}
 function viewSemana(){
-  var ini=weekIni(S.semana),fim=isoAdd(ini,6),ev=eventos(),hoje=todayISO();
+  var ini=weekIni(S.semana),fim=isoAdd(ini,6),ev=eventos({semFin:!!window.KL_CAMPO}),hoje=todayISO();
   var h='<div class="ag-range">'+fmtCurto(ini)+' a '+fmtCurto(fim)+' de '+parseISO(fim).getFullYear()+'</div><div class="week">';
   for(var i=0;i<7;i++){
     var iso=isoAdd(ini,i),d=parseISO(iso),dow=d.getDay();
     var list=ev.filter(function(e){return e.ini<=iso&&iso<=e.fim}).sort(ordEv);
     h+='<div class="day'+(iso===hoje?' today':'')+(dow===0?' off':'')+'"><div class="day-h"><span>'+DOW[dow]+'</span><b>'+d.getDate()+'</b></div>'+list.map(evChip).join('')+'</div>';
   }
-  h+='</div>'+semData()+'<div class="legend"><span><i style="background:var(--prod-bar)"></i>Produção</span><span><i style="background:var(--inst-bar)"></i>Instalação</span><span><i style="background:var(--fin-bar)"></i>Entrega prevista</span>'+(modOn('financeiro')?'<span><i style="background:var(--orc-bar)"></i>Parcela a receber</span><span><i style="background:var(--bad)"></i>Parcela vencida</span>':'')+'</div>';
+  h+='</div>'+semData()+'<div class="legend"><span><i style="background:var(--prod-bar)"></i>Produção</span><span><i style="background:var(--inst-bar)"></i>Instalação</span><span><i style="background:var(--fin-bar)"></i>Entrega prevista</span>'+(modOn('financeiro')&&!window.KL_CAMPO?'<span><i style="background:var(--orc-bar)"></i>Parcela a receber</span><span><i style="background:var(--bad)"></i>Parcela vencida</span>':'')+'</div>';
   return h;
 }
 function semData(){
@@ -1370,7 +1371,7 @@ function semData(){
   return '<section class="p-sec"><h3>Sem data na agenda <span class="small">'+L.length+'</span></h3>'+L.map(function(p){
     var falta=p.status==='producao'?'Falta definir início e fim da produção':'Falta definir a data da instalação';
     return '<div class="item"><div class="item-top"><b class="t">'+esc(p.nome)+'</b>'+badge(p.status==='producao'?'prod':'inst',LABEL[p.status])+'</div><div class="small muted">'+esc(nomeCliente(p.clienteId))+' · '+falta+'</div>'+
-      (S.canWrite?'<div class="card-actions"><button class="btn sm primary" data-action="agendar" data-id="'+esc(p.id)+'">Agendar</button></div>':'')+'</div>';
+      (S.canWrite&&!window.KL_CAMPO?'<div class="card-actions"><button class="btn sm primary" data-action="agendar" data-id="'+esc(p.id)+'">Agendar</button></div>':'')+'</div>';
   }).join('')+'</section>';
 }
 function filaKey(p){return (p.inicioProducao||p.fimProducao||p.previsao||'9999-99-99')+'|'+p.id}
@@ -1638,8 +1639,8 @@ function sub(nome){
 }
 async function init(){
   $('#hoje').textContent=new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});
-  try{var lt=localStorage.getItem('kl_tab');if(lt==='campo')S.tab='campo'}catch(e){}
-  if(window.KL_CAMPO){S.tab='campo';document.body.classList.add('so-campo')}
+  try{var lt=localStorage.getItem('kl_tab');if(lt==='campo'||lt==='agenda')S.tab=lt}catch(e){}
+  if(window.KL_CAMPO){if(S.tab!=='agenda')S.tab='campo';document.body.classList.add('so-campo')}
   renderControls();derive();render();
   var c=window.claude;
   try{db=c&&c.use?await c.use('db'):null}catch(e){db=null}

@@ -360,6 +360,8 @@ namespace Klistocch
                 string t = File.ReadAllText(arq, Encoding.UTF8);
                 Match m = Regex.Match(t, "\"chave\"\\s*:\\s*\"(\\d+)\"");
                 if (m.Success) chave = m.Groups[1].Value;
+                m = Regex.Match(t, "\"chaveCampo\"\\s*:\\s*\"(\\d+)\"");
+                if (m.Success) chave = m.Groups[1].Value;
                 m = Regex.Match(t, "\"porta\"\\s*:\\s*(\\d+)");
                 if (m.Success) porta = int.Parse(m.Groups[1].Value);
             }
