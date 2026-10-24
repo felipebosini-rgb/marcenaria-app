@@ -265,6 +265,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .so-campo .shell{display:block}
 .so-campo .main{padding:12px max(14px,env(safe-area-inset-right,0px)) 80px max(14px,env(safe-area-inset-left,0px))}
 .so-campo .logo{max-width:128px}
+.fs-h{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:16px 0 6px;font-weight:600}
 .campo{max-width:680px;margin:0 auto}
 .cc{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;display:grid;gap:4px}
 .cc a{color:var(--accent)}
@@ -438,6 +439,12 @@ function projById(id){return S.projetos.find(function(p){return p.id===id})}
 
 /* ---------- badges ---------- */
 function badge(cls,t){return '<span class="badge '+cls+'">'+esc(t)+'</span>'}
+function fmtDoc(d){d=String(d).replace(/\D/g,'');return d.length===11?d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/,'$1.$2.$3-$4'):d.length===14?d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5'):d}
+function enderecoCompleto(c){
+  var l1=[c.endereco,c.complemento].filter(Boolean).join(', ');
+  var l2=[c.bairro,[c.cidade,c.uf].filter(Boolean).join('/')].filter(Boolean).join(' · ');
+  return [l1,l2,c.cep?'CEP '+String(c.cep).replace(/(\d{5})(\d{3})/,'$1-$2'):''].filter(Boolean).join(' — ');
+}
 function clienteBadges(d){
   var b=[],c=d.c;
   if(d.inad)b.push(badge('bad','Inadimplente'+(d.devido?' · '+money(d.devido):'')));
@@ -641,7 +648,7 @@ function panelHTML(d){
     '<button class="btn sm" data-action="novo-projeto" data-c="'+esc(c.id)+'">+ Orçamento ou projeto</button>'+
     '<button class="btn sm" data-action="nova-ocorrencia" data-c="'+esc(c.id)+'">+ Ocorrência</button>'+
     (c.inadimplente?'<button class="btn sm" data-action="inad-off" data-id="'+esc(c.id)+'">Regularizar pagamento</button>':'<button class="btn sm" data-action="inad-on" data-id="'+esc(c.id)+'">Marcar inadimplente</button>')+panelExtraActions(c)+'</div>');
-  h+='<section class="p-sec"><h3>Dados</h3><dl class="info"><dt>Telefone</dt><dd>'+esc(c.telefone||'—')+'</dd><dt>Endereço</dt><dd>'+esc(c.endereco||'—')+'</dd>'+
+  h+='<section class="p-sec"><h3>Dados</h3><dl class="info"><dt>CPF/CNPJ</dt><dd>'+esc(c.cpfCnpj?fmtDoc(c.cpfCnpj):'—')+'</dd><dt>Telefone</dt><dd>'+esc(c.telefone||'—')+'</dd><dt>E-mail</dt><dd>'+esc(c.email||'—')+'</dd><dt>Endereço</dt><dd>'+esc(enderecoCompleto(c)||'—')+'</dd>'+
     '<dt>Origem</dt><dd>'+(c.indicacao?'Veio por indicação'+(c.indicadoPor?' de '+esc(c.indicadoPor):''):'Sem indicação')+'</dd>'+
     '<dt>Pagamento</dt><dd>'+(d.inad?'<b>Inadimplente</b>'+(d.devido?' · deve '+money(d.devido):'')+(d.inadAuto?' (parcelas vencidas desde '+fmtDate(d.maisAntiga)+')':''):'Em dia')+'</dd>'+
     '<dt>Cliente desde</dt><dd>'+fmtDate(c.criadoEm)+'</dd>'+(c.obs?'<dt>Observações</dt><dd>'+esc(c.obs)+'</dd>':'')+'</dl></section>';
@@ -757,49 +764,32 @@ function opt(v,t,sel){return '<option value="'+esc(v)+'"'+(sel?' selected':'')+'
 
 function modalCliente(id){
   var c=id?S.clientes.find(function(x){return x.id===id}):null,v=c||{};
+  var pj=v.tipoPessoa==='PJ';
+  var uf=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
   openModal('<form data-form="cliente" data-id="'+esc(id||'')+'"><h2>'+(c?'Editar cliente':'Novo cliente')+'</h2>'+
-    fld('f-nome','Nome','<input id="f-nome" name="nome" type="text" required autocomplete="off" value="'+esc(v.nome)+'">')+
-    '<div class="two">'+fld('f-tel','Telefone','<input id="f-tel" name="telefone" type="tel" value="'+esc(v.telefone)+'">')+
-    fld('f-end','Endereço ou bairro','<input id="f-end" name="endereco" type="text" value="'+esc(v.endereco)+'">')+'</div>'+
+    '<h3 class="fs-h">Identificação</h3>'+
+    '<div class="two">'+fld('f-tp','Tipo','<select id="f-tp" name="tipoPessoa">'+opt('PF','Pessoa física',!pj)+opt('PJ','Pessoa jurídica',pj)+'</select>')+
+    fld('f-doc','CPF ou CNPJ','<input id="f-doc" name="cpfCnpj" type="text" inputmode="numeric" autocomplete="off" value="'+esc(v.cpfCnpj)+'">','Obrigatório para emitir boleto.')+'</div>'+
+    fld('f-nome',pj?'Razão social ou nome fantasia':'Nome completo','<input id="f-nome" name="nome" type="text" required autocomplete="off" value="'+esc(v.nome)+'">')+
+    '<div class="two">'+fld('f-rg',pj?'Inscrição estadual':'RG','<input id="f-rg" name="rgIe" type="text" value="'+esc(v.rgIe)+'">')+
+    fld('f-nasc',pj?'Data de abertura':'Data de nascimento','<input id="f-nasc" name="nascimento" type="date" value="'+esc(v.nascimento)+'">')+'</div>'+
+    '<h3 class="fs-h">Contato</h3>'+
+    '<div class="two">'+fld('f-tel','Telefone / WhatsApp','<input id="f-tel" name="telefone" type="tel" value="'+esc(v.telefone)+'">')+
+    fld('f-mail','E-mail','<input id="f-mail" name="email" type="email" autocomplete="off" value="'+esc(v.email)+'">')+'</div>'+
+    '<h3 class="fs-h">Endereço</h3>'+
+    '<div class="two">'+fld('f-cep','CEP','<input id="f-cep" name="cep" type="text" inputmode="numeric" value="'+esc(v.cep)+'">')+
+    fld('f-end','Rua e número','<input id="f-end" name="endereco" type="text" value="'+esc(v.endereco)+'">')+'</div>'+
+    '<div class="two">'+fld('f-comp','Complemento','<input id="f-comp" name="complemento" type="text" value="'+esc(v.complemento)+'">')+
+    fld('f-bai','Bairro','<input id="f-bai" name="bairro" type="text" value="'+esc(v.bairro)+'">')+'</div>'+
+    '<div class="two">'+fld('f-cid','Cidade','<input id="f-cid" name="cidade" type="text" value="'+esc(v.cidade)+'">')+
+    fld('f-uf','UF','<select id="f-uf" name="uf"><option value="">—</option>'+uf.map(function(x){return opt(x,x,v.uf===x)}).join('')+'</select>')+'</div>'+
+    '<h3 class="fs-h">Comercial</h3>'+
     '<label class="chk"><input type="checkbox" id="f-ind" name="indicacao"'+(v.indicacao?' checked':'')+'> Veio por indicação</label>'+
     '<div id="w-ind"'+(v.indicacao?'':' hidden')+'>'+fld('f-indby','Indicado por','<input id="f-indby" name="indicadoPor" type="text" value="'+esc(v.indicadoPor)+'">')+'</div>'+
     '<label class="chk"><input type="checkbox" id="f-inad" name="inadimplente"'+(v.inadimplente?' checked':'')+'> Está inadimplente</label>'+
     '<div id="w-inad"'+(v.inadimplente?'':' hidden')+'>'+fld('f-dev','Valor em aberto (R$)','<input id="f-dev" name="devido" type="number" min="0" step="0.01" inputmode="decimal" value="'+(typeof v.devido==='number'?v.devido:'')+'">')+'</div>'+
     fld('f-obs','Observações','<textarea id="f-obs" name="obs" rows="3">'+esc(v.obs)+'</textarea>')+
     actions(c?'<button type="button" class="btn danger" data-action="del" data-kind="cliente" data-id="'+esc(id)+'">Excluir cliente</button>':'')+'</form>');
-}
-function modalProjeto(id,clienteId,statusIni){
-  var p=id?projById(id):null,v=p||{status:statusIni||'orcamento',garantiaMeses:12,clienteId:clienteId};
-  if(!S.clientes.length){openModal('<h2>Novo projeto</h2><p class="lead">Cadastre um cliente antes de criar o projeto.</p><div class="actions"><span class="sp"></span><button class="btn" data-action="close-modal">Fechar</button></div>');return}
-  var cs=S.clientes.slice().sort(function(a,b){return a.nome.localeCompare(b.nome,'pt-BR')});
-  var st=v.status||'orcamento';
-  openModal('<form data-form="projeto" data-id="'+esc(id||'')+'"><h2>'+(p?'Editar projeto':'Novo projeto')+'</h2>'+
-    fld('f-cli','Cliente','<select id="f-cli" name="clienteId" required><option value="">Selecione…</option>'+cs.map(function(c){return opt(c.id,c.nome,c.id===v.clienteId)}).join('')+'</select>')+
-    fld('f-pnome','Projeto','<input id="f-pnome" name="nome" type="text" required placeholder="Ex.: Cozinha planejada" value="'+esc(v.nome)+'">')+
-    fld('f-mat','Material dos móveis','<input id="f-mat" name="material" type="text" list="l-mat" placeholder="Ex.: MDF Amadeirado" value="'+esc(v.material)+'"><datalist id="l-mat">'+MATERIAIS.map(function(m){return '<option value="'+esc(m)+'">'}).join('')+'</datalist>')+
-    '<div class="two">'+fld('f-val','Valor (R$)','<input id="f-val" name="valor" type="number" min="0" step="0.01" inputmode="decimal" value="'+(typeof v.valor==='number'?v.valor:'')+'">')+
-    fld('f-st','Etapa','<select id="f-st" name="status">'+STATUS.map(function(s){return opt(s,LABEL[s],s===st)}).join('')+'</select>')+'</div>'+
-    '<div id="w-fech" class="two"'+(st==='orcamento'?' hidden':'')+'>'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" value="'+esc(v.fechouEm||'')+'">')+
-    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(v.previsao||'')+'">')+'</div>'+
-    '<div id="w-ent" class="two"'+(st==='finalizado'?'':' hidden')+'>'+fld('f-ent','Data da entrega','<input id="f-ent" name="entregueEm" type="date" value="'+esc(v.entregueEm||'')+'">')+'</div>'+
-    fld('f-gar','Garantia (meses)','<input id="f-gar" name="garantia" type="number" min="0" step="1" inputmode="numeric" value="'+(typeof v.garantiaMeses==='number'?v.garantiaMeses:12)+'">','A garantia conta a partir da data da entrega. Use 0 para sem garantia.')+
-    fld('f-pobs','Observações','<textarea id="f-pobs" name="obs" rows="3">'+esc(v.obs)+'</textarea>')+
-    actions(p?'<button type="button" class="btn danger" data-action="del" data-kind="projeto" data-id="'+esc(id)+'">Excluir projeto</button>':'')+'</form>');
-}
-function modalAprovar(id){
-  var p=projById(id);if(!p)return;
-  openModal('<form data-form="aprovar" data-id="'+esc(id)+'"><h2>Orçamento aprovado</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'. O projeto passa para produção e a data da compra fica registrada.</p>'+
-    '<div class="two">'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" required value="'+todayISO()+'">')+
-    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(p.previsao||'')+'">')+'</div>'+actions('','Iniciar produção')+'</form>');
-}
-function modalConcluir(id){
-  var p=projById(id);if(!p)return;
-  openModal('<form data-form="concluir" data-id="'+esc(id)+'"><h2>Concluir projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'. A foto e a garantia ficam registradas na ficha do cliente.</p>'+
-    '<div class="two">'+fld('f-ent','Data da entrega','<input id="f-ent" name="entregueEm" type="date" required value="'+todayISO()+'">')+
-    fld('f-gar','Garantia (meses)','<input id="f-gar" name="garantia" type="number" min="0" step="1" inputmode="numeric" value="'+((typeof p.garantiaMeses==='number')?p.garantiaMeses:12)+'">')+'</div>'+
-    (S.assets?fld('f-fotos','Foto dos móveis instalados','<input id="f-fotos" type="file" accept="image/*" multiple>','Pode escolher mais de uma foto. Sem foto, o projeto fica marcado como "Sem foto de registro".')+'<div class="prev" id="prev"></div>'
-      :'<p class="hint">Anexar fotos exige acesso de edição. O projeto pode ser concluído sem foto e a foto adicionada depois.</p>')+
-    actions('','Concluir projeto')+'</form>');
 }
 function modalOcorrencia(id,clienteId,projetoId){
   var o=id?S.ocorrencias.find(function(x){return x.id===id}):null,cid=o?o.clienteId:clienteId,v=o||{data:todayISO(),causa:'apurar',status:'aberta',projetoId:projetoId||''};
@@ -836,7 +826,7 @@ function viewCampo(){
   var h='<div class="campo"><p class="muted small" style="margin:0 0 10px">Serviços em andamento. Tire as fotos dos móveis e conclua o serviço direto do celular.</p>';
   if(!L.length)return h+'<div class="empty"><h3>Nenhum serviço em andamento</h3><div>Quando um orçamento for aprovado, o serviço aparece aqui.</div></div></div>';
   L.forEach(function(p){
-    var c=S.clientes.find(function(x){return x.id===p.clienteId}),end=(c&&c.endereco)||'',fotos=p.fotos||[];
+    var c=S.clientes.find(function(x){return x.id===p.clienteId}),end=c?enderecoCompleto(c):'',fotos=p.fotos||[];
     h+='<article class="cc"><div class="item-top"><b class="t">'+esc(p.nome)+'</b>'+badge(p.status==='producao'?'prod':'inst',LABEL[p.status])+'</div>'+
       '<div class="small">'+esc(nomeCliente(p.clienteId))+'</div>'+
       (end?'<div class="small"><a href="https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(end)+'" target="_blank" rel="noopener noreferrer">'+esc(end)+'</a></div>':'')+
@@ -877,10 +867,26 @@ async function enviarFotos(files){
 
 /* ---------- gravação ---------- */
 function formObj(f){return new FormData(f)}
+function cpfValido(d){
+  if(!/^\d{11}$/.test(d)||/^(\d)\1{10}$/.test(d))return false;
+  for(var t=9;t<11;t++){var s=0;for(var i=0;i<t;i++)s+=Number(d[i])*(t+1-i);var r=(s*10)%11;if(r===10)r=0;if(r!==Number(d[t]))return false}
+  return true;
+}
+function cnpjValido(d){
+  if(!/^\d{14}$/.test(d)||/^(\d)\1{13}$/.test(d))return false;
+  var w1=[5,4,3,2,9,8,7,6,5,4,3,2],w2=[6,5,4,3,2,9,8,7,6,5,4,3,2];
+  function dv(n,w){var s=0;for(var i=0;i<w.length;i++)s+=Number(n[i])*w[i];var r=s%11;return r<2?0:11-r}
+  return dv(d,w1)===Number(d[12])&&dv(d,w2)===Number(d[13]);
+}
 async function subCliente(f){
   var fd=formObj(f),id=f.dataset.id,inad=fd.get('inadimplente')==='on',ind=fd.get('indicacao')==='on';
-  var data={nome:String(fd.get('nome')).trim(),telefone:String(fd.get('telefone')||'').trim(),endereco:String(fd.get('endereco')||'').trim(),
-    indicacao:ind,indicadoPor:ind?String(fd.get('indicadoPor')||'').trim():'',inadimplente:inad,devido:inad?num(fd.get('devido')):null,obs:String(fd.get('obs')||'').trim()};
+  var tp=fd.get('tipoPessoa')==='PJ'?'PJ':'PF',doc=String(fd.get('cpfCnpj')||'').replace(/\D/g,''),cep=String(fd.get('cep')||'').replace(/\D/g,'');
+  if(doc&&!(tp==='PF'?cpfValido(doc):cnpjValido(doc))){toast(tp==='PF'?'CPF inválido. Confira os números.':'CNPJ inválido. Confira os números.');return false}
+  if(cep&&cep.length!==8){toast('CEP deve ter 8 números.');return false}
+  var t=function(n){return String(fd.get(n)||'').trim()};
+  var data={tipoPessoa:tp,cpfCnpj:doc,rgIe:t('rgIe'),nascimento:fd.get('nascimento')||'',nome:t('nome'),telefone:t('telefone'),email:t('email'),
+    cep:cep,endereco:t('endereco'),complemento:t('complemento'),bairro:t('bairro'),cidade:t('cidade'),uf:t('uf'),
+    indicacao:ind,indicadoPor:ind?t('indicadoPor'):'',inadimplente:inad,devido:inad?num(fd.get('devido')):null,obs:t('obs')};
   if(!data.nome)return false;
   if(id)return save(function(){return db.doc('clientes/'+id).update(data)},'Cliente salvo.');
   var ref=db.collection('clientes').doc();data.criadoEm=todayISO();
@@ -1474,7 +1480,7 @@ function gcalPayload(r){var x=r&&r.payload;if(typeof x==='string'){try{x=JSON.pa
 function gcalDesired(p){
   var out={};
   if(!modOn('gcal')||p.exemplo||(p.status!=='producao'&&p.status!=='instalacao'))return out;
-  var cn=nomeCliente(p.clienteId),c=S.clientes.find(function(x){return x.id===p.clienteId}),end=(c&&c.endereco)||'';
+  var cn=nomeCliente(p.clienteId),c=S.clientes.find(function(x){return x.id===p.clienteId}),end=c?enderecoCompleto(c):'';
   var desc='Cliente: '+cn+'\nMaterial: '+(p.material||'não informado')+(p.obs?'\n'+p.obs:'')+'\n\nLançado pelo app Gestão Klistocch.';
   function dia(iso,n){return isoAdd(iso,n)+'T00:00:00'}
   if(p.inicioProducao||p.fimProducao){

@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const cobranca = require('./cobranca');
 
 const RAIZ = __dirname;
 // Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
@@ -127,12 +128,36 @@ const server = http.createServer(async (req, res) => {
   try {
     if (p === '/api/ping') return json(res, 200, { ok: true, nome: 'Klistocch', v: 1 });
 
+    // aviso de pagamento do Asaas: autenticado pelo token do cabeçalho, não pela chave dos celulares
+    if (p === '/webhooks/asaas' && req.method === 'POST') {
+      const asaas = cobranca.configAsaas(cfg);
+      if (!cobranca.tokenOk(req.headers['asaas-access-token'], asaas.webhookToken)) return json(res, 401, { erro: 'token' });
+      let corpo;
+      try { corpo = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8')); } catch (e) { return json(res, 400, { erro: 'json' }); }
+      return json(res, 200, cobranca.tratarWebhook({ db, aplicar }, corpo));
+    }
+
     if (p.startsWith('/api/') || p.startsWith('/blob/')) {
       if (!autorizado(req, url)) return json(res, 401, { erro: 'chave' });
 
       if (p === '/api/info' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
         return json(res, 200, { porta: cfg.porta, chave: cfg.chave, ips: ips() });
+      }
+      if (p === '/api/cobranca/emitir' && req.method === 'POST') {
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId)) || !Number.isInteger(m.indice)) return json(res, 400, { erro: 'pedido' });
+        try {
+          const c = await cobranca.emitirBoleto({ db, aplicar, asaas: cobranca.configAsaas(cfg) }, String(m.projetoId), m.indice);
+          return json(res, 200, c);
+        } catch (e) {
+          if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message });
+          throw e;
+        }
+      }
+      if (p === '/api/cobranca/verificar' && req.method === 'POST') {
+        try { return json(res, 200, await cobranca.verificarPagamentos({ db, aplicar, asaas: cobranca.configAsaas(cfg) })); }
+        catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: db.cols });
       if (p === '/api/changes' && req.method === 'GET') {
