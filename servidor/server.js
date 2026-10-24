@@ -11,6 +11,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const cobranca = require('./cobranca');
+const certificado = require('./certificado');
 
 const RAIZ = __dirname;
 // Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
@@ -33,7 +34,8 @@ try { cfg = JSON.parse(fs.readFileSync(CFG_ARQ, 'utf8')); } catch (e) { cfg = {}
 if (!cfg.porta) cfg.porta = 8787;
 if (!cfg.chave) cfg.chave = String(crypto.randomInt(100000, 1000000));
 if (!cfg.chaveCampo || cfg.chaveCampo === cfg.chave) cfg.chaveCampo = String(crypto.randomInt(100000, 1000000));
-try { fs.writeFileSync(CFG_ARQ, JSON.stringify(cfg, null, 2)); } catch (e) { /* segue */ }
+function salvarConfig() { try { fs.writeFileSync(CFG_ARQ, JSON.stringify(cfg, null, 2)); } catch (e) { /* segue */ } }
+salvarConfig();
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
 let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {} } };
@@ -171,7 +173,7 @@ const server = http.createServer(async (req, res) => {
       const papelDe = autorizado(req, url);
       if (!papelDe) return json(res, 401, { erro: 'chave' });
       const campo = papelDe === 'campo';
-      if (campo && (p.startsWith('/api/cobranca') || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/certificado') || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       if (p === '/api/info' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
@@ -192,6 +194,31 @@ const server = http.createServer(async (req, res) => {
         try { return json(res, 200, await cobranca.verificarPagamentos({ db, aplicar, asaas: cobranca.configAsaas(cfg) })); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
+      // certificado: só no próprio computador (o arquivo e a senha não passam pela rede)
+      if (p === '/api/certificado' && req.method === 'GET') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        return json(res, 200, { certificados: certificado.listar(cfg) });
+      }
+      if (p === '/api/certificado' && req.method === 'POST') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        const m = JSON.parse((await lerCorpo(req, 16 * 1024 * 1024)).toString('utf8'));
+        try {
+          const c = certificado.guardar({ dados: DADOS, cfg, nome: m.nome, validade: m.validade, senha: m.senha, arquivo: Buffer.from(String(m.arquivoB64 || ''), 'base64') });
+          salvarConfig();
+          return json(res, 200, c);
+        } catch (e) {
+          if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message });
+          throw e;
+        }
+      }
+      if (p.startsWith('/api/certificado/') && req.method === 'DELETE') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        const id = decodeURIComponent(p.slice('/api/certificado/'.length));
+        if (!certificado.remover(cfg, id)) return json(res, 404, { erro: 'nao_encontrado' });
+        salvarConfig();
+        return json(res, 200, { ok: true });
+      }
+
       if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: campo ? colsCampo(db.cols) : db.cols });
       if (p === '/api/changes' && req.method === 'GET') {
         const desde = Number(url.searchParams.get('since')) || 0;
