@@ -1158,7 +1158,7 @@ function viewConfig(){
   var m=S.cfg.mod,dis=S.canWrite?'':' disabled';
   function mod(k,t,d){return '<div class="mod"><div><h3>'+t+'</h3><p>'+d+'</p></div><label class="sw"><input type="checkbox" data-mod="'+k+'" aria-label="'+esc(t)+'"'+(m[k]?' checked':'')+dis+'><span class="knob"></span></label></div>'}
   var h='<div class="cfg"><h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que a marcenaria vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
-    mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho.')+
+    mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Bancos para boleto: Asaas e Sicredi (com credenciais no servidor). Sicoob: A implementar.')+
     mod('agenda','Agenda e cronograma da fábrica','Agenda da semana com produção, instalações e entregas, cronograma da fábrica em semanas e fila de produção. Monta o cronograma de cada cliente.')+
     mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
