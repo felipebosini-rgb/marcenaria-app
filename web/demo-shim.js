@@ -9,7 +9,7 @@
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
-  var CHAVE = 'kl_demo_v1';
+  var CHAVE = 'kl_demo_v2';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -91,7 +91,82 @@
       o1: { clienteId: 'c6', projetoId: 'p6', data: dia(-10), causa: 'apurar', descricao: 'Porta basculante do rack não fica aberta. Pistão pode estar fraco.', status: 'aberta', visitas: [], criadoEm: dia(-10) },
       o2: { clienteId: 'c6', projetoId: 'p7', data: dia(-200), causa: 'mau_uso', descricao: 'Prateleira empenada por umidade (vazamento da máquina).', status: 'resolvida', visitas: [{ data: dia(-195), feito: 'Troca da prateleira, cobrado à parte.' }], criadoEm: dia(-200) }
     };
+    maisDados(cli, proj, oc);
     return { clientes: cli, projetos: proj, ocorrencias: oc, config: { geral: { wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+  }
+
+  // ---------- mais clientes e projetos, gerados sempre iguais (sorteio com semente fixa) ----------
+  function maisDados(cli, proj, oc) {
+    var semente = 20261023;
+    function rnd() { semente = (semente * 1103515245 + 12345) % 2147483648; return semente / 2147483648; }
+    function um(l) { return l[Math.floor(rnd() * l.length)]; }
+    function cpf() {
+      var n = []; for (var i = 0; i < 9; i++) n.push(Math.floor(rnd() * 10));
+      for (var t = 9; t < 11; t++) { var soma = 0; for (var j = 0; j < t; j++) soma += n[j] * (t + 1 - j); var d = (soma * 10) % 11; n.push(d === 10 ? 0 : d); }
+      return n.join('');
+    }
+    var nomes = ['Camila Ribeiro', 'Eduardo Schmidt', 'Patrícia Lacerda', 'Gustavo Wiesner', 'Juliana Pacheco', 'André Bortolini', 'Fernanda Okumura', 'Lucas Andrade',
+      'Beatriz Zanatta', 'Marcelo Gaioski', 'Larissa Tomasi', 'Diego Carvalho', 'Renata Beltrame', 'Sérgio e Cláudia Ferri', 'Paula Dzierwa', 'Vinícius Reis', 'Clínica Sorriso Água Verde', 'Natália Bueno'];
+    var bairros = [['Água Verde', '80240'], ['Batel', '80420'], ['Bigorrilho', '80730'], ['Cabral', '80035'], ['Ecoville', '81200'], ['Juvevê', '80030'], ['Santa Felicidade', '82015'],
+      ['Portão', '81070'], ['Cristo Rei', '80050'], ['Ahú', '80540'], ['Mercês', '80810'], ['Bacacheri', '82510']];
+    var ruas = ['Rua Padre Anchieta', 'Rua Brasílio Itiberê', 'Av. Sete de Setembro', 'Rua Mauá', 'Rua Fernando Simas', 'Rua Martim Afonso', 'Rua Buenos Aires', 'Av. República Argentina', 'Rua Itupava', 'Rua Chichorro Júnior'];
+    var indicadores = ['Arq. Paula Zanin', 'Studio Ripa Arquitetura', 'Cliente Irene Ferraz', 'Instagram', 'Construtora Vale do Barigui'];
+    var tipos = [['Cozinha planejada', 18000, 34000], ['Dormitório casal', 11000, 19000], ['Closet', 9000, 16000], ['Quarto infantil', 8000, 14000], ['Home office', 5500, 9500],
+      ['Painel de TV e rack', 6000, 13000], ['Banheiro', 4200, 8200], ['Lavanderia', 3800, 7000], ['Área gourmet', 12000, 22000], ['Sala de jantar com aparador', 7000, 12000], ['Hall de entrada', 3000, 6000]];
+    var fotos = ['ex-cozinha', 'ex-quarto', 'ex-tv'];
+    var ids = [];
+    nomes.forEach(function (nome, i) {
+      var b = um(bairros), pj = /Clínica/.test(nome), id = 'k' + (i + 1);
+      var ind = rnd() < 0.45;
+      cli[id] = {
+        tipoPessoa: pj ? 'PJ' : 'PF', cpfCnpj: pj ? '45723174000110' : (i === 7 ? '' : cpf()), nome: nome,
+        telefone: '(41) 9' + (8000 + Math.floor(rnd() * 1999)) + '-' + String(1000 + Math.floor(rnd() * 8999)),
+        email: i % 3 === 0 ? nome.split(' ')[0].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') + '@exemplo.com' : '',
+        cep: b[1] + String(Math.floor(rnd() * 900) + 100), endereco: um(ruas) + ', ' + (100 + Math.floor(rnd() * 2900)) + (rnd() < 0.5 ? ', ap. ' + (Math.floor(rnd() * 20) + 1) + '0' + (Math.floor(rnd() * 4) + 1) : ''),
+        bairro: b[0], cidade: 'Curitiba', uf: 'PR', indicacao: ind, indicadoPor: ind ? um(indicadores) : '', criadoEm: dia(-Math.floor(rnd() * 500) - 10)
+      };
+      ids.push(id);
+    });
+    // etapa de cada projeto novo: muitos finalizados (histórico), alguns em andamento e orçamentos
+    var etapas = ['finalizado', 'finalizado', 'finalizado', 'finalizado', 'finalizado', 'finalizado', 'finalizado', 'finalizado', 'finalizado', 'finalizado',
+      'orcamento', 'orcamento', 'orcamento', 'orcamento', 'producao', 'producao', 'producao', 'instalacao', 'instalacao', 'finalizado', 'orcamento', 'finalizado'];
+    var mats = ['MDF Branco TX', 'MDF Amadeirado', 'MDF Laqueado', 'MDP', 'Madeira maciça (Freijó)', 'Madeira maciça (Cumaru)'];
+    etapas.forEach(function (st, i) {
+      var cid = ids[i % ids.length], t = um(tipos), valor = Math.round((t[1] + rnd() * (t[2] - t[1])) / 50) * 50, pid = 'q' + (i + 1);
+      var p = { clienteId: cid, nome: t[0], material: um(mats), valor: valor, status: st, garantiaMeses: 12, fotos: [] };
+      var fechou;
+      if (st === 'orcamento') { p.criadoEm = dia(-Math.floor(rnd() * 25) - 1); proj[pid] = p; return; }
+      if (st === 'finalizado') {
+        fechou = -Math.floor(rnd() * 420) - 60;
+        p.fechouEm = dia(fechou); p.entregueEm = dia(fechou + 35 + Math.floor(rnd() * 20)); p.criadoEm = dia(fechou - 10);
+        p.fotos = rnd() < 0.85 ? [um(fotos)] : [];
+      } else {
+        fechou = -Math.floor(rnd() * 35) - 5;
+        p.fechouEm = dia(fechou); p.criadoEm = dia(fechou - 8);
+        if (st === 'producao') { p.inicioProducao = util(Math.floor(rnd() * 10) - 4); p.fimProducao = util(Math.floor(rnd() * 10) + 8); p.previsao = util(Math.floor(rnd() * 10) + 20); }
+        else { var inst = i === 17 ? 2 : Math.floor(rnd() * 6) + 3; p.inicioProducao = util(-30); p.fimProducao = util(-2); p.instalacaoEm = util(inst); p.instalacaoHora = um(['08:00', '08:30', '13:30']); p.instalacaoDias = 1 + Math.floor(rnd() * 2); p.previsao = util(inst + 2); p.fotos = [um(fotos)]; }
+      }
+      // entrada de 30% e o resto em 2 a 4 parcelas mensais
+      var entrada = Math.round(valor * 0.3), n = 2 + Math.floor(rnd() * 3), resto = valor - entrada, base = Math.floor(resto / n);
+      p.parcelas = [{ tipo: 'Entrada', valor: entrada, vence: p.fechouEm, pagoEm: p.fechouEm }];
+      for (var k = 0; k < n; k++) {
+        var vence = dia(fechou + 30 * (k + 1)), v = k === n - 1 ? resto - base * (n - 1) : base;
+        var passou = vence <= dia(0);
+        var atrasa = passou && (pid === 'q15' || pid === 'q3') && k === n - 1; // dois clientes com parcela atrasada
+        p.parcelas.push({ tipo: 'Parcela ' + (k + 1) + '/' + n, valor: v, vence: vence, pagoEm: passou && !atrasa ? dia(fechou + 30 * (k + 1) + Math.floor(rnd() * 3)) : null });
+      }
+      proj[pid] = p;
+    });
+    // ocorrências de garantia
+    var desc = [['defeito', 'Dobradiça da porta superior soltou.', 'aberta'], ['apurar', 'Gaveta do gaveteiro raspando no trilho.', 'aberta'],
+      ['defeito', 'Fita de borda descolando no tampo.', 'resolvida'], ['mau_uso', 'Porta riscada por mudança de móveis.', 'resolvida'], ['apurar', 'Puxador com folga.', 'aberta']];
+    var fin = Object.keys(proj).filter(function (id) { return proj[id].status === 'finalizado' && proj[id].entregueEm > dia(-365); });
+    desc.forEach(function (d, i) {
+      var pid = fin[i % fin.length]; if (!pid) return;
+      var data = dia(-Math.floor(rnd() * 60) - 2);
+      oc['m' + (i + 1)] = { clienteId: proj[pid].clienteId, projetoId: pid, data: data, causa: d[0], descricao: d[1], status: d[2],
+        visitas: d[2] === 'resolvida' ? [{ data: dia(-1), feito: d[0] === 'mau_uso' ? 'Orçamento de troca da porta enviado ao cliente.' : 'Ajuste feito na visita, sem custo (garantia).' }] : [], criadoEm: data };
+    });
   }
 
   var cache;
