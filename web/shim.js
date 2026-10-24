@@ -54,7 +54,8 @@
   window.KlNet = {
     done: function (id, status, texto) { var p = pend[id]; if (!p) return; delete pend[id]; clearTimeout(p.t); p.ok({ status: status, texto: texto || '' }); },
     achou: function (addr) { if (achouCb) { var f = achouCb; achouCb = null; f(addr); } },
-    agora: function () { tick(true); }
+    agora: function () { tick(true); },
+    api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); }
   };
   var achouCb = null;
   function b64(str) { return btoa(unescape(encodeURIComponent(str))); }

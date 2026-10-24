@@ -778,7 +778,7 @@ function modalCliente(id){
     '<div class="two">'+fld('f-tel','Telefone / WhatsApp','<input id="f-tel" name="telefone" type="tel" value="'+esc(v.telefone)+'">')+
     fld('f-mail','E-mail','<input id="f-mail" name="email" type="email" autocomplete="off" value="'+esc(v.email)+'">')+'</div>'+
     '<h3 class="fs-h">Endereço</h3>'+
-    '<div class="two">'+fld('f-cep','CEP','<input id="f-cep" name="cep" type="text" inputmode="numeric" value="'+esc(v.cep)+'">')+
+    '<div class="two">'+fld('f-cep','CEP','<input id="f-cep" name="cep" type="text" inputmode="numeric" value="'+esc(v.cep)+'"> <button type="button" class="btn sm" data-action="buscar-cep">Buscar CEP</button>')+
     fld('f-end','Rua e número','<input id="f-end" name="endereco" type="text" value="'+esc(v.endereco)+'">')+'</div>'+
     '<div class="two">'+fld('f-comp','Complemento','<input id="f-comp" name="complemento" type="text" value="'+esc(v.complemento)+'">')+
     fld('f-bai','Bairro','<input id="f-bai" name="bairro" type="text" value="'+esc(v.bairro)+'">')+'</div>'+
@@ -1027,6 +1027,9 @@ async function act(a,el,e){
     case 'pg-del':{var rw=el.closest('.pg-row');if(rw)rw.remove();pgSum();break}
     case 'pg-hoje':{var r2=el.closest('.pg-row');if(r2){r2.querySelector('[name=pg_pago]').value=todayISO()}break}
     case 'pg-gerar':pgGerar();break;
+    case 'buscar-cep':buscarCep();break;
+    case 'gerar-boleto':gerarBoleto(el);break;
+    case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
     case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
     case 'ag-prev':S.semana-=1;render();break;
@@ -1219,7 +1222,7 @@ function payHTML(p){
 function finPanelHTML(d){
   if(!modOn('financeiro'))return '';
   var rows=d.projs.filter(function(p){return p.parcelas&&p.parcelas.length});
-  var h='<section class="p-sec"><h3>Pagamentos'+(d.inadAuto?' <span class="small" style="color:var(--bad)">'+money(d.inadAuto)+' em atraso</span>':'')+'</h3>';
+  var h='<section class="p-sec"><h3>Pagamentos'+(d.inadAuto?' <span class="small" style="color:var(--bad)">'+money(d.inadAuto)+' em atraso</span>':'')+'</h3>'+(S.canWrite&&!window.KL_CAMPO&&modOn('financeiro')?'<div class="card-actions"><button class="btn sm" data-action="verificar-cobr">Verificar pagamentos no Asaas</button></div>':'');
   if(!rows.length)return h+'<div class="sec-empty">Nenhum plano de pagamento lançado. Use o botão Pagamentos no projeto para registrar entrada e parcelas.</div></section>';
   rows.forEach(function(p){
     var pi=parcInfo(p);
@@ -1228,7 +1231,7 @@ function finPanelHTML(d){
       var atraso=!x.pagoEm&&x.vence&&x.vence<todayISO(),dd=atraso?diasEntre(x.vence,todayISO()):0;
       var st=x.pagoEm?badge('ok','Pago em '+fmtDate(x.pagoEm)):(atraso?badge('bad','Vencida há '+dd+(dd===1?' dia':' dias')):badge('neutral','A vencer'));
       h+='<div class="pl"><span>'+esc(x.tipo||'Parcela')+' · '+fmtDate(x.vence)+'</span><b>'+money(x.valor)+'</b>'+st+
-        (atraso&&modOn('whatsapp')?'<button class="btn sm" data-action="cobrar" data-p="'+esc(p.id)+'" data-i="'+i+'">Cobrar</button>':'')+'</div>';
+        cobrancaBtn(p,x,i)+(atraso&&modOn('whatsapp')?'<button class="btn sm" data-action="cobrar" data-p="'+esc(p.id)+'" data-i="'+i+'">Cobrar</button>':'')+'</div>';
     });
     h+=(S.canWrite?'<div class="card-actions"><button class="btn sm" data-action="pagamentos" data-id="'+esc(p.id)+'">Editar pagamentos</button></div>':'')+'</div>';
   });
@@ -1248,6 +1251,43 @@ function pgSum(){
   var dif=Math.round((t-(S.pgValor||0))*100)/100;
   el.className='pg-sum'+(S.pgValor&&dif!==0?' bad':'');
   el.textContent='Soma das linhas: '+money(t)+' · Valor do projeto: '+money(S.pgValor)+(S.pgValor&&dif!==0?' · diferença de '+money(Math.abs(dif))+(dif>0?' a mais':' a menos'):'');
+}
+function cobrancaBtn(p,x,i){
+  if(!S.canWrite||window.KL_CAMPO||!modOn('financeiro')||x.pagoEm)return '';
+  var c=x.cobranca;
+  if(c&&c.url&&c.status!=='cancelada')return '<a class="btn sm" href="'+esc(c.url)+'" target="_blank" rel="noopener">Boleto</a>';
+  return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'">Gerar boleto</button>';
+}
+function cobrApi(m,path,obj){
+  if(!window.KlNet||!window.KlNet.api){toast('Recurso indisponível nesta tela.');return Promise.resolve(null)}
+  return window.KlNet.api(m,path,obj).then(function(r){
+    if(r.status>=200&&r.status<300)return r.json;
+    toast((r.json&&r.json.mensagem)||'Não foi possível concluir no Asaas.');return null;
+  },function(){toast('Sem conexão com o servidor. Tente de novo quando a internet voltar.');return null});
+}
+function gerarBoleto(el){
+  el.disabled=true;
+  cobrApi('POST','/api/cobranca/emitir',{projetoId:el.dataset.p,indice:Number(el.dataset.i)}).then(function(c){
+    el.disabled=false;if(c){toast(c.url?'Boleto gerado.':'Boleto gerado. O link aparece em instantes.');window.KlNet.agora()}
+  });
+}
+function verificarCobr(el){
+  el.disabled=true;
+  cobrApi('POST','/api/cobranca/verificar',{}).then(function(r){
+    el.disabled=false;if(r){toast(r.parou?(r.mensagem||'A verificação parou.'):'Pagamentos verificados no Asaas.');window.KlNet.agora()}
+  });
+}
+function buscarCep(){
+  var cep=String((($('#f-cep')||{}).value)||'').replace(/\D/g,'');
+  if(cep.length!==8){toast('Digite o CEP com 8 números.');return}
+  fetch('https://viacep.com.br/ws/'+cep+'/json/').then(function(r){return r.json()}).then(function(j){
+    if(!j||j.erro){toast('CEP não encontrado.');return}
+    if(j.logradouro)$('#f-end').value=j.logradouro;
+    if(j.bairro)$('#f-bai').value=j.bairro;
+    if(j.localidade)$('#f-cid').value=j.localidade;
+    if(j.uf)$('#f-uf').value=j.uf;
+    toast('Endereço preenchido. Confira o número e o complemento.');
+  }).catch(function(){toast('Não foi possível consultar o CEP. Verifique a internet.')});
 }
 function pgGerar(){
   var V=Math.round((S.pgValor||0)*100);
