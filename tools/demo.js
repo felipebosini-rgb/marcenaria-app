@@ -12,6 +12,7 @@ troca('<script src="shim.js"></script>', '<script>\n' + shim.replace(/<\/script/
 troca('<link rel="stylesheet" href="fonts/fonts.css">',
   '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' +
   '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700&display=swap">');
+troca('  var c=window.claude;', '  var c=window.KL_CAPS||window.claude;');
 troca('<title>Gestão Klistocch</title>', '<title>Klistocch Demonstração</title>');
 // a publicação já envolve a página em doctype/html/head/body
 h = h.replace(/<!doctype html>\s*/i, '').replace(/<html[^>]*>/i, '').replace(/<head>/i, '').replace(/<\/head>/i, '')

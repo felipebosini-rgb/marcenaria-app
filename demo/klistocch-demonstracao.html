@@ -288,7 +288,9 @@
 
   // ---------- capacidades entregues ao programa ----------
   var caps = { db: db, user: { can: function () { return Promise.resolve(true); } }, assets: assets };
-  window.claude = { use: function (n) { return Promise.resolve(caps[n] || null); } };
+  // o visualizador do Claude reserva window.claude; a demonstração usa um nome próprio
+  window.KL_CAPS = { use: function (n) { return Promise.resolve(caps[n] || null); } };
+  try { window.claude = window.KL_CAPS; } catch (e) { }
 
   // ---------- faixa da demonstração ----------
   function faixa() {
@@ -2166,7 +2168,7 @@ async function init(){
   try{var lt=localStorage.getItem('kl_tab');if(lt==='campo'||lt==='agenda')S.tab=lt}catch(e){}
   if(window.KL_CAMPO){if(S.tab!=='agenda')S.tab='campo';document.body.classList.add('so-campo')}
   renderControls();derive();render();
-  var c=window.claude;
+  var c=window.KL_CAPS||window.claude;
   try{db=c&&c.use?await c.use('db'):null}catch(e){db=null}
   S.dbOk=!!db;
   try{

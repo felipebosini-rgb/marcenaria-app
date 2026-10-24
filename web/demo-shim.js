@@ -284,7 +284,9 @@
 
   // ---------- capacidades entregues ao programa ----------
   var caps = { db: db, user: { can: function () { return Promise.resolve(true); } }, assets: assets };
-  window.claude = { use: function (n) { return Promise.resolve(caps[n] || null); } };
+  // o visualizador do Claude reserva window.claude; a demonstração usa um nome próprio
+  window.KL_CAPS = { use: function (n) { return Promise.resolve(caps[n] || null); } };
+  try { window.claude = window.KL_CAPS; } catch (e) { }
 
   // ---------- faixa da demonstração ----------
   function faixa() {
