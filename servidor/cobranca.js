@@ -233,6 +233,29 @@ async function verificarPagamentos(ctx) {
   return r;
 }
 
+// ---------- parcela travada em "emitindo" ----------
+// Usado quando a conexão caiu no meio da emissão e a pessoa já conferiu no banco que o boleto não foi registrado.
+function liberarParcela(ctx, projetoId, indice) {
+  const p = ctx.db.cols.projetos[projetoId];
+  if (!p) throw new ErroCobranca('nao_encontrado', 'Projeto não encontrado.', 404);
+  const ps = Array.isArray(p.parcelas) ? p.parcelas.slice() : [];
+  const par = ps[indice];
+  if (!par) throw new ErroCobranca('nao_encontrado', 'Parcela não encontrada.', 404);
+  if (!par.cobranca || par.cobranca.status !== 'emitindo') throw new ErroCobranca('nao_travada', 'Esta parcela não está com boleto pendente.', 409);
+  const limpa = Object.assign({}, par);
+  delete limpa.cobranca;
+  ps[indice] = limpa;
+  ctx.aplicar('update', 'projetos', projetoId, { parcelas: ps });
+  return { ok: true };
+}
+
+// ---------- testar as credenciais ----------
+async function testarConexao(ctx) {
+  if (ctx.asaas.banco === 'sicredi') { await criaSicredi(ctx.asaas.sicredi).testar(); return true; }
+  await criaGateway(ctx.asaas).chamar('GET', '/customers?limit=1', undefined, 1);
+  return true;
+}
+
 // ---------- webhook ----------
 function tokenOk(recebido, esperado) {
   if (!esperado || !recebido) return false;
@@ -264,4 +287,4 @@ function tratarWebhook(ctx, corpo) {
   return { ok: true, ignorado: 'cobrança desconhecida' };
 }
 
-module.exports = { configAsaas, emitirBoleto, verificarPagamentos, tratarWebhook, tokenOk, ErroCobranca, statusInterno, pagadorDe };
+module.exports = { configAsaas, emitirBoleto, verificarPagamentos, liberarParcela, testarConexao, tratarWebhook, tokenOk, ErroCobranca, statusInterno, pagadorDe };

@@ -124,7 +124,7 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 .chip[aria-pressed="true"] b{color:inherit;opacity:.85}
 
 /* campos e botões */
-input[type=text],input[type=search],input[type=tel],input[type=number],input[type=date],select,textarea,input:not([type]){
+input[type=text],input[type=password],input[type=email],input[type=search],input[type=tel],input[type=number],input[type=date],select,textarea,input:not([type]){
   width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:4px;background:var(--surface);min-height:40px}
 textarea{resize:vertical}
 input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -792,6 +792,39 @@ function modalCliente(id){
     fld('f-obs','Observações','<textarea id="f-obs" name="obs" rows="3">'+esc(v.obs)+'</textarea>')+
     actions(c?'<button type="button" class="btn danger" data-action="del" data-kind="cliente" data-id="'+esc(id)+'">Excluir cliente</button>':'')+'</form>');
 }
+function modalProjeto(id,clienteId,statusIni){
+  var p=id?projById(id):null,v=p||{status:statusIni||'orcamento',garantiaMeses:12,clienteId:clienteId};
+  if(!S.clientes.length){openModal('<h2>Novo projeto</h2><p class="lead">Cadastre um cliente antes de criar o projeto.</p><div class="actions"><span class="sp"></span><button class="btn" data-action="close-modal">Fechar</button></div>');return}
+  var cs=S.clientes.slice().sort(function(a,b){return a.nome.localeCompare(b.nome,'pt-BR')});
+  var st=v.status||'orcamento';
+  openModal('<form data-form="projeto" data-id="'+esc(id||'')+'"><h2>'+(p?'Editar projeto':'Novo projeto')+'</h2>'+
+    fld('f-cli','Cliente','<select id="f-cli" name="clienteId" required><option value="">Selecione…</option>'+cs.map(function(c){return opt(c.id,c.nome,c.id===v.clienteId)}).join('')+'</select>')+
+    fld('f-pnome','Projeto','<input id="f-pnome" name="nome" type="text" required placeholder="Ex.: Cozinha planejada" value="'+esc(v.nome)+'">')+
+    fld('f-mat','Material dos móveis','<input id="f-mat" name="material" type="text" list="l-mat" placeholder="Ex.: MDF Amadeirado" value="'+esc(v.material)+'"><datalist id="l-mat">'+MATERIAIS.map(function(m){return '<option value="'+esc(m)+'">'}).join('')+'</datalist>')+
+    '<div class="two">'+fld('f-val','Valor (R$)','<input id="f-val" name="valor" type="number" min="0" step="0.01" inputmode="decimal" value="'+(typeof v.valor==='number'?v.valor:'')+'">')+
+    fld('f-st','Etapa','<select id="f-st" name="status">'+STATUS.map(function(s){return opt(s,LABEL[s],s===st)}).join('')+'</select>')+'</div>'+
+    '<div id="w-fech" class="two"'+(st==='orcamento'?' hidden':'')+'>'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" value="'+esc(v.fechouEm||'')+'">')+
+    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(v.previsao||'')+'">')+'</div>'+
+    '<div id="w-ent" class="two"'+(st==='finalizado'?'':' hidden')+'>'+fld('f-ent','Data da entrega','<input id="f-ent" name="entregueEm" type="date" value="'+esc(v.entregueEm||'')+'">')+'</div>'+
+    fld('f-gar','Garantia (meses)','<input id="f-gar" name="garantia" type="number" min="0" step="1" inputmode="numeric" value="'+(typeof v.garantiaMeses==='number'?v.garantiaMeses:12)+'">','A garantia conta a partir da data da entrega. Use 0 para sem garantia.')+
+    fld('f-pobs','Observações','<textarea id="f-pobs" name="obs" rows="3">'+esc(v.obs)+'</textarea>')+
+    actions(p?'<button type="button" class="btn danger" data-action="del" data-kind="projeto" data-id="'+esc(id)+'">Excluir projeto</button>':'')+'</form>');
+}
+function modalAprovar(id){
+  var p=projById(id);if(!p)return;
+  openModal('<form data-form="aprovar" data-id="'+esc(id)+'"><h2>Orçamento aprovado</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'. O projeto passa para produção e a data da compra fica registrada.</p>'+
+    '<div class="two">'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" required value="'+todayISO()+'">')+
+    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(p.previsao||'')+'">')+'</div>'+actions('','Iniciar produção')+'</form>');
+}
+function modalConcluir(id){
+  var p=projById(id);if(!p)return;
+  openModal('<form data-form="concluir" data-id="'+esc(id)+'"><h2>Concluir projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'. A foto e a garantia ficam registradas na ficha do cliente.</p>'+
+    '<div class="two">'+fld('f-ent','Data da entrega','<input id="f-ent" name="entregueEm" type="date" required value="'+todayISO()+'">')+
+    fld('f-gar','Garantia (meses)','<input id="f-gar" name="garantia" type="number" min="0" step="1" inputmode="numeric" value="'+((typeof p.garantiaMeses==='number')?p.garantiaMeses:12)+'">')+'</div>'+
+    (S.assets?fld('f-fotos','Foto dos móveis instalados','<input id="f-fotos" type="file" accept="image/*" multiple>','Pode escolher mais de uma foto. Sem foto, o projeto fica marcado como "Sem foto de registro".')+'<div class="prev" id="prev"></div>'
+      :'<p class="hint">Anexar fotos exige acesso de edição. O projeto pode ser concluído sem foto e a foto adicionada depois.</p>')+
+    actions('','Concluir projeto')+'</form>');
+}
 function modalOcorrencia(id,clienteId,projetoId){
   var o=id?S.ocorrencias.find(function(x){return x.id===id}):null,cid=o?o.clienteId:clienteId,v=o||{data:todayISO(),causa:'apurar',status:'aberta',projetoId:projetoId||''};
   var d=D.get(cid);if(!d)return;
@@ -1031,7 +1064,12 @@ async function act(a,el,e){
     case 'gerar-boleto':gerarBoleto(el);break;
     case 'cert-enviar':certEnviar(el);break;
     case 'cert-remover':certRemover(el);break;
-    case 'ver-linha':toast('Linha digitável (copie e envie ao cliente): '+el.dataset.linha,true);break;
+    case 'ver-linha':copiarTexto(el.dataset.linha).then(function(ok){toast((ok?'Linha copiada: ':'Copie a linha: ')+el.dataset.linha,true)});break;
+    case 'liberar-boleto':liberarBoleto(el);break;
+    case 'banco-salvar':bancoSalvar(el);break;
+    case 'banco-testar':bancoTestar(el);break;
+    case 'backup-salvar':backupSalvar(el,false);break;
+    case 'backup-agora':backupSalvar(el,true);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
     case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
@@ -1160,12 +1198,12 @@ function viewConfig(){
   var m=S.cfg.mod,dis=S.canWrite?'':' disabled';
   function mod(k,t,d){return '<div class="mod"><div><h3>'+t+'</h3><p>'+d+'</p></div><label class="sw"><input type="checkbox" data-mod="'+k+'" aria-label="'+esc(t)+'"'+(m[k]?' checked':'')+dis+'><span class="knob"></span></label></div>'}
   var h='<div class="cfg"><h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que a marcenaria vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
-    mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Bancos para boleto: Asaas e Sicredi (com credenciais no servidor). Sicoob: A implementar.')+
+    mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Boletos pelo Asaas ou direto no Sicredi (configure abaixo). Sicoob: A implementar.')+
     mod('agenda','Agenda e cronograma da fábrica','Agenda da semana com produção, instalações e entregas, cronograma da fábrica em semanas e fila de produção. Monta o cronograma de cada cliente.')+
     mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
   if(m.gcal)h+=gcalCfgHTML();
-  if(!window.KL_CAMPO){h+=certCfgHTML();setTimeout(certCarregar,0)}
+  if(!window.KL_CAMPO){if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+backupCfgHTML();setTimeout(function(){certCarregar();bancoCarregar();backupCarregar()},0)}
   if(m.whatsapp){
     var md=S.cfg.wa.modelos;
     h+='<h2>Mensagens do WhatsApp</h2><div class="banner">O sistema abre o WhatsApp (Business ou comum) com a mensagem pronta, e você toca em enviar. O envio automático, sem ninguém tocar, exige a API oficial do WhatsApp Business e um servidor próprio. Isso não é possível dentro desta página.</div>'+
@@ -1177,11 +1215,96 @@ function viewConfig(){
   }
   return h+'</div>';
 }
+function copiarTexto(t){
+  if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(t).then(function(){return true},function(){return copiaVelha(t)});
+  return Promise.resolve(copiaVelha(t));
+}
+function copiaVelha(t){
+  try{var a=document.createElement('textarea');a.value=t;a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();var ok=document.execCommand('copy');a.remove();return ok}catch(e){return false}
+}
+function liberarBoleto(el){
+  if(!window.confirm('A emissão deste boleto não terminou. Confira no site do banco se ele NÃO foi registrado. Liberar a parcela para gerar de novo?'))return;
+  cobrApi('POST','/api/cobranca/liberar',{projetoId:el.dataset.p,indice:Number(el.dataset.i)}).then(function(r){if(r){toast('Parcela liberada.');window.KlNet.agora()}});
+}
+function bancoCfgHTML(){
+  var amb=function(id){return '<select id="'+id+'">'+opt('sandbox','Teste (sandbox)')+opt('producao','Produção (boletos reais)')+'</select>'};
+  return '<h2>Banco para boletos</h2><div class="banner"><span>As chaves ficam só neste computador<span id="bk-prot"></span>. Configure pelo computador do servidor.</span></div>'+
+    '<div id="bk-box"><div class="two">'+fld('bk-banco','Banco','<select id="bk-banco">'+opt('asaas','Asaas')+opt('sicredi','Sicredi (direto)')+'</select>')+'<div></div></div>'+
+    '<div id="bk-asaas"><div class="two">'+fld('bk-a-amb','Ambiente',amb('bk-a-amb'))+fld('bk-a-key','Chave de API do Asaas','<input id="bk-a-key" type="password" autocomplete="off">')+'</div>'+
+      '<div class="two">'+fld('bk-a-tok','Token do webhook (opcional)','<input id="bk-a-tok" type="password" autocomplete="off">')+'<div></div></div></div>'+
+    '<div id="bk-sicredi" hidden><div class="two">'+fld('bk-s-amb','Ambiente',amb('bk-s-amb'))+fld('bk-s-ben','Código do beneficiário (5 números)','<input id="bk-s-ben" type="text" inputmode="numeric" maxlength="5">')+'</div>'+
+      '<div class="two">'+fld('bk-s-coop','Cooperativa (4 números)','<input id="bk-s-coop" type="text" inputmode="numeric" maxlength="4">')+fld('bk-s-posto','Posto (2 números)','<input id="bk-s-posto" type="text" inputmode="numeric" maxlength="2">')+'</div>'+
+      '<div class="two">'+fld('bk-s-key','x-api-key (Portal do Desenvolvedor)','<input id="bk-s-key" type="password" autocomplete="off">')+fld('bk-s-cod','Código de acesso (Internet Banking)','<input id="bk-s-cod" type="password" autocomplete="off">')+'</div></div>'+
+    '<p class="hint" id="bk-ult"></p>'+
+    '<div class="actions"><button type="button" class="btn" data-action="banco-testar">Testar conexão</button><span class="sp"></span><button type="button" class="btn primary" data-action="banco-salvar">Salvar banco</button></div></div>';
+}
+function bancoMostra(){var b=$('#bk-banco');if(!b)return;$('#bk-asaas').hidden=b.value!=='asaas';$('#bk-sicredi').hidden=b.value!=='sicredi'}
+function bancoPreenche(r){
+  if(!$('#bk-banco'))return;
+  $('#bk-banco').value=r.banco;$('#bk-a-amb').value=r.asaas.ambiente;$('#bk-s-amb').value=r.sicredi.ambiente;
+  $('#bk-s-ben').value=r.sicredi.beneficiario;$('#bk-s-coop').value=r.sicredi.cooperativa;$('#bk-s-posto').value=r.sicredi.posto;
+  var g=function(id,tem){var e=$(id);e.value='';e.placeholder=tem?'•••••• guardada (deixe em branco para manter)':''};
+  g('#bk-a-key',r.asaas.temChave);g('#bk-a-tok',r.asaas.temToken);g('#bk-s-key',r.sicredi.temChave);g('#bk-s-cod',r.sicredi.temCodigo);
+  $('#bk-prot').textContent=r.senhasProtegidas?', cifradas pela conta do Windows':'';
+  var u=r.ultimaVerificacao;
+  $('#bk-ult').textContent='O servidor confere os boletos em aberto a cada 3 horas.'+(u?(u.erro?' Última tentativa falhou: '+u.erro:' Última conferência: '+new Date(u.em).toLocaleString('pt-BR')+'.'):'');
+  $('#bk-banco').onchange=bancoMostra;bancoMostra();
+}
+function bancoCarregar(){
+  if(!$('#bk-box'))return;
+  window.KlNet.api('GET','/api/cobranca/config').then(function(r){
+    if(r.status===200)return bancoPreenche(r.json);
+    var b=$('#bk-box');if(b)b.innerHTML='<p class="muted small">'+(r.status===403?'Para ver e mudar o banco, abra o sistema no computador do servidor.':'Não foi possível ler a configuração do banco.')+'</p>';
+  },function(){});
+}
+function bancoDados(){
+  return {banco:$('#bk-banco').value,
+    asaas:{ambiente:$('#bk-a-amb').value,apiKey:$('#bk-a-key').value.trim(),webhookToken:$('#bk-a-tok').value.trim()},
+    sicredi:{ambiente:$('#bk-s-amb').value,beneficiario:$('#bk-s-ben').value.trim(),cooperativa:$('#bk-s-coop').value.trim(),posto:$('#bk-s-posto').value.trim(),apiKey:$('#bk-s-key').value.trim(),codigoAcesso:$('#bk-s-cod').value.trim()}};
+}
+function bancoSalvar(el){
+  el.disabled=true;
+  cobrApi('POST','/api/cobranca/config',bancoDados()).then(function(r){el.disabled=false;if(r){bancoPreenche(r);toast('Banco salvo.')}});
+}
+function bancoTestar(el){
+  el.disabled=true;
+  cobrApi('POST','/api/cobranca/config',bancoDados()).then(function(r){
+    if(!r){el.disabled=false;return}
+    bancoPreenche(r);
+    return cobrApi('POST','/api/cobranca/testar',{}).then(function(t){el.disabled=false;if(t)toast('Conexão com o banco funcionando.')});
+  });
+}
+function backupCfgHTML(){
+  return '<h2>Backup fora do computador</h2><div class="banner">Se este computador quebrar, os dados e as fotos ficam a salvo. Use um pendrive, HD externo ou a pasta do Google Drive ou OneDrive. O sistema copia sozinho a cada hora.</div>'+
+    '<div id="bkp-box">'+fld('bkp-pasta','Pasta do backup','<input id="bkp-pasta" type="text" placeholder="ex.: E:\\ ou C:\\Users\\voce\\Google Drive">')+
+    '<p class="hint" id="bkp-st"></p>'+
+    '<div class="actions"><button type="button" class="btn" data-action="backup-agora">Fazer backup agora</button><span class="sp"></span><button type="button" class="btn primary" data-action="backup-salvar">Salvar pasta</button></div></div>';
+}
+function backupPreenche(r){
+  var p=$('#bkp-pasta');if(!p)return;
+  if(document.activeElement!==p)p.value=r.pasta||'';
+  var st=$('#bkp-st');
+  if(!r.pasta)st.innerHTML='<b style="color:var(--bad)">Sem backup externo.</b> Hoje as cópias ficam só neste computador ('+esc(r.local)+').';
+  else if(r.erro)st.innerHTML='<b style="color:var(--bad)">Backup falhou:</b> '+esc(r.erro);
+  else st.textContent=r.ultimo?'Último backup: '+new Date(r.ultimo).toLocaleString('pt-BR')+(r.fotos?' ('+r.fotos+' fotos novas).':'.'):'Aguardando o primeiro backup.';
+}
+function backupCarregar(){
+  if(!$('#bkp-box'))return;
+  window.KlNet.api('GET','/api/backup').then(function(r){
+    if(r.status===200)return backupPreenche(r.json);
+    var b=$('#bkp-box');if(b)b.innerHTML='<p class="muted small">'+(r.status===403?'O backup é configurado no computador do servidor.':'Não foi possível ler o backup.')+'</p>';
+  },function(){});
+}
+function backupSalvar(el,agora){
+  el.disabled=true;
+  var q=agora?cobrApi('POST','/api/backup/agora',{}):cobrApi('POST','/api/backup',{pasta:$('#bkp-pasta').value.trim()});
+  q.then(function(r){el.disabled=false;if(r){backupPreenche(r);toast(r.erro?'O backup falhou.':(agora?'Backup feito.':'Pasta salva.'))}});
+}
 function certCfgHTML(){
-  return '<h2>Certificado digital</h2><div class="banner">Usado pelos bancos que exigem certificado (como o Sicoob). O arquivo e a senha ficam só neste computador. Envie só pelo computador do servidor.</div>'+
+  return '<h2>Certificado digital</h2><div class="banner">Usado pelos bancos que exigem certificado A1 (como o Sicoob). O arquivo e a senha ficam só neste computador. O vencimento é lido do próprio certificado.</div>'+
     '<div class="cfg-box"><div id="cert-lista" class="small muted">Carregando…</div>'+
     '<div class="two" style="margin-top:10px">'+fld('c-nome','Nome do certificado','<input id="c-nome" type="text" placeholder="ex.: sicoob-klistocch">')+
-    fld('c-val','Válido até','<input id="c-val" type="date">')+'</div>'+
+    '<div></div></div>'+
     '<div class="two">'+fld('c-arq','Arquivo (.pfx ou .p12)','<input id="c-arq" type="file" accept=".pfx,.p12">')+
     fld('c-senha','Senha do certificado','<input id="c-senha" type="password" autocomplete="off">')+'</div>'+
     '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="cert-enviar">Guardar certificado</button></div></div>';
@@ -1199,12 +1322,12 @@ function certCarregar(){
     el.innerHTML=L.map(function(c){
       var dias=c.validade?diasEntre(todayISO(),c.validade):null;
       var st=dias==null?'':(dias<0?badge('bad','Vencido'):(dias<60?badge('bad','Vence em '+dias+' dias'):badge('ok','Válido até '+fmtDate(c.validade))));
-      return '<div class="pl"><span><b>'+esc(c.nome)+'</b></span>'+st+'<button class="btn sm" data-action="cert-remover" data-id="'+esc(c.id)+'">Remover</button></div>';
+      return '<div class="pl"><span><b>'+esc(c.nome)+'</b>'+(c.titular?' · '+esc(c.titular):'')+'</span>'+st+'<button class="btn sm" data-action="cert-remover" data-id="'+esc(c.id)+'">Remover</button></div>';
     }).join('');
   });
 }
 function certEnviar(el){
-  var nome=($('#c-nome').value||'').trim(), senha=$('#c-senha').value||'', val=$('#c-val').value||'', f=$('#c-arq').files&&$('#c-arq').files[0];
+  var nome=($('#c-nome').value||'').trim(), senha=$('#c-senha').value||'', val='', f=$('#c-arq').files&&$('#c-arq').files[0];
   if(!nome){toast('Dê um nome para o certificado.');return}
   if(!f){toast('Escolha o arquivo do certificado (.pfx ou .p12).');return}
   el.disabled=true;
@@ -1273,7 +1396,7 @@ function payHTML(p){
 function finPanelHTML(d){
   if(!modOn('financeiro'))return '';
   var rows=d.projs.filter(function(p){return p.parcelas&&p.parcelas.length});
-  var h='<section class="p-sec"><h3>Pagamentos'+(d.inadAuto?' <span class="small" style="color:var(--bad)">'+money(d.inadAuto)+' em atraso</span>':'')+'</h3>'+(S.canWrite&&!window.KL_CAMPO&&modOn('financeiro')?'<div class="card-actions"><button class="btn sm" data-action="verificar-cobr">Verificar pagamentos no Asaas</button></div>':'');
+  var h='<section class="p-sec"><h3>Pagamentos'+(d.inadAuto?' <span class="small" style="color:var(--bad)">'+money(d.inadAuto)+' em atraso</span>':'')+'</h3>'+(S.canWrite&&!window.KL_CAMPO&&modOn('financeiro')?'<div class="card-actions"><button class="btn sm" data-action="verificar-cobr">Verificar pagamentos no banco</button></div>':'');
   if(!rows.length)return h+'<div class="sec-empty">Nenhum plano de pagamento lançado. Use o botão Pagamentos no projeto para registrar entrada e parcelas.</div></section>';
   rows.forEach(function(p){
     var pi=parcInfo(p);
@@ -1307,14 +1430,15 @@ function cobrancaBtn(p,x,i){
   if(!S.canWrite||window.KL_CAMPO||!modOn('financeiro')||x.pagoEm)return '';
   var c=x.cobranca;
   if(c&&c.url&&c.status!=='cancelada')return '<a class="btn sm" href="'+esc(c.url)+'" target="_blank" rel="noopener">Boleto</a>';
-  if(c&&c.linha&&c.status!=='cancelada')return '<button class="btn sm" data-action="ver-linha" data-linha="'+esc(c.linha)+'">Linha do boleto</button>';
+  if(c&&c.linha&&c.status!=='cancelada')return '<button class="btn sm" data-action="ver-linha" data-linha="'+esc(c.linha)+'">Copiar linha do boleto</button>';
+  if(c&&c.status==='emitindo')return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'">Gerar boleto</button><button class="btn sm" data-action="liberar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'" title="Use se a emissão falhou e o boleto não aparece no banco">Liberar</button>';
   return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'">Gerar boleto</button>';
 }
 function cobrApi(m,path,obj){
   if(!window.KlNet||!window.KlNet.api){toast('Recurso indisponível nesta tela.');return Promise.resolve(null)}
   return window.KlNet.api(m,path,obj).then(function(r){
     if(r.status>=200&&r.status<300)return r.json;
-    toast((r.json&&r.json.mensagem)||'Não foi possível concluir no Asaas.');return null;
+    toast((r.json&&r.json.mensagem)||(r.status===403?'Isso só pode ser feito no computador do servidor.':'Não foi possível concluir no banco.'));return null;
   },function(){toast('Sem conexão com o servidor. Tente de novo quando a internet voltar.');return null});
 }
 function gerarBoleto(el){
@@ -1326,7 +1450,7 @@ function gerarBoleto(el){
 function verificarCobr(el){
   el.disabled=true;
   cobrApi('POST','/api/cobranca/verificar',{}).then(function(r){
-    el.disabled=false;if(r){toast(r.parou?(r.mensagem||'A verificação parou.'):'Pagamentos verificados no Asaas.');window.KlNet.agora()}
+    el.disabled=false;if(r){toast(r.parou?(r.mensagem||'A verificação parou.'):(r.pagas?r.pagas+(r.pagas>1?' parcelas baixadas.':' parcela baixada.'):'Pagamentos verificados. Nenhum pagamento novo.'));window.KlNet.agora()}
   });
 }
 function buscarCep(){

@@ -144,7 +144,7 @@ function criaSicredi(cfg) {
     return chamar('GET', '/cobranca/boleto/v2/boletos' + q);
   }
 
-  return { registrar, consultar };
+  return { registrar, consultar, testar: autenticar };
 }
 
 module.exports = { configSicredi, criaSicredi, situacaoParaPagamento };

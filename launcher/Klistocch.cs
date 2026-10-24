@@ -260,6 +260,8 @@ namespace Klistocch
                 }
                 return;
             }
+            // desligamento do Windows ou saída da sessão: grava os dados antes de fechar
+            if (!saindo) { saindo = true; PararServidor(); }
             base.OnFormClosing(e);
         }
 
@@ -334,11 +336,31 @@ namespace Klistocch
             catch (Exception) { }
         }
 
+        // pede ao servidor que grave tudo e saia; só força o fim se ele não responder
+        void PararServidor()
+        {
+            try
+            {
+                if (servidor == null || servidor.HasExited) return;
+                try
+                {
+                    HttpWebRequest r = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + porta + "/api/desligar");
+                    r.Method = "POST";
+                    r.Timeout = 2000;
+                    r.ContentLength = 0;
+                    using (WebResponse w = r.GetResponse()) { }
+                }
+                catch (Exception) { }
+                if (!servidor.WaitForExit(3000)) servidor.Kill();
+            }
+            catch (Exception) { }
+        }
+
         void Encerrar()
         {
             saindo = true;
             try { if (relogio != null) relogio.Stop(); } catch (Exception) { }
-            try { if (servidor != null && !servidor.HasExited) servidor.Kill(); } catch (Exception) { }
+            PararServidor();
             try { bandeja.Visible = false; bandeja.Dispose(); } catch (Exception) { }
             Application.Exit();
         }

@@ -25,8 +25,10 @@ jobs:
 
       - name: Verificar o servidor e a tela
         run: |
-          node --check servidor/server.js
+          for f in servidor/*.js tools/*.js; do node --check "$f"; done
           node --check web/shim.js
+          node tools/checar-tela.js web/index.html
+          node tools/fumaca.js servidor
 
       - name: Compilar o app Android
         run: |
@@ -74,8 +76,12 @@ jobs:
           Expand-Archive node.zip -DestinationPath nodezip
           New-Item -ItemType Directory -Force instalador/pacote | Out-Null
           Copy-Item "nodezip/node-$node-win-x64/node.exe" instalador/pacote/
-          Copy-Item servidor/server.js instalador/pacote/
+          Copy-Item servidor/*.js instalador/pacote/
           Copy-Item web instalador/pacote/web -Recurse
+          & "instalador/pacote/node.exe" tools/fumaca.js instalador/pacote
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "instalador/pacote/node.exe" tools/teste-dpapi.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Compilar a janela do servidor
         shell: pwsh

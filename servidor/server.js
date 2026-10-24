@@ -9,9 +9,11 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const net = require('net');
 const crypto = require('crypto');
 const cobranca = require('./cobranca');
 const certificado = require('./certificado');
+const segredo = require('./segredo');
 
 const RAIZ = __dirname;
 // Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
@@ -28,14 +30,16 @@ const MAX_JSON = 2 * 1024 * 1024;
 for (const d of [DADOS, FOTOS, BACKUP]) fs.mkdirSync(d, { recursive: true });
 
 // ---------- configuração (porta e chave de acesso) ----------
-for (const d of [DADOS, FOTOS, BACKUP]) fs.mkdirSync(d, { recursive: true });
 let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(CFG_ARQ, 'utf8')); } catch (e) { cfg = {}; }
 if (!cfg.porta) cfg.porta = 8787;
 if (!cfg.chave) cfg.chave = String(crypto.randomInt(100000, 1000000));
 if (!cfg.chaveCampo || cfg.chaveCampo === cfg.chave) cfg.chaveCampo = String(crypto.randomInt(100000, 1000000));
 function salvarConfig() { try { fs.writeFileSync(CFG_ARQ, JSON.stringify(cfg, null, 2)); } catch (e) { /* segue */ } }
+segredo.protegerTudo(cfg); // no Windows, cifra senhas que ainda estejam em texto
 salvarConfig();
+// configuração da cobrança com as senhas abertas (só em memória)
+const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
 let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {} } };
@@ -55,13 +59,30 @@ function gravarAgora() {
   gravando = true; sujo = false;
   const tmp = DB_ARQ + '.tmp';
   fs.writeFile(tmp, JSON.stringify(db), (err) => {
-    if (!err) fs.rename(tmp, DB_ARQ, () => fim());
-    else { console.error('Erro ao gravar:', err.message); fim(); }
+    if (err) { console.error('Erro ao gravar os dados:', err.message); return falhou(); }
+    renomear(5);
   });
+  // no Windows o antivírus ou o backup podem segurar o arquivo por um instante: tenta de novo
+  function renomear(n) {
+    fs.rename(tmp, DB_ARQ, (e) => {
+      if (!e) return fim();
+      if (n > 1) return setTimeout(() => renomear(n - 1), 200);
+      console.error('Erro ao gravar os dados:', e.message);
+      falhou();
+    });
+  }
+  function falhou() { gravando = false; clearTimeout(tmrGravar); tmrGravar = setTimeout(gravarAgora, 5000); }
   function fim() { gravando = false; if (sujo) agendarGravacao(); }
 }
 let tmrGravar = null;
 function agendarGravacao() { clearTimeout(tmrGravar); tmrGravar = setTimeout(gravarAgora, 300); }
+// gravação imediata ao desligar (não espera o intervalo)
+function gravarSincrono() {
+  clearTimeout(tmrGravar);
+  const tmp = DB_ARQ + '.saida.tmp';
+  try { fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, DB_ARQ); }
+  catch (e) { try { fs.writeFileSync(DB_ARQ, JSON.stringify(db)); } catch (e2) { console.error('Erro ao gravar os dados ao sair:', e2.message); } }
+}
 
 function aplicar(op, coll, id, data) {
   const col = db.cols[coll];
@@ -74,17 +95,64 @@ function aplicar(op, coll, id, data) {
   agendarGravacao();
 }
 
-// backup diário (guarda os últimos 14)
-function backup() {
+// ---------- backup ----------
+function dataLocal(d) {
+  d = d || new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+// cópia do dia no próprio computador (guarda as últimas 14)
+function backupLocal() {
   try {
-    const nome = path.join(BACKUP, 'db-' + new Date().toISOString().slice(0, 10) + '.json');
+    const nome = path.join(BACKUP, 'db-' + dataLocal() + '.json');
     if (!fs.existsSync(nome) && fs.existsSync(DB_ARQ)) fs.copyFileSync(DB_ARQ, nome);
     const todos = fs.readdirSync(BACKUP).filter((f) => /^db-.*\.json$/.test(f)).sort();
     while (todos.length > 14) fs.unlinkSync(path.join(BACKUP, todos.shift()));
   } catch (e) { /* segue */ }
 }
+// cópia fora do computador: pendrive, HD externo ou pasta do Google Drive / OneDrive.
+// Leva os dados e as fotos. Não leva config.json nem certificados (têm senhas).
+let estadoBackup = { ultimo: '', fotos: 0, erro: '' };
+let backupRodando = false;
+async function backupExterno() {
+  const destino = cfg.backupPasta;
+  if (!destino || backupRodando) return estadoBackup;
+  backupRodando = true;
+  try {
+    if (!fs.existsSync(destino)) throw new Error('A pasta de backup não foi encontrada. O pendrive ou HD está conectado?');
+    const base = path.join(destino, 'Klistocch-backup');
+    await fs.promises.mkdir(path.join(base, 'fotos'), { recursive: true });
+    if (fs.existsSync(DB_ARQ)) await fs.promises.copyFile(DB_ARQ, path.join(base, 'db-' + dataLocal() + '.json'));
+    const dias = (await fs.promises.readdir(base)).filter((f) => /^db-.*\.json$/.test(f)).sort();
+    while (dias.length > 30) await fs.promises.unlink(path.join(base, dias.shift()));
+    const ja = new Set(await fs.promises.readdir(path.join(base, 'fotos')));
+    let novas = 0;
+    for (const f of await fs.promises.readdir(FOTOS)) {
+      if (ja.has(f) || !/^[a-f0-9]{16}\.(jpg|png|webp|gif)$/.test(f)) continue;
+      await fs.promises.copyFile(path.join(FOTOS, f), path.join(base, 'fotos', f));
+      novas++;
+    }
+    estadoBackup = { ultimo: new Date().toISOString(), fotos: novas, erro: '' };
+  } catch (e) {
+    estadoBackup = Object.assign({}, estadoBackup, { erro: e.message, tentativa: new Date().toISOString() });
+    console.error('Backup externo:', e.message);
+  } finally {
+    backupRodando = false;
+  }
+  return estadoBackup;
+}
+function backup() { backupLocal(); backupExterno(); }
 setTimeout(backup, 5000);
-setInterval(backup, 6 * 3600 * 1000);
+setInterval(backup, 3600 * 1000);
+// confere se a pasta existe e aceita gravação
+function pastaGravavel(pasta) {
+  if (!pasta || !path.isAbsolute(pasta)) return 'Informe o caminho completo da pasta, por exemplo E:\\ ou C:\\Users\\voce\\Google Drive.';
+  try {
+    if (!fs.statSync(pasta).isDirectory()) return 'Esse caminho não é uma pasta.';
+    const t = path.join(pasta, '.klistocch-teste');
+    fs.writeFileSync(t, 'ok'); fs.unlinkSync(t);
+    return '';
+  } catch (e) { return 'Não consegui gravar nessa pasta. Confira se ela existe e se o pendrive ou HD está conectado.'; }
+}
 
 // ---------- utilidades ----------
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
@@ -97,6 +165,39 @@ function local(req) {
 function igual(k, esperado) {
   const a = Buffer.from(String(k)), b = Buffer.from(String(esperado || ''));
   return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+// O pedido precisa vir pelo endereço deste computador (localhost, IP da rede ou nome do PC).
+// Isso impede que um site aberto no navegador use um domínio próprio apontando para cá (DNS rebinding).
+function hostOk(req) {
+  const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (!h) return false;
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+  if (net.isIP(h)) return true; // endereço IP direto: o ataque de DNS rebinding sempre usa um nome de domínio
+  const nome = os.hostname().toLowerCase();
+  return h === nome || h === nome + '.local';
+}
+// Um site de terceiros aberto no navegador do escritório não pode falar com o servidor.
+// O app Android usa a ponte nativa (sem Origin) e a tela do escritório vem do próprio servidor.
+function origemOk(req) {
+  const o = req.headers.origin;
+  if (!o) return true;
+  if (o === 'null') return false;
+  try { return new URL(o).host === String(req.headers.host || ''); } catch (e) { return false; }
+}
+// Limite de chaves erradas por endereço: 10 erros em 10 minutos bloqueiam por 10 minutos.
+const erros = new Map();
+function bloqueado(ip) {
+  const e = erros.get(ip);
+  return !!(e && e.ate && e.ate > Date.now());
+}
+function anotaErro(ip) {
+  const agora = Date.now();
+  let e = erros.get(ip);
+  if (!e || agora - e.ini > 10 * 60000) e = { n: 0, ini: agora, ate: 0 };
+  e.n += 1;
+  if (e.n >= 10) e.ate = agora + 10 * 60000;
+  erros.set(ip, e);
+  if (erros.size > 1000) erros.clear();
 }
 // 'admin' = escritório (computador e chave principal); 'campo' = celular da obra; null = sem acesso
 function autorizado(req, url) {
@@ -148,12 +249,68 @@ function ips() {
   return r;
 }
 
+// ---------- configuração do banco (tela do escritório) ----------
+const AMBIENTES = ['sandbox', 'producao'];
+function resumoCobranca() {
+  const a = cfg.asaas || {}, s = cfg.sicredi || {};
+  return {
+    banco: cfg.banco || 'asaas',
+    asaas: { ambiente: a.ambiente || 'sandbox', temChave: !!a.apiKey, temToken: !!a.webhookToken },
+    sicredi: { ambiente: s.ambiente || 'sandbox', beneficiario: s.beneficiario || '', cooperativa: s.cooperativa || '', posto: s.posto || '', temChave: !!s.apiKey, temCodigo: !!s.codigoAcesso },
+    senhasProtegidas: segredo.disponivel(),
+    ultimaVerificacao,
+  };
+}
+// grava o que veio da tela. Senha em branco = mantém a que já existe.
+function salvarCobranca(m) {
+  const banco = String(m.banco || '');
+  if (!['asaas', 'sicredi'].includes(banco)) return 'Escolha o banco.';
+  const a = m.asaas || {}, s = m.sicredi || {};
+  if (a.ambiente && !AMBIENTES.includes(a.ambiente)) return 'Ambiente inválido.';
+  if (s.ambiente && !AMBIENTES.includes(s.ambiente)) return 'Ambiente inválido.';
+  const dig = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+  if (s.beneficiario != null && s.beneficiario !== '' && dig(s.beneficiario).length !== 5) return 'O código do beneficiário do Sicredi tem 5 números.';
+  if (s.cooperativa != null && s.cooperativa !== '' && dig(s.cooperativa).length !== 4) return 'A cooperativa do Sicredi tem 4 números.';
+  if (s.posto != null && s.posto !== '' && dig(s.posto).length !== 2) return 'O posto do Sicredi tem 2 números.';
+  cfg.banco = banco;
+  cfg.asaas = Object.assign({}, cfg.asaas);
+  cfg.sicredi = Object.assign({}, cfg.sicredi);
+  if (a.ambiente) cfg.asaas.ambiente = a.ambiente;
+  if (s.ambiente) cfg.sicredi.ambiente = s.ambiente;
+  for (const k of ['beneficiario', 'cooperativa', 'posto']) if (s[k] != null) cfg.sicredi[k] = dig(s[k]);
+  if (a.apiKey) cfg.asaas.apiKey = segredo.proteger(String(a.apiKey).trim());
+  if (a.webhookToken) cfg.asaas.webhookToken = segredo.proteger(String(a.webhookToken).trim());
+  if (s.apiKey) cfg.sicredi.apiKey = segredo.proteger(String(s.apiKey).trim());
+  if (s.codigoAcesso) cfg.sicredi.codigoAcesso = segredo.proteger(String(s.codigoAcesso).trim());
+  salvarConfig();
+  return '';
+}
+
+// ---------- verificação automática dos pagamentos ----------
+// Confere os boletos em aberto a cada 3 horas, mesmo sem webhook (Sicredi, ou Asaas sem endereço público).
+let ultimaVerificacao = null;
+async function verificarAuto() {
+  try {
+    const c = cfgCobranca();
+    const pronto = c.banco === 'sicredi' ? (c.sicredi.apiKey && c.sicredi.codigoAcesso) : c.apiKey;
+    if (!pronto) return;
+    const temAberta = Object.values(db.cols.projetos).some((p) => (p.parcelas || []).some((x) => x && x.cobranca && x.cobranca.id && !['paga', 'cancelada'].includes(x.cobranca.status)));
+    if (!temAberta) return;
+    const r = await cobranca.verificarPagamentos({ db, aplicar, asaas: c });
+    ultimaVerificacao = Object.assign({ em: new Date().toISOString() }, r);
+  } catch (e) {
+    ultimaVerificacao = { em: new Date().toISOString(), erro: e.message };
+  }
+}
+setTimeout(verificarAuto, 60 * 1000);
+setInterval(verificarAuto, 3 * 3600 * 1000);
+
 // ---------- rotas ----------
 const server = http.createServer(async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'content-type,x-chave');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
-  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  // sem CORS: só a própria tela do servidor e o app falam com a API
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (req.method === 'OPTIONS') { res.writeHead(405); return res.end(); }
   let url;
   try { url = new URL(req.url, 'http://x'); } catch (e) { return json(res, 400, { erro: 'url' }); }
   const p = url.pathname;
@@ -162,7 +319,7 @@ const server = http.createServer(async (req, res) => {
 
     // aviso de pagamento do Asaas: autenticado pelo token do cabeçalho, não pela chave dos celulares
     if (p === '/webhooks/asaas' && req.method === 'POST') {
-      const asaas = cobranca.configAsaas(cfg);
+      const asaas = cfgCobranca();
       if (!cobranca.tokenOk(req.headers['asaas-access-token'], asaas.webhookToken)) return json(res, 401, { erro: 'token' });
       let corpo;
       try { corpo = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8')); } catch (e) { return json(res, 400, { erro: 'json' }); }
@@ -170,11 +327,47 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p.startsWith('/api/') || p.startsWith('/blob/')) {
+      if (!hostOk(req) || !origemOk(req)) return json(res, 403, { erro: 'origem' });
+      const ip = req.socket.remoteAddress || '';
+      if (bloqueado(ip)) return json(res, 429, { erro: 'tentativas', mensagem: 'Muitas chaves erradas. Aguarde 10 minutos.' });
       const papelDe = autorizado(req, url);
-      if (!papelDe) return json(res, 401, { erro: 'chave' });
+      if (!papelDe) { anotaErro(ip); return json(res, 401, { erro: 'chave' }); }
       const campo = papelDe === 'campo';
-      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/certificado') || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
+      // desligamento pedido pelo launcher: grava tudo e sai
+      if (p === '/api/desligar' && req.method === 'POST') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        gravarSincrono();
+        json(res, 200, { ok: true });
+        setTimeout(() => process.exit(0), 100);
+        return;
+      }
+      if (p === '/api/backup' && req.method === 'GET') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        return json(res, 200, Object.assign({ pasta: cfg.backupPasta || '', local: BACKUP }, estadoBackup));
+      }
+      if (p === '/api/backup' && req.method === 'POST') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
+        const pasta = String(m.pasta || '').trim();
+        if (pasta) {
+          const erro = pastaGravavel(pasta);
+          if (erro) return json(res, 422, { erro: 'pasta', mensagem: erro });
+        }
+        cfg.backupPasta = pasta;
+        salvarConfig();
+        estadoBackup = { ultimo: '', fotos: 0, erro: '' };
+        if (pasta) { gravarSincrono(); await backupExterno(); }
+        return json(res, 200, Object.assign({ pasta: cfg.backupPasta, local: BACKUP }, estadoBackup));
+      }
+      if (p === '/api/backup/agora' && req.method === 'POST') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!cfg.backupPasta) return json(res, 422, { erro: 'pasta', mensagem: 'Escolha antes a pasta do backup.' });
+        gravarSincrono();
+        backupLocal();
+        return json(res, 200, Object.assign({ pasta: cfg.backupPasta, local: BACKUP }, await backupExterno()));
+      }
       if (p === '/api/info' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
         return json(res, 200, { porta: cfg.porta, chave: cfg.chave, chaveCampo: cfg.chaveCampo, ips: ips() });
@@ -183,7 +376,7 @@ const server = http.createServer(async (req, res) => {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId)) || !Number.isInteger(m.indice)) return json(res, 400, { erro: 'pedido' });
         try {
-          const c = await cobranca.emitirBoleto({ db, aplicar, asaas: cobranca.configAsaas(cfg) }, String(m.projetoId), m.indice);
+          const c = await cobranca.emitirBoleto({ db, aplicar, asaas: cfgCobranca() }, String(m.projetoId), m.indice);
           return json(res, 200, c);
         } catch (e) {
           if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message });
@@ -191,7 +384,30 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (p === '/api/cobranca/verificar' && req.method === 'POST') {
-        try { return json(res, 200, await cobranca.verificarPagamentos({ db, aplicar, asaas: cobranca.configAsaas(cfg) })); }
+        try { return json(res, 200, await cobranca.verificarPagamentos({ db, aplicar, asaas: cfgCobranca() })); }
+        catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
+      if (p === '/api/cobranca/liberar' && req.method === 'POST') {
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId)) || !Number.isInteger(m.indice)) return json(res, 400, { erro: 'pedido' });
+        try { return json(res, 200, cobranca.liberarParcela({ db, aplicar }, String(m.projetoId), m.indice)); }
+        catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
+      // configuração do banco: só no próprio computador (as senhas não passam pela rede)
+      if (p === '/api/cobranca/config' && req.method === 'GET') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        return json(res, 200, resumoCobranca());
+      }
+      if (p === '/api/cobranca/config' && req.method === 'POST') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
+        const erro = salvarCobranca(m);
+        if (erro) return json(res, 422, { erro: 'config', mensagem: erro });
+        return json(res, 200, resumoCobranca());
+      }
+      if (p === '/api/cobranca/testar' && req.method === 'POST') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        try { await cobranca.testarConexao({ asaas: cfgCobranca() }); return json(res, 200, { ok: true }); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       // certificado: só no próprio computador (o arquivo e a senha não passam pela rede)
@@ -204,6 +420,7 @@ const server = http.createServer(async (req, res) => {
         const m = JSON.parse((await lerCorpo(req, 16 * 1024 * 1024)).toString('utf8'));
         try {
           const c = certificado.guardar({ dados: DADOS, cfg, nome: m.nome, validade: m.validade, senha: m.senha, arquivo: Buffer.from(String(m.arquivoB64 || ''), 'base64') });
+          cfg.certificados[c.id].senha = segredo.proteger(cfg.certificados[c.id].senha);
           salvarConfig();
           return json(res, 200, c);
         } catch (e) {
@@ -288,7 +505,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') {
       let rel = p === '/' ? '/index.html' : p;
       const arq = path.normalize(path.join(WEB, rel));
-      if (!arq.startsWith(WEB) || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) { res.writeHead(404); return res.end('Não encontrado'); }
+      if (!arq.startsWith(WEB) || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Não encontrado'); }
       res.writeHead(200, { 'Content-Type': TIPOS[path.extname(arq).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       return fs.createReadStream(arq).pipe(res);
     }
@@ -320,4 +537,6 @@ server.listen(cfg.porta, '0.0.0.0', () => {
     require('child_process').exec('start "" http://localhost:' + cfg.porta);
   }
 });
-process.on('SIGINT', () => { gravarAgora(); setTimeout(() => process.exit(0), 400); });
+for (const sinal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
+  try { process.on(sinal, () => { gravarSincrono(); process.exit(0); }); } catch (e) { /* sinal não existe nesta plataforma */ }
+}

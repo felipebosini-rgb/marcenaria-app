@@ -18,7 +18,20 @@ function idDe(nome) {
 }
 
 function publico(id, c) {
-  return { id, nome: c.nome, validade: c.validade || '', enviadoEm: c.enviadoEm };
+  return { id, nome: c.nome, titular: c.titular || '', validade: c.validade || '', enviadoEm: c.enviadoEm };
+}
+
+// lê titular e vencimento direto do certificado
+function dadosDoCertificado(contexto) {
+  const s = new tls.TLSSocket(null, { secureContext: contexto, isServer: true });
+  try {
+    const c = s.getCertificate();
+    if (!c || !c.valid_to) return null;
+    const d = new Date(c.valid_to);
+    const validade = isNaN(d) ? '' : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const titular = (c.subject && (c.subject.CN || c.subject.O)) || '';
+    return { validade, titular: String(Array.isArray(titular) ? titular[0] : titular) };
+  } finally { s.destroy(); }
 }
 
 // valida o arquivo e a senha; grava o .pfx e os metadados (o chamador salva o config.json)
@@ -28,10 +41,17 @@ function guardar({ dados, cfg, nome, validade, senha, arquivo }) {
   if (!arquivo || !arquivo.length) throw new ErroCobranca('arquivo', 'Escolha o arquivo do certificado (.pfx ou .p12).', 422);
   if (arquivo.length > MAX_BYTES) throw new ErroCobranca('arquivo', 'O arquivo do certificado é grande demais.', 422);
   if (validade && !/^\d{4}-\d{2}-\d{2}$/.test(validade)) throw new ErroCobranca('validade', 'A validade precisa estar no formato dia/mês/ano.', 422);
+  let contexto;
   try {
-    tls.createSecureContext({ pfx: arquivo, passphrase: String(senha || '') });
+    contexto = tls.createSecureContext({ pfx: arquivo, passphrase: String(senha || '') });
   } catch (e) {
     throw new ErroCobranca('certificado_invalido', 'Não consegui abrir o certificado. Confira o arquivo (.pfx ou .p12) e a senha.', 422);
+  }
+  let info = null;
+  try { info = dadosDoCertificado(contexto); } catch (e) { info = null; }
+  if (info && info.validade) {
+    if (info.validade < hoje()) throw new ErroCobranca('certificado_vencido', 'Este certificado venceu em ' + info.validade.split('-').reverse().join('/') + '. Renove com a certificadora.', 422);
+    validade = info.validade;
   }
   const dir = path.join(dados, 'certificados');
   fs.mkdirSync(dir, { recursive: true });
@@ -40,7 +60,7 @@ function guardar({ dados, cfg, nome, validade, senha, arquivo }) {
   fs.writeFileSync(tmp, arquivo);
   fs.renameSync(tmp, arq);
   cfg.certificados = cfg.certificados || {};
-  cfg.certificados[id] = { nome: String(nome).trim().slice(0, 60), arquivo: arq, senha: String(senha || ''), validade: validade || '', enviadoEm: hoje() };
+  cfg.certificados[id] = { nome: String(nome).trim().slice(0, 60), titular: (info && info.titular) || '', arquivo: arq, senha: String(senha || ''), validade: validade || '', enviadoEm: hoje() };
   return publico(id, cfg.certificados[id]);
 }
 
