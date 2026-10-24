@@ -10,17 +10,11 @@
  *   webhookToken:  token que você define ao criar o webhook no Asaas (ASAAS_WEBHOOK_TOKEN)
  */
 const crypto = require('crypto');
+const { ErroCobranca } = require('./cobranca-erro');
+const { configSicredi, criaSicredi, situacaoParaPagamento } = require('./sicredi');
 
 const BASES = { sandbox: 'https://api-sandbox.asaas.com/v3', producao: 'https://api.asaas.com/v3' };
 const TIMEOUT_MS = 15000;
-
-class ErroCobranca extends Error {
-  constructor(codigo, mensagem, status) {
-    super(mensagem);
-    this.codigo = codigo;
-    this.status = status || 502;
-  }
-}
 
 const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
 const soDigitos = (s) => String(s || '').replace(/\D/g, '');
@@ -40,6 +34,8 @@ function statusInterno(s) {
 function configAsaas(cfg) {
   const a = (cfg && cfg.asaas) || {};
   return {
+    banco: (cfg && cfg.banco) || 'asaas', // 'asaas' ou 'sicredi'
+    sicredi: configSicredi(cfg && cfg.sicredi),
     ambiente: process.env.ASAAS_AMBIENTE || a.ambiente || 'sandbox',
     apiKey: process.env.ASAAS_API_KEY || a.apiKey || '',
     webhookToken: process.env.ASAAS_WEBHOOK_TOKEN || a.webhookToken || '',
@@ -121,9 +117,21 @@ function parcelaComPagamento(par, pg, evento) {
 }
 
 // ---------- emitir boleto ----------
+function pagadorDe(cli) {
+  const doc = soDigitos(cli.cpfCnpj);
+  if (!doc) throw new ErroCobranca('sem_cpf', 'Falta o CPF ou CNPJ do cliente. Cadastre-o no cliente antes de gerar o boleto.', 422);
+  const p = { tipoPessoa: doc.length === 14 ? 'PESSOA_JURIDICA' : 'PESSOA_FISICA', documento: doc, nome: String(cli.nome || 'Cliente').slice(0, 40) };
+  if (cli.endereco) p.endereco = String(cli.endereco).slice(0, 40);
+  if (cli.cidade) p.cidade = String(cli.cidade).slice(0, 40);
+  if (cli.uf) p.uf = String(cli.uf).toUpperCase().slice(0, 2);
+  if (soDigitos(cli.cep).length === 8) p.cep = soDigitos(cli.cep);
+  if (soDigitos(cli.telefone)) p.telefone = soDigitos(cli.telefone).slice(0, 11);
+  if (cli.email) p.email = String(cli.email).slice(0, 40);
+  return p;
+}
+
 async function emitirBoleto(ctx, projetoId, indice) {
   const { db, aplicar } = ctx;
-  const g = criaGateway(ctx.asaas);
   const p = db.cols.projetos[projetoId];
   if (!p) throw new ErroCobranca('nao_encontrado', 'Projeto não encontrado.', 404);
   const parcelas = Array.isArray(p.parcelas) ? p.parcelas.slice() : [];
@@ -138,27 +146,51 @@ async function emitirBoleto(ctx, projetoId, indice) {
   const cli = db.cols.clientes[p.clienteId];
   if (!cli) throw new ErroCobranca('nao_encontrado', 'Cliente não encontrado.', 404);
 
-  // a referência é guardada ANTES de chamar o Asaas, para que uma tentativa interrompida possa ser reconhecida depois
-  const ref = (par.cobranca && par.cobranca.ref) || 'KL' + crypto.randomBytes(6).toString('hex');
-  if (!(par.cobranca && par.cobranca.ref)) {
+  const sic = ctx.asaas.banco === 'sicredi';
+  // a referência é guardada ANTES de chamar o banco, para que uma tentativa interrompida possa ser reconhecida depois
+  const jaTem = par.cobranca && par.cobranca.ref;
+  if (sic && par.cobranca && par.cobranca.status === 'emitindo') {
+    throw new ErroCobranca('verificar', 'Um boleto desta parcela pode ter sido registrado antes de uma falha. Confira no Internet Banking do Sicredi antes de gerar outro.', 409);
+  }
+  const ref = jaTem || ('KL' + crypto.randomBytes(sic ? 4 : 6).toString('hex'));
+  if (!jaTem) {
     parcelas[indice] = Object.assign({}, par, { cobranca: { ref: ref, status: 'emitindo' } });
     aplicar('update', 'projetos', projetoId, { parcelas });
   }
 
-  const ja = await g.chamar('GET', '/payments?externalReference=' + encodeURIComponent(ref), undefined, 2);
-  let pg = ja && ja.data && ja.data[0];
-  if (!pg) {
-    const customer = await clienteNoAsaas(g, cli, (id) => aplicar('update', 'clientes', p.clienteId, { asaasId: id }));
-    pg = await g.chamar('POST', '/payments', {
-      customer,
-      billingType: 'BOLETO',
-      value: valor,
-      dueDate: par.vence,
-      description: (p.nome || 'Projeto') + ' · ' + (cli.nome || 'Cliente'),
-      externalReference: ref,
-    });
+  let cobranca;
+  if (sic) {
+    let reg;
+    try {
+      reg = await criaSicredi(ctx.asaas.sicredi).registrar({ seuNumero: ref, vence: par.vence, valor: valor, pagador: pagadorDe(cli) });
+    } catch (e) {
+      // o banco recusou ou nem recebeu o pedido: nada foi registrado, então libera a parcela para nova tentativa
+      if (e instanceof ErroCobranca && ['sem_chave', 'chave_invalida', 'recusado'].includes(e.codigo)) {
+        const limpa = Object.assign({}, parcelas[indice]);
+        delete limpa.cobranca;
+        const ps = Array.isArray(db.cols.projetos[projetoId].parcelas) ? db.cols.projetos[projetoId].parcelas.slice() : [];
+        if (ps[indice]) { ps[indice] = limpa; aplicar('update', 'projetos', projetoId, { parcelas: ps }); }
+      }
+      throw e;
+    }
+    cobranca = { ref, id: reg.nossoNumero, status: 'aberta', url: '', linha: reg.linhaDigitavel || '', codigoBarras: reg.codigoBarras || '', emitidaEm: hoje() };
+  } else {
+    const g = criaGateway(ctx.asaas);
+    const ja = await g.chamar('GET', '/payments?externalReference=' + encodeURIComponent(ref), undefined, 2);
+    let pg = ja && ja.data && ja.data[0];
+    if (!pg) {
+      const customer = await clienteNoAsaas(g, cli, (id) => aplicar('update', 'clientes', p.clienteId, { asaasId: id }));
+      pg = await g.chamar('POST', '/payments', {
+        customer,
+        billingType: 'BOLETO',
+        value: valor,
+        dueDate: par.vence,
+        description: (p.nome || 'Projeto') + ' · ' + (cli.nome || 'Cliente'),
+        externalReference: ref,
+      });
+    }
+    cobranca = { ref, id: pg.id, status: statusInterno(pg.status), url: pg.bankSlipUrl || '', fatura: pg.invoiceUrl || '', emitidaEm: hoje() };
   }
-  const cobranca = { ref, id: pg.id, status: statusInterno(pg.status), url: pg.bankSlipUrl || '', fatura: pg.invoiceUrl || '', emitidaEm: hoje() };
   // relê o projeto: pode ter mudado enquanto falava com o Asaas
   const atual = db.cols.projetos[projetoId];
   const ps = Array.isArray(atual.parcelas) ? atual.parcelas.slice() : [];
@@ -172,7 +204,9 @@ async function emitirBoleto(ctx, projetoId, indice) {
 // ---------- verificar pagamentos (funciona sem internet pública) ----------
 async function verificarPagamentos(ctx) {
   const { db, aplicar } = ctx;
+  const sic = ctx.asaas.banco === 'sicredi';
   const g = criaGateway(ctx.asaas);
+  const sg = sic ? criaSicredi(ctx.asaas.sicredi) : null;
   const r = { conferidas: 0, pagas: 0, erros: 0 };
   for (const pid of Object.keys(db.cols.projetos)) {
     const p = db.cols.projetos[pid];
@@ -182,7 +216,9 @@ async function verificarPagamentos(ctx) {
       const c = parcelas[i] && parcelas[i].cobranca;
       if (!c || !c.id || c.status === 'paga' || c.status === 'cancelada') continue;
       try {
-        const pg = await g.chamar('GET', '/payments/' + encodeURIComponent(c.id), undefined, 2);
+        let pg;
+        if (sic) { const j = await sg.consultar(c.id); pg = situacaoParaPagamento(j && j.situacao, j && j.dadosLiquidacao); }
+        else pg = await g.chamar('GET', '/payments/' + encodeURIComponent(c.id), undefined, 2);
         r.conferidas++;
         const novo = parcelaComPagamento(parcelas[i], pg, null);
         if (novo !== parcelas[i]) { parcelas[i] = novo; mudou = true; }
@@ -228,4 +264,4 @@ function tratarWebhook(ctx, corpo) {
   return { ok: true, ignorado: 'cobrança desconhecida' };
 }
 
-module.exports = { configAsaas, emitirBoleto, verificarPagamentos, tratarWebhook, tokenOk, ErroCobranca, statusInterno };
+module.exports = { configAsaas, emitirBoleto, verificarPagamentos, tratarWebhook, tokenOk, ErroCobranca, statusInterno, pagadorDe };

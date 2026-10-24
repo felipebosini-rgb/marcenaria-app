@@ -1029,6 +1029,7 @@ async function act(a,el,e){
     case 'pg-gerar':pgGerar();break;
     case 'buscar-cep':buscarCep();break;
     case 'gerar-boleto':gerarBoleto(el);break;
+    case 'ver-linha':toast('Linha digitável (copie e envie ao cliente): '+el.dataset.linha,true);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
     case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
@@ -1256,6 +1257,7 @@ function cobrancaBtn(p,x,i){
   if(!S.canWrite||window.KL_CAMPO||!modOn('financeiro')||x.pagoEm)return '';
   var c=x.cobranca;
   if(c&&c.url&&c.status!=='cancelada')return '<a class="btn sm" href="'+esc(c.url)+'" target="_blank" rel="noopener">Boleto</a>';
+  if(c&&c.linha&&c.status!=='cancelada')return '<button class="btn sm" data-action="ver-linha" data-linha="'+esc(c.linha)+'">Linha do boleto</button>';
   return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'">Gerar boleto</button>';
 }
 function cobrApi(m,path,obj){
