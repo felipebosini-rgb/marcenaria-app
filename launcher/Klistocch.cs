@@ -205,6 +205,7 @@ namespace Klistocch
             chkInicio.Location = new Point(24, 486);
             chkInicio.Size = new Size(260, 24);
             chkInicio.BackColor = Color.Transparent;
+            PrimeiroUso();
             chkInicio.Checked = InicioLigado();
             chkInicio.CheckedChanged += delegate { DefinirInicio(chkInicio.Checked); };
             Controls.Add(chkInicio);
@@ -478,8 +479,29 @@ namespace Klistocch
             catch (Exception) { return false; }
         }
 
+        // Na primeira vez que esta conta do Windows abre o servidor, liga o início automático
+        // para ela. O instalador roda como administrador e pode ter gravado em outra conta.
+        static void PrimeiroUso()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Klistocch"))
+                {
+                    if (k == null || k.GetValue("InicioDecidido") != null) return;
+                    DefinirInicio(true);
+                }
+            }
+            catch (Exception) { }
+        }
+
         static void DefinirInicio(bool ligar)
         {
+            try
+            {
+                using (RegistryKey d = Registry.CurrentUser.CreateSubKey(@"Software\Klistocch"))
+                    if (d != null) d.SetValue("InicioDecidido", 1);
+            }
+            catch (Exception) { }
             try
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(ChaveRun, true))

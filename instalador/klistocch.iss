@@ -31,7 +31,6 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 
 [Tasks]
 Name: "desktop"; Description: "Criar um atalho na área de trabalho"
-Name: "inicio"; Description: "Ligar o servidor junto com o Windows"
 
 [Dirs]
 Name: "{commonappdata}\Klistocch"; Permissions: users-modify
@@ -47,7 +46,7 @@ Name: "{autoprograms}\Klistocch Servidor"; Filename: "{app}\Klistocch.exe"
 Name: "{autodesktop}\Klistocch Servidor"; Filename: "{app}\Klistocch.exe"; Tasks: desktop
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "KlistocchServidor"; ValueData: """{app}\Klistocch.exe"" /minimizado"; Tasks: inicio; Flags: uninsdeletevalue
+; o início automático é ligado pelo próprio Klistocch.exe na conta de quem usa (ver PrimeiroUso)
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Klistocch Servidor"""; Flags: runhidden
