@@ -39,6 +39,7 @@ Name: "{commonappdata}\Klistocch"; Permissions: users-modify
 Source: "pacote\Klistocch.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "pacote\node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "pacote\*.js"; DestDir: "{app}"; Flags: ignoreversion
+Source: "pacote\*.pem"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "pacote\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

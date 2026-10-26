@@ -14,20 +14,23 @@ const crypto = require('crypto');
 const cobranca = require('./cobranca');
 const certificado = require('./certificado');
 const segredo = require('./segredo');
+const notas = require('./notas');
+const sefaz = require('./sefaz');
 
 const RAIZ = __dirname;
 // Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
 const DADOS = process.env.KLISTOCCH_DADOS ? path.resolve(process.env.KLISTOCCH_DADOS) : path.join(RAIZ, 'dados');
 const FOTOS = path.join(DADOS, 'fotos');
 const BACKUP = path.join(DADOS, 'backup');
+const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas'];
 const MAX_FOTO = 20 * 1024 * 1024;
 const MAX_JSON = 2 * 1024 * 1024;
 
-for (const d of [DADOS, FOTOS, BACKUP]) fs.mkdirSync(d, { recursive: true });
+for (const d of [DADOS, FOTOS, BACKUP, ARQUIVOS]) fs.mkdirSync(d, { recursive: true });
 
 // ---------- configuração (porta e chave de acesso) ----------
 let cfg = {};
@@ -42,7 +45,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} } };
 try {
   const lido = JSON.parse(fs.readFileSync(DB_ARQ, 'utf8'));
   if (lido && lido.cols) { db = lido; for (const c of COLS) if (!db.cols[c]) db.cols[c] = {}; }
@@ -210,7 +213,7 @@ function autorizado(req, url) {
 
 // o que o celular da obra pode ver: clientes só com nome, telefone e endereço; projetos só em produção ou instalação
 const CAMPO_CLIENTE = ['nome', 'telefone', 'endereco', 'complemento', 'bairro', 'cidade', 'uf', 'cep'];
-const CAMPO_PROJETO = ['clienteId', 'nome', 'material', 'status', 'fotos', 'obs', 'inicioProducao', 'fimProducao', 'instalacaoEm', 'instalacaoHora', 'instalacaoDias', 'previsao', 'garantiaMeses', 'entregueEm', 'fechouEm', 'criadoEm'];
+const CAMPO_PROJETO = ['clienteId', 'nome', 'material', 'status', 'fotos', 'obs', 'inicioProducao', 'fimProducao', 'instalacaoEm', 'instalacaoHora', 'instalacaoDias', 'previsao', 'garantiaMeses', 'entregueEm', 'fechouEm', 'criadoEm', 'arquivos'];
 const CAMPO_STATUS = ['producao', 'instalacao'];
 const CAMPO_EDITA = ['status', 'fechouEm', 'entregueEm', 'garantiaMeses', 'fotos'];
 function recorte(doc, campos) {
@@ -222,10 +225,10 @@ function recorte(doc, campos) {
 function paraCampo(coll, doc) {
   if (coll === 'clientes') return doc ? recorte(doc, CAMPO_CLIENTE) : null;
   if (coll === 'projetos') return doc && CAMPO_STATUS.includes(doc.status) ? recorte(doc, CAMPO_PROJETO) : null;
-  return undefined; // ocorrências e configurações não vão para a obra
+  return undefined; // ocorrências, configurações, matérias-primas e notas (preços) não vão para a obra
 }
 function colsCampo(cols) {
-  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {} };
+  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} };
   for (const id of Object.keys(cols.clientes)) r.clientes[id] = recorte(cols.clientes[id], CAMPO_CLIENTE);
   for (const id of Object.keys(cols.projetos)) { const d = paraCampo('projetos', cols.projetos[id]); if (d) r.projetos[id] = d; }
   return r;
@@ -248,6 +251,83 @@ function ips() {
   for (const lista of Object.values(os.networkInterfaces())) for (const i of lista || []) if (i.family === 'IPv4' && !i.internal) r.push(i.address);
   return r;
 }
+
+// ---------- arquivos ----------
+const EXT_ARQUIVO = ['skp', 'layout', 'pdf', 'jpg', 'jpeg', 'png', 'webp', 'dwg', 'dxf', 'obj', 'dae', 'csv', 'xlsx', 'zip'];
+const TIPO_ARQUIVO = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', csv: 'text/csv; charset=utf-8',
+  skp: 'application/vnd.sketchup.skp', zip: 'application/zip', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+const MAX_ARQUIVO = 400 * 1024 * 1024;
+// grava o corpo do pedido direto no disco (arquivos do SketchUp podem ser grandes)
+function gravarCorpo(req, destino, max) {
+  return new Promise((ok, falha) => {
+    const tmp = destino + '.parcial';
+    const out = fs.createWriteStream(tmp);
+    let n = 0, erro = null;
+    req.on('data', (c) => { n += c.length; if (n > max && !erro) { erro = Object.assign(new Error('grande'), { status: 413 }); req.unpipe(out); out.destroy(); req.destroy(); } });
+    req.pipe(out);
+    out.on('finish', () => { if (erro) return; if (!n) { fs.unlink(tmp, () => ok(0)); return; } fs.rename(tmp, destino, (e) => e ? falha(e) : ok(n)); });
+    out.on('close', () => { if (erro) fs.unlink(tmp, () => falha(erro)); });
+    req.on('error', (e) => { out.destroy(); fs.unlink(tmp, () => falha(e)); });
+  });
+}
+
+// ---------- notas da Receita (Distribuição DF-e) ----------
+function resumoNfe() {
+  const n = cfg.nfe || {};
+  const est = n.estado || {};
+  const pend = est.pendentes || {};
+  return {
+    ligado: !!n.ligado, cnpj: n.cnpj || '', uf: n.uf || 'PR', ambiente: n.ambiente || 'producao', certificado: n.certificado || '',
+    certificados: certificado.listar(cfg),
+    ultimo: est.ultimo || null, ultimaRodada: est.ultimaRodada || null, ultNSU: est.ultNSU || '',
+    proxima: est.aguardarAte ? new Date(est.aguardarAte).toISOString() : null,
+    aguardandoXml: Object.keys(pend).length, errosCiencia: Object.keys(pend).filter((k) => pend[k].erro).map((k) => ({ chave: k, erro: pend[k].erro })).slice(0, 5),
+    assinaturaDisponivel: process.platform === 'win32',
+  };
+}
+function salvarNfe(m) {
+  const cnpj = String(m.cnpj || '').replace(/\D/g, '');
+  if (m.ligado && cnpj.length !== 14) return 'Informe o CNPJ da empresa (14 números).';
+  if (m.ligado && !(cfg.certificados && cfg.certificados[m.certificado])) return 'Escolha o certificado digital (cadastre-o acima, em Certificado digital).';
+  if (m.uf && !sefaz.UF[m.uf]) return 'UF inválida.';
+  const antes = cfg.nfe || {};
+  const mudouCnpj = antes.cnpj && antes.cnpj !== cnpj;
+  cfg.nfe = Object.assign({}, antes, {
+    ligado: !!m.ligado, cnpj, uf: m.uf || antes.uf || 'PR',
+    ambiente: m.ambiente === 'homologacao' ? 'homologacao' : 'producao', certificado: m.certificado || antes.certificado || '',
+  });
+  if (mudouCnpj || (antes.ambiente && antes.ambiente !== cfg.nfe.ambiente)) cfg.nfe.estado = {}; // começa do zero para outro CNPJ ou ambiente
+  salvarConfig();
+  if (cfg.nfe.ligado) setTimeout(() => consultarReceita(false).catch(() => {}), 2000);
+  return '';
+}
+let consultando = false;
+async function consultarReceita(automatica, forcar) {
+  const n = cfg.nfe || {};
+  if (!n.ligado) throw new cobranca.ErroCobranca('desligado', 'A busca de notas na Receita está desligada. Ligue em Configurações.', 409);
+  if (consultando) return { mensagem: 'Já existe uma consulta em andamento.' };
+  consultando = true;
+  try {
+    const aberto = segredo.aberto(cfg);
+    const cert = certificado.tlsDe(aberto, n.certificado);
+    const opcoes = process.env.KLISTOCCH_SEFAZ_TESTE ? JSON.parse(process.env.KLISTOCCH_SEFAZ_TESTE) : null;
+    const ctx = { db, aplicar, cfg, certificado: cert, forcar: !!forcar };
+    if (opcoes) { ctx.urls = opcoes.urls; ctx.opcoesTls = { inseguroSoParaTeste: true }; if (opcoes.assinaturaFalsa) ctx.assinar = (xml, id) => xml.replace('</evento>', '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo/></Signature></evento>'); }
+    const r = await sefaz.rodada(ctx);
+    n.estado = n.estado || {};
+    n.estado.ultimaRodada = Object.assign({ em: new Date().toISOString(), automatica: !!automatica }, r);
+    salvarConfig();
+    return r;
+  } catch (e) {
+    n.estado = n.estado || {};
+    n.estado.ultimaRodada = { em: new Date().toISOString(), erro: e.message };
+    salvarConfig();
+    throw e;
+  } finally { consultando = false; }
+}
+// confere a cada 10 minutos; a própria rodada respeita a espera de uma hora da Receita
+setInterval(() => { if (cfg.nfe && cfg.nfe.ligado) consultarReceita(true).catch(() => {}); }, 10 * 60 * 1000);
+setTimeout(() => { if (cfg.nfe && cfg.nfe.ligado) consultarReceita(true).catch(() => {}); }, 90 * 1000);
 
 // ---------- configuração do banco (tela do escritório) ----------
 const AMBIENTES = ['sandbox', 'producao'];
@@ -326,14 +406,14 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, cobranca.tratarWebhook({ db, aplicar }, corpo));
     }
 
-    if (p.startsWith('/api/') || p.startsWith('/blob/')) {
+    if (p.startsWith('/api/') || p.startsWith('/blob/') || p.startsWith('/arquivo/')) {
       if (!hostOk(req) || !origemOk(req)) return json(res, 403, { erro: 'origem' });
       const ip = req.socket.remoteAddress || '';
       if (bloqueado(ip)) return json(res, 429, { erro: 'tentativas', mensagem: 'Muitas chaves erradas. Aguarde 10 minutos.' });
       const papelDe = autorizado(req, url);
       if (!papelDe) { anotaErro(ip); return json(res, 401, { erro: 'chave' }); }
       const campo = papelDe === 'campo';
-      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // desligamento pedido pelo launcher: grava tudo e sai
       if (p === '/api/desligar' && req.method === 'POST') {
@@ -434,6 +514,82 @@ const server = http.createServer(async (req, res) => {
         if (!certificado.remover(cfg, id)) return json(res, 404, { erro: 'nao_encontrado' });
         salvarConfig();
         return json(res, 200, { ok: true });
+      }
+
+      // ---------- arquivos do projeto (SketchUp, PDF, imagens) ----------
+      if (p === '/api/arquivo' && req.method === 'POST') {
+        const nome = String(url.searchParams.get('nome') || 'arquivo').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
+        const ext = (path.extname(nome).slice(1) || '').toLowerCase();
+        if (!EXT_ARQUIVO.includes(ext)) return json(res, 415, { erro: 'tipo', mensagem: 'Tipo de arquivo não aceito. Use: ' + EXT_ARQUIVO.join(', ') + '.' });
+        const id = crypto.randomBytes(8).toString('hex') + '.' + ext;
+        const tamanho = await gravarCorpo(req, path.join(ARQUIVOS, id), MAX_ARQUIVO);
+        if (!tamanho) return json(res, 400, { erro: 'vazio' });
+        return json(res, 200, { id, nome, tipo: ext, tamanho, enviadoEm: dataLocal() });
+      }
+      let ma = p.match(/^\/api\/arquivo\/([a-f0-9]{16}\.[a-z0-9]{2,6})(\/abrir)?$/);
+      if (ma && req.method === 'DELETE' && !ma[2]) { try { fs.unlinkSync(path.join(ARQUIVOS, ma[1])); } catch (e) { /* já não existe */ } return json(res, 200, { ok: true }); }
+      if (ma && req.method === 'POST' && ma[2]) {
+        // abre o arquivo no programa do Windows (SketchUp para .skp). Só no computador do servidor.
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador', mensagem: 'Abrir direto no programa só funciona no computador do servidor. Baixe o arquivo neste computador.' });
+        const arq = path.join(ARQUIVOS, ma[1]);
+        if (!fs.existsSync(arq)) return json(res, 404, { erro: 'nao_encontrado' });
+        if (process.platform !== 'win32') return json(res, 501, { erro: 'so_windows' });
+        require('child_process').spawn('cmd.exe', ['/c', 'start', '""', arq], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        return json(res, 200, { ok: true });
+      }
+      ma = p.match(/^\/arquivo\/([a-f0-9]{16}\.[a-z0-9]{2,6})$/);
+      if (ma && req.method === 'GET') {
+        const arq = path.join(ARQUIVOS, ma[1]);
+        if (!fs.existsSync(arq)) { res.writeHead(404); return res.end(); }
+        const nome = String(url.searchParams.get('nome') || ma[1]).replace(/["\r\n]/g, '');
+        res.writeHead(200, {
+          'Content-Type': TIPO_ARQUIVO[path.extname(arq).slice(1)] || 'application/octet-stream',
+          'Content-Length': fs.statSync(arq).size,
+          'Content-Disposition': (url.searchParams.get('baixar') ? 'attachment' : 'inline') + "; filename*=UTF-8''" + encodeURIComponent(nome),
+          'Cache-Control': 'private, max-age=86400',
+        });
+        return fs.createReadStream(arq).pipe(res);
+      }
+
+      // ---------- notas de compra e matérias-primas ----------
+      if (p === '/api/notas/xml' && req.method === 'POST') {
+        const xml = (await lerCorpo(req, 10 * 1024 * 1024)).toString('utf8');
+        try {
+          const nota = notas.lerNFe(xml);
+          const nfe = cfg.nfe || {};
+          if (nfe.cnpj && nota.destinatario && nota.destinatario !== nfe.cnpj) return json(res, 422, { erro: 'outro_destinatario', mensagem: 'Esta nota foi emitida para outro CNPJ (' + nota.destinatario + ').' });
+          return json(res, 200, notas.guardarNota({ db, aplicar }, nota, 'xml'));
+        } catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
+      if (p === '/api/notas/vincular' && req.method === 'POST') {
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
+        let materialId = String(m.materialId || '');
+        // matéria-prima nova criada junto com o vínculo
+        if (m.novo && typeof m.novo === 'object' && String(m.novo.nome || '').trim()) {
+          materialId = 'm' + crypto.randomBytes(5).toString('hex');
+          const nv = { nome: String(m.novo.nome).trim().slice(0, 120), unidade: ['chapa', 'm2', 'm', 'un', 'par', 'kg', 'l', 'cx'].includes(m.novo.unidade) ? m.novo.unidade : 'un', criadoEm: dataLocal() };
+          if (nv.unidade === 'chapa') { nv.comprimentoChapa = Number(m.novo.comprimentoChapa) || 2750; nv.larguraChapa = Number(m.novo.larguraChapa) || 1850; }
+          aplicar('set', 'materiais', materialId, nv);
+        }
+        try { return json(res, 200, Object.assign({ materialId }, notas.vincular({ db, aplicar }, String(m.chave), Number(m.n), materialId, m.fator))); }
+        catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
+      if (p === '/api/nfe/config' && req.method === 'GET') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        return json(res, 200, resumoNfe());
+      }
+      if (p === '/api/nfe/config' && req.method === 'POST') {
+        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
+        const erro = salvarNfe(m);
+        if (erro) return json(res, 422, { erro: 'config', mensagem: erro });
+        return json(res, 200, resumoNfe());
+      }
+      if (p === '/api/nfe/agora' && req.method === 'POST') {
+        // "forçar" ignora a espera de uma hora: só nos testes automáticos (com a Receita simulada)
+        const forcar = !!process.env.KLISTOCCH_SEFAZ_TESTE && /forcar/.test((await lerCorpo(req, MAX_JSON)).toString('utf8'));
+        try { const r = await consultarReceita(false, forcar); return json(res, 200, Object.assign(resumoNfe(), { rodada: r })); }
+        catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
 
       if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: campo ? colsCampo(db.cols) : db.cols });

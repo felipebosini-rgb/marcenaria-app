@@ -8,8 +8,8 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
-  var CHAVE = 'kl_demo_v2';
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas'];
+  var CHAVE = 'kl_demo_v3';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -92,7 +92,59 @@
       o2: { clienteId: 'c6', projetoId: 'p7', data: dia(-200), causa: 'mau_uso', descricao: 'Prateleira empenada por umidade (vazamento da máquina).', status: 'resolvida', visitas: [{ data: dia(-195), feito: 'Troca da prateleira, cobrado à parte.' }], criadoEm: dia(-200) }
     };
     maisDados(cli, proj, oc);
-    return { clientes: cli, projetos: proj, ocorrencias: oc, config: { geral: { wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+    var compras = comprasEx(proj);
+    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, config: { geral: { wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+  }
+
+  // ---------- matérias-primas, notas de compra, custo e arquivos de exemplo ----------
+  function comprasEx(proj) {
+    var forn = { mad: ['76543210000155', 'Madeireira Barigui Ltda'], fer: ['99888777000166', 'Ferragens Paraná Ltda'], cha: ['55444333000122', 'Chapas Curitiba S.A.'] };
+    function hist(precos, f) { return precos.map(function (p, i) { return { data: dia(-132 + i * 40), preco: p, notaId: 'ex', item: 1, fornecedor: forn[f][1] }; }); }
+    var mats = {
+      mb18: { nome: 'MDF Branco TX 18mm', unidade: 'chapa', comprimentoChapa: 2750, larguraChapa: 1850, nomesSketchup: ['MDF Branco TX'], fornecedor: forn.cha[1], historico: hist([289, 295, 302, 318], 'cha') },
+      ma18: { nome: 'MDF Amadeirado Freijó 18mm', unidade: 'chapa', comprimentoChapa: 2750, larguraChapa: 1850, nomesSketchup: ['MDF Amadeirado'], fornecedor: forn.cha[1], historico: hist([398, 405, 411, 432], 'cha') },
+      mb6: { nome: 'MDF Branco 6mm (fundo)', unidade: 'chapa', comprimentoChapa: 2750, larguraChapa: 1850, nomesSketchup: ['MDF Branco 6mm'], fornecedor: forn.mad[1], historico: hist([118, 121, 124, 124], 'mad') },
+      fb22: { nome: 'Fita de borda branca 22mm', unidade: 'm', nomesSketchup: ['Fita Branca 22'], fornecedor: forn.mad[1], historico: hist([0.78, 0.8, 0.8, 0.84], 'mad') },
+      fa22: { nome: 'Fita de borda Freijó 22mm', unidade: 'm', nomesSketchup: ['Fita Amadeirada'], fornecedor: forn.mad[1], historico: hist([1.1, 1.12, 1.18, 1.22], 'mad') },
+      dob: { nome: 'Dobradiça curva 35mm com amortecedor', unidade: 'un', nomesSketchup: ['Dobradiça 35mm'], fornecedor: forn.fer[1], historico: hist([8.1, 8.1, 8.4, 8.9], 'fer') },
+      cor: { nome: 'Corrediça telescópica 45cm (par)', unidade: 'par', nomesSketchup: ['Corrediça 45'], fornecedor: forn.fer[1], historico: hist([31, 32.5, 32.5, 34.9], 'fer') },
+      pux: { nome: 'Puxador perfil alumínio (barra 3m)', unidade: 'un', fornecedor: forn.fer[1], historico: hist([62, 64, 64, 69.9], 'fer') }
+    };
+    Object.keys(mats).forEach(function (k) { var m = mats[k], u = m.historico[m.historico.length - 1]; m.preco = u.preco; m.precoEm = u.data; m.precoOrigem = 'nota'; m.criadoEm = dia(-160); });
+    function chave(n) { return '4126' + String(10 + n).padStart(2, '0') + forn.cha[0] + '55001' + String(100000000 + n * 7919).slice(-9) + '1' + String(10000000 + n).slice(-8); }
+    var notas = {};
+    function nota(n, f, d, itens, extra) {
+      var ch = chave(n);
+      notas[ch] = Object.assign({ chave: ch, numero: String(4500 + n), serie: '1', emissao: dia(d), emitente: { cnpj: forn[f][0], nome: forn[f][1] }, valor: itens.reduce(function (s, i) { return s + i.custo; }, 0),
+        itens: itens.map(function (it, i) { return Object.assign({ n: i + 1, ncm: '44111390', qCom: it.q, vUnCom: it.custo / it.q, vProd: it.custo }, it); }), origem: n % 2 ? 'receita' : 'xml', importadaEm: dia(d + 1) }, extra || {});
+    }
+    nota(1, 'cha', -12, [{ cProd: 'MDF18BTX', xProd: 'CHAPA MDF BRANCO TX 18MM 2750X1850', uCom: 'UN', q: 20, custo: 6360, materialId: 'mb18', fator: 1 },
+      { cProd: 'MDF18FRE', xProd: 'CHAPA MDF FREIJO 18MM 2750X1850', uCom: 'UN', q: 6, custo: 2592, materialId: 'ma18', fator: 1 }]);
+    nota(2, 'fer', -8, [{ cProd: 'DOB35A', xProd: 'DOBRADICA CURVA 35MM C/ AMORTECEDOR', uCom: 'UN', q: 100, custo: 890, materialId: 'dob', fator: 1 },
+      { cProd: 'COR45', xProd: 'CORREDICA TELESCOPICA 450MM PAR', uCom: 'PAR', q: 20, custo: 698, materialId: 'cor', fator: 1 },
+      { cProd: 'PIST80', xProd: 'PISTAO A GAS 80N', uCom: 'UN', q: 10, custo: 189, materialId: null }]);
+    nota(3, 'mad', -5, [{ cProd: 'FB22B', xProd: 'FITA BORDA BRANCA 22MM RL 50M', uCom: 'RL', q: 6, custo: 252, materialId: 'fb22', fator: 50 },
+      { cProd: 'COLA5', xProd: 'COLA PVA 5KG', uCom: 'GL', q: 2, custo: 118, materialId: null }]);
+    nota(5, 'fer', -2, [], { resumo: true, itens: [], valor: 1240.5, origem: 'receita' });
+    // custo do projeto da cozinha (OpenCutList) e arquivos
+    if (proj.p1) {
+      proj.p1.custo = { perda: 15, folga: 10, mult: 2.2, atualizadoEm: dia(-18), arquivo: { nome: 'Cozinha Mariana - lista de corte.csv', em: dia(-18), linhas: 64 },
+        itens: [{ desc: 'MDF Branco TX · 18 mm', nomeSk: 'MDF Branco TX', origem: 'ocl', tipo: 'chapa', materialId: 'mb18', base: { area: 21.4, pecas: 38 } },
+          { desc: 'MDF Amadeirado · 18 mm', nomeSk: 'MDF Amadeirado', origem: 'ocl', tipo: 'chapa', materialId: 'ma18', base: { area: 9.2, pecas: 14 } },
+          { desc: 'MDF Branco 6mm · 6 mm', nomeSk: 'MDF Branco 6mm', origem: 'ocl', tipo: 'chapa', materialId: 'mb6', base: { area: 6.1, pecas: 9 } },
+          { desc: 'Dobradiça 35mm', nomeSk: 'Dobradiça 35mm', origem: 'ocl', tipo: 'ferragem', materialId: 'dob', base: { pecas: 22 } },
+          { desc: 'Corrediça 45', nomeSk: 'Corrediça 45', origem: 'ocl', tipo: 'ferragem', materialId: 'cor', base: { pecas: 6 } },
+          { desc: 'Fita: Fita Branca 22', nomeSk: 'Fita Branca 22', origem: 'ocl', tipo: 'fita', materialId: 'fb22', base: { metros: 84.5 } },
+          { desc: 'Fita: Fita Amadeirada', nomeSk: 'Fita Amadeirada', origem: 'ocl', tipo: 'fita', materialId: 'fa22', base: { metros: 31.2 } },
+          { desc: 'Mão de obra (montagem e instalação)', origem: 'manual', materialId: null, qtd: 1, precoManual: 3800 },
+          { desc: 'Frete e descarte', origem: 'manual', materialId: null, qtd: 1, precoManual: 350 }] };
+      proj.p1.custo.total = 7809.17;
+      proj.p1.arquivos = [{ id: 'ex-cozinha.png', nome: 'Cozinha Mariana - perspectiva.png', tipo: 'png', tamanho: 412000, enviadoEm: dia(-19) },
+        { id: 'ex-planta.pdf', nome: 'Cozinha Mariana - LayOut.pdf', tipo: 'pdf', tamanho: 1830000, enviadoEm: dia(-19) },
+        { id: 'ex-sketch.skp', nome: 'Cozinha Mariana v4.skp', tipo: 'skp', tamanho: 18400000, enviadoEm: dia(-19) }];
+    }
+    if (proj.p2) proj.p2.arquivos = [{ id: 'ex-quarto.png', nome: 'Dormitório - vista frontal.png', tipo: 'png', tamanho: 380000, enviadoEm: dia(-40) }];
+    return { materiais: mats, notas: notas };
   }
 
   // ---------- mais clientes e projetos, gerados sempre iguais (sorteio com semente fixa) ----------
@@ -215,6 +267,14 @@
     upload: function (blob) { var id = 'demo-' + novoId(); fotosNovas[id] = URL.createObjectURL(blob); return Promise.resolve({ id: id }); },
     delete: function () { return Promise.resolve(); }
   };
+  window.arquivoUrl = function (id) {
+    id = String(id || '');
+    if (fotosNovas[id]) return fotosNovas[id];
+    var base = id.split('.')[0];
+    if (fotosEx[base]) return fotosEx[base];
+    if (/\.pdf$/.test(id)) return fotosEx['ex-cozinha'] || '';
+    return '#';
+  };
   window.blobUrl = function (id) { id = String(id || ''); return fotosNovas[id] || fotosEx[id] || fotosEx['ex-cozinha'] || ''; };
 
   // ---------- respostas simuladas do servidor (boleto, banco, certificado, backup) ----------
@@ -278,9 +338,43 @@
     if (caminho.indexOf('/api/certificado/') === 0) { var idc = decodeURIComponent(caminho.split('/').pop()); certs = certs.filter(function (x) { return x.id !== idc; }); return resp(200, { ok: true }); }
     if (caminho === '/api/backup') { if (m === 'POST') { backup.pasta = obj.pasta || ''; backup.ultimo = backup.pasta ? new Date().toISOString() : ''; } return resp(200, clone(backup)); }
     if (caminho === '/api/backup/agora') { backup.ultimo = new Date().toISOString(); backup.fotos = 0; return resp(200, clone(backup)); }
+    if (caminho === '/api/notas/vincular') {
+      var nota = cache.notas[obj.chave]; if (!nota) return resp(404, {});
+      var mid = obj.materialId;
+      if (obj.novo) { mid = novoId(); cache.materiais[mid] = { nome: obj.novo.nome, unidade: obj.novo.unidade || 'un', criadoEm: dia(0) }; }
+      var mat = cache.materiais[mid]; if (!mat) return resp(404, {});
+      var its = clone(nota.itens), ix = its.findIndex(function (x) { return x.n === obj.n; }), f = Number(obj.fator) || 1;
+      its[ix].materialId = mid; its[ix].fator = f;
+      var preco = Math.round(its[ix].custo / its[ix].qCom / f * 10000) / 10000;
+      escrever('update', 'notas', obj.chave, { itens: its });
+      escrever('update', 'materiais', mid, { preco: preco, precoEm: nota.emissao, precoOrigem: 'nota', fornecedor: nota.emitente.nome, historico: (mat.historico || []).concat([{ data: nota.emissao, preco: preco, fornecedor: nota.emitente.nome }]) });
+      return resp(200, { ok: true, preco: preco, materialId: mid });
+    }
+    if (caminho === '/api/nfe/config') {
+      if (m === 'POST') nfeDemo = Object.assign(nfeDemo, { ligado: !!obj.ligado, cnpj: String(obj.cnpj || '').replace(/\D/g, ''), uf: obj.uf, ambiente: obj.ambiente, certificado: obj.certificado });
+      return resp(200, Object.assign({ certificados: clone(certs) }, nfeDemo));
+    }
+    if (caminho === '/api/nfe/agora') {
+      // simula: o XML completo da nota que estava aguardando chegou
+      var pend = Object.keys(cache.notas).filter(function (k) { return cache.notas[k].resumo; })[0], x = { lotes: 1, notas: 0, resumos: 0 };
+      if (pend) {
+        escrever('update', 'notas', pend, { resumo: false, itens: [{ n: 1, cProd: 'DOB35A', xProd: 'DOBRADICA CURVA 35MM C/ AMORTECEDOR', uCom: 'UN', qCom: 120, custo: 1068, vProd: 1068, materialId: 'dob', fator: 1 },
+          { n: 2, cProd: 'PUX3M', xProd: 'PUXADOR PERFIL ALUMINIO 3M', uCom: 'UN', qCom: 2.5, custo: 172.5, vProd: 172.5, materialId: null }] });
+        x.notas = 1;
+      } else x.mensagem = 'Receita: nenhuma nota nova.';
+      nfeDemo.ultimaRodada = { em: new Date().toISOString() }; nfeDemo.aguardandoXml = 0;
+      return resp(200, Object.assign({ certificados: clone(certs), rodada: x }, nfeDemo));
+    }
+    if (/^\/api\/arquivo\/[^/]+\/abrir$/.test(caminho)) return resp(403, { erro: 'demo', mensagem: 'Na demonstração não há SketchUp para abrir. No sistema instalado, o arquivo abre direto no SketchUp do computador.' });
+    if (/^\/api\/arquivo\//.test(caminho)) return resp(200, { ok: true });
     return resp(404, { erro: 'rota' });
   }
-  window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api };
+  var nfeDemo = { ligado: true, cnpj: '11222333000181', uf: 'PR', ambiente: 'producao', certificado: 'sicoob-klistocch', ultimo: { xMotivo: 'Documento localizado' },
+    ultimaRodada: { em: new Date(Date.now() - 50 * 60000).toISOString() }, proxima: new Date(Date.now() + 10 * 60000).toISOString(), aguardandoXml: 1, errosCiencia: [], assinaturaDisponivel: true };
+  window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api,
+    enviar: function (arq) { var ext = (String(arq.name).split('.').pop() || '').toLowerCase(), id = 'demo-' + novoId() + '.' + ext; fotosNovas[id] = URL.createObjectURL(arq); return resp(200, { id: id, nome: arq.name, tipo: ext, tamanho: arq.size, enviadoEm: dia(0) }); },
+    texto: function () { return resp(422, { erro: 'demo', mensagem: 'Na demonstração as notas já vêm prontas. No sistema instalado, o XML é lido e os itens entram na hora.' }); },
+    arquivo: function () { } };
 
   // ---------- capacidades entregues ao programa ----------
   var caps = { db: db, user: { can: function () { return Promise.resolve(true); } }, assets: assets };

@@ -7,10 +7,10 @@
 (function () {
   'use strict';
   var APP = !!window.KlApp;                  // dentro do app Android
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -55,7 +55,12 @@
     done: function (id, status, texto) { var p = pend[id]; if (!p) return; delete pend[id]; clearTimeout(p.t); p.ok({ status: status, texto: texto || '' }); },
     achou: function (addr) { if (achouCb) { var f = achouCb; achouCb = null; f(addr); } },
     agora: function () { tick(true); },
-    api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); }
+    api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); },
+    // envia um arquivo do projeto (SketchUp, PDF, imagem) direto para o servidor
+    enviar: function (arquivo) { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); },
+    texto: function (caminho, txt, tipo) { return net('POST', caminho, txt, tipo || 'text/plain', 60000); },
+    // o app avisa quando terminou de abrir um arquivo: 'ok', 'erro' (sem conexão) ou 'semapp'
+    arquivo: function (id, estado) { try { document.dispatchEvent(new CustomEvent('kl-arquivo', { detail: { id: id, estado: estado } })); } catch (e) { } }
   };
   var achouCb = null;
   function b64(str) { return btoa(unescape(encodeURIComponent(str))); }
@@ -174,6 +179,11 @@
       }
       st.queue.push({ op: 'fotodel', id: id }); salvar(); setTimeout(function () { tick(true); }, 50);
     }
+  };
+  window.arquivoUrl = function (id, nome, baixar) {
+    if (APP) return '/arquivo/' + encodeURIComponent(id);
+    var k = chavePc();
+    return '/arquivo/' + encodeURIComponent(id) + '?nome=' + encodeURIComponent(nome || id) + (baixar ? '&baixar=1' : '') + (k ? '&k=' + encodeURIComponent(k) : '');
   };
   window.blobUrl = function (id) {
     id = String(id || '');

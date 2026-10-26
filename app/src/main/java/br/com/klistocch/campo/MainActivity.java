@@ -229,6 +229,7 @@ public class MainActivity extends Activity {
         if (path.equals("/")) path = "/index.html";
         try {
             if (path.startsWith("/blob/")) return foto(path.substring(6));
+            if (path.startsWith("/arquivo/")) return arquivoNaTela(path.substring(9));
             if (path.contains("..")) return vazio(404);
             String ext = path.contains(".") ? path.substring(path.lastIndexOf('.') + 1).toLowerCase() : "";
             InputStream in = getAssets().open("web" + path);
@@ -270,6 +271,80 @@ public class MainActivity extends Activity {
         Map<String, String> h = new HashMap<>();
         h.put("Cache-Control", "private, max-age=86400");
         return new WebResourceResponse(tipo, null, 200, "OK", h, new FileInputStream(arq));
+    }
+
+    // ---------------- arquivos do projeto (planta em PDF, imagens, SketchUp) ----------------
+    private static final Map<String, String> TIPOS_ARQ = new HashMap<>();
+    static {
+        TIPOS_ARQ.put("pdf", "application/pdf"); TIPOS_ARQ.put("jpg", "image/jpeg"); TIPOS_ARQ.put("jpeg", "image/jpeg");
+        TIPOS_ARQ.put("png", "image/png"); TIPOS_ARQ.put("webp", "image/webp"); TIPOS_ARQ.put("skp", "application/vnd.sketchup.skp");
+        TIPOS_ARQ.put("dwg", "image/vnd.dwg"); TIPOS_ARQ.put("dxf", "image/vnd.dxf"); TIPOS_ARQ.put("csv", "text/csv");
+        TIPOS_ARQ.put("zip", "application/zip"); TIPOS_ARQ.put("obj", "model/obj"); TIPOS_ARQ.put("dae", "model/vnd.collada+xml");
+    }
+
+    /** Baixa o arquivo uma vez e guarda no celular: depois abre sem conexão. */
+    private File arquivoLocal(String id) throws IOException {
+        if (!id.matches("[a-f0-9]{16}\\.[a-z0-9]{2,6}")) throw new IOException("id");
+        File dir = new File(getCacheDir(), "arquivos");
+        dir.mkdirs();
+        File arq = new File(dir, id);
+        if (arq.exists() && arq.length() > 0) return arq;
+        String b = base();
+        if (b.isEmpty()) throw new IOException("sem endereço");
+        File tmp = new File(dir, id + ".tmp");
+        try {
+            HttpURLConnection c = abre(b + "/arquivo/" + id, "GET", 4000, 120000);
+            if (c.getResponseCode() != 200) throw new IOException("http " + c.getResponseCode());
+            try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+            }
+            if (!tmp.renameTo(arq)) throw new IOException("renomear");
+            return arq;
+        } catch (IOException e) {
+            tmp.delete();
+            throw e;
+        }
+    }
+
+    private WebResourceResponse arquivoNaTela(String id) {
+        try {
+            File arq = arquivoLocal(id);
+            String ext = id.substring(id.indexOf('.') + 1);
+            String tipo = TIPOS_ARQ.containsKey(ext) ? TIPOS_ARQ.get(ext) : "application/octet-stream";
+            Map<String, String> h = new HashMap<>();
+            h.put("Cache-Control", "private, max-age=86400");
+            return new WebResourceResponse(tipo, null, 200, "OK", h, new FileInputStream(arq));
+        } catch (IOException e) {
+            return vazio(404);
+        }
+    }
+
+    private void abrirNoCelular(String id, String nome) {
+        pool.execute(() -> {
+            File arq;
+            try { arq = arquivoLocal(id); }
+            catch (IOException e) {
+                js("window.KlNet&&KlNet.arquivo&&KlNet.arquivo(" + JSONObject.quote(id) + ",'erro')");
+                return;
+            }
+            final File f = arq;
+            runOnUiThread(() -> {
+                String ext = id.substring(id.indexOf('.') + 1);
+                String tipo = TIPOS_ARQ.containsKey(ext) ? TIPOS_ARQ.get(ext) : "application/octet-stream";
+                try {
+                    Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".arquivos", f);
+                    android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                    it.setDataAndType(uri, tipo);
+                    it.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(it); // sem app que abra este tipo: ActivityNotFoundException
+                    js("window.KlNet&&KlNet.arquivo&&KlNet.arquivo(" + JSONObject.quote(id) + ",'ok')");
+                } catch (Exception e) {
+                    js("window.KlNet&&KlNet.arquivo&&KlNet.arquivo(" + JSONObject.quote(id) + ",'semapp')");
+                }
+            });
+        });
     }
 
     // ---------------- ponte para a tela ----------------
@@ -315,6 +390,12 @@ public class MainActivity extends Activity {
                 }
                 js("window.KlNet&&KlNet.done(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(texto) + ")");
             });
+        }
+
+        /** Abre um arquivo do projeto (PDF, imagem, SketchUp) no app do celular que souber abrir. */
+        @JavascriptInterface
+        public void abrirArquivo(String id, String nome) {
+            abrirNoCelular(id == null ? "" : id, nome);
         }
 
         /** Procura o servidor no Wi-Fi (porta 8787 na mesma rede do celular). */

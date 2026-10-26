@@ -30,6 +30,7 @@ const css = `<style>
 #demo-faixa button#demo-modo{background:#fff;color:#2b2622;border-color:#fff}
 #demo-faixa button:focus-visible{outline:2px solid #F5886C;outline-offset:2px}
 body.com-demo{padding-bottom:84px}
+body:has(#modal .modal-wrap) #demo-faixa{display:none}
 #demo-faixa .c{display:none}
 @media (max-width:560px){#demo-faixa .demo-txt,#demo-faixa .l{display:none}#demo-faixa .c{display:inline}#demo-faixa{flex-wrap:nowrap;gap:8px}#demo-faixa button{padding:7px 10px}}
 </style>`;

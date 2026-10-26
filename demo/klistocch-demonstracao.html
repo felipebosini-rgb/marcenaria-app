@@ -12,8 +12,8 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config'];
-  var CHAVE = 'kl_demo_v2';
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas'];
+  var CHAVE = 'kl_demo_v3';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -96,7 +96,59 @@
       o2: { clienteId: 'c6', projetoId: 'p7', data: dia(-200), causa: 'mau_uso', descricao: 'Prateleira empenada por umidade (vazamento da máquina).', status: 'resolvida', visitas: [{ data: dia(-195), feito: 'Troca da prateleira, cobrado à parte.' }], criadoEm: dia(-200) }
     };
     maisDados(cli, proj, oc);
-    return { clientes: cli, projetos: proj, ocorrencias: oc, config: { geral: { wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+    var compras = comprasEx(proj);
+    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, config: { geral: { wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+  }
+
+  // ---------- matérias-primas, notas de compra, custo e arquivos de exemplo ----------
+  function comprasEx(proj) {
+    var forn = { mad: ['76543210000155', 'Madeireira Barigui Ltda'], fer: ['99888777000166', 'Ferragens Paraná Ltda'], cha: ['55444333000122', 'Chapas Curitiba S.A.'] };
+    function hist(precos, f) { return precos.map(function (p, i) { return { data: dia(-132 + i * 40), preco: p, notaId: 'ex', item: 1, fornecedor: forn[f][1] }; }); }
+    var mats = {
+      mb18: { nome: 'MDF Branco TX 18mm', unidade: 'chapa', comprimentoChapa: 2750, larguraChapa: 1850, nomesSketchup: ['MDF Branco TX'], fornecedor: forn.cha[1], historico: hist([289, 295, 302, 318], 'cha') },
+      ma18: { nome: 'MDF Amadeirado Freijó 18mm', unidade: 'chapa', comprimentoChapa: 2750, larguraChapa: 1850, nomesSketchup: ['MDF Amadeirado'], fornecedor: forn.cha[1], historico: hist([398, 405, 411, 432], 'cha') },
+      mb6: { nome: 'MDF Branco 6mm (fundo)', unidade: 'chapa', comprimentoChapa: 2750, larguraChapa: 1850, nomesSketchup: ['MDF Branco 6mm'], fornecedor: forn.mad[1], historico: hist([118, 121, 124, 124], 'mad') },
+      fb22: { nome: 'Fita de borda branca 22mm', unidade: 'm', nomesSketchup: ['Fita Branca 22'], fornecedor: forn.mad[1], historico: hist([0.78, 0.8, 0.8, 0.84], 'mad') },
+      fa22: { nome: 'Fita de borda Freijó 22mm', unidade: 'm', nomesSketchup: ['Fita Amadeirada'], fornecedor: forn.mad[1], historico: hist([1.1, 1.12, 1.18, 1.22], 'mad') },
+      dob: { nome: 'Dobradiça curva 35mm com amortecedor', unidade: 'un', nomesSketchup: ['Dobradiça 35mm'], fornecedor: forn.fer[1], historico: hist([8.1, 8.1, 8.4, 8.9], 'fer') },
+      cor: { nome: 'Corrediça telescópica 45cm (par)', unidade: 'par', nomesSketchup: ['Corrediça 45'], fornecedor: forn.fer[1], historico: hist([31, 32.5, 32.5, 34.9], 'fer') },
+      pux: { nome: 'Puxador perfil alumínio (barra 3m)', unidade: 'un', fornecedor: forn.fer[1], historico: hist([62, 64, 64, 69.9], 'fer') }
+    };
+    Object.keys(mats).forEach(function (k) { var m = mats[k], u = m.historico[m.historico.length - 1]; m.preco = u.preco; m.precoEm = u.data; m.precoOrigem = 'nota'; m.criadoEm = dia(-160); });
+    function chave(n) { return '4126' + String(10 + n).padStart(2, '0') + forn.cha[0] + '55001' + String(100000000 + n * 7919).slice(-9) + '1' + String(10000000 + n).slice(-8); }
+    var notas = {};
+    function nota(n, f, d, itens, extra) {
+      var ch = chave(n);
+      notas[ch] = Object.assign({ chave: ch, numero: String(4500 + n), serie: '1', emissao: dia(d), emitente: { cnpj: forn[f][0], nome: forn[f][1] }, valor: itens.reduce(function (s, i) { return s + i.custo; }, 0),
+        itens: itens.map(function (it, i) { return Object.assign({ n: i + 1, ncm: '44111390', qCom: it.q, vUnCom: it.custo / it.q, vProd: it.custo }, it); }), origem: n % 2 ? 'receita' : 'xml', importadaEm: dia(d + 1) }, extra || {});
+    }
+    nota(1, 'cha', -12, [{ cProd: 'MDF18BTX', xProd: 'CHAPA MDF BRANCO TX 18MM 2750X1850', uCom: 'UN', q: 20, custo: 6360, materialId: 'mb18', fator: 1 },
+      { cProd: 'MDF18FRE', xProd: 'CHAPA MDF FREIJO 18MM 2750X1850', uCom: 'UN', q: 6, custo: 2592, materialId: 'ma18', fator: 1 }]);
+    nota(2, 'fer', -8, [{ cProd: 'DOB35A', xProd: 'DOBRADICA CURVA 35MM C/ AMORTECEDOR', uCom: 'UN', q: 100, custo: 890, materialId: 'dob', fator: 1 },
+      { cProd: 'COR45', xProd: 'CORREDICA TELESCOPICA 450MM PAR', uCom: 'PAR', q: 20, custo: 698, materialId: 'cor', fator: 1 },
+      { cProd: 'PIST80', xProd: 'PISTAO A GAS 80N', uCom: 'UN', q: 10, custo: 189, materialId: null }]);
+    nota(3, 'mad', -5, [{ cProd: 'FB22B', xProd: 'FITA BORDA BRANCA 22MM RL 50M', uCom: 'RL', q: 6, custo: 252, materialId: 'fb22', fator: 50 },
+      { cProd: 'COLA5', xProd: 'COLA PVA 5KG', uCom: 'GL', q: 2, custo: 118, materialId: null }]);
+    nota(5, 'fer', -2, [], { resumo: true, itens: [], valor: 1240.5, origem: 'receita' });
+    // custo do projeto da cozinha (OpenCutList) e arquivos
+    if (proj.p1) {
+      proj.p1.custo = { perda: 15, folga: 10, mult: 2.2, atualizadoEm: dia(-18), arquivo: { nome: 'Cozinha Mariana - lista de corte.csv', em: dia(-18), linhas: 64 },
+        itens: [{ desc: 'MDF Branco TX · 18 mm', nomeSk: 'MDF Branco TX', origem: 'ocl', tipo: 'chapa', materialId: 'mb18', base: { area: 21.4, pecas: 38 } },
+          { desc: 'MDF Amadeirado · 18 mm', nomeSk: 'MDF Amadeirado', origem: 'ocl', tipo: 'chapa', materialId: 'ma18', base: { area: 9.2, pecas: 14 } },
+          { desc: 'MDF Branco 6mm · 6 mm', nomeSk: 'MDF Branco 6mm', origem: 'ocl', tipo: 'chapa', materialId: 'mb6', base: { area: 6.1, pecas: 9 } },
+          { desc: 'Dobradiça 35mm', nomeSk: 'Dobradiça 35mm', origem: 'ocl', tipo: 'ferragem', materialId: 'dob', base: { pecas: 22 } },
+          { desc: 'Corrediça 45', nomeSk: 'Corrediça 45', origem: 'ocl', tipo: 'ferragem', materialId: 'cor', base: { pecas: 6 } },
+          { desc: 'Fita: Fita Branca 22', nomeSk: 'Fita Branca 22', origem: 'ocl', tipo: 'fita', materialId: 'fb22', base: { metros: 84.5 } },
+          { desc: 'Fita: Fita Amadeirada', nomeSk: 'Fita Amadeirada', origem: 'ocl', tipo: 'fita', materialId: 'fa22', base: { metros: 31.2 } },
+          { desc: 'Mão de obra (montagem e instalação)', origem: 'manual', materialId: null, qtd: 1, precoManual: 3800 },
+          { desc: 'Frete e descarte', origem: 'manual', materialId: null, qtd: 1, precoManual: 350 }] };
+      proj.p1.custo.total = 7809.17;
+      proj.p1.arquivos = [{ id: 'ex-cozinha.png', nome: 'Cozinha Mariana - perspectiva.png', tipo: 'png', tamanho: 412000, enviadoEm: dia(-19) },
+        { id: 'ex-planta.pdf', nome: 'Cozinha Mariana - LayOut.pdf', tipo: 'pdf', tamanho: 1830000, enviadoEm: dia(-19) },
+        { id: 'ex-sketch.skp', nome: 'Cozinha Mariana v4.skp', tipo: 'skp', tamanho: 18400000, enviadoEm: dia(-19) }];
+    }
+    if (proj.p2) proj.p2.arquivos = [{ id: 'ex-quarto.png', nome: 'Dormitório - vista frontal.png', tipo: 'png', tamanho: 380000, enviadoEm: dia(-40) }];
+    return { materiais: mats, notas: notas };
   }
 
   // ---------- mais clientes e projetos, gerados sempre iguais (sorteio com semente fixa) ----------
@@ -219,6 +271,14 @@
     upload: function (blob) { var id = 'demo-' + novoId(); fotosNovas[id] = URL.createObjectURL(blob); return Promise.resolve({ id: id }); },
     delete: function () { return Promise.resolve(); }
   };
+  window.arquivoUrl = function (id) {
+    id = String(id || '');
+    if (fotosNovas[id]) return fotosNovas[id];
+    var base = id.split('.')[0];
+    if (fotosEx[base]) return fotosEx[base];
+    if (/\.pdf$/.test(id)) return fotosEx['ex-cozinha'] || '';
+    return '#';
+  };
   window.blobUrl = function (id) { id = String(id || ''); return fotosNovas[id] || fotosEx[id] || fotosEx['ex-cozinha'] || ''; };
 
   // ---------- respostas simuladas do servidor (boleto, banco, certificado, backup) ----------
@@ -282,9 +342,43 @@
     if (caminho.indexOf('/api/certificado/') === 0) { var idc = decodeURIComponent(caminho.split('/').pop()); certs = certs.filter(function (x) { return x.id !== idc; }); return resp(200, { ok: true }); }
     if (caminho === '/api/backup') { if (m === 'POST') { backup.pasta = obj.pasta || ''; backup.ultimo = backup.pasta ? new Date().toISOString() : ''; } return resp(200, clone(backup)); }
     if (caminho === '/api/backup/agora') { backup.ultimo = new Date().toISOString(); backup.fotos = 0; return resp(200, clone(backup)); }
+    if (caminho === '/api/notas/vincular') {
+      var nota = cache.notas[obj.chave]; if (!nota) return resp(404, {});
+      var mid = obj.materialId;
+      if (obj.novo) { mid = novoId(); cache.materiais[mid] = { nome: obj.novo.nome, unidade: obj.novo.unidade || 'un', criadoEm: dia(0) }; }
+      var mat = cache.materiais[mid]; if (!mat) return resp(404, {});
+      var its = clone(nota.itens), ix = its.findIndex(function (x) { return x.n === obj.n; }), f = Number(obj.fator) || 1;
+      its[ix].materialId = mid; its[ix].fator = f;
+      var preco = Math.round(its[ix].custo / its[ix].qCom / f * 10000) / 10000;
+      escrever('update', 'notas', obj.chave, { itens: its });
+      escrever('update', 'materiais', mid, { preco: preco, precoEm: nota.emissao, precoOrigem: 'nota', fornecedor: nota.emitente.nome, historico: (mat.historico || []).concat([{ data: nota.emissao, preco: preco, fornecedor: nota.emitente.nome }]) });
+      return resp(200, { ok: true, preco: preco, materialId: mid });
+    }
+    if (caminho === '/api/nfe/config') {
+      if (m === 'POST') nfeDemo = Object.assign(nfeDemo, { ligado: !!obj.ligado, cnpj: String(obj.cnpj || '').replace(/\D/g, ''), uf: obj.uf, ambiente: obj.ambiente, certificado: obj.certificado });
+      return resp(200, Object.assign({ certificados: clone(certs) }, nfeDemo));
+    }
+    if (caminho === '/api/nfe/agora') {
+      // simula: o XML completo da nota que estava aguardando chegou
+      var pend = Object.keys(cache.notas).filter(function (k) { return cache.notas[k].resumo; })[0], x = { lotes: 1, notas: 0, resumos: 0 };
+      if (pend) {
+        escrever('update', 'notas', pend, { resumo: false, itens: [{ n: 1, cProd: 'DOB35A', xProd: 'DOBRADICA CURVA 35MM C/ AMORTECEDOR', uCom: 'UN', qCom: 120, custo: 1068, vProd: 1068, materialId: 'dob', fator: 1 },
+          { n: 2, cProd: 'PUX3M', xProd: 'PUXADOR PERFIL ALUMINIO 3M', uCom: 'UN', qCom: 2.5, custo: 172.5, vProd: 172.5, materialId: null }] });
+        x.notas = 1;
+      } else x.mensagem = 'Receita: nenhuma nota nova.';
+      nfeDemo.ultimaRodada = { em: new Date().toISOString() }; nfeDemo.aguardandoXml = 0;
+      return resp(200, Object.assign({ certificados: clone(certs), rodada: x }, nfeDemo));
+    }
+    if (/^\/api\/arquivo\/[^/]+\/abrir$/.test(caminho)) return resp(403, { erro: 'demo', mensagem: 'Na demonstração não há SketchUp para abrir. No sistema instalado, o arquivo abre direto no SketchUp do computador.' });
+    if (/^\/api\/arquivo\//.test(caminho)) return resp(200, { ok: true });
     return resp(404, { erro: 'rota' });
   }
-  window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api };
+  var nfeDemo = { ligado: true, cnpj: '11222333000181', uf: 'PR', ambiente: 'producao', certificado: 'sicoob-klistocch', ultimo: { xMotivo: 'Documento localizado' },
+    ultimaRodada: { em: new Date(Date.now() - 50 * 60000).toISOString() }, proxima: new Date(Date.now() + 10 * 60000).toISOString(), aguardandoXml: 1, errosCiencia: [], assinaturaDisponivel: true };
+  window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api,
+    enviar: function (arq) { var ext = (String(arq.name).split('.').pop() || '').toLowerCase(), id = 'demo-' + novoId() + '.' + ext; fotosNovas[id] = URL.createObjectURL(arq); return resp(200, { id: id, nome: arq.name, tipo: ext, tamanho: arq.size, enviadoEm: dia(0) }); },
+    texto: function () { return resp(422, { erro: 'demo', mensagem: 'Na demonstração as notas já vêm prontas. No sistema instalado, o XML é lido e os itens entram na hora.' }); },
+    arquivo: function () { } };
 
   // ---------- capacidades entregues ao programa ----------
   var caps = { db: db, user: { can: function () { return Promise.resolve(true); } }, assets: assets };
@@ -570,7 +664,24 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .mod p{margin:0;color:var(--ink-2);font-size:14px;max-width:62ch}
 .cfg{max-width:880px}
 .cfg > h2{font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-2);font-weight:600;margin:24px 0 8px}
-.so-campo #tab-clientes,.so-campo #tab-projetos,.so-campo #tab-config{display:none!important}
+.so-campo #tab-clientes,.so-campo #tab-projetos,.so-campo #tab-config,.so-campo #tab-materiais{display:none!important}
+.tbl-wrap{overflow-x:auto;margin:4px 0}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font:600 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);padding:6px 8px;border-bottom:1px solid var(--line)}
+.tbl td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl .r{text-align:right}.num{font-variant-numeric:tabular-nums}
+.tbl tr.click{cursor:pointer}.tbl tr.click:hover td{background:var(--surface-2,rgba(0,0,0,.03))}
+.up{color:var(--bad)}.down{color:var(--ok,#2e7d4f)}
+.pl-t{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.cc-arqs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.modal:has(.custo){width:min(1040px,100%)}
+.custo .tbl input,.custo .tbl select{min-width:0;width:100%;padding:6px 8px;font-size:14px}
+.custo .tbl .cs-mat{min-width:190px}
+.custo .tbl .cs-qtd{width:90px}.custo .tbl .cs-preco{width:100px}
+.custo-res{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px}
+.custo-res div{display:flex;flex-direction:column;gap:2px}.custo-res b{font-size:18px}
+.lnk{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;cursor:pointer;font:inherit}
+.count.warn{background:var(--warn-bg,#f6e7c8);color:var(--warn,#8a5a00)}
 .so-campo .side .resumo,.so-campo .side-foot,.so-campo .side-sub,.so-campo .main-head,.so-campo .ruler{display:none}
 .so-campo .side{height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);padding:10px 16px}
 .so-campo .shell{display:block}
@@ -667,6 +778,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
       <button class="tab" role="tab" id="tab-clientes" data-action="tab" data-tab="clientes"><span>Clientes</span> <span class="count" id="n-clientes">0</span></button>
       <button class="tab" role="tab" id="tab-projetos" data-action="tab" data-tab="projetos"><span>Projetos</span> <span class="count" id="n-projetos" title="Projetos em andamento">0</span></button>
       <button class="tab" role="tab" id="tab-agenda" data-action="tab" data-tab="agenda"><span>Agenda</span></button>
+      <button class="tab" role="tab" id="tab-materiais" data-action="tab" data-tab="materiais"><span>Compras</span> <span class="count warn" id="n-ligar" hidden title="Itens de nota para ligar">0</span></button>
       <button class="tab" role="tab" id="tab-campo" data-action="tab" data-tab="campo"><span>Campo</span></button>
       <button class="tab" role="tab" id="tab-config" data-action="tab" data-tab="config"><span>Configurações</span></button>
     </nav>
@@ -694,6 +806,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <input type="file" id="file-add" accept="image/*" multiple hidden>
 <input type="file" id="file-cam" accept="image/*" capture="environment" hidden>
+<input type="file" id="xml-in" accept=".xml,text/xml,application/xml" multiple hidden>
 
 <script>
 (function(){
@@ -774,6 +887,7 @@ function renderControls(){
   var el=$('#controls');
   if(S.tab==='config'||S.tab==='campo'){el.innerHTML='';return}
   if(S.tab==='agenda'){el.innerHTML=agendaControls();return}
+  if(S.tab==='materiais'){el.innerHTML=comprasControls();return}
   if(S.tab==='clientes'){
     el.innerHTML='<div class="bar"><input id="q" type="search" placeholder="Buscar por nome, telefone ou projeto" value="'+esc(S.busca)+'" aria-label="Buscar cliente">'+
       (S.canWrite?'<button class="btn primary" data-action="novo-cliente">+ Novo cliente</button>':'')+'</div>';
@@ -1016,12 +1130,13 @@ function renderSide(){
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
-  $('#page-title').textContent={clientes:'Clientes',projetos:'Projetos',agenda:'Agenda da fábrica',campo:'Campo',config:'Configurações'}[S.tab];
+  $('#page-title').textContent={clientes:'Clientes',projetos:'Projetos',agenda:'Agenda da fábrica',materiais:'Compras e matérias-primas',campo:'Campo',config:'Configurações'}[S.tab];
+  var nl=window.KL_CAMPO?0:itensSemVinculo().length;$('#n-ligar').hidden=!nl;$('#n-ligar').textContent=nl;
   $('#tab-agenda').hidden=!modOn('agenda');
   renderSide();
   $('#n-clientes').textContent=S.clientes.length;
   $('#n-projetos').textContent=S.projetos.filter(function(p){return p.status!=='finalizado'}).length;
-  ['clientes','projetos','agenda','campo','config'].forEach(function(t){$('#tab-'+t).setAttribute('aria-selected',String(S.tab===t))});
+  ['clientes','projetos','agenda','materiais','campo','config'].forEach(function(t){$('#tab-'+t).setAttribute('aria-selected',String(S.tab===t))});
   renderBanners();
   renderContent();
   renderPanel();
@@ -1030,7 +1145,7 @@ function renderContent(){
   var ready=!db||(S.ready.clientes&&S.ready.projetos&&S.ready.ocorrencias);
   if(S.booting||(S.tab!=='config'&&db&&!ready&&!S.err)){$('#content').innerHTML='<div class="loading">Carregando…</div>';return}
   if(S.tab==='config'){var ae=document.activeElement;if(ae&&$('#content').contains(ae)&&/^(TEXTAREA|INPUT)$/.test(ae.tagName)&&ae.type!=='checkbox')return}
-  $('#content').innerHTML=({clientes:viewClientes,projetos:viewProjetos,agenda:viewAgenda,campo:viewCampo,config:viewConfig})[S.tab]();
+  $('#content').innerHTML=({clientes:viewClientes,projetos:viewProjetos,agenda:viewAgenda,materiais:viewMateriais,campo:viewCampo,config:viewConfig})[S.tab]();
 }
 
 /* ---------- toast ---------- */
@@ -1178,6 +1293,7 @@ function viewCampo(){
       (p.instalacaoEm?'<div class="small muted">Instalação: '+fmtDate(p.instalacaoEm).slice(0,5)+(p.instalacaoHora?' às '+esc(p.instalacaoHora):'')+'</div>':'')+
       (p.obs?'<div class="small muted">'+esc(p.obs)+'</div>':'')+
       (fotos.length?'<div class="cc-fotos">'+fotos.slice(-4).map(function(f,i){var ix=Math.max(0,fotos.length-4)+i;return '<button class="th" data-action="foto" data-p="'+esc(p.id)+'" data-i="'+ix+'" aria-label="Ver foto '+(ix+1)+'"><img data-foto="1" alt="" src="'+blobUrl(f)+'"></button>'}).join('')+'<span class="small muted">'+fotos.length+(fotos.length===1?' foto':' fotos')+'</span></div>':'')+
+      arquivosCampo(p)+
       (S.canWrite?'<div class="cc-btns">'+
         (S.assets?'<button class="btn primary big" data-action="campo-foto" data-id="'+esc(p.id)+'">Tirar foto</button>':'')+
         (p.status==='producao'?'<button class="btn big" data-action="avancar" data-id="'+esc(p.id)+'">Pronto para instalar</button>':'')+
@@ -1370,6 +1486,21 @@ async function act(a,el,e){
     case 'pg-del':{var rw=el.closest('.pg-row');if(rw)rw.remove();pgSum();break}
     case 'pg-hoje':{var r2=el.closest('.pg-row');if(r2){r2.querySelector('[name=pg_pago]').value=todayISO()}break}
     case 'pg-gerar':pgGerar();break;
+    case 'nota-xml':$('#xml-in').click();break;
+    case 'nfe-agora':nfeAgora(el);break;
+    case 'nfe-salvar':nfeSalvar(el);break;
+    case 'novo-material':modalMaterial();break;
+    case 'material':if(id)modalMaterial(id);break;
+    case 'del-material':if(window.confirm('Excluir esta matéria-prima?')){await save(function(){return db.doc('materiais/'+id).delete()},'Matéria-prima excluída.');closeModal()}break;
+    case 'ligar-item':modalLigar(el.dataset.ch,Number(el.dataset.n));break;
+    case 'custo':modalCusto(id);break;
+    case 'custo-add':if(S.custo){custoLe();S.custo.c.itens.push({desc:'',origem:'manual',materialId:null,qtd:1});custoDesenha()}break;
+    case 'custo-del':if(S.custo){custoLe();S.custo.c.itens.splice(Number(el.dataset.i),1);custoDesenha()}break;
+    case 'custo-auto':if(S.custo){custoLe();var ia=S.custo.c.itens[Number(el.dataset.i)];if(ia)delete ia.qtdManual;custoDesenha()}break;
+    case 'arquivos':modalArquivos(id);break;
+    case 'arq-abrir-pc':arqAbrirPc(el);break;
+    case 'arq-del':arqDel(el);break;
+    case 'abrir-arquivo':abrirArquivoCampo(el);break;
     case 'buscar-cep':buscarCep();break;
     case 'gerar-boleto':gerarBoleto(el);break;
     case 'cert-enviar':certEnviar(el);break;
@@ -1406,7 +1537,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,agendar:subAgendar,wa:subWa})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1424,6 +1555,19 @@ document.addEventListener('change',function(e){
     S.wa.tipo=t.value;var wd=D.get(S.wa.cid),wp=S.wa.pid?projById(S.wa.pid):null;
     $('#f-wamsg').value=buildMsg(t.value,wd.c,wp,S.wa.idx!=null?{i:S.wa.idx}:null);waLink();return;
   }
+  if(t.id==='mt-un'){$('#w-chapa').hidden=t.value!=='chapa';return}
+  if(t.id==='lg-mat'||t.id==='lg-un'){ligarPrev();return}
+  if(t.id==='xml-in'){var fx=Array.prototype.slice.call(t.files);t.value='';if(fx.length)importarXml(fx);return}
+  if(t.id==='arq-in'){var fa=Array.prototype.slice.call(t.files),pa=t.dataset.p;t.value='';if(fa.length)arqEnvia(pa,fa);return}
+  if(t.id==='ocl-in'){var fo=t.files[0];t.value='';if(fo&&S.custo)oclImporta(fo);return}
+  if(S.custo&&t.closest&&t.closest('#custo-form')){
+    var tr=t.closest('tr[data-i]'),it=tr?S.custo.c.itens[Number(tr.dataset.i)]:null;
+    if(it&&t.classList.contains('cs-mat'))it.materialId=t.value||null;
+    if(it&&t.classList.contains('cs-qtd')){it.qtd=num(t.value)||0;it.qtdManual=true}
+    if(it&&t.classList.contains('cs-preco'))it.precoManual=num(t.value)||0;
+    if(it&&t.classList.contains('cs-desc'))it.desc=t.value;
+    custoLe();custoDesenha();return;
+  }
   if(t.id==='f-ind')$('#w-ind').hidden=!t.checked;
   if(t.id==='f-inad')$('#w-inad').hidden=!t.checked;
   if(t.id==='f-st'){
@@ -1440,9 +1584,10 @@ document.addEventListener('change',function(e){
 });
 document.addEventListener('input',function(e){
   if(e.target.id==='f-wamsg'){waLink();return}
+  if(e.target.id==='lg-fator'){ligarPrev();return}
   if(e.target.closest&&e.target.closest('.pg-row')){pgSum();return}
   if(e.target.id!=='q')return;
-  if(S.tab==='clientes')S.busca=e.target.value;else S.buscaP=e.target.value;
+  if(S.tab==='clientes')S.busca=e.target.value;else if(S.tab==='materiais')S.buscaM=e.target.value;else S.buscaP=e.target.value;
   renderContent();
 });
 document.addEventListener('keydown',function(e){
@@ -1513,7 +1658,7 @@ function viewConfig(){
     mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
   if(m.gcal)h+=gcalCfgHTML();
-  if(!window.KL_CAMPO){if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+backupCfgHTML();setTimeout(function(){certCarregar();bancoCarregar();backupCarregar()},0)}
+  if(!window.KL_CAMPO){if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+nfeCfgHTML()+backupCfgHTML();setTimeout(function(){certCarregar();bancoCarregar();nfeCarregar();backupCarregar()},0)}
   if(m.whatsapp){
     var md=S.cfg.wa.modelos;
     h+='<h2>Mensagens do WhatsApp</h2><div class="banner">O sistema abre o WhatsApp (Business ou comum) com a mensagem pronta, e você toca em enviar. O envio automático, sem ninguém tocar, exige a API oficial do WhatsApp Business e um servidor próprio. Isso não é possível dentro desta página.</div>'+
@@ -1819,6 +1964,10 @@ function modBtns(p){
   if(modOn('whatsapp'))h+='<button class="btn sm" data-action="whats" data-id="'+esc(p.id)+'">'+(p.status==='orcamento'?'Enviar orçamento':'Avisar cliente')+'</button>';
   if(S.canWrite&&modOn('financeiro')&&p.status!=='orcamento')h+='<button class="btn sm" data-action="pagamentos" data-id="'+esc(p.id)+'">Pagamentos</button>';
   if(S.canWrite&&modOn('agenda')&&(p.status==='producao'||p.status==='instalacao'))h+='<button class="btn sm" data-action="agendar" data-id="'+esc(p.id)+'">Agendar</button>';
+  if(!window.KL_CAMPO){
+    h+='<button class="btn sm" data-action="arquivos" data-id="'+esc(p.id)+'">Arquivos'+((p.arquivos||[]).length?' ('+p.arquivos.length+')':'')+'</button>';
+    if(S.canWrite)h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+(p.custo&&p.custo.total?'Custo '+money(p.custo.total):'Custo')+'</button>';
+  }
   return h;
 }
 function panelExtraActions(c){
@@ -2156,6 +2305,399 @@ function modalWhats(cid,pid,tipo,idx){
   waLink();
 }
 
+/* ---------- compras: matérias-primas, notas de compra, custo do projeto e arquivos ---------- */
+/* (este trecho é colado dentro do script principal por tools/montar-tela.js) */
+var UNIDADES={chapa:'chapa',m2:'m²',m:'metro',un:'unidade',par:'par',kg:'kg',l:'litro',cx:'caixa'};
+S.materiais=[];S.notas=[];S.buscaM='';
+function matById(id){return S.materiais.find(function(m){return m.id===id})}
+function normaliza(t){return String(t==null?'':t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim()}
+function porNome(a,b){return String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR')}
+function n2(v,c){return Number(v||0).toLocaleString('pt-BR',{maximumFractionDigits:c==null?2:c})}
+function precoUn(m){return m&&typeof m.preco==='number'?money(m.preco)+' / '+(UNIDADES[m.unidade]||m.unidade):'—'}
+function areaChapa(m){var c=Number(m&&m.comprimentoChapa)||2750,l=Number(m&&m.larguraChapa)||1850;return c*l/1e6}
+function itensSemVinculo(){
+  var L=[];
+  S.notas.forEach(function(n){if(n.resumo||n.cancelada)return;(n.itens||[]).forEach(function(it){if(!it.materialId)L.push({n:n,it:it})})});
+  return L.sort(function(a,b){return String(b.n.emissao).localeCompare(String(a.n.emissao))});
+}
+function custoItemNota(it){return it.qCom>0?it.custo/it.qCom:0}
+
+/* ----- tela Compras ----- */
+function comprasControls(){
+  return '<div class="bar"><input id="q" type="search" placeholder="Buscar matéria-prima, fornecedor ou nota" value="'+esc(S.buscaM)+'" aria-label="Buscar">'+
+    (S.canWrite?'<button class="btn" data-action="nota-xml">Importar XML de nota</button><button class="btn" data-action="nfe-agora">Buscar notas na Receita</button><button class="btn primary" data-action="novo-material">+ Matéria-prima</button>':'')+'</div>';
+}
+function viewMateriais(){
+  var q=normaliza(S.buscaM),pend=itensSemVinculo(),h='';
+  if(pend.length){
+    h+='<section class="p-sec"><h3>Itens de nota para ligar ao cadastro <span class="badge warn">'+pend.length+'</span></h3>'+
+      '<p class="muted small" style="margin:0 0 6px">Ligue cada produto uma vez. As próximas notas do mesmo fornecedor já entram ligadas e atualizam o preço sozinhas.</p>';
+    pend.slice(0,40).forEach(function(x){
+      h+='<div class="pl"><span class="pl-t"><b>'+esc(x.it.xProd)+'</b><span class="small muted">'+esc(x.n.emitente.nome)+' · '+fmtDate(x.n.emissao)+' · '+n2(x.it.qCom,3)+' '+esc(x.it.uCom)+' a '+money(custoItemNota(x.it))+'</span></span>'+
+        (S.canWrite?'<button class="btn sm primary" data-action="ligar-item" data-ch="'+esc(x.n.chave)+'" data-n="'+x.it.n+'">Ligar</button>':'')+'</div>';
+    });
+    h+='</section>';
+  }
+  var mats=S.materiais.filter(function(m){return !q||normaliza([m.nome,m.fornecedor,(m.nomesSketchup||[]).join(' ')].join(' ')).indexOf(q)>=0}).sort(porNome);
+  h+='<section class="p-sec"><h3>Matérias-primas</h3>';
+  if(!S.materiais.length)h+='<div class="sec-empty">Cadastre as chapas, fitas de borda e ferragens que a marcenaria compra. O preço de cada uma vem das notas fiscais de compra.</div>';
+  else if(!mats.length)h+='<div class="sec-empty">Nada encontrado para essa busca.</div>';
+  else h+='<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Matéria-prima</th><th class="r">Preço atual</th><th>Atualizado</th><th>Fornecedor</th></tr></thead><tbody>'+
+    mats.map(function(m){
+      var ant=(m.historico||[]).length>1?m.historico[m.historico.length-2].preco:null,var_='';
+      if(ant&&typeof m.preco==='number'&&ant>0){var d=(m.preco-ant)/ant*100;if(Math.abs(d)>=0.5)var_=' <span class="small '+(d>0?'up':'down')+'">'+(d>0?'+':'')+n2(d,1)+'%</span>'}
+      return '<tr data-action="'+(S.canWrite?'material':'')+'" data-id="'+esc(m.id)+'" class="'+(S.canWrite?'click':'')+'"><td><b>'+esc(m.nome)+'</b>'+
+        (m.unidade==='chapa'?'<div class="small muted">Chapa '+n2(m.comprimentoChapa||2750,0)+' × '+n2(m.larguraChapa||1850,0)+' mm</div>':'')+'</td>'+
+        '<td class="r num">'+precoUn(m)+var_+'</td><td class="small">'+(m.precoEm?fmtDate(m.precoEm)+(m.precoOrigem==='manual'?' (manual)':''):'—')+'</td><td class="small">'+esc(m.fornecedor||'—')+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+  h+='</section>';
+  var ns=S.notas.filter(function(n){return !q||normaliza([n.emitente&&n.emitente.nome,n.numero,n.chave].join(' ')).indexOf(q)>=0})
+    .sort(function(a,b){return String(b.emissao).localeCompare(String(a.emissao))});
+  h+='<section class="p-sec"><h3>Notas de compra</h3>';
+  if(!S.notas.length)h+='<div class="sec-empty">Importe o XML das notas de compra ou ligue a busca automática na Receita em Configurações.</div>';
+  else h+='<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Emissão</th><th>Fornecedor</th><th class="r">Valor</th><th>Situação</th><th>Origem</th></tr></thead><tbody>'+
+    ns.slice(0,60).map(function(n){
+      var t=(n.itens||[]).length,l=(n.itens||[]).filter(function(i){return i.materialId}).length;
+      var st=n.cancelada?badge('bad','Cancelada'):n.resumo?badge('warn','Aguardando XML da Receita'):(l===t?badge('ok','Itens ligados'):badge('warn',l+' de '+t+' itens ligados'));
+      return '<tr><td class="small">'+fmtDate(n.emissao)+'</td><td>'+esc(n.emitente&&n.emitente.nome||'—')+(n.numero?'<div class="small muted">NF '+esc(n.numero)+'</div>':'')+'</td><td class="r num">'+money(n.valor)+'</td><td>'+st+'</td><td class="small">'+(n.origem==='receita'?'Receita':'XML')+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+  return h+'</section>';
+}
+
+/* ----- matéria-prima ----- */
+function modalMaterial(id){
+  var m=id?matById(id):null,v=m||{unidade:'chapa',comprimentoChapa:2750,larguraChapa:1850};
+  var un=Object.keys(UNIDADES).map(function(k){return opt(k,UNIDADES[k],k===v.unidade)}).join('');
+  openModal('<form data-form="material" data-id="'+esc(id||'')+'"><h2>'+(m?'Matéria-prima':'Nova matéria-prima')+'</h2>'+
+    fld('mt-nome','Nome','<input id="mt-nome" name="nome" type="text" required placeholder="Ex.: MDF Branco TX 18 mm" value="'+esc(v.nome)+'">')+
+    '<div class="two">'+fld('mt-un','Unidade de compra','<select id="mt-un" name="unidade">'+un+'</select>')+
+    fld('mt-preco','Preço por unidade (R$)','<input id="mt-preco" name="preco" type="number" min="0" step="0.01" inputmode="decimal" value="'+(typeof v.preco==='number'?v.preco:'')+'">','Vem sozinho das notas. Digite só se não houver nota.')+'</div>'+
+    '<div id="w-chapa" class="two"'+(v.unidade==='chapa'?'':' hidden')+'>'+fld('mt-comp','Comprimento da chapa (mm)','<input id="mt-comp" name="comprimentoChapa" type="number" min="100" step="1" value="'+esc(v.comprimentoChapa||2750)+'">')+
+    fld('mt-larg','Largura da chapa (mm)','<input id="mt-larg" name="larguraChapa" type="number" min="100" step="1" value="'+esc(v.larguraChapa||1850)+'">')+'</div>'+
+    fld('mt-sk','Nomes no SketchUp / OpenCutList','<textarea id="mt-sk" name="nomesSketchup" rows="2" placeholder="Um por linha">'+esc((v.nomesSketchup||[]).join('\n'))+'</textarea>','O custo do projeto liga o material do SketchUp a esta matéria-prima por esses nomes.')+
+    (m&&(m.historico||[]).length?'<h3 class="fs-h">Últimas compras</h3>'+m.historico.slice(-6).reverse().map(function(x){return '<div class="pl small"><span>'+fmtDate(x.data)+' · '+esc(x.fornecedor||'')+'</span><b>'+money(x.preco)+'</b></div>'}).join(''):'')+
+    (m&&(m.vinculos||[]).length?'<p class="hint">Ligada a '+m.vinculos.length+' produto(s) de fornecedor: '+m.vinculos.map(function(x){return esc(x.xProd)}).slice(0,3).join('; ')+'</p>':'')+
+    actions(m?'<button type="button" class="btn danger" data-action="del-material" data-id="'+esc(id)+'">Excluir</button>':'')+'</form>');
+}
+async function subMaterial(f){
+  var fd=formObj(f),id=f.dataset.id,old=id?matById(id):null,un=String(fd.get('unidade')||'un');
+  var d={nome:String(fd.get('nome')||'').trim(),unidade:un,
+    nomesSketchup:String(fd.get('nomesSketchup')||'').split(/\n|;/).map(function(x){return x.trim()}).filter(Boolean)};
+  if(!d.nome)return false;
+  if(un==='chapa'){d.comprimentoChapa=num(fd.get('comprimentoChapa'))||2750;d.larguraChapa=num(fd.get('larguraChapa'))||1850}
+  var p=num(fd.get('preco'));
+  if(p!=null&&(!old||old.preco!==p)){d.preco=Math.round(p*100)/100;d.precoEm=todayISO();d.precoOrigem='manual'}
+  if(id)return save(function(){return db.doc('materiais/'+id).update(d)},'Matéria-prima salva.');
+  d.criadoEm=todayISO();
+  return save(function(){return db.collection('materiais').doc().set(d)},'Matéria-prima cadastrada.');
+}
+
+/* ----- ligar item da nota ----- */
+function modalLigar(ch,n){
+  var nota=S.notas.find(function(x){return x.chave===ch});if(!nota)return;
+  var it=(nota.itens||[]).find(function(x){return x.n===n});if(!it)return;
+  var ms=S.materiais.slice().sort(porNome);
+  // sugestão: material com nome parecido
+  var w=normaliza(it.xProd),sug=ms.find(function(m){return w.indexOf(normaliza(m.nome))>=0||normaliza(m.nome).indexOf(w)>=0});
+  openModal('<form data-form="vinculo" data-ch="'+esc(ch)+'" data-n="'+n+'"><h2>Ligar item da nota</h2>'+
+    '<p class="lead"><b>'+esc(it.xProd)+'</b><br>'+esc(nota.emitente.nome)+' · '+n2(it.qCom,3)+' '+esc(it.uCom)+' a '+money(custoItemNota(it))+' cada (com frete, impostos e descontos)</p>'+
+    fld('lg-mat','Matéria-prima','<select id="lg-mat" name="materialId"><option value="__novo">+ Nova matéria-prima com este produto</option>'+
+      ms.map(function(m){return opt(m.id,m.nome+' ('+(UNIDADES[m.unidade]||m.unidade)+')',sug&&sug.id===m.id)}).join('')+'</select>')+
+    '<div id="w-novo"'+(sug?' hidden':'')+'><div class="two">'+fld('lg-nome','Nome da matéria-prima','<input id="lg-nome" name="nome" type="text" value="'+esc(it.xProd)+'">')+
+      fld('lg-un','Unidade','<select id="lg-un" name="unidade">'+Object.keys(UNIDADES).map(function(k){return opt(k,UNIDADES[k],k===(/MDF|MDP|CHAPA|COMPENS/i.test(it.xProd)?'chapa':/FITA|BORDA/i.test(it.xProd)?'m':'un'))}).join('')+'</select>')+'</div></div>'+
+    fld('lg-fator','Quantas unidades do cadastro vêm em 1 '+esc(it.uCom)+' da nota?','<input id="lg-fator" name="fator" type="number" min="0.0001" step="any" value="'+(/RL|ROLO/i.test(it.uCom+' '+it.xProd)&&/FITA|BORDA/i.test(it.xProd)?((/(\d+)\s*M\b/i.exec(it.xProd)||[])[1]||1):1)+'">','Ex.: rolo de fita com 50 m e cadastro em metros → 50. Chapa comprada por unidade → 1.')+
+    '<p class="hint" id="lg-prev" data-custo="'+custoItemNota(it)+'"></p>'+actions('','Ligar')+'</form>');
+  ligarPrev();
+}
+function ligarPrev(){
+  var p=$('#lg-prev');if(!p)return;
+  var f=num($('#lg-fator').value)||1,sel=$('#lg-mat').value,m=matById(sel),un=m?m.unidade:$('#lg-un').value;
+  $('#w-novo').hidden=sel!=='__novo';
+  p.textContent='Preço que vai para o cadastro: '+money(Number(p.dataset.custo)/f)+' por '+(UNIDADES[un]||un)+'.';
+}
+async function subVinculo(f){
+  var fd=formObj(f),sel=String(fd.get('materialId')),body={chave:f.dataset.ch,n:Number(f.dataset.n),fator:num(fd.get('fator'))||1};
+  if(sel==='__novo'){var nm=String(fd.get('nome')||'').trim();if(!nm){toast('Dê um nome para a matéria-prima.');return false}body.novo={nome:nm,unidade:fd.get('unidade')}}
+  else body.materialId=sel;
+  var r=await cobrApi('POST','/api/notas/vincular',body);
+  if(!r)return false;
+  toast('Item ligado. Preço atualizado: '+money(r.preco)+'.');window.KlNet.agora();return true;
+}
+
+/* ----- importar XML e buscar na Receita ----- */
+async function importarXml(files){
+  var ok=0,itens=0,ligados=0,falhas=[];
+  for(var i=0;i<files.length;i++){
+    var txt=await files[i].text();
+    try{
+      var r=await window.KlNet.texto('/api/notas/xml',txt,'application/xml');
+      if(r.status===200&&r.json){ok++;itens+=r.json.itens;ligados+=r.json.vinculados}
+      else falhas.push(files[i].name+': '+((r.json&&r.json.mensagem)||'erro '+r.status));
+    }catch(e){falhas.push(files[i].name+': sem conexão com o servidor')}
+  }
+  window.KlNet.agora();
+  if(ok)toast(ok+(ok>1?' notas importadas':' nota importada')+'. '+(itens-ligados?(itens-ligados)+' item(ns) para ligar ao cadastro.':'Todos os itens já ligados.')+(falhas.length?' Falhou: '+falhas.join('; '):''),!!falhas.length);
+  else toast(falhas.join('; ')||'Nenhuma nota importada.',true);
+}
+function nfeAgora(el){
+  if(el)el.disabled=true;
+  cobrApi('POST','/api/nfe/agora',{}).then(function(r){
+    if(el)el.disabled=false;if(!r)return;
+    var x=r.rodada||{};
+    toast(x.mensagem||((x.notas||x.resumos)?'Receita: '+(x.notas||0)+' nota(s) completa(s) e '+(x.resumos||0)+' nova(s) aguardando XML.':'Receita: nenhuma nota nova.'));
+    window.KlNet.agora();if(S.tab==='config')nfeCarregar();
+  });
+}
+
+/* ----- custo do projeto pelo OpenCutList ----- */
+function lerCSV(t){
+  t=String(t).replace(/^﻿/,'');
+  var l1=t.split(/\r?\n/)[0]||'',sep=[';','\t',','].map(function(s){return [s,l1.split(s).length]}).sort(function(a,b){return b[1]-a[1]})[0][0];
+  var linhas=[],cel='',lin=[],aspas=false;
+  for(var i=0;i<t.length;i++){
+    var c=t[i];
+    if(aspas){if(c==='"'){if(t[i+1]==='"'){cel+='"';i++}else aspas=false}else cel+=c}
+    else if(c==='"')aspas=true;
+    else if(c===sep){lin.push(cel);cel=''}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;lin.push(cel);cel='';if(lin.some(function(x){return x.trim()}))linhas.push(lin);lin=[]}
+    else cel+=c;
+  }
+  lin.push(cel);if(lin.some(function(x){return x.trim()}))linhas.push(lin);
+  return linhas;
+}
+// "1 200,5 mm", "48 cm", "1.2 m", "18" → milímetros
+function emMM(v){
+  v=String(v==null?'':v).trim();if(!v||v==='-')return 0;
+  var u=(/(mm|cm|m|"|in|')\s*$/i.exec(v)||[])[1]||'mm',s=v.replace(/[^\d.,]/g,'');
+  if(s.indexOf(',')>=0&&s.indexOf('.')>=0)s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
+  else if(s.indexOf(',')>=0)s=s.replace(',','.');
+  else if(/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,'');
+  var n=parseFloat(s);if(!isFinite(n))return 0;
+  return n*({mm:1,cm:10,m:1000,'"':25.4,'in':25.4,"'":304.8}[u.toLowerCase()]||1);
+}
+function lerOpenCutList(texto){
+  var L=lerCSV(texto);if(L.length<2)throw new Error('O arquivo está vazio.');
+  var H=L[0].map(normaliza),acha=function(re,nao){for(var i=0;i<H.length;i++)if(re.test(H[i])&&!(nao&&nao.test(H[i])))return i;return -1};
+  var iMat=acha(/material|materia/,/tipo|type|borda|edge|chant/),iTipo=acha(/(tipo|type).*(material|materia)|(material|materia).*(tipo|type)/);
+  var iQtd=acha(/^(quant|qty|qtd|count|qte|nombre|quantidade)/);
+  var iComp=acha(/comprimento|length|longueur/,/corte|cutting|bbox|debit|borda|edge/);if(iComp<0)iComp=acha(/comprimento|length|longueur/,/borda|edge/);
+  var iLarg=acha(/largura|width|largeur/,/corte|cutting|bbox|debit|borda|edge/);if(iLarg<0)iLarg=acha(/largura|width|largeur/,/borda|edge/);
+  var iEsp=acha(/espessura|thickness|epaisseur/,/corte|cutting|bbox|debit/);if(iEsp<0)iEsp=acha(/espessura|thickness|epaisseur/);
+  if(iMat<0)throw new Error('Não achei a coluna de material. Exporte a lista de corte do OpenCutList em CSV.');
+  var bordas=[];H.forEach(function(h,i){if(/borda|edge|chant|fita/.test(h)){var lado=/ymin|ymax|frente|fren|tras|front|back|avant|arriere/.test(h)?'comp':/xmin|xmax|esquerd|direit|left|right|gauche|droite/.test(h)?'larg':null;if(lado)bordas.push({i:i,lado:lado})}});
+  var grupos={},fitas={},linhas=0;
+  L.slice(1).forEach(function(r){
+    var mat=String(r[iMat]||'').trim();if(!mat)return;
+    var q=iQtd>=0?(parseFloat(String(r[iQtd]).replace(',','.'))||1):1,c=iComp>=0?emMM(r[iComp]):0,w=iLarg>=0?emMM(r[iLarg]):0,e=iEsp>=0?Math.round(emMM(r[iEsp])):0;
+    var tipo=iTipo>=0?normaliza(r[iTipo]):'';
+    var ferr=/hardware|ferrag|quincaill|acessor/.test(tipo)||(!c&&!w);
+    var k=mat+(ferr||!e?'':' · '+e+' mm');
+    var g=grupos[k]||(grupos[k]={nome:mat,desc:k,tipo:ferr?'ferragem':'chapa',area:0,pecas:0,esp:e});
+    g.pecas+=q;if(!ferr)g.area+=c*w/1e6*q;
+    bordas.forEach(function(b){var v=String(r[b.i]||'').trim();if(!v||v==='-'||v==='0')return;var f=fitas[v]||(fitas[v]={nome:v,desc:'Fita: '+v,tipo:'fita',metros:0});f.metros+=(b.lado==='comp'?c:w)/1000*q});
+    linhas++;
+  });
+  return {grupos:Object.values(grupos).concat(Object.values(fitas)),linhas:linhas};
+}
+function achaMaterial(nome){
+  var n=normaliza(nome);
+  return S.materiais.find(function(m){return (m.nomesSketchup||[]).some(function(x){return normaliza(x)===n})})||S.materiais.find(function(m){return normaliza(m.nome)===n});
+}
+// quantidade na unidade da matéria-prima, com a perda do corte
+function qtdCusto(it,m,perda,folga){
+  if(it.qtdManual||!it.base)return Number(it.qtd)||0;
+  var b=it.base,un=m?m.unidade:(it.tipo==='fita'?'m':it.tipo==='ferragem'?'un':'m2');
+  if(un==='chapa')return b.area?Math.ceil(b.area*(1+perda/100)/areaChapa(m)-1e-9):0;
+  if(un==='m2')return Math.round(b.area*(1+perda/100)*100)/100;
+  if(un==='m')return Math.round((b.metros||0)*(1+folga/100)*10)/10;
+  return b.pecas||0;
+}
+function custoCalc(c){
+  var tot=0;
+  c.itens.forEach(function(it){
+    var m=it.materialId?matById(it.materialId):null;
+    it.qtd=qtdCusto(it,m,c.perda,c.folga);
+    it.preco=m&&typeof m.preco==='number'?m.preco:(Number(it.precoManual)||0);
+    it.un=m?(UNIDADES[m.unidade]||m.unidade):(it.un||'');
+    it.total=Math.round(it.qtd*it.preco*100)/100;tot+=it.total;
+  });
+  c.total=Math.round(tot*100)/100;return c;
+}
+function modalCusto(pid){
+  var p=projById(pid);if(!p)return;
+  var c=JSON.parse(JSON.stringify(p.custo||{itens:[],perda:15,folga:10,mult:2.2}));
+  if(c.perda==null)c.perda=15;if(c.folga==null)c.folga=10;if(!c.mult)c.mult=2.2;
+  S.custo={pid:pid,c:c};
+  openModal('<form data-form="custo" id="custo-form" class="custo"><h2>Custo do projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p>'+
+    '<div class="banner"><span>No SketchUp, exporte a lista de corte do OpenCutList em CSV e importe aqui. Os preços vêm das matérias-primas (notas de compra).</span>'+
+    '<label class="btn sm">Importar CSV do OpenCutList<input type="file" id="ocl-in" accept=".csv,.txt,text/csv" hidden></label></div>'+
+    '<div class="two">'+fld('cs-perda','Perda no corte das chapas (%)','<input id="cs-perda" type="number" min="0" max="80" step="1" value="'+c.perda+'">')+
+    fld('cs-folga','Folga da fita de borda (%)','<input id="cs-folga" type="number" min="0" max="80" step="1" value="'+c.folga+'">')+'</div>'+
+    '<div id="custo-box"></div>'+
+    '<div class="actions"><button type="button" class="btn" data-action="custo-add">+ Item (mão de obra, frete, outros)</button><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">Salvar custo</button></div></form>');
+  custoDesenha();
+}
+function custoDesenha(){
+  var box=$('#custo-box');if(!box||!S.custo)return;
+  var c=custoCalc(S.custo.c),p=projById(S.custo.pid)||{},ms=S.materiais.slice().sort(porNome);
+  var semMat=c.itens.filter(function(i){return i.origem==='ocl'&&!i.materialId}).length;
+  var h='';
+  if(!c.itens.length)h+='<div class="sec-empty">Nenhum item ainda. Importe o CSV do OpenCutList ou adicione itens.</div>';
+  else{
+    h+='<div class="tbl-wrap"><table class="tbl custo-t"><thead><tr><th>Item</th><th>Matéria-prima</th><th class="r">Qtd</th><th class="r">Preço</th><th class="r">Total</th><th></th></tr></thead><tbody>';
+    c.itens.forEach(function(it,i){
+      var base=it.base?(it.base.area?n2(it.base.area,2)+' m² de peças':it.base.metros?n2(it.base.metros,1)+' m de borda':n2(it.base.pecas,0)+' un'):'';
+      h+='<tr data-i="'+i+'"><td>'+(it.origem==='ocl'?'<b>'+esc(it.desc)+'</b><div class="small muted">'+base+'</div>':'<input class="cs-desc" type="text" value="'+esc(it.desc||'')+'" placeholder="Descrição" aria-label="Descrição">')+'</td>'+
+        '<td><select class="cs-mat" aria-label="Matéria-prima"><option value="">'+(it.origem==='ocl'?'Escolha…':'Sem matéria-prima (valor à mão)')+'</option>'+ms.map(function(m){return opt(m.id,m.nome,m.id===it.materialId)}).join('')+'</select></td>'+
+        '<td class="r"><input class="cs-qtd num" type="number" min="0" step="any" value="'+(Math.round(it.qtd*100)/100)+'" aria-label="Quantidade"><div class="small muted">'+esc(it.un||'')+(it.qtdManual&&it.base?' · <button type="button" class="lnk" data-action="custo-auto" data-i="'+i+'">automático</button>':'')+'</div></td>'+
+        '<td class="r">'+(it.materialId?'<span class="num">'+money(it.preco)+'</span>':'<input class="cs-preco num" type="number" min="0" step="0.01" value="'+(it.precoManual||'')+'" aria-label="Preço">')+'</td>'+
+        '<td class="r num"><b>'+money(it.total)+'</b></td><td><button type="button" class="btn sm" data-action="custo-del" data-i="'+i+'" aria-label="Remover item">×</button></td></tr>';
+    });
+    h+='</tbody></table></div>';
+  }
+  if(semMat)h+='<p class="hint" style="color:var(--bad)">'+semMat+' material(is) do SketchUp sem matéria-prima: escolha na lista para entrar no custo. O sistema lembra a escolha.</p>';
+  var v=Number(p.valor)||0,marg=v-c.total;
+  h+='<div class="custo-res"><div><span class="small muted">Custo</span><b class="num">'+money(c.total)+'</b></div>'+
+    '<div><span class="small muted">Valor do projeto</span><b class="num">'+(v?money(v):'—')+'</b></div>'+
+    '<div><span class="small muted">Margem</span><b class="num '+(v&&marg<0?'down':'')+'">'+(v?money(marg)+' · '+n2(marg/v*100,1)+'%':'—')+'</b></div>'+
+    '<div><span class="small muted">Preço sugerido</span><b class="num">'+money(c.total*c.mult)+'</b><label class="small muted">× <input id="cs-mult" type="number" min="1" step="0.1" value="'+c.mult+'" aria-label="Multiplicador do custo" style="width:64px"></label></div></div>';
+  box.innerHTML=h;
+}
+function custoLe(){
+  var c=S.custo&&S.custo.c;if(!c)return;
+  c.perda=num($('#cs-perda').value)||0;c.folga=num($('#cs-folga').value)||0;
+  var mu=$('#cs-mult');if(mu)c.mult=num(mu.value)||c.mult;
+}
+async function subCusto(f){
+  if(!S.custo)return false;
+  custoLe();
+  var c=custoCalc(S.custo.c),pid=S.custo.pid;
+  var guarda={itens:c.itens.map(function(i){var o={desc:i.desc,origem:i.origem,materialId:i.materialId||null,qtd:i.qtd,tipo:i.tipo||null};if(i.base)o.base=i.base;if(i.qtdManual)o.qtdManual=true;if(i.precoManual)o.precoManual=i.precoManual;if(i.nomeSk)o.nomeSk=i.nomeSk;return o}),
+    perda:c.perda,folga:c.folga,mult:c.mult,total:c.total,atualizadoEm:todayISO(),arquivo:c.arquivo||null};
+  // lembra o nome do material do SketchUp na matéria-prima escolhida
+  c.itens.forEach(function(i){
+    if(i.origem!=='ocl'||!i.materialId||!i.nomeSk)return;var m=matById(i.materialId);if(!m)return;
+    var ns=m.nomesSketchup||[];if(ns.some(function(x){return normaliza(x)===normaliza(i.nomeSk)}))return;
+    db.doc('materiais/'+m.id).update({nomesSketchup:ns.concat([i.nomeSk])});m.nomesSketchup=ns.concat([i.nomeSk]);
+  });
+  var ok=await save(function(){return db.doc('projetos/'+pid).update({custo:guarda})},'Custo salvo: '+money(c.total)+'.');
+  if(ok)S.custo=null;
+  return ok;
+}
+async function oclImporta(file){
+  try{
+    var r=lerOpenCutList(await file.text()),c=S.custo.c;
+    c.itens=c.itens.filter(function(i){return i.origem!=='ocl'}).concat(r.grupos.map(function(g){
+      var m=achaMaterial(g.nome)||(g.esp?achaMaterial(g.nome+' '+g.esp+'mm')||achaMaterial(g.nome+' '+g.esp+' mm'):null);
+      return {desc:g.desc,nomeSk:g.nome,origem:'ocl',tipo:g.tipo,materialId:m?m.id:null,base:{area:Math.round(g.area*1000)/1000,metros:g.metros?Math.round(g.metros*100)/100:0,pecas:g.pecas}};
+    }));
+    c.arquivo={nome:file.name,em:todayISO(),linhas:r.linhas};
+    custoDesenha();toast(r.linhas+' peças lidas, '+r.grupos.length+' materiais.');
+  }catch(e){toast(e.message||'Não consegui ler o CSV.',true)}
+}
+
+/* ----- arquivos do projeto ----- */
+var ICONE={skp:'SketchUp',layout:'LayOut',pdf:'PDF',jpg:'Imagem',jpeg:'Imagem',png:'Imagem',webp:'Imagem',dwg:'DWG',dxf:'DXF',obj:'3D',dae:'3D',csv:'Planilha',xlsx:'Planilha',zip:'ZIP'};
+function tamTxt(b){return b>1048576?n2(b/1048576,1)+' MB':n2(b/1024,0)+' KB'}
+function modalArquivos(pid){
+  var p=projById(pid);if(!p)return;
+  var L=p.arquivos||[];
+  openModal('<h2>Arquivos do projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p>'+
+    (L.length?L.map(function(a){
+      var ver=/^(pdf|jpg|jpeg|png|webp)$/.test(a.tipo);
+      return '<div class="pl"><span class="pl-t"><b>'+esc(a.nome)+'</b><span class="small muted">'+(ICONE[a.tipo]||a.tipo)+' · '+tamTxt(a.tamanho||0)+' · '+fmtDate(a.enviadoEm)+'</span></span>'+
+        (a.tipo==='skp'||a.tipo==='layout'?'<button class="btn sm primary" data-action="arq-abrir-pc" data-id="'+esc(a.id)+'" data-nome="'+esc(a.nome)+'">Abrir no SketchUp</button>':'')+
+        (ver?'<a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome))+'" target="_blank" rel="noopener">Ver</a>':'')+
+        '<a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome,true))+'" download="'+esc(a.nome)+'">Baixar</a>'+
+        (S.canWrite?'<button class="btn sm" data-action="arq-del" data-p="'+esc(pid)+'" data-id="'+esc(a.id)+'" aria-label="Remover">×</button>':'')+'</div>';
+    }).join(''):'<div class="sec-empty">Nenhum arquivo. Envie o projeto do SketchUp e, para o celular da obra, o PDF do LayOut ou as imagens das cenas.</div>')+
+    (S.canWrite?'<div class="actions"><label class="btn primary">Enviar arquivos<input type="file" id="arq-in" data-p="'+esc(pid)+'" multiple hidden accept=".skp,.layout,.pdf,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.obj,.dae,.csv,.xlsx,.zip"></label><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>':'')+
+    '<p class="hint">O celular da obra não abre arquivos do SketchUp no Android (a Trimble tirou o SketchUp Viewer da loja). Para a obra, envie também o PDF do LayOut ou as imagens das cenas.</p>');
+}
+async function arqEnvia(pid,files){
+  var novos=[];
+  for(var i=0;i<files.length;i++){
+    toast('Enviando '+(i+1)+' de '+files.length+': '+files[i].name+'…',true);
+    try{
+      var r=await window.KlNet.enviar(files[i]);
+      if(r.status===200&&r.json)novos.push(r.json);else toast((r.json&&r.json.mensagem)||'Não foi possível enviar '+files[i].name+'.',true);
+    }catch(e){toast('Sem conexão com o servidor. O arquivo não foi enviado.',true);break}
+  }
+  if(novos.length){
+    var p=projById(pid);
+    await save(function(){return db.doc('projetos/'+pid).update({arquivos:(p.arquivos||[]).concat(novos)})},novos.length+(novos.length>1?' arquivos enviados.':' arquivo enviado.'));
+    modalArquivos(pid);
+  }
+}
+function arqAbrirPc(el){
+  cobrApi('POST','/api/arquivo/'+encodeURIComponent(el.dataset.id)+'/abrir',{}).then(function(r){
+    if(r){toast('Abrindo no SketchUp…');return}
+    // em outro computador: baixa o arquivo
+    var a=document.createElement('a');a.href=window.arquivoUrl(el.dataset.id,el.dataset.nome,true);a.download=el.dataset.nome||'';document.body.appendChild(a);a.click();a.remove();
+  });
+}
+async function arqDel(el){
+  var pid=el.dataset.p,id=el.dataset.id,p=projById(pid);if(!p)return;
+  if(!window.confirm('Remover este arquivo do projeto?'))return;
+  await save(function(){return db.doc('projetos/'+pid).update({arquivos:(p.arquivos||[]).filter(function(a){return a.id!==id})})},'Arquivo removido.');
+  cobrApi('DELETE','/api/arquivo/'+encodeURIComponent(id));
+  modalArquivos(pid);
+}
+function arquivosCampo(p){
+  var L=(p.arquivos||[]).slice().sort(function(a,b){var o={pdf:0,png:1,jpg:1,jpeg:1,webp:1};return (o[a.tipo]==null?5:o[a.tipo])-(o[b.tipo]==null?5:o[b.tipo])});
+  if(!L.length)return '';
+  return '<div class="cc-arqs">'+L.map(function(a){return '<button class="btn sm" data-action="abrir-arquivo" data-id="'+esc(a.id)+'" data-nome="'+esc(a.nome)+'" data-tipo="'+esc(a.tipo)+'">'+(ICONE[a.tipo]||'Arquivo')+': '+esc(a.nome)+'</button>'}).join('')+'</div>';
+}
+function abrirArquivoCampo(el){
+  var t=el.dataset.tipo||'',u=window.arquivoUrl(el.dataset.id,el.dataset.nome);
+  // imagem abre na própria tela (também sem internet, depois de vista uma vez)
+  if(/^(jpg|jpeg|png|webp)$/.test(t)){openModal('<h2>'+esc(el.dataset.nome)+'</h2><img src="'+esc(u)+'" alt="'+esc(el.dataset.nome)+'" style="width:100%;border-radius:6px"><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>');return}
+  if(window.KlApp&&window.KlApp.abrirArquivo){toast('Abrindo '+el.dataset.nome+'…');window.KlApp.abrirArquivo(el.dataset.id,el.dataset.nome);return}
+  var a=document.createElement('a');a.href=u;a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
+}
+document.addEventListener('kl-arquivo',function(e){
+  var d=e.detail||{},tipo=(String(d.id).split('.')[1]||'');
+  if(d.estado==='erro')toast('Sem conexão com o servidor. Abra o arquivo uma vez com o Wi-Fi da marcenaria: depois ele fica guardado no celular.',true);
+  else if(d.estado==='semapp')toast(tipo==='skp'?'Este celular não tem app que abra arquivos do SketchUp. Peça ao escritório o PDF ou as imagens do projeto.':'Nenhum app deste celular abre este tipo de arquivo.',true);
+});
+
+/* ----- configuração: notas da Receita ----- */
+function nfeCfgHTML(){
+  return '<h2>Notas de compra pela Receita</h2><div class="banner"><span>Com o certificado A1 da empresa, o servidor busca na Receita as notas emitidas contra o CNPJ da Klistocch, dá ciência da operação e importa os itens. Consulta no máximo uma vez por hora, como a Receita exige.</span></div>'+
+    '<div id="nf-box"><label class="chk"><input type="checkbox" id="nf-lig"> Buscar notas automaticamente</label>'+
+    '<div class="two">'+fld('nf-cnpj','CNPJ da empresa','<input id="nf-cnpj" type="text" inputmode="numeric" placeholder="00.000.000/0000-00">')+
+    fld('nf-uf','UF','<select id="nf-uf">'+['AC','AL','AM','AP','BA','CE','DF','ES','GO','MA','MG','MS','MT','PA','PB','PE','PI','PR','RJ','RN','RO','RR','RS','SC','SE','SP','TO'].map(function(u){return opt(u,u,u==='PR')}).join('')+'</select>')+'</div>'+
+    '<div class="two">'+fld('nf-cert','Certificado digital','<select id="nf-cert"><option value="">Cadastre em Certificado digital</option></select>')+
+    fld('nf-amb','Ambiente','<select id="nf-amb">'+opt('producao','Produção (notas reais)',true)+opt('homologacao','Homologação (teste)')+'</select>')+'</div>'+
+    '<p class="hint" id="nf-st"></p>'+
+    '<div class="actions"><button type="button" class="btn" data-action="nfe-agora">Buscar agora</button><span class="sp"></span><button type="button" class="btn primary" data-action="nfe-salvar">Salvar</button></div></div>';
+}
+function nfePreenche(r){
+  if(!$('#nf-box'))return;
+  $('#nf-lig').checked=r.ligado;$('#nf-cnpj').value=r.cnpj?fmtDoc(r.cnpj):'';$('#nf-uf').value=r.uf||'PR';$('#nf-amb').value=r.ambiente||'producao';
+  $('#nf-cert').innerHTML='<option value="">'+(r.certificados.length?'Escolha…':'Cadastre em Certificado digital')+'</option>'+r.certificados.map(function(c){return opt(c.id,c.nome+(c.titular?' · '+c.titular:''),c.id===r.certificado)}).join('');
+  var st=[];
+  if(!r.assinaturaDisponivel)st.push('A ciência da operação é assinada pelo Windows: funciona no computador do servidor.');
+  if(r.ultimaRodada)st.push(r.ultimaRodada.erro?'Última consulta falhou: '+r.ultimaRodada.erro:'Última consulta: '+new Date(r.ultimaRodada.em).toLocaleString('pt-BR')+(r.ultimo?' · '+r.ultimo.xMotivo:'')+'.');
+  if(r.aguardandoXml)st.push(r.aguardandoXml+' nota(s) aguardando o XML completo da Receita.');
+  if(r.proxima&&new Date(r.proxima)>new Date())st.push('Próxima consulta liberada às '+new Date(r.proxima).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.');
+  (r.errosCiencia||[]).forEach(function(x){st.push('Ciência recusada ('+x.chave.slice(-8)+'): '+x.erro)});
+  $('#nf-st').textContent=st.join(' ');
+}
+function nfeCarregar(){
+  if(!$('#nf-box'))return;
+  window.KlNet.api('GET','/api/nfe/config').then(function(r){
+    if(r.status===200)return nfePreenche(r.json);
+    var b=$('#nf-box');if(b)b.innerHTML='<p class="muted small">'+(r.status===403?'Configure no computador do servidor.':'Não foi possível ler a configuração.')+'</p>';
+  },function(){});
+}
+function nfeSalvar(el){
+  el.disabled=true;
+  cobrApi('POST','/api/nfe/config',{ligado:$('#nf-lig').checked,cnpj:$('#nf-cnpj').value,uf:$('#nf-uf').value,ambiente:$('#nf-amb').value,certificado:$('#nf-cert').value}).then(function(r){
+    el.disabled=false;if(r){nfePreenche(r);toast(r.ligado?'Busca de notas ligada. A primeira consulta sai em instantes.':'Configuração salva.')}
+  });
+}
+
 /* ---------- inicialização ---------- */
 function sub(nome){
   db.collection(nome).onSnapshot(function(snap){
@@ -2182,6 +2724,7 @@ async function init(){
   renderControls();
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
+  if(!window.KL_CAMPO){sub('materiais');sub('notas')}
   render();
 }
 init();
@@ -2199,6 +2742,7 @@ init();
 #demo-faixa button#demo-modo{background:#fff;color:#2b2622;border-color:#fff}
 #demo-faixa button:focus-visible{outline:2px solid #F5886C;outline-offset:2px}
 body.com-demo{padding-bottom:84px}
+body:has(#modal .modal-wrap) #demo-faixa{display:none}
 #demo-faixa .c{display:none}
 @media (max-width:560px){#demo-faixa .demo-txt,#demo-faixa .l{display:none}#demo-faixa .c{display:inline}#demo-faixa{flex-wrap:nowrap;gap:8px}#demo-faixa button{padding:7px 10px}}
 </style>
