@@ -12,6 +12,7 @@
 const crypto = require('crypto');
 const { ErroCobranca } = require('./cobranca-erro');
 const { configSicredi, criaSicredi, situacaoParaPagamento } = require('./sicredi');
+const parcelas_ = require('./parcelas');
 
 const BASES = { sandbox: 'https://api-sandbox.asaas.com/v3', producao: 'https://api.asaas.com/v3' };
 const TIMEOUT_MS = 15000;
@@ -116,6 +117,21 @@ function parcelaComPagamento(par, pg, evento) {
   return novo;
 }
 
+// Relê o projeto e altera só a parcela indicada (pelo id), para não desfazer o que outra tela gravou
+// enquanto o banco respondia. fn recebe a parcela atual e devolve a nova (ou a mesma, para não gravar).
+function mudaParcela(ctx, projetoId, parcelaId, indice, fn) {
+  const p = ctx.db.cols.projetos[projetoId];
+  if (!p) return null;
+  const ps = Array.isArray(p.parcelas) ? p.parcelas.slice() : [];
+  const i = parcelas_.posicao(ps, parcelaId, indice);
+  if (i < 0) return null;
+  const novo = fn(ps[i]);
+  if (novo === ps[i]) return novo;
+  ps[i] = novo;
+  ctx.aplicar('update', 'projetos', projetoId, { parcelas: ps });
+  return novo;
+}
+
 // ---------- emitir boleto ----------
 function pagadorDe(cli) {
   const doc = soDigitos(cli.cpfCnpj);
@@ -130,13 +146,27 @@ function pagadorDe(cli) {
   return p;
 }
 
-async function emitirBoleto(ctx, projetoId, indice) {
+// parcelas com emissão em andamento neste servidor (dois cliques não geram dois boletos)
+const emitindoAgora = new Set();
+
+async function emitirBoleto(ctx, projetoId, indice, parcelaId) {
   const { db, aplicar } = ctx;
-  const p = db.cols.projetos[projetoId];
+  let p = db.cols.projetos[projetoId];
   if (!p) throw new ErroCobranca('nao_encontrado', 'Projeto não encontrado.', 404);
-  const parcelas = Array.isArray(p.parcelas) ? p.parcelas.slice() : [];
-  const par = parcelas[indice];
-  if (!par) throw new ErroCobranca('nao_encontrado', 'Parcela não encontrada.', 404);
+  // parcelas antigas ainda sem id ganham um agora: a partir daqui a parcela é achada pelo id
+  if ((p.parcelas || []).some((x) => x && !x.id)) { aplicar('update', 'projetos', projetoId, { parcelas: parcelas_.comIds(p.parcelas) }); p = db.cols.projetos[projetoId]; }
+  const i0 = parcelas_.posicao(p.parcelas, parcelaId, indice);
+  const par = i0 >= 0 ? p.parcelas[i0] : null;
+  if (!par) throw new ErroCobranca('nao_encontrado', 'Parcela não encontrada. Atualize a tela e tente de novo.', 404);
+  const chaveTrava = projetoId + ':' + par.id;
+  if (emitindoAgora.has(chaveTrava)) throw new ErroCobranca('em_andamento', 'O boleto desta parcela já está sendo gerado. Aguarde alguns segundos.', 409);
+  emitindoAgora.add(chaveTrava);
+  try { return await emitir(ctx, projetoId, par.id, p, par); }
+  finally { emitindoAgora.delete(chaveTrava); }
+}
+
+async function emitir(ctx, projetoId, pid, p, par) {
+  const { db, aplicar } = ctx;
   if (par.pagoEm) throw new ErroCobranca('ja_paga', 'Esta parcela já está paga.', 409);
   if (par.cobranca && par.cobranca.id && par.cobranca.status !== 'cancelada') return par.cobranca;
 
@@ -153,10 +183,7 @@ async function emitirBoleto(ctx, projetoId, indice) {
     throw new ErroCobranca('verificar', 'Um boleto desta parcela pode ter sido registrado antes de uma falha. Confira no Internet Banking do Sicredi antes de gerar outro.', 409);
   }
   const ref = jaTem || ('KL' + crypto.randomBytes(sic ? 4 : 6).toString('hex'));
-  if (!jaTem) {
-    parcelas[indice] = Object.assign({}, par, { cobranca: { ref: ref, status: 'emitindo' } });
-    aplicar('update', 'projetos', projetoId, { parcelas });
-  }
+  if (!jaTem) mudaParcela(ctx, projetoId, pid, null, (x) => Object.assign({}, x, { cobranca: { ref: ref, status: 'emitindo' } }));
 
   let cobranca;
   if (sic) {
@@ -166,10 +193,7 @@ async function emitirBoleto(ctx, projetoId, indice) {
     } catch (e) {
       // o banco recusou ou nem recebeu o pedido: nada foi registrado, então libera a parcela para nova tentativa
       if (e instanceof ErroCobranca && ['sem_chave', 'chave_invalida', 'recusado'].includes(e.codigo)) {
-        const limpa = Object.assign({}, parcelas[indice]);
-        delete limpa.cobranca;
-        const ps = Array.isArray(db.cols.projetos[projetoId].parcelas) ? db.cols.projetos[projetoId].parcelas.slice() : [];
-        if (ps[indice]) { ps[indice] = limpa; aplicar('update', 'projetos', projetoId, { parcelas: ps }); }
+        mudaParcela(ctx, projetoId, pid, null, (x) => { if (!x.cobranca || x.cobranca.ref !== ref) return x; const l = Object.assign({}, x); delete l.cobranca; return l; });
       }
       throw e;
     }
@@ -191,61 +215,61 @@ async function emitirBoleto(ctx, projetoId, indice) {
     }
     cobranca = { ref, id: pg.id, status: statusInterno(pg.status), url: pg.bankSlipUrl || '', fatura: pg.invoiceUrl || '', emitidaEm: hoje() };
   }
-  // relê o projeto: pode ter mudado enquanto falava com o Asaas
-  const atual = db.cols.projetos[projetoId];
-  const ps = Array.isArray(atual.parcelas) ? atual.parcelas.slice() : [];
-  if (ps[indice]) {
-    ps[indice] = Object.assign({}, ps[indice], { cobranca });
-    aplicar('update', 'projetos', projetoId, { parcelas: ps });
-  }
+  // relê o projeto: pode ter mudado enquanto falava com o banco
+  const gravou = mudaParcela(ctx, projetoId, pid, null, (x) => Object.assign({}, x, { cobranca }));
+  if (!gravou) console.error('Boleto ' + cobranca.id + ' emitido, mas a parcela ' + pid + ' do projeto ' + projetoId + ' não existe mais.');
   return cobranca;
 }
 
 // ---------- verificar pagamentos (funciona sem internet pública) ----------
+let verificando = null;
 async function verificarPagamentos(ctx) {
-  const { db, aplicar } = ctx;
+  // uma verificação por vez (a automática e o botão podem coincidir)
+  if (verificando) return verificando;
+  verificando = verificarAgora(ctx);
+  try { return await verificando; } finally { verificando = null; }
+}
+async function verificarAgora(ctx) {
+  const { db } = ctx;
   const sic = ctx.asaas.banco === 'sicredi';
   const g = criaGateway(ctx.asaas);
   const sg = sic ? criaSicredi(ctx.asaas.sicredi) : null;
   const r = { conferidas: 0, pagas: 0, erros: 0 };
+  // lista o que conferir; cada resultado é gravado relendo a parcela na hora
+  const fila = [];
   for (const pid of Object.keys(db.cols.projetos)) {
-    const p = db.cols.projetos[pid];
-    const parcelas = Array.isArray(p.parcelas) ? p.parcelas.slice() : [];
-    let mudou = false;
-    for (let i = 0; i < parcelas.length; i++) {
-      const c = parcelas[i] && parcelas[i].cobranca;
-      if (!c || !c.id || c.status === 'paga' || c.status === 'cancelada') continue;
-      try {
-        let pg;
-        if (sic) { const j = await sg.consultar(c.id); pg = situacaoParaPagamento(j && j.situacao, j && j.dadosLiquidacao); }
-        else pg = await g.chamar('GET', '/payments/' + encodeURIComponent(c.id), undefined, 2);
-        r.conferidas++;
-        const novo = parcelaComPagamento(parcelas[i], pg, null);
-        if (novo !== parcelas[i]) { parcelas[i] = novo; mudou = true; }
-        if (novo.cobranca && novo.cobranca.status === 'paga') r.pagas++;
-      } catch (e) {
-        r.erros++;
-        if (e instanceof ErroCobranca && ['sem_chave', 'chave_invalida', 'sem_conexao', 'indisponivel'].includes(e.codigo)) return Object.assign(r, { parou: e.codigo, mensagem: e.message });
-      }
+    (db.cols.projetos[pid].parcelas || []).forEach((x, i) => {
+      const c = x && x.cobranca;
+      if (c && c.id && c.status !== 'paga' && c.status !== 'cancelada') fila.push({ pid, parcelaId: x.id || null, i, cid: c.id });
+    });
+  }
+  for (const it of fila) {
+    try {
+      let pg;
+      if (sic) { const j = await sg.consultar(it.cid); pg = situacaoParaPagamento(j && j.situacao, j && j.dadosLiquidacao); }
+      else pg = await g.chamar('GET', '/payments/' + encodeURIComponent(it.cid), undefined, 2);
+      r.conferidas++;
+      const novo = mudaParcela(ctx, it.pid, it.parcelaId, it.i, (x) => (x.cobranca && x.cobranca.id === it.cid ? parcelaComPagamento(x, pg, null) : x));
+      if (novo && novo.cobranca && novo.cobranca.status === 'paga') r.pagas++;
+    } catch (e) {
+      r.erros++;
+      if (e instanceof ErroCobranca && ['sem_chave', 'chave_invalida', 'sem_conexao', 'indisponivel'].includes(e.codigo)) return Object.assign(r, { parou: e.codigo, mensagem: e.message });
     }
-    if (mudou) aplicar('update', 'projetos', pid, { parcelas });
   }
   return r;
 }
 
 // ---------- parcela travada em "emitindo" ----------
 // Usado quando a conexão caiu no meio da emissão e a pessoa já conferiu no banco que o boleto não foi registrado.
-function liberarParcela(ctx, projetoId, indice) {
+function liberarParcela(ctx, projetoId, indice, parcelaId) {
   const p = ctx.db.cols.projetos[projetoId];
   if (!p) throw new ErroCobranca('nao_encontrado', 'Projeto não encontrado.', 404);
-  const ps = Array.isArray(p.parcelas) ? p.parcelas.slice() : [];
-  const par = ps[indice];
+  const i = parcelas_.posicao(p.parcelas, parcelaId, indice);
+  const par = i >= 0 ? p.parcelas[i] : null;
   if (!par) throw new ErroCobranca('nao_encontrado', 'Parcela não encontrada.', 404);
   if (!par.cobranca || par.cobranca.status !== 'emitindo') throw new ErroCobranca('nao_travada', 'Esta parcela não está com boleto pendente.', 409);
-  const limpa = Object.assign({}, par);
-  delete limpa.cobranca;
-  ps[indice] = limpa;
-  ctx.aplicar('update', 'projetos', projetoId, { parcelas: ps });
+  if (emitindoAgora.has(projetoId + ':' + par.id)) throw new ErroCobranca('em_andamento', 'O boleto desta parcela está sendo gerado agora. Aguarde.', 409);
+  mudaParcela(ctx, projetoId, par.id || null, i, (x) => { const l = Object.assign({}, x); delete l.cobranca; return l; });
   return { ok: true };
 }
 

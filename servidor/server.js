@@ -16,6 +16,7 @@ const certificado = require('./certificado');
 const segredo = require('./segredo');
 const notas = require('./notas');
 const sefaz = require('./sefaz');
+const parcelas = require('./parcelas');
 
 const RAIZ = __dirname;
 // Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
@@ -32,13 +33,53 @@ const MAX_JSON = 2 * 1024 * 1024;
 
 for (const d of [DADOS, FOTOS, BACKUP, ARQUIVOS]) fs.mkdirSync(d, { recursive: true });
 
+// ---------- gravação segura ----------
+// grava num arquivo temporário, força a ida ao disco (fsync) e só então troca pelo definitivo:
+// uma queda de energia deixa o arquivo antigo ou o novo, nunca um pela metade.
+function gravarArquivoSeguro(arq, texto, sufixo) {
+  const tmp = arq + (sufixo || '.tmp');
+  const fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, texto); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  for (let n = 5; ; n--) {
+    try { fs.renameSync(tmp, arq); return; }
+    catch (e) { if (n <= 1) throw e; const ate = Date.now() + 200; while (Date.now() < ate) { /* antivírus segurando o arquivo */ } }
+  }
+}
+// avisos que a tela do escritório mostra (dados recuperados de backup etc.)
+const avisos = [];
+function avisar(texto) { avisos.push({ em: new Date().toISOString(), texto }); console.error('AVISO: ' + texto); }
+function guardarIlegivel(arq) {
+  const ruim = arq + '.ilegivel-' + Date.now();
+  try { fs.copyFileSync(arq, ruim); } catch (e) { /* segue */ }
+  return ruim;
+}
+
 // ---------- configuração (porta e chave de acesso) ----------
 let cfg = {};
-try { cfg = JSON.parse(fs.readFileSync(CFG_ARQ, 'utf8')); } catch (e) { cfg = {}; }
+function lerJson(arq) { return JSON.parse(fs.readFileSync(arq, 'utf8')); }
+if (fs.existsSync(CFG_ARQ)) {
+  try { cfg = lerJson(CFG_ARQ); }
+  catch (e) {
+    const ruim = guardarIlegivel(CFG_ARQ);
+    try { cfg = lerJson(CFG_ARQ + '.bak'); avisar('As configurações estavam danificadas e foram recuperadas da última cópia. O arquivo danificado ficou em ' + ruim + '.'); }
+    catch (e2) { cfg = {}; avisar('As configurações estavam danificadas e não havia cópia. Confira banco, certificado, Receita e backup em Configurações, e passe a nova chave aos celulares. O arquivo danificado ficou em ' + ruim + '.'); }
+  }
+}
+if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) cfg = {};
 if (!cfg.porta) cfg.porta = 8787;
 if (!cfg.chave) cfg.chave = String(crypto.randomInt(100000, 1000000));
 if (!cfg.chaveCampo || cfg.chaveCampo === cfg.chave) cfg.chaveCampo = String(crypto.randomInt(100000, 1000000));
-function salvarConfig() { try { fs.writeFileSync(CFG_ARQ, JSON.stringify(cfg, null, 2)); } catch (e) { /* segue */ } }
+// guarda também a versão anterior (config.json.bak) para recuperar se o arquivo se perder
+function salvarConfig() {
+  try {
+    const texto = JSON.stringify(cfg, null, 2);
+    let atual = null;
+    try { atual = fs.readFileSync(CFG_ARQ, 'utf8'); } catch (e) { atual = null; }
+    if (atual === texto) return;
+    if (atual) { try { JSON.parse(atual); gravarArquivoSeguro(CFG_ARQ + '.bak', atual); } catch (e) { /* atual ilegível: não vira cópia */ } }
+    gravarArquivoSeguro(CFG_ARQ, texto);
+  } catch (e) { console.error('Erro ao gravar a configuração:', e.message); }
+}
 segredo.protegerTudo(cfg); // no Windows, cifra senhas que ainda estejam em texto
 salvarConfig();
 // configuração da cobrança com as senhas abertas (só em memória)
@@ -46,27 +87,64 @@ const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
 let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} } };
-try {
-  const lido = JSON.parse(fs.readFileSync(DB_ARQ, 'utf8'));
-  if (lido && lido.cols) { db = lido; for (const c of COLS) if (!db.cols[c]) db.cols[c] = {}; }
-} catch (e) {
+function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
+// o backup mais recente que abre (cópias do dia guardadas neste computador)
+function ultimoBackupBom() {
+  let nomes = [];
+  try { nomes = fs.readdirSync(BACKUP).filter((f) => /^db-.*\.json$/.test(f)).sort().reverse(); } catch (e) { nomes = []; }
+  for (const n of nomes) { try { const o = lerJson(path.join(BACKUP, n)); if (bancoValido(o)) return { nome: n, db: o }; } catch (e) { /* tenta o anterior */ } }
+  return null;
+}
+{
+  let lido = null, problema = '';
   if (fs.existsSync(DB_ARQ)) {
-    const ruim = DB_ARQ + '.ilegivel-' + Date.now();
-    try { fs.copyFileSync(DB_ARQ, ruim); console.error('Aviso: db.json ilegível, cópia guardada em ' + ruim); } catch (e2) { /* segue */ }
+    try { lido = lerJson(DB_ARQ); if (!bancoValido(lido)) { lido = null; problema = 'danificados'; } } catch (e) { problema = 'danificados'; }
+  } else if (ultimoBackupBom()) problema = 'ausentes';
+  if (problema) {
+    const ruim = problema === 'danificados' ? guardarIlegivel(DB_ARQ) : '';
+    const bk = ultimoBackupBom();
+    if (!bk) {
+      // não sobe vazio: os celulares apagariam o que têm guardado e a próxima gravação cobriria o arquivo
+      console.error('\nOs dados (db.json) estão ' + problema + ' e não há backup neste computador para recuperar.' + (ruim ? ' Cópia do arquivo em ' + ruim + '.' : '') +
+        '\nRestaure uma cópia do backup externo (pasta Klistocch-backup) como db.json na pasta dos dados e ligue de novo.');
+      process.exit(2);
+    }
+    lido = bk.db;
+    // salto na numeração: toda tela e celular recebe a lista inteira de novo (não mistura com o que tinha antes)
+    lido.seq = (Number(lido.seq) || 0) + 1000000;
+    avisar('Os dados do servidor estavam ' + problema + ' e foram recuperados do backup ' + bk.nome + '. O que foi feito depois desse backup pode faltar: confira os últimos lançamentos.' + (ruim ? ' O arquivo danificado ficou em ' + ruim + '.' : ''));
   }
+  if (lido) { db = lido; for (const c of COLS) if (!db.cols[c] || typeof db.cols[c] !== 'object') db.cols[c] = {}; }
+  // parcelas antigas ganham id (o boleto passa a ser achado pelo id, não pela posição)
+  for (const p of Object.values(db.cols.projetos)) if (p && Array.isArray(p.parcelas) && p.parcelas.some((x) => x && !x.id)) { p.parcelas = parcelas.comIds(p.parcelas); problema = problema || 'migrou'; }
+  if (problema === 'migrou') db.seq += 1; // as telas recebem a lista nova inteira
+  if (problema) { try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db)); } catch (e) { /* tenta de novo na próxima gravação */ } }
 }
 const log = []; // últimas operações para os celulares acompanharem
 let sujo = false, gravando = false;
+let geracao = 0; // muda a cada gravação imediata: uma gravação em segundo plano mais velha não cobre a nova
 function gravarAgora() {
   if (gravando) { sujo = true; return; }
   gravando = true; sujo = false;
   const tmp = DB_ARQ + '.tmp';
-  fs.writeFile(tmp, JSON.stringify(db), (err) => {
+  const minha = geracao;
+  gravarComSync(tmp, JSON.stringify(db), (err) => {
     if (err) { console.error('Erro ao gravar os dados:', err.message); return falhou(); }
     renomear(5);
   });
+  // grava e força a ida ao disco antes de trocar o arquivo
+  function gravarComSync(arq, texto, cb) {
+    fs.open(arq, 'w', (e, fd) => {
+      if (e) return cb(e);
+      fs.write(fd, texto, (e2) => {
+        if (e2) return fs.close(fd, () => cb(e2));
+        fs.fsync(fd, (e3) => fs.close(fd, (e4) => cb(e3 || e4 || null)));
+      });
+    });
+  }
   // no Windows o antivírus ou o backup podem segurar o arquivo por um instante: tenta de novo
   function renomear(n) {
+    if (minha !== geracao) { fs.unlink(tmp, () => {}); return fim(); }
     fs.rename(tmp, DB_ARQ, (e) => {
       if (!e) return fim();
       if (n > 1) return setTimeout(() => renomear(n - 1), 200);
@@ -82,9 +160,10 @@ function agendarGravacao() { clearTimeout(tmrGravar); tmrGravar = setTimeout(gra
 // gravação imediata ao desligar (não espera o intervalo)
 function gravarSincrono() {
   clearTimeout(tmrGravar);
-  const tmp = DB_ARQ + '.saida.tmp';
-  try { fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, DB_ARQ); }
-  catch (e) { try { fs.writeFileSync(DB_ARQ, JSON.stringify(db)); } catch (e2) { console.error('Erro ao gravar os dados ao sair:', e2.message); } }
+  geracao++;
+  sujo = false;
+  try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db), '.saida.tmp'); }
+  catch (e) { console.error('Erro ao gravar os dados ao sair:', e.message); agendarGravacao(); }
 }
 
 function aplicar(op, coll, id, data) {
@@ -127,14 +206,10 @@ async function backupExterno() {
     if (fs.existsSync(DB_ARQ)) await fs.promises.copyFile(DB_ARQ, path.join(base, 'db-' + dataLocal() + '.json'));
     const dias = (await fs.promises.readdir(base)).filter((f) => /^db-.*\.json$/.test(f)).sort();
     while (dias.length > 30) await fs.promises.unlink(path.join(base, dias.shift()));
-    const ja = new Set(await fs.promises.readdir(path.join(base, 'fotos')));
-    let novas = 0;
-    for (const f of await fs.promises.readdir(FOTOS)) {
-      if (ja.has(f) || !/^[a-f0-9]{16}\.(jpg|png|webp|gif)$/.test(f)) continue;
-      await fs.promises.copyFile(path.join(FOTOS, f), path.join(base, 'fotos', f));
-      novas++;
-    }
-    estadoBackup = { ultimo: new Date().toISOString(), fotos: novas, erro: '' };
+    const novas = await copiarNovos(FOTOS, path.join(base, 'fotos'), /^[a-f0-9]{16}\.(jpg|png|webp|gif)$/);
+    // arquivos do projeto (SketchUp, PDF, imagens): também ficam fora do computador
+    const arqs = await copiarNovos(ARQUIVOS, path.join(base, 'arquivos'), /^[a-f0-9]{16}\.[a-z0-9]{2,6}$/);
+    estadoBackup = { ultimo: new Date().toISOString(), fotos: novas, arquivos: arqs, erro: '' };
   } catch (e) {
     estadoBackup = Object.assign({}, estadoBackup, { erro: e.message, tentativa: new Date().toISOString() });
     console.error('Backup externo:', e.message);
@@ -143,7 +218,42 @@ async function backupExterno() {
   }
   return estadoBackup;
 }
-function backup() { backupLocal(); backupExterno(); }
+// copia para o destino o que ainda não está lá (fotos e arquivos nunca mudam depois de enviados)
+async function copiarNovos(origem, destino, padrao) {
+  await fs.promises.mkdir(destino, { recursive: true });
+  const ja = new Set(await fs.promises.readdir(destino));
+  let n = 0;
+  for (const f of await fs.promises.readdir(origem)) {
+    if (ja.has(f) || !padrao.test(f)) continue;
+    const tmp = path.join(destino, f + '.parcial');
+    await fs.promises.copyFile(path.join(origem, f), tmp);
+    await fs.promises.rename(tmp, path.join(destino, f));
+    n++;
+  }
+  return n;
+}
+// foto ou arquivo excluído vai para a lixeira (some depois de 30 dias), nunca direto para o nada
+function paraLixeira(pasta, nome) {
+  const lix = path.join(pasta, 'lixeira');
+  fs.mkdirSync(lix, { recursive: true });
+  try { fs.renameSync(path.join(pasta, nome), path.join(lix, nome)); const agora = new Date(); fs.utimesSync(path.join(lix, nome), agora, agora); } catch (e) { /* já não existe */ }
+}
+function limparLixeira() {
+  for (const pasta of [FOTOS, ARQUIVOS]) {
+    const lix = path.join(pasta, 'lixeira');
+    try {
+      for (const f of fs.readdirSync(lix)) {
+        const a = path.join(lix, f);
+        if (Date.now() - fs.statSync(a).mtimeMs > 30 * 24 * 3600 * 1000) fs.unlinkSync(a);
+      }
+    } catch (e) { /* sem lixeira */ }
+  }
+}
+// algum projeto ainda usa esta foto ou este arquivo?
+function emUso(campo, id) {
+  return Object.values(db.cols.projetos).some((p) => (campo === 'fotos' ? (p.fotos || []).includes(id) : (p.arquivos || []).some((a) => a && a.id === id)));
+}
+function backup() { backupLocal(); backupExterno(); limparLixeira(); }
 setTimeout(backup, 5000);
 setInterval(backup, 3600 * 1000);
 // confere se a pasta existe e aceita gravação
@@ -215,7 +325,8 @@ function autorizado(req, url) {
 const CAMPO_CLIENTE = ['nome', 'telefone', 'endereco', 'complemento', 'bairro', 'cidade', 'uf', 'cep'];
 const CAMPO_PROJETO = ['clienteId', 'nome', 'material', 'status', 'fotos', 'obs', 'inicioProducao', 'fimProducao', 'instalacaoEm', 'instalacaoHora', 'instalacaoDias', 'previsao', 'garantiaMeses', 'entregueEm', 'fechouEm', 'criadoEm', 'arquivos'];
 const CAMPO_STATUS = ['producao', 'instalacao'];
-const CAMPO_EDITA = ['status', 'fechouEm', 'entregueEm', 'garantiaMeses', 'fotos'];
+// o celular não apaga fotos: "fotos" vindo dele vale como acréscimo (apps antigos mandam a lista inteira)
+const CAMPO_EDITA = ['status', 'fechouEm', 'entregueEm', 'garantiaMeses', 'fotos', 'fotosAdd'];
 function recorte(doc, campos) {
   const o = {};
   for (const k of campos) if (doc[k] !== undefined) o[k] = doc[k];
@@ -227,11 +338,17 @@ function paraCampo(coll, doc) {
   if (coll === 'projetos') return doc && CAMPO_STATUS.includes(doc.status) ? recorte(doc, CAMPO_PROJETO) : null;
   return undefined; // ocorrências, configurações, matérias-primas e notas (preços) não vão para a obra
 }
+// só os clientes dos serviços em andamento vão para o celular
 function colsCampo(cols) {
   const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} };
-  for (const id of Object.keys(cols.clientes)) r.clientes[id] = recorte(cols.clientes[id], CAMPO_CLIENTE);
   for (const id of Object.keys(cols.projetos)) { const d = paraCampo('projetos', cols.projetos[id]); if (d) r.projetos[id] = d; }
+  for (const p of Object.values(r.projetos)) { const c = cols.clientes[p.clienteId]; if (c) r.clientes[p.clienteId] = recorte(c, CAMPO_CLIENTE); }
   return r;
+}
+// pedido de boleto: projeto + parcela (pelo id; a posição fica para telas antigas)
+function pedidoParcela(m) {
+  const id = /^[A-Za-z0-9_-]{1,64}$/;
+  return id.test(String(m.projetoId)) && (m.parcelaId ? id.test(String(m.parcelaId)) : Number.isInteger(m.indice));
 }
 function json(res, status, obj) {
   const corpo = JSON.stringify(obj);
@@ -314,11 +431,13 @@ async function consultarReceita(automatica, forcar) {
     const ctx = { db, aplicar, cfg, certificado: cert, forcar: !!forcar };
     if (opcoes) { ctx.urls = opcoes.urls; ctx.opcoesTls = { inseguroSoParaTeste: true }; if (opcoes.assinaturaFalsa) ctx.assinar = (xml, id) => xml.replace('</evento>', '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo/></Signature></evento>'); }
     const r = await sefaz.rodada(ctx);
+    gravarSincrono(); // as notas no disco antes de guardar o novo NSU: queda de energia não pula notas
     n.estado = n.estado || {};
     n.estado.ultimaRodada = Object.assign({ em: new Date().toISOString(), automatica: !!automatica }, r);
     salvarConfig();
     return r;
   } catch (e) {
+    gravarSincrono();
     n.estado = n.estado || {};
     n.estado.ultimaRodada = { em: new Date().toISOString(), erro: e.message };
     salvarConfig();
@@ -454,9 +573,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/cobranca/emitir' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
-        if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId)) || !Number.isInteger(m.indice)) return json(res, 400, { erro: 'pedido' });
+        if (!pedidoParcela(m)) return json(res, 400, { erro: 'pedido' });
         try {
-          const c = await cobranca.emitirBoleto({ db, aplicar, asaas: cfgCobranca() }, String(m.projetoId), m.indice);
+          const c = await cobranca.emitirBoleto({ db, aplicar, asaas: cfgCobranca() }, String(m.projetoId), m.indice, m.parcelaId || null);
           return json(res, 200, c);
         } catch (e) {
           if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message });
@@ -469,8 +588,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/cobranca/liberar' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
-        if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId)) || !Number.isInteger(m.indice)) return json(res, 400, { erro: 'pedido' });
-        try { return json(res, 200, cobranca.liberarParcela({ db, aplicar }, String(m.projetoId), m.indice)); }
+        if (!pedidoParcela(m)) return json(res, 400, { erro: 'pedido' });
+        try { return json(res, 200, cobranca.liberarParcela({ db, aplicar }, String(m.projetoId), m.indice, m.parcelaId || null)); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       // configuração do banco: só no próprio computador (as senhas não passam pela rede)
@@ -527,7 +646,11 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { id, nome, tipo: ext, tamanho, enviadoEm: dataLocal() });
       }
       let ma = p.match(/^\/api\/arquivo\/([a-f0-9]{16}\.[a-z0-9]{2,6})(\/abrir)?$/);
-      if (ma && req.method === 'DELETE' && !ma[2]) { try { fs.unlinkSync(path.join(ARQUIVOS, ma[1])); } catch (e) { /* já não existe */ } return json(res, 200, { ok: true }); }
+      if (ma && req.method === 'DELETE' && !ma[2]) {
+        if (emUso('arquivos', ma[1])) return json(res, 409, { erro: 'em_uso', mensagem: 'O arquivo ainda está em um projeto.' });
+        paraLixeira(ARQUIVOS, ma[1]);
+        return json(res, 200, { ok: true });
+      }
       if (ma && req.method === 'POST' && ma[2]) {
         // abre o arquivo no programa do Windows (SketchUp para .skp). Só no computador do servidor.
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador', mensagem: 'Abrir direto no programa só funciona no computador do servidor. Baixe o arquivo neste computador.' });
@@ -592,20 +715,19 @@ const server = http.createServer(async (req, res) => {
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
 
+      if (p === '/api/avisos' && req.method === 'GET') return json(res, 200, { avisos: campo ? [] : avisos });
       if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: campo ? colsCampo(db.cols) : db.cols });
       if (p === '/api/changes' && req.method === 'GET') {
         const desde = Number(url.searchParams.get('since')) || 0;
         if (desde === db.seq) return json(res, 200, { seq: db.seq, full: false, ops: [] });
         const primeiro = log.length ? log[0].seq : db.seq + 1;
         if (desde > db.seq || desde < primeiro - 1) return json(res, 200, { seq: db.seq, full: true, cols: campo ? colsCampo(db.cols) : db.cols });
-        let ops = log.filter((o) => o.seq > desde);
+        const ops = log.filter((o) => o.seq > desde);
+        // celular: quando muda cliente ou projeto, recebe a lista recortada inteira (é pequena).
+        // Assim o cliente aparece junto com o serviço e some quando o serviço termina.
         if (campo) {
-          ops = ops.map((o) => {
-            const d = paraCampo(o.coll, o.doc);
-            if (d === undefined) return null;
-            if (d === null) return { seq: o.seq, coll: o.coll, id: o.id, doc: null };
-            return { seq: o.seq, coll: o.coll, id: o.id, doc: d };
-          }).filter(Boolean);
+          if (ops.some((o) => o.coll === 'clientes' || o.coll === 'projetos')) return json(res, 200, { seq: db.seq, full: true, cols: colsCampo(db.cols) });
+          return json(res, 200, { seq: db.seq, full: false, ops: [] });
         }
         return json(res, 200, { seq: db.seq, full: false, ops });
       }
@@ -613,15 +735,37 @@ const server = http.createServer(async (req, res) => {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         if (!COLS.includes(m.coll) || !/^[A-Za-z0-9_-]{1,64}$/.test(String(m.id)) || !['set', 'update', 'delete'].includes(m.op)) return json(res, 400, { erro: 'op' });
         if (m.op !== 'delete' && (typeof m.data !== 'object' || m.data === null || Array.isArray(m.data))) return json(res, 400, { erro: 'dados' });
+        const id = String(m.id);
         if (campo) {
-          // o celular da obra só mexe no andamento do projeto e nas fotos
-          if (m.coll !== 'projetos' || m.op !== 'update' || !db.cols.projetos[String(m.id)]) return json(res, 403, { erro: 'so_escritorio' });
+          // o celular da obra só mexe no andamento do projeto e acrescenta fotos
+          if (m.coll !== 'projetos' || m.op !== 'update' || !db.cols.projetos[id]) return json(res, 403, { erro: 'so_escritorio' });
           if (!Object.keys(m.data).every((k) => CAMPO_EDITA.includes(k))) return json(res, 403, { erro: 'campo_nao_permitido' });
           if (m.data.status !== undefined && !['producao', 'instalacao', 'finalizado'].includes(m.data.status)) return json(res, 400, { erro: 'status' });
-          const atual = db.cols.projetos[String(m.id)];
-          if (!CAMPO_STATUS.includes(atual.status) && atual.status !== 'finalizado') return json(res, 403, { erro: 'campo_nao_permitido' });
+          const atual = db.cols.projetos[id];
+          m.data = Object.assign({}, m.data);
+          if (m.data.fotos !== undefined) { m.data.fotosAdd = [].concat(m.data.fotosAdd || [], Array.isArray(m.data.fotos) ? m.data.fotos : []); delete m.data.fotos; }
+          // serviço que saiu de produção enquanto o celular estava sem rede: as fotos entram, o andamento não muda
+          if (!CAMPO_STATUS.includes(atual.status) && atual.status !== 'finalizado') {
+            if (!m.data.fotosAdd || !m.data.fotosAdd.length) return json(res, 403, { erro: 'campo_nao_permitido' });
+            m.data = { fotosAdd: m.data.fotosAdd };
+          }
         }
-        aplicar(m.op, m.coll, String(m.id), m.data);
+        if (m.coll === 'projetos') {
+          const atual = db.cols.projetos[id];
+          if (m.op === 'delete' && atual && (atual.parcelas || []).some((x) => parcelas.boletoAtivo(x) && !x.pagoEm)) {
+            return json(res, 409, { erro: 'boleto_ativo', mensagem: 'Este projeto tem boleto em aberto no banco. Cancele o boleto no banco antes de excluir.' });
+          }
+          if (m.op !== 'delete') {
+            m.data = parcelas.mesclarFotos(m.op === 'set' ? {} : atual, m.data);
+            if (Array.isArray(m.data.parcelas)) {
+              const L = parcelas.preservarCobranca(atual && atual.parcelas, m.data.parcelas);
+              const conflito = parcelas.conflitosBoleto(atual && atual.parcelas, L);
+              if (conflito.length) return json(res, 409, { erro: 'boleto_ativo', mensagem: 'A parcela "' + (conflito[0].tipo || 'Parcela') + '" já tem boleto emitido. Para mudar valor, vencimento ou remover, cancele o boleto no banco primeiro.' });
+              m.data = Object.assign({}, m.data, { parcelas: L });
+            }
+          }
+        }
+        aplicar(m.op, m.coll, id, m.data);
         return json(res, 200, { seq: db.seq });
       }
       if (p === '/api/foto' && req.method === 'POST') {
@@ -635,7 +779,12 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { id });
       }
       let m2 = p.match(/^\/api\/foto\/([a-f0-9]{16}\.(?:jpg|png|webp|gif))$/);
-      if (m2 && req.method === 'DELETE') { try { fs.unlinkSync(path.join(FOTOS, m2[1])); } catch (e) { /* já não existe */ } return json(res, 200, { ok: true }); }
+      if (m2 && req.method === 'DELETE') {
+        if (campo) return json(res, 403, { erro: 'so_escritorio' });
+        if (emUso('fotos', m2[1])) return json(res, 409, { erro: 'em_uso', mensagem: 'A foto ainda está em um projeto.' });
+        paraLixeira(FOTOS, m2[1]);
+        return json(res, 200, { ok: true });
+      }
       m2 = p.match(/^\/blob\/([a-f0-9]{16}\.(?:jpg|png|webp|gif))$/);
       if (m2 && req.method === 'GET') {
         const arq = path.join(FOTOS, m2[1]);

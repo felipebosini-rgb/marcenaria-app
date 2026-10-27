@@ -759,7 +759,7 @@ function erro(e){
 }
 function erroFoto(e){
   var c=e&&e.code;
-  if(c==='unsupported_type')return 'Formato de imagem não aceito. Use JPG, PNG ou WebP.';
+  if(c==='unsupported_type')return 'Formato de foto não aceito (HEIC, por exemplo). Tire a foto pelo botão Tirar foto do app ou mude a câmera do celular para JPG.';
   if(c==='too_large')return 'A foto é grande demais.';
   if(c==='quota_or_state')return 'O espaço de fotos acabou.';
   if(c==='rate_limited')return 'Muitos envios seguidos. Aguarde um instante.';
@@ -869,7 +869,7 @@ function modalFoto(pid,i){
   var p=projById(pid);if(!p||!p.fotos||!p.fotos[i])return;
   var f=p.fotos;
   openModal('<div class="lightbox"><h2>'+esc(p.nome)+'</h2><img data-foto="1" alt="Foto de '+esc(p.nome)+'" src="'+blobUrl(f[i])+'"><div class="small muted">Foto '+(i+1)+' de '+f.length+' · '+esc(nomeCliente(p.clienteId))+'</div>'+
-    '<div class="actions" style="width:100%">'+(S.canWrite&&S.assets?'<button class="btn danger sm" data-action="rm-foto" data-p="'+esc(pid)+'" data-i="'+i+'">Remover foto</button>':'')+'<span class="sp"></span>'+
+    '<div class="actions" style="width:100%">'+(S.canWrite&&S.assets&&!window.KL_CAMPO?'<button class="btn danger sm" data-action="rm-foto" data-p="'+esc(pid)+'" data-i="'+i+'">Remover foto</button>':'')+'<span class="sp"></span>'+
     (i>0?'<button class="btn sm" data-action="foto" data-p="'+esc(pid)+'" data-i="'+(i-1)+'">Anterior</button>':'')+(i<f.length-1?'<button class="btn sm" data-action="foto" data-p="'+esc(pid)+'" data-i="'+(i+1)+'">Próxima</button>':'')+
     '<button class="btn sm primary" data-action="close-modal">Fechar</button></div></div>');
 }
@@ -906,10 +906,14 @@ async function prepararFoto(file){
     var w=Math.round(bmp.width*sc),h=Math.round(bmp.height*sc),cv=document.createElement('canvas');
     cv.width=w;cv.height=h;cv.getContext('2d').drawImage(bmp,0,0,w,h);
     var blob=await new Promise(function(r){cv.toBlob(r,'image/jpeg',0.86)});
-    if(blob&&(sc<1||blob.size<file.size))return blob;
-    return file;
-  }catch(e){return file}
+    if(blob&&(sc<1||blob.size<file.size||!fotoAceita(file)))return blob;
+    if(fotoAceita(file))return file;
+  }catch(e){}
+  // não deu para converter: o servidor só aceita JPG, PNG, WebP e GIF
+  if(fotoAceita(file))return file;
+  var er=new Error('formato');er.code='unsupported_type';throw er;
 }
+function fotoAceita(f){return !f.type||/^image\/(jpe?g|png|webp|gif)$/i.test(f.type)}
 async function enviarFotos(files){
   var ids=[],i=0;
   for(var k=0;k<files.length;k++){
@@ -977,7 +981,7 @@ async function subConcluir(f){
     try{ids=await enviarFotos(files)}catch(e){toast(erroFoto(e));return false}
   }
   var gar=num(fd.get('garantia'));if(gar==null)gar=12;
-  var okC=await save(function(){return db.doc('projetos/'+id).update({status:'finalizado',entregueEm:fd.get('entregueEm')||todayISO(),garantiaMeses:gar,fotos:(p.fotos||[]).concat(ids)})},
+  var okC=await save(function(){return db.doc('projetos/'+id).update({status:'finalizado',entregueEm:fd.get('entregueEm')||todayISO(),garantiaMeses:gar,fotosAdd:ids})},
     (ids.length||(p.fotos||[]).length)?'Projeto concluído com foto registrada.':'Projeto concluído. Falta anexar a foto.');
   if(okC)gcalSoon(id);
   return okC;
@@ -1001,7 +1005,10 @@ async function moverProjeto(id,novo){
     fechouEm:novo==='orcamento'?null:((projById(id)||{}).fechouEm||todayISO()),
     entregueEm:novo==='finalizado'?((projById(id)||{}).entregueEm||todayISO()):null})},'Projeto movido para '+LABEL[novo].toLowerCase()+'.');
 }
+function temBoletoAberto(p){return (p&&p.parcelas||[]).some(function(x){var c=x&&x.cobranca;return c&&(c.id||c.status==='emitindo')&&c.status!=='paga'&&c.status!=='cancelada'&&!x.pagoEm})}
 async function apagar(kind,id){
+  var comBoleto=kind==='projeto'?temBoletoAberto(projById(id)):kind==='cliente'?S.projetos.some(function(p){return p.clienteId===id&&temBoletoAberto(p)}):false;
+  if(comBoleto){toast('Há boleto em aberto no banco para '+(kind==='cliente'?'um projeto deste cliente':'este projeto')+'. Cancele o boleto no banco antes de excluir.',true);return false}
   if(kind==='ocorrencia')return save(function(){return db.doc('ocorrencias/'+id).delete()},'Ocorrência excluída.');
   if(kind==='projeto')return save(async function(){
     var p=projById(id);
@@ -1055,8 +1062,8 @@ async function act(a,el,e){
     case 'campo-foto':S.fotoTarget=id;$('#file-cam').click();break;
     case 'rm-foto':{
       var pr=projById(el.dataset.p),i=Number(el.dataset.i);if(!pr||!pr.fotos)break;
-      var fid=pr.fotos[i],rest=pr.fotos.filter(function(x,k){return k!==i});
-      var ok=await save(function(){return db.doc('projetos/'+pr.id).update({fotos:rest})},'Foto removida.');
+      var fid=pr.fotos[i];
+      var ok=await save(function(){return db.doc('projetos/'+pr.id).update({fotosRemove:[fid]})},'Foto removida.');
       if(ok){try{await S.assets.delete(fid)}catch(x){}closeModal()}
       break}
     case 'ver-todos-fin':S.verTodosFin=true;renderContent();break;
@@ -1202,7 +1209,7 @@ async function fotoInputChange(e){
   var p=projById(S.fotoTarget);if(!files.length||!p||!S.assets)return;
   try{
     var ids=await enviarFotos(files);
-    await db.doc('projetos/'+p.id).update({fotos:(projById(p.id).fotos||[]).concat(ids)});
+    await db.doc('projetos/'+p.id).update({fotosAdd:ids});
     toast(ids.length>1?'Fotos salvas no cadastro.':'Foto salva no cadastro.');
   }catch(err){toast(err&&err.code&&!/^(invalid_argument|quota_exceeded|unavailable)$/.test(err.code)?erroFoto(err):erro(err))}
 }
@@ -1275,7 +1282,7 @@ function copiaVelha(t){
 }
 function liberarBoleto(el){
   if(!window.confirm('A emissão deste boleto não terminou. Confira no site do banco se ele NÃO foi registrado. Liberar a parcela para gerar de novo?'))return;
-  cobrApi('POST','/api/cobranca/liberar',{projetoId:el.dataset.p,indice:Number(el.dataset.i)}).then(function(r){if(r){toast('Parcela liberada.');window.KlNet.agora()}});
+  cobrApi('POST','/api/cobranca/liberar',{projetoId:el.dataset.p,indice:Number(el.dataset.i),parcelaId:el.dataset.pid||undefined}).then(function(r){if(r){toast('Parcela liberada.');window.KlNet.agora()}});
 }
 function bancoCfgHTML(){
   var amb=function(id){return '<select id="'+id+'">'+opt('sandbox','Teste (sandbox)')+opt('producao','Produção (boletos reais)')+'</select>'};
@@ -1464,12 +1471,15 @@ function finPanelHTML(d){
 }
 function pgRow(x){
   x=x||{};
-  return '<div class="pg-row"><input type="text" name="pg_tipo" aria-label="Descrição" placeholder="Parcela" value="'+esc(x.tipo||'')+'">'+
+  var trava=temBoletoParcela(x);
+  return '<div class="pg-row'+(trava?' com-boleto':'')+'"><input type="hidden" name="pg_id" value="'+esc(x.id||'')+'"><input type="text" name="pg_tipo" aria-label="Descrição" placeholder="Parcela" value="'+esc(x.tipo||'')+'">'+
     '<input type="number" name="pg_valor" aria-label="Valor" min="0" step="0.01" inputmode="decimal" value="'+(typeof x.valor==='number'?x.valor:'')+'">'+
     '<input type="date" name="pg_vence" aria-label="Vencimento" value="'+esc(x.vence||'')+'">'+
     '<input type="date" name="pg_pago" aria-label="Pago em" value="'+esc(x.pagoEm||'')+'">'+
     '<span class="pg-btns"><button type="button" class="btn sm" data-action="pg-hoje" title="Marcar como pago hoje">Pago hoje</button><button type="button" class="btn sm" data-action="pg-del" aria-label="Remover linha">×</button></span></div>';
 }
+function temBoletoParcela(x){var c=x&&x.cobranca;return !!(c&&(c.id||c.status==='emitindo')&&c.status!=='paga'&&c.status!=='cancelada'&&!x.pagoEm)}
+function novoIdParcela(){var a=new Uint8Array(5);crypto.getRandomValues(a);return 'pc'+Array.prototype.map.call(a,function(b){return ('0'+b.toString(16)).slice(-2)}).join('')}
 function pgSum(){
   var el=$('#pg-sum');if(!el)return;
   var t=0;document.querySelectorAll('#pg-rows [name=pg_valor]').forEach(function(i){t+=Number(i.value)||0});
@@ -1482,8 +1492,9 @@ function cobrancaBtn(p,x,i){
   var c=x.cobranca;
   if(c&&c.url&&c.status!=='cancelada')return '<a class="btn sm" href="'+esc(c.url)+'" target="_blank" rel="noopener">Boleto</a>';
   if(c&&c.linha&&c.status!=='cancelada')return '<button class="btn sm" data-action="ver-linha" data-linha="'+esc(c.linha)+'">Copiar linha do boleto</button>';
-  if(c&&c.status==='emitindo')return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'">Gerar boleto</button><button class="btn sm" data-action="liberar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'" title="Use se a emissão falhou e o boleto não aparece no banco">Liberar</button>';
-  return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'">Gerar boleto</button>';
+  var pid=x.id?' data-pid="'+esc(x.id)+'"':'';
+  if(c&&c.status==='emitindo')return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'"'+pid+'>Gerar boleto</button><button class="btn sm" data-action="liberar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'"'+pid+' title="Use se a emissão falhou e o boleto não aparece no banco">Liberar</button>';
+  return '<button class="btn sm" data-action="gerar-boleto" data-p="'+esc(p.id)+'" data-i="'+i+'"'+pid+'>Gerar boleto</button>';
 }
 function cobrApi(m,path,obj){
   if(!window.KlNet||!window.KlNet.api){toast('Recurso indisponível nesta tela.');return Promise.resolve(null)}
@@ -1494,7 +1505,7 @@ function cobrApi(m,path,obj){
 }
 function gerarBoleto(el){
   el.disabled=true;
-  cobrApi('POST','/api/cobranca/emitir',{projetoId:el.dataset.p,indice:Number(el.dataset.i)}).then(function(c){
+  cobrApi('POST','/api/cobranca/emitir',{projetoId:el.dataset.p,indice:Number(el.dataset.i),parcelaId:el.dataset.pid||undefined}).then(function(c){
     el.disabled=false;if(c){toast(c.url?'Boleto gerado.':'Boleto gerado. O link aparece em instantes.');window.KlNet.agora()}
   });
 }
@@ -1525,12 +1536,15 @@ function pgGerar(){
   var R=V-E,base=Math.floor(R/N),rows=[];
   if(E>0)rows.push({tipo:'Entrada',valor:E/100,vence:de,pagoEm:null});
   if(R>0)for(var i=0;i<N;i++){var c=i===N-1?R-base*(N-1):base;rows.push({tipo:'Parcela '+(i+1)+'/'+N,valor:c/100,vence:toISO(addMonths(d1,i)),pagoEm:null})}
+  var comBoleto=(S.pgAntes||[]).filter(temBoletoParcela);
+  if(comBoleto.length){toast('Há parcelas com boleto emitido. Ajuste as outras linhas à mão ou cancele os boletos no banco antes de gerar de novo.',true);return}
   $('#pg-rows').innerHTML=rows.map(function(r){return pgRow(r)}).join('');pgSum();
 }
 function modalPagamentos(id){
   var p=projById(id);if(!p)return;
   S.pgValor=typeof p.valor==='number'?p.valor:0;
-  var L=p.parcelas||[];
+  // parcelas antigas ganham id agora, para o boleto continuar ligado à parcela certa
+  var L=(p.parcelas||[]).map(function(x){return x.id?x:Object.assign({},x,{id:novoIdParcela()})});S.pgAntes=L;
   openModal('<form data-form="pagamentos" data-id="'+esc(id)+'"><h2>Pagamentos</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+' · '+money(p.valor)+'</p>'+
     '<div class="pg-gen"><div class="full small muted" style="margin-bottom:8px">Gerar entrada e parcelas (substitui as linhas abaixo)</div>'+
     fld('f-gv','Entrada (R$)','<input id="f-gv" type="number" min="0" step="0.01" inputmode="decimal">')+
@@ -1545,10 +1559,21 @@ function modalPagamentos(id){
   pgSum();
 }
 async function subPagamentos(f){
-  var fd=formObj(f),id=f.dataset.id,t=fd.getAll('pg_tipo'),v=fd.getAll('pg_valor'),d=fd.getAll('pg_vence'),g=fd.getAll('pg_pago'),L=[];
+  var fd=formObj(f),id=f.dataset.id,ids=fd.getAll('pg_id'),t=fd.getAll('pg_tipo'),v=fd.getAll('pg_valor'),d=fd.getAll('pg_vence'),g=fd.getAll('pg_pago'),L=[];
+  var antes=S.pgAntes||[],porId={};antes.forEach(function(x){porId[x.id]=x});
   for(var i=0;i<v.length;i++){
     var val=num(v[i]);if(val==null||val<=0||!d[i])continue;
-    L.push({tipo:String(t[i]||'').trim()||'Parcela',valor:Math.round(val*100)/100,vence:d[i],pagoEm:g[i]||null});
+    var velha=ids[i]&&porId[ids[i]];
+    // mantém o que a tela não mostra (boleto emitido, valor líquido…) e troca só o que foi editado
+    var nova=Object.assign({},velha||{},{id:velha?velha.id:novoIdParcela(),tipo:String(t[i]||'').trim()||'Parcela',valor:Math.round(val*100)/100,vence:d[i],pagoEm:g[i]||null});
+    delete nova.cobranca; // o boleto quem guarda é o servidor (pode ter mudado enquanto a janela estava aberta)
+    L.push(nova);
+  }
+  // parcela com boleto emitido não pode sumir nem mudar de valor ou vencimento sem cancelar no banco
+  for(var k=0;k<antes.length;k++){
+    var a=antes[k];if(!temBoletoParcela(a))continue;
+    var n=L.find(function(x){return x.id===a.id});
+    if(!n||n.valor!==a.valor||n.vence!==a.vence){toast('A parcela "'+(a.tipo||'Parcela')+'" já tem boleto emitido. Para mudar valor, vencimento ou remover, cancele o boleto no banco primeiro.',true);return false}
   }
   L.sort(function(a,b){return a.vence.localeCompare(b.vence)});
   return save(function(){return db.doc('projetos/'+id).update({parcelas:L})},'Pagamentos salvos.');
@@ -2046,6 +2071,13 @@ function nfeAgora(el){
 }
 
 /* ----- custo do projeto pelo OpenCutList ----- */
+// o OpenCutList pode exportar em UTF-8 ou UTF-16: lê pelo início do arquivo
+async function textoDoArquivo(file){
+  var b=new Uint8Array(await file.arrayBuffer()),enc='utf-8';
+  if(b[0]===0xFF&&b[1]===0xFE)enc='utf-16le';else if(b[0]===0xFE&&b[1]===0xFF)enc='utf-16be';
+  else if(b.length>3&&b[1]===0&&b[3]===0)enc='utf-16le';else if(b.length>3&&b[0]===0&&b[2]===0)enc='utf-16be';
+  return new TextDecoder(enc).decode(b);
+}
 function lerCSV(t){
   t=String(t).replace(/^﻿/,'');
   var l1=t.split(/\r?\n/)[0]||'',sep=[';','\t',','].map(function(s){return [s,l1.split(s).length]}).sort(function(a,b){return b[1]-a[1]})[0][0];
@@ -2182,7 +2214,7 @@ async function subCusto(f){
 }
 async function oclImporta(file){
   try{
-    var r=lerOpenCutList(await file.text()),c=S.custo.c;
+    var r=lerOpenCutList(await textoDoArquivo(file)),c=S.custo.c;
     c.itens=c.itens.filter(function(i){return i.origem!=='ocl'}).concat(r.grupos.map(function(g){
       var m=achaMaterial(g.nome)||(g.esp?achaMaterial(g.nome+' '+g.esp+'mm')||achaMaterial(g.nome+' '+g.esp+' mm'):null);
       return {desc:g.desc,nomeSk:g.nome,origem:'ocl',tipo:g.tipo,materialId:m?m.id:null,base:{area:Math.round(g.area*1000)/1000,metros:g.metros?Math.round(g.metros*100)/100:0,pecas:g.pecas}};
@@ -2301,6 +2333,13 @@ function sub(nome){
     S.ready[nome]=true;render();
   },function(err){S.err=err&&err.code||'erro';S.ready[nome]=true;render()});
 }
+function avisosServidor(){
+  if(!window.KlNet||!window.KlNet.api)return;
+  window.KlNet.api('GET','/api/avisos').then(function(r){
+    var L=(r&&r.status===200&&r.json&&r.json.avisos)||[];
+    if(L.length)toast('Atenção: '+L.map(function(a){return a.texto}).join(' '),true);
+  },function(){});
+}
 async function init(){
   $('#hoje').textContent=new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});
   try{var lt=localStorage.getItem('kl_tab');if(lt==='campo'||lt==='agenda')S.tab=lt}catch(e){}
@@ -2320,7 +2359,7 @@ async function init(){
   renderControls();
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas')}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');avisosServidor()}
   render();
 }
 init();
