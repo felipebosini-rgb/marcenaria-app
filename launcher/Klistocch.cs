@@ -357,13 +357,30 @@ namespace Klistocch
             catch (Exception) { }
         }
 
+        // Desliga de verdade: some da tela na hora, grava os dados do servidor em segundo plano
+        // e encerra o programa. Se algo travar, o programa sai sozinho em 8 segundos.
+        System.Threading.Timer garantia;
         void Encerrar()
         {
+            if (saindo && garantia != null) return;
             saindo = true;
             try { if (relogio != null) relogio.Stop(); } catch (Exception) { }
-            PararServidor();
-            try { bandeja.Visible = false; bandeja.Dispose(); } catch (Exception) { }
-            Application.Exit();
+            try { bandeja.Visible = false; } catch (Exception) { }
+            try { Hide(); } catch (Exception) { }
+            garantia = new System.Threading.Timer(delegate { MatarServidor(); Environment.Exit(0); }, null, 8000, Timeout.Infinite);
+            Thread t = new Thread(delegate ()
+            {
+                PararServidor();
+                try { bandeja.Dispose(); } catch (Exception) { }
+                Environment.Exit(0);
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void MatarServidor()
+        {
+            try { if (servidor != null && !servidor.HasExited) servidor.Kill(); } catch (Exception) { }
         }
 
         // ---------- estado na tela ----------
