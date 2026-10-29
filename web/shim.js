@@ -7,10 +7,10 @@
 (function () {
   'use strict';
   var APP = !!window.KlApp;                  // dentro do app Android
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -59,6 +59,8 @@
     // envia um arquivo do projeto (SketchUp, PDF, imagem) direto para o servidor
     enviar: function (arquivo) { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); },
     texto: function (caminho, txt, tipo) { return net('POST', caminho, txt, tipo || 'text/plain', 60000); },
+    // endereço de um GET do servidor aberto em outra aba (DANFE, XML): leva a chave do escritório quando não é o próprio servidor
+    url: function (p) { var k = APP ? '' : chavePc(); return p + (k ? (p.indexOf('?') < 0 ? '?' : '&') + 'k=' + encodeURIComponent(k) : ''); },
     // o app avisa quando terminou de abrir um arquivo: 'ok', 'erro' (sem conexão) ou 'semapp'
     arquivo: function (id, estado) { try { document.dispatchEvent(new CustomEvent('kl-arquivo', { detail: { id: id, estado: estado } })); } catch (e) { } }
   };

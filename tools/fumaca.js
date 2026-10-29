@@ -38,11 +38,13 @@ const falha = (m) => { console.error('FALHOU: ' + m + '\n' + saida); try { srv.k
   if (r.s !== 200 || !/Klistocch/.test(r.t)) falha('tela principal não abriu');
   r = await pedido('GET', '/api/cobranca/config');
   if (r.s !== 200) falha('módulo de cobrança: ' + r.t);
+  r = await pedido('GET', '/api/fiscal/config');
+  if (r.s !== 200 || !/"disponivel":true/.test(r.t)) falha('pacote fiscal (NF-e) não carregou: ' + r.t);
   r = await pedido('POST', '/api/desligar');
   if (r.s !== 200) falha('desligar: ' + r.t);
   await new Promise((ok) => setTimeout(ok, 800));
   const db = JSON.parse(fs.readFileSync(path.join(dados, 'db.json'), 'utf8'));
   if (!db.cols.clientes.c1) falha('os dados não foram gravados ao desligar');
-  console.log('Servidor OK: liga, grava, abre a tela, cobrança carregada e desliga gravando.');
+  console.log('Servidor OK: liga, grava, abre a tela, cobrança e parte fiscal carregadas e desliga gravando.');
   process.exit(0);
 })();

@@ -16,6 +16,7 @@ const certificado = require('./certificado');
 const segredo = require('./segredo');
 const notas = require('./notas');
 const sefaz = require('./sefaz');
+const emissor = require('./emissor');
 // pacote fiscal (TypeScript rodado direto pelo Node >= 22.18); carregado em iniciar(), null se o Node for antigo
 let fiscal = null;
 
@@ -28,7 +29,9 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais'];
+// coleções que só o servidor grava (a tela lê, mas não escreve por /api/op)
+const SO_SERVIDOR = ['notasFiscais'];
 const MAX_FOTO = 20 * 1024 * 1024;
 const MAX_JSON = 2 * 1024 * 1024;
 
@@ -47,7 +50,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {} } };
 try {
   const lido = JSON.parse(fs.readFileSync(DB_ARQ, 'utf8'));
   if (lido && lido.cols) { db = lido; for (const c of COLS) if (!db.cols[c]) db.cols[c] = {}; }
@@ -227,10 +230,10 @@ function recorte(doc, campos) {
 function paraCampo(coll, doc) {
   if (coll === 'clientes') return doc ? recorte(doc, CAMPO_CLIENTE) : null;
   if (coll === 'projetos') return doc && CAMPO_STATUS.includes(doc.status) ? recorte(doc, CAMPO_PROJETO) : null;
-  return undefined; // ocorrências, configurações, matérias-primas e notas (preços) não vão para a obra
+  return undefined; // ocorrências, configurações, matérias-primas, notas (preços) e notas fiscais não vão para a obra
 }
 function colsCampo(cols) {
-  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {} };
+  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {} };
   for (const id of Object.keys(cols.clientes)) r.clientes[id] = recorte(cols.clientes[id], CAMPO_CLIENTE);
   for (const id of Object.keys(cols.projetos)) { const d = paraCampo('projetos', cols.projetos[id]); if (d) r.projetos[id] = d; }
   return r;
@@ -333,6 +336,21 @@ async function consultarReceita(automatica, forcar) {
 setInterval(() => { if (cfg.nfe && cfg.nfe.ligado) consultarReceita(true).catch(() => {}); }, 10 * 60 * 1000);
 setTimeout(() => { if (cfg.nfe && cfg.nfe.ligado) consultarReceita(true).catch(() => {}); }, 90 * 1000);
 
+// ---------- NF-e do projeto (emissor) ----------
+function ctxFiscal() {
+  const t = process.env.KLISTOCCH_SEFAZ_TESTE ? JSON.parse(process.env.KLISTOCCH_SEFAZ_TESTE) : null;
+  return { fiscal, cfg, aberto: segredo.aberto(cfg), segredoAberto: segredo.abrir, gravarConfig: salvarConfig, db, aplicar, dados: DADOS, teste: t && t.nfe ? t.nfe : null };
+}
+function resumoFiscal() {
+  return Object.assign(emissor.resumo(ctxFiscal()), { pulados: emissor.numerosPulados(ctxFiscal()) });
+}
+// erros conhecidos viram {erro, mensagem}; o resto sobe
+function erroFiscal(res, e) {
+  if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message, cStat: e.cStat });
+  if (e instanceof RangeError) return json(res, 422, { erro: 'dados', mensagem: 'Dado inválido na nota: ' + e.message + '.' });
+  throw e;
+}
+
 // ---------- configuração do banco (tela do escritório) ----------
 const AMBIENTES = ['sandbox', 'producao'];
 function resumoCobranca() {
@@ -417,7 +435,7 @@ const server = http.createServer(async (req, res) => {
       const papelDe = autorizado(req, url);
       if (!papelDe) { anotaErro(ip); return json(res, 401, { erro: 'chave' }); }
       const campo = papelDe === 'campo';
-      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // desligamento pedido pelo launcher: grava tudo e sai
       if (p === '/api/desligar' && req.method === 'POST') {
@@ -596,6 +614,68 @@ const server = http.createServer(async (req, res) => {
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
 
+      // ---------- nota fiscal eletrônica (NF-e modelo 55 do projeto) ----------
+      if (p.startsWith('/api/fiscal/')) {
+        if (!fiscal) return json(res, 503, { erro: 'sem_fiscal', mensagem: 'Esta instalação precisa do Node 22.18 ou mais novo para a nota fiscal. Atualize o Klistocch.' });
+        const corpo = async () => (req.method === 'POST' ? JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8') || '{}') : {});
+        try {
+          if (p === '/api/fiscal/config' && req.method === 'GET') return json(res, 200, resumoFiscal());
+          if (p === '/api/fiscal/config' && req.method === 'POST') {
+            // dados da empresa e escolha do certificado: só no computador do servidor (como banco e certificado)
+            if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+            const e = emissor.salvar(ctxFiscal(), await corpo(), segredo);
+            if (e) return json(res, 422, { erro: 'config', mensagem: e });
+            return json(res, 200, resumoFiscal());
+          }
+          if (p === '/api/fiscal/status' && req.method === 'POST') return json(res, 200, await emissor.status(ctxFiscal()));
+          if (p === '/api/fiscal/rascunho' && req.method === 'POST') {
+            const m = await corpo();
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId))) return json(res, 400, { erro: 'pedido' });
+            return json(res, 200, emissor.rascunho(ctxFiscal(), String(m.projetoId), m.ajustes));
+          }
+          if (p === '/api/fiscal/emitir' && req.method === 'POST') {
+            const m = await corpo();
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId))) return json(res, 400, { erro: 'pedido' });
+            return json(res, 200, await emissor.emitir(ctxFiscal(), String(m.projetoId), m.ajustes));
+          }
+          const chaveOk = (c) => /^\d{44}$/.test(String(c || ''));
+          if (p === '/api/fiscal/consultar' && req.method === 'POST') {
+            const m = await corpo();
+            if (!chaveOk(m.chave)) return json(res, 400, { erro: 'pedido' });
+            return json(res, 200, await emissor.consultarNota(ctxFiscal(), m.chave));
+          }
+          if (p === '/api/fiscal/cancelar' && req.method === 'POST') {
+            const m = await corpo();
+            if (!chaveOk(m.chave)) return json(res, 400, { erro: 'pedido' });
+            return json(res, 200, await emissor.cancelar(ctxFiscal(), m.chave, m.justificativa));
+          }
+          if (p === '/api/fiscal/cce' && req.method === 'POST') {
+            const m = await corpo();
+            if (!chaveOk(m.chave)) return json(res, 400, { erro: 'pedido' });
+            return json(res, 200, await emissor.cartaCorrecao(ctxFiscal(), m.chave, m.correcao));
+          }
+          if (p === '/api/fiscal/inutilizar' && req.method === 'POST') {
+            const m = await corpo();
+            const reg = await emissor.inutilizar(ctxFiscal(), m.de, m.ate, m.justificativa);
+            return json(res, 200, Object.assign({}, reg, { config: resumoFiscal() }));
+          }
+          let mf = p.match(/^\/api\/fiscal\/(danfe|xml)\/(\d{44})$/);
+          if (mf && req.method === 'GET') {
+            if (mf[1] === 'danfe') {
+              const h = emissor.danfe(ctxFiscal(), mf[2]);
+              if (!h) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('DANFE indisponível: a nota ainda não foi autorizada.'); }
+              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': 'inline; filename="DANFE-' + mf[2] + '.html"', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:" });
+              return res.end(h);
+            }
+            const x = emissor.xmlDe(ctxFiscal(), mf[2]);
+            if (!x) return json(res, 404, { erro: 'nao_encontrado' });
+            res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Content-Disposition': 'attachment; filename="NFe' + mf[2] + '.xml"', 'Cache-Control': 'no-store' });
+            return res.end(x);
+          }
+          return json(res, 404, { erro: 'rota' });
+        } catch (e) { return erroFiscal(res, e); }
+      }
+
       if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: campo ? colsCampo(db.cols) : db.cols });
       if (p === '/api/changes' && req.method === 'GET') {
         const desde = Number(url.searchParams.get('since')) || 0;
@@ -617,6 +697,7 @@ const server = http.createServer(async (req, res) => {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         if (!COLS.includes(m.coll) || !/^[A-Za-z0-9_-]{1,64}$/.test(String(m.id)) || !['set', 'update', 'delete'].includes(m.op)) return json(res, 400, { erro: 'op' });
         if (m.op !== 'delete' && (typeof m.data !== 'object' || m.data === null || Array.isArray(m.data))) return json(res, 400, { erro: 'dados' });
+        if (SO_SERVIDOR.includes(m.coll)) return json(res, 403, { erro: 'so_servidor', mensagem: 'As notas fiscais só mudam pelos botões da nota.' });
         if (campo) {
           // o celular da obra só mexe no andamento do projeto e nas fotos
           if (m.coll !== 'projetos' || m.op !== 'update' || !db.cols.projetos[String(m.id)]) return json(res, 403, { erro: 'so_escritorio' });
@@ -671,6 +752,7 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(405); res.end();
   } catch (e) {
+    if (!e.status) console.error('Erro em ' + p + ':', e && e.stack ? e.stack.split('\n').slice(0, 4).join(' / ') : e);
     if (!res.headersSent) json(res, e.status || 500, { erro: e.status === 413 ? 'grande' : 'erro' });
     else res.end();
   }

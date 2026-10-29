@@ -66,6 +66,7 @@ function abrir(v) {
 function caminhos(cfg) {
   const r = [['asaas', 'apiKey'], ['asaas', 'webhookToken'], ['sicredi', 'apiKey'], ['sicredi', 'codigoAcesso']];
   for (const id of Object.keys(cfg.certificados || {})) r.push(['certificados', id, 'senha']);
+  r.push(['fiscal', 'responsavelTecnico', 'csrtCodigo']);
   return r;
 }
 function ler(o, cam) { for (const k of cam) { if (o == null) return undefined; o = o[k]; } return o; }

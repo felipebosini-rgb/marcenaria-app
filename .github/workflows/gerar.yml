@@ -41,6 +41,7 @@ jobs:
           xmllint --version 2>&1 | head -1
           (cd servidor/fiscal && npm test)
           node tools/teste-assinatura.js
+          node tools/teste-nfe.js
 
       - name: Compilar o app Android
         run: |

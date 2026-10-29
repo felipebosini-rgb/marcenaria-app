@@ -12,7 +12,7 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais'];
   var CHAVE = 'kl_demo_v3';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
@@ -1482,6 +1482,11 @@ async function act(a,el,e){
       if(w&&w.pid&&db){var pp=projById(w.pid);if(pp)db.doc('projetos/'+pp.id).update({avisos:(pp.avisos||[]).concat([{data:todayISO(),tipo:w.tipo}]).slice(-20)}).catch(function(){})}
       break}
     case 'pagamentos':modalPagamentos(id);break;
+    case 'nota':modalNota(id);break;
+    case 'nf-danfe':case 'nf-xml':case 'nf-mostra':case 'nf-consultar':case 'nf-cce':case 'nf-cancelar':case 'nf-emitir':nfAcao(a,el);break;
+    case 'fiscal-salvar':fiscalSalvar(el,false);break;
+    case 'fiscal-testar':fiscalSalvar(el,true);break;
+    case 'fiscal-inutilizar':fiscalInutilizar(el);break;
     case 'pg-add':$('#pg-rows').insertAdjacentHTML('beforeend',pgRow());pgSum();break;
     case 'pg-del':{var rw=el.closest('.pg-row');if(rw)rw.remove();pgSum();break}
     case 'pg-hoje':{var r2=el.closest('.pg-row');if(r2){r2.querySelector('[name=pg_pago]').value=todayISO()}break}
@@ -1537,7 +1542,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1616,7 +1621,7 @@ $('#file-cam').addEventListener('change',fotoInputChange);
 
 /* ---------- módulos e configurações ---------- */
 var DEFAULT_CFG={
-  mod:{financeiro:true,agenda:true,whatsapp:true,gcal:false},
+  mod:{financeiro:true,agenda:true,whatsapp:true,gcal:false,fiscal:false},
   gcal:{calendarId:''},
   wa:{empresa:'Klistocch Móveis Planejados',ddi:'55',modelos:{
     orcamento:'Olá, {cliente}! Aqui é da {empresa}. Segue o orçamento do projeto {projeto}: {valor}. Fico à disposição para qualquer dúvida.',
@@ -1642,7 +1647,7 @@ function mergeCfg(d){
   return c;
 }
 S.cfg=mergeCfg(null);
-function modOn(k){return k==='gcal'?S.cfg.mod.gcal===true:S.cfg.mod[k]!==false}
+function modOn(k){return k==='gcal'||k==='fiscal'?S.cfg.mod[k]===true:S.cfg.mod[k]!==false}
 function subCfg(){
   db.doc('config/geral').onSnapshot(function(snap){S.cfgDoc=snap.exists;S.cfg=mergeCfg(snap.exists?snap.data():null);render()},function(){});
 }
@@ -1655,10 +1660,11 @@ function viewConfig(){
   var h='<div class="cfg"><h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que a marcenaria vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
     mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Boletos pelo Asaas ou direto no Sicredi (configure abaixo). Sicoob: A implementar.')+
     mod('agenda','Agenda e cronograma da fábrica','Agenda da semana com produção, instalações e entregas, cronograma da fábrica em semanas e fila de produção. Monta o cronograma de cada cliente.')+
+    (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel pela SEFAZ do Paraná, com DANFE, cancelamento e carta de correção. Precisa do certificado digital A1. Os padrões fiscais são sugestões: confirme com o contador.'))+
     mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
   if(m.gcal)h+=gcalCfgHTML();
-  if(!window.KL_CAMPO){if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+nfeCfgHTML()+backupCfgHTML();setTimeout(function(){certCarregar();bancoCarregar();nfeCarregar();backupCarregar()},0)}
+  if(!window.KL_CAMPO){if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+(m.fiscal===true?fiscalCfgHTML():'')+nfeCfgHTML()+backupCfgHTML();setTimeout(function(){certCarregar();bancoCarregar();fiscalCarregar();nfeCarregar();backupCarregar()},0)}
   if(m.whatsapp){
     var md=S.cfg.wa.modelos;
     h+='<h2>Mensagens do WhatsApp</h2><div class="banner">O sistema abre o WhatsApp (Business ou comum) com a mensagem pronta, e você toca em enviar. O envio automático, sem ninguém tocar, exige a API oficial do WhatsApp Business e um servidor próprio. Isso não é possível dentro desta página.</div>'+
@@ -1967,6 +1973,7 @@ function modBtns(p){
   if(!window.KL_CAMPO){
     h+='<button class="btn sm" data-action="arquivos" data-id="'+esc(p.id)+'">Arquivos'+((p.arquivos||[]).length?' ('+p.arquivos.length+')':'')+'</button>';
     if(S.canWrite)h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+(p.custo&&p.custo.total?'Custo '+money(p.custo.total):'Custo')+'</button>';
+    if(S.canWrite&&modOn('fiscal')&&p.status!=='orcamento')h+='<button class="btn sm" data-action="nota" data-id="'+esc(p.id)+'">Nota fiscal '+notaBadge(p)+'</button>';
   }
   return h;
 }
@@ -1982,6 +1989,172 @@ function avisoHTML(p){
   return '<div class="small muted">Último aviso aberto no WhatsApp: '+fmtDate(a.data)+' · '+esc(TIPOS[a.tipo]||'')+'</div>';
 }
 
+/* ---------- nota fiscal eletrônica (NF-e do projeto) ---------- */
+var NF_ST={rascunho:'Rascunho',enviando:'Enviando',autorizada:'Autorizada',rejeitada:'Rejeitada',cancelada:'Cancelada',denegada:'Denegada'};
+var NF_CLS={enviando:'warn',autorizada:'ok',rejeitada:'bad',cancelada:'neutral',denegada:'bad'};
+function notasDoProjeto(pid){return (S.notasFiscais||[]).filter(function(n){return n.projetoId===pid}).sort(function(a,b){return (b.emitidaEm||'').localeCompare(a.emitidaEm||'')})}
+function notaBadge(p){
+  var L=notasDoProjeto(p.id);if(!L.length)return '';
+  var n=L.find(function(x){return x.status==='autorizada'||x.status==='enviando'})||L[0];
+  return badge(NF_CLS[n.status]||'neutral',(NF_ST[n.status]||n.status)+(n.status==='autorizada'||n.status==='cancelada'?' nº '+n.numero:''));
+}
+// a nota que o servidor devolveu entra na hora na lista (a sincronização confirma em seguida)
+function nfGuarda(n){
+  if(!n||!n.id)return;S.notasFiscais=(S.notasFiscais||[]).filter(function(x){return x.id!==n.id}).concat([n]);
+  if(window.KlNet&&window.KlNet.agora)window.KlNet.agora();render();
+}
+function nfUrl(p){return window.KlNet&&window.KlNet.url?window.KlNet.url(p):p}
+function nfApi(m,path,obj){
+  if(!window.KlNet||!window.KlNet.api){toast('Recurso indisponível nesta tela.');return Promise.resolve(null)}
+  return window.KlNet.api(m,path,obj).then(function(r){
+    if(r.status>=200&&r.status<300)return r.json;
+    toast((r.json&&r.json.mensagem)||(r.status===403?'Isso não pode ser feito daqui.':'A SEFAZ ou o servidor não responderam. Tente de novo.'),true);return null;
+  },function(){toast('Sem conexão com o servidor. Tente de novo quando a internet voltar.');return null});
+}
+function nfLinhaNota(n){
+  var acoes='';
+  if(n.status==='autorizada'||n.status==='cancelada')acoes+='<button type="button" class="btn sm" data-action="nf-danfe" data-ch="'+esc(n.id)+'">DANFE</button><button type="button" class="btn sm" data-action="nf-xml" data-ch="'+esc(n.id)+'">Baixar XML</button>';
+  if(n.status==='autorizada')acoes+='<button type="button" class="btn sm" data-action="nf-mostra" data-alvo="nf-cce">Carta de correção</button><button type="button" class="btn sm" data-action="nf-mostra" data-alvo="nf-canc">Cancelar nota</button>';
+  if(n.status==='enviando')acoes+='<button type="button" class="btn sm" data-action="nf-consultar" data-ch="'+esc(n.id)+'">Consultar na SEFAZ</button>';
+  var ev=(n.eventos||[]).map(function(e){return '<li>'+(e.tipo==='cancelamento'?'Cancelada':'Carta de correção '+e.sequencia)+' em '+new Date(e.em).toLocaleString('pt-BR')+(e.correcao?': '+esc(e.correcao):'')+(e.justificativa?': '+esc(e.justificativa):'')+'</li>'}).join('');
+  return '<div class="banner" style="display:block"><div><b>NF-e nº '+esc(n.numero)+' série '+esc(n.serie)+'</b> '+badge(NF_CLS[n.status]||'neutral',NF_ST[n.status]||n.status)+(n.ambiente===2?' '+badge('warn','Homologação'):'')+
+    ' <span class="small muted">'+money(n.valor)+(n.emitidaEm?' · '+fmtDate(n.emitidaEm.slice(0,10)):'')+(n.protocolo?' · protocolo '+esc(n.protocolo):'')+'</span></div>'+
+    (n.status!=='autorizada'&&n.cStat?'<div class="small" style="margin-top:6px">SEFAZ '+esc(n.cStat)+': '+esc(n.xMotivo||'')+(n.dica?'<br><b>O que fazer:</b> '+esc(n.dica):'')+'</div>':'')+
+    (n.status==='enviando'&&!n.cStat?'<div class="small" style="margin-top:6px">'+esc(n.xMotivo||'Aguardando a resposta da SEFAZ.')+'</div>':'')+
+    (ev?'<ul class="small" style="margin:6px 0 0 18px;padding:0">'+ev+'</ul>':'')+
+    (acoes?'<div class="card-actions" style="margin-top:8px">'+acoes+'</div>':'')+
+    (n.status==='autorizada'?'<div id="nf-cce" hidden style="margin-top:8px">'+fld('nf-cce-t','O que corrigir (mínimo 15 letras)','<textarea id="nf-cce-t" rows="2" maxlength="1000"></textarea>','A carta de correção não muda valores, impostos, quantidade, cliente nem datas.')+
+      '<button type="button" class="btn sm primary" data-action="nf-cce" data-ch="'+esc(n.id)+'">Enviar carta de correção</button></div>'+
+      '<div id="nf-canc" hidden style="margin-top:8px">'+fld('nf-canc-t','Motivo do cancelamento (mínimo 15 letras)','<textarea id="nf-canc-t" rows="2" maxlength="255"></textarea>','O cancelamento vale em até 24 horas da autorização (confirme o prazo com o contador).')+
+      '<button type="button" class="btn sm" style="color:var(--bad)" data-action="nf-cancelar" data-ch="'+esc(n.id)+'">Cancelar a NF-e nº '+esc(n.numero)+'</button></div>':'')+'</div>';
+}
+function modalNota(pid){
+  var p=projById(pid);if(!p)return;
+  openModal('<h2>Nota fiscal</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p><div id="nf-corpo"><div class="loading">Carregando…</div></div>');
+  nfApi('POST','/api/fiscal/rascunho',{projetoId:pid}).then(function(r){if(r)nfDesenha(pid,r);else{var c=$('#nf-corpo');if(c)c.innerHTML='<p class="muted small">Não foi possível montar a nota.</p><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>'}});
+}
+function nfDesenha(pid,r){
+  var c=$('#nf-corpo');if(!c)return;
+  var L=notasDoProjeto(pid),aberta=L.find(function(x){return x.status==='autorizada'||x.status==='enviando'});
+  var h=L.map(nfLinhaNota).join('');
+  if(aberta&&aberta.status==='enviando'){
+    h+='<p class="hint">A SEFAZ ainda não confirmou esta nota. "Enviar de novo" manda a mesma nota (mesmo número): se ela já tinha chegado, o sistema só busca a autorização.</p>'+
+      '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="btn primary" data-action="nf-emitir" data-id="'+esc(pid)+'">Enviar de novo</button></div>';
+    c.innerHTML=h;return;
+  }
+  if(aberta){c.innerHTML=h+'<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>';return}
+  var d=r.destinatario,en=d.endereco,it=r.item;
+  if(r.problemas.length)h+='<div class="banner warn" style="display:block"><b>Antes de emitir:</b><ul style="margin:4px 0 0 18px;padding:0">'+r.problemas.map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul></div>';
+  h+=r.avisos.map(function(x){return '<div class="banner">'+esc(x)+'</div>'}).join('');
+  h+='<form data-form="nota" data-id="'+esc(pid)+'">'+
+    '<div class="two"><div><div class="small muted">Emitente</div><div><b>'+esc(r.emitente.razaoSocial||'—')+'</b><br><span class="small">CNPJ '+esc(fmtDoc(r.emitente.cnpj||''))+' · IE '+esc(r.emitente.ie||'—')+'</span></div></div>'+
+    '<div><div class="small muted">Cliente</div><div><b>'+esc(d.nome)+'</b><br><span class="small">'+(d.tipo==='PJ'?'CNPJ ':'CPF ')+esc(fmtDoc(d.documento||''))+'<br>'+esc([en.logradouro,en.numero].filter(Boolean).join(', '))+' · '+esc(en.bairro)+' · '+esc(en.municipio)+'/'+esc(en.uf)+'</span></div></div></div>'+
+    (en.uf==='PR'?fld('nf-cmun','Código IBGE da cidade do cliente','<input id="nf-cmun" name="codMunicipio" type="text" inputmode="numeric" maxlength="7" value="'+esc(en.codMunicipio)+'">','Curitiba é 4106902. Fica guardado no cadastro do cliente.'):'')+
+    '<h3 style="margin:14px 0 6px">Produto</h3>'+fld('nf-desc','Descrição','<input id="nf-desc" name="descricao" type="text" maxlength="120" value="'+esc(it.descricao)+'">')+
+    '<div class="two">'+fld('nf-ncm','NCM','<input id="nf-ncm" name="ncm" type="text" inputmode="numeric" maxlength="10" value="'+esc(it.ncm)+'">','9403.40.00 cozinha · 9403.50.00 dormitório · 9403.60.00 demais.')+fld('nf-val','Valor (R$)','<input id="nf-val" name="valor" type="number" min="0.01" step="0.01" inputmode="decimal" value="'+esc(it.valor)+'">')+'</div>'+
+    '<div class="two">'+fld('nf-cfop','CFOP','<input id="nf-cfop" name="cfop" type="text" inputmode="numeric" maxlength="4" value="'+esc(it.cfop)+'">','5101: venda de produção própria dentro do PR.')+fld('nf-csosn','CSOSN (Simples Nacional)','<input id="nf-csosn" type="text" value="'+esc(it.csosn)+'" disabled>','102: sem permissão de crédito. PIS/COFINS CST '+esc(r.pisCofinsCst)+'.')+'</div>'+
+    '<h3 style="margin:14px 0 6px">Pagamento</h3>'+fld('nf-meio','Meio de pagamento','<select id="nf-meio" name="meioPagamento">'+Object.keys(r.meios).map(function(k){return opt(k,r.meios[k],k===r.meioPagamento)}).join('')+'</select>')+
+    (r.parcelas.length?'<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Duplicata</th><th>Vencimento</th><th class="r">Valor</th></tr></thead><tbody>'+r.parcelas.map(function(x){return '<tr><td>'+String(x.numero).padStart(3,'0')+' · '+esc(x.tipo)+(x.paga?' (paga)':'')+'</td><td>'+fmtDate(x.vencimento)+'</td><td class="r num">'+money(x.valor)+'</td></tr>'}).join('')+'</tbody></table></div><p class="hint">As parcelas vão na nota como duplicatas. A nota registra a cobrança; a baixa do boleto não muda a nota.</p>':'<p class="hint">Sem parcelas: a nota sai à vista.</p>')+
+    fld('nf-inf','Informações complementares','<textarea id="nf-inf" name="informacoesComplementares" rows="2" maxlength="2000">'+esc(r.informacoesComplementares)+'</textarea>')+
+    '<p class="hint">NF-e '+(r.ambiente===2?'de <b>homologação (teste, sem valor fiscal)</b>':'de <b>produção</b>')+' · série '+esc(r.serie)+' · número '+esc(r.proximoNumero)+'. CFOP, CSOSN, NCM e textos são padrões: confirme com o contador.</p>'+
+    '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button>'+(r.problemas.length?'':'<button class="btn primary" type="submit">Emitir NF-e</button>')+'</div></form>';
+  c.innerHTML=h;
+}
+function nfAjustes(f){
+  var fd=formObj(f),g=function(n){return String(fd.get(n)==null?'':fd.get(n)).trim()};
+  return {item:{descricao:g('descricao'),ncm:g('ncm').replace(/\D/g,''),cfop:g('cfop').replace(/\D/g,''),valor:num(g('valor'))},destinatario:{codMunicipio:g('codMunicipio').replace(/\D/g,'')},meioPagamento:g('meioPagamento'),informacoesComplementares:g('informacoesComplementares')};
+}
+async function subNota(f){
+  var pid=f.dataset.id;
+  var n=await nfApi('POST','/api/fiscal/emitir',{projetoId:pid,ajustes:nfAjustes(f)});
+  if(!n)return false;
+  nfResultado(n);nfGuarda(n);
+  if($('#nf-corpo'))modalNota(pid);
+  return false;
+}
+function nfResultado(n){
+  if(n.status==='autorizada')toast('NF-e nº '+n.numero+' autorizada.');
+  else if(n.status==='enviando')toast('A SEFAZ ainda não respondeu. Use "Consultar na SEFAZ" ou "Enviar de novo".',true);
+  else toast('SEFAZ '+(n.cStat||'')+': '+(n.xMotivo||NF_ST[n.status]||'')+(n.dica?' — '+n.dica:''),true);
+}
+function nfAcao(a,el){
+  var ch=el.dataset.ch,pid=(S.notasFiscais||[]).filter(function(n){return n.id===ch}).map(function(n){return n.projetoId})[0];
+  var depois=function(n){if(!n)return;nfGuarda(n);if(pid&&$('#nf-corpo'))modalNota(pid)};
+  if(a==='nf-danfe'){if(window.KlNet&&window.KlNet.danfe)return window.KlNet.danfe(ch);window.open(nfUrl('/api/fiscal/danfe/'+ch),'_blank','noopener');return}
+  if(a==='nf-xml'){if(window.KlNet&&window.KlNet.danfe)return toast('Na demonstração o XML não é gerado.');var l=document.createElement('a');l.href=nfUrl('/api/fiscal/xml/'+ch);l.download='NFe'+ch+'.xml';document.body.appendChild(l);l.click();l.remove();return}
+  if(a==='nf-mostra'){var b=$('#'+el.dataset.alvo);if(b){b.hidden=!b.hidden;var t=b.querySelector('textarea');if(t&&!b.hidden)t.focus()}return}
+  el.disabled=true;
+  if(a==='nf-consultar')return nfApi('POST','/api/fiscal/consultar',{chave:ch}).then(function(n){el.disabled=false;if(n){nfResultado(n);depois(n)}});
+  if(a==='nf-cce')return nfApi('POST','/api/fiscal/cce',{chave:ch,correcao:($('#nf-cce-t')||{}).value||''}).then(function(n){el.disabled=false;if(n){toast('Carta de correção registrada.');depois(n)}});
+  if(a==='nf-cancelar')return nfApi('POST','/api/fiscal/cancelar',{chave:ch,justificativa:($('#nf-canc-t')||{}).value||''}).then(function(n){el.disabled=false;if(n){toast('NF-e cancelada.');depois(n)}});
+  if(a==='nf-emitir'){var pe=el.dataset.id;return nfApi('POST','/api/fiscal/emitir',{projetoId:pe}).then(function(n){el.disabled=false;if(n){nfResultado(n);nfGuarda(n);if($('#nf-corpo'))modalNota(pe)}})}
+}
+
+function fiscalCfgHTML(){
+  var t=function(id,l,attr,hint){return fld(id,l,'<input id="'+id+'" type="text" '+(attr||'')+'>',hint)};
+  return '<h2>Nota fiscal eletrônica (NF-e)</h2><div class="banner"><span>A NF-e do móvel sai pela SEFAZ do Paraná com o certificado A1 da empresa. Os padrões abaixo (CFOP, CSOSN, NCM, textos) são sugestões para marcenaria no Simples Nacional: <b>confirme com o contador</b> antes de usar em produção. Configure pelo computador do servidor.</span></div>'+
+    '<div id="fc-box"><h3>Empresa</h3><div class="two">'+t('fc-rs','Razão social','maxlength="60"')+t('fc-fan','Nome fantasia','maxlength="60"')+'</div>'+
+    '<div class="two">'+t('fc-cnpj','CNPJ','inputmode="numeric" placeholder="00.000.000/0000-00"')+t('fc-ie','Inscrição estadual','inputmode="numeric"')+'</div>'+
+    '<div class="two">'+t('fc-lgr','Rua','maxlength="60"')+t('fc-nro','Número','maxlength="10"')+'</div>'+
+    '<div class="two">'+t('fc-cpl','Complemento','maxlength="60"')+t('fc-bai','Bairro','maxlength="60"')+'</div>'+
+    '<div class="two">'+t('fc-mun','Cidade','maxlength="60"')+t('fc-cmun','Código IBGE da cidade','inputmode="numeric" maxlength="7"','Curitiba: 4106902')+'</div>'+
+    '<div class="two">'+t('fc-cep','CEP','inputmode="numeric" maxlength="9"')+t('fc-fone','Telefone','inputmode="tel"')+'</div>'+
+    '<h3>Emissão</h3><div class="two">'+fld('fc-amb','Ambiente','<select id="fc-amb">'+opt('2','Homologação (teste, sem valor fiscal)')+opt('1','Produção (notas reais)')+'</select>')+fld('fc-cert','Certificado digital','<select id="fc-cert"><option value="">Cadastre em Certificado digital</option></select>')+'</div>'+
+    '<div class="two">'+t('fc-serie','Série','inputmode="numeric" maxlength="3"')+t('fc-num','Próximo número','inputmode="numeric"','Só mude se já emitia NF-e em outro sistema.')+'</div>'+
+    '<h3>Padrões da nota</h3><div class="two">'+t('fc-cfop','CFOP','inputmode="numeric" maxlength="4"','5101: venda de produção própria no PR.')+fld('fc-pis','PIS/COFINS (CST)','<select id="fc-pis">'+opt('49','49 · Outras operações de saída')+opt('99','99 · Outras operações')+opt('07','07 · Isenta')+opt('08','08 · Sem incidência')+'</select>','No Simples, PIS/COFINS são pagos no DAS.')+'</div>'+
+    '<div class="two">'+t('fc-ncm-c','NCM cozinha','inputmode="numeric" maxlength="10"')+t('fc-ncm-d','NCM dormitório','inputmode="numeric" maxlength="10"')+'</div>'+
+    '<div class="two">'+t('fc-ncm-o','NCM demais móveis','inputmode="numeric" maxlength="10"')+t('fc-nat','Natureza da operação','maxlength="60"')+'</div>'+
+    fld('fc-inf','Informações complementares','<textarea id="fc-inf" rows="2" maxlength="2000"></textarea>','Texto do Simples Nacional que vai em toda nota.')+
+    '<h3>Responsável técnico (opcional)</h3><div class="two">'+t('fc-rt-cnpj','CNPJ','inputmode="numeric"')+t('fc-rt-cont','Contato','maxlength="60"')+'</div>'+
+    '<div class="two">'+t('fc-rt-mail','E-mail','inputmode="email" maxlength="60"')+t('fc-rt-fone','Telefone','inputmode="tel"')+'</div>'+
+    '<p class="hint" id="fc-st"></p><div id="fc-pul"></div>'+
+    '<div class="actions"><button type="button" class="btn" data-action="fiscal-testar">Testar SEFAZ</button><span class="sp"></span><button type="button" class="btn primary" data-action="fiscal-salvar">Salvar nota fiscal</button></div></div>';
+}
+function fiscalPreenche(r){
+  if(!$('#fc-box'))return;
+  var e=r.emitente||{},en=e.endereco||{},pd=r.padroes||{},rt=r.responsavelTecnico||{},v=function(id,x){var el=$('#'+id);if(el)el.value=x==null?'':x};
+  v('fc-rs',e.razaoSocial);v('fc-fan',e.fantasia);v('fc-cnpj',e.cnpj?fmtDoc(e.cnpj):'');v('fc-ie',e.ie);v('fc-lgr',en.logradouro);v('fc-nro',en.numero);v('fc-cpl',en.complemento);v('fc-bai',en.bairro);
+  v('fc-mun',en.municipio);v('fc-cmun',en.codMunicipio);v('fc-cep',en.cep);v('fc-fone',en.fone);v('fc-amb',String(r.ambiente||2));v('fc-serie',r.serie);v('fc-num',r.proximoNumero);
+  v('fc-cfop',pd.cfop);v('fc-pis',pd.pisCofinsCst||'49');v('fc-ncm-c',(pd.ncm||{}).cozinha);v('fc-ncm-d',(pd.ncm||{}).dormitorio);v('fc-ncm-o',(pd.ncm||{}).outros);v('fc-nat',pd.naturezaOperacao);v('fc-inf',r.informacoesComplementares);
+  v('fc-rt-cnpj',rt.cnpj?fmtDoc(rt.cnpj):'');v('fc-rt-cont',rt.contato);v('fc-rt-mail',rt.email);v('fc-rt-fone',rt.fone);
+  var sc=$('#fc-cert');if(sc)sc.innerHTML='<option value="">'+(r.certificados.length?'Escolha o certificado':'Cadastre em Certificado digital')+'</option>'+r.certificados.map(function(c){return opt(c.id,c.nome+(c.validade?' (vence '+fmtDate(c.validade)+')':''),c.id===r.certificado)}).join('');
+  var st=[];
+  if(!r.disponivel)st.push('A parte fiscal não carregou neste computador: atualize o Klistocch.');
+  if(r.certificadoInfo&&r.certificadoInfo.validade){var dias=diasEntre(todayISO(),r.certificadoInfo.validade);if(dias<0)st.push('O certificado venceu.');else if(dias<=30)st.push('O certificado vence em '+dias+' dias: renove com a certificadora.')}
+  if(r.ambiente===2)st.push('Em homologação as notas não têm valor fiscal. Passe para produção quando o contador liberar e os testes derem certo.');
+  $('#fc-st').textContent=st.join(' ');
+  var pul=r.pulados||[];
+  $('#fc-pul').innerHTML=pul.length?'<div class="banner warn" style="display:block"><b>Números sem nota:</b> '+pul.join(', ')+'. Inutilize na SEFAZ para não ficar buraco na numeração.'+
+    fld('fc-inut-j','Motivo (mínimo 15 letras)','<input id="fc-inut-j" type="text" maxlength="255" value="Numeracao nao utilizada por rejeicao da nota">')+
+    '<button type="button" class="btn sm" data-action="fiscal-inutilizar" data-de="'+pul[0]+'" data-ate="'+pul[0]+'">Inutilizar nº '+pul[0]+'</button></div>':'';
+}
+function fiscalCarregar(){
+  if(!$('#fc-box'))return;
+  window.KlNet.api('GET','/api/fiscal/config').then(function(r){
+    if(r.status===200)return fiscalPreenche(r.json);
+    var b=$('#fc-box');if(b)b.innerHTML='<p class="muted small">'+((r.json&&r.json.mensagem)||'Não foi possível ler a configuração da nota fiscal.')+'</p>';
+  },function(){});
+}
+function fiscalDados(){
+  var g=function(id){var el=$('#'+id);return el?el.value.trim():''},d=function(id){return g(id).replace(/\D/g,'')};
+  return {emitente:{razaoSocial:g('fc-rs'),fantasia:g('fc-fan'),cnpj:d('fc-cnpj'),ie:g('fc-ie'),crt:1,endereco:{logradouro:g('fc-lgr'),numero:g('fc-nro'),complemento:g('fc-cpl'),bairro:g('fc-bai'),codMunicipio:d('fc-cmun'),municipio:g('fc-mun'),uf:'PR',cep:d('fc-cep'),fone:d('fc-fone')}},
+    ambiente:Number(g('fc-amb')||2),certificado:g('fc-cert'),serie:Number(g('fc-serie')||1),proximoNumero:Number(g('fc-num')||1),
+    padroes:{cfop:d('fc-cfop'),csosn:'102',pisCofinsCst:g('fc-pis'),naturezaOperacao:g('fc-nat'),ncm:{cozinha:d('fc-ncm-c'),dormitorio:d('fc-ncm-d'),outros:d('fc-ncm-o')}},
+    informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:d('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')}};
+}
+function fiscalSalvar(el,testar){
+  el.disabled=true;
+  nfApi('POST','/api/fiscal/config',fiscalDados()).then(function(r){
+    if(!r){el.disabled=false;return}
+    fiscalPreenche(r);
+    if(!testar){el.disabled=false;toast('Nota fiscal salva.');return}
+    return nfApi('POST','/api/fiscal/status',{}).then(function(s){el.disabled=false;if(s)toast(s.emOperacao?'SEFAZ do Paraná respondeu: serviço em operação ('+(s.ambiente===2?'homologação':'produção')+').':'SEFAZ respondeu '+s.cStat+': '+s.xMotivo,true)});
+  });
+}
+function fiscalInutilizar(el){
+  el.disabled=true;
+  nfApi('POST','/api/fiscal/inutilizar',{de:Number(el.dataset.de),ate:Number(el.dataset.ate),justificativa:($('#fc-inut-j')||{}).value||''}).then(function(r){el.disabled=false;if(r){toast('Número '+r.de+' inutilizado (protocolo '+r.protocolo+').');fiscalPreenche(r.config)}});
+}
 /* ---------- agenda ---------- */
 var DOW=['dom','seg','ter','qua','qui','sex','sáb'],MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 function isoAdd(iso,n){var d=parseISO(iso);d.setDate(d.getDate()+n);return toISO(d)}
@@ -2308,7 +2481,7 @@ function modalWhats(cid,pid,tipo,idx){
 /* ---------- compras: matérias-primas, notas de compra, custo do projeto e arquivos ---------- */
 /* (este trecho é colado dentro do script principal por tools/montar-tela.js) */
 var UNIDADES={chapa:'chapa',m2:'m²',m:'metro',un:'unidade',par:'par',kg:'kg',l:'litro',cx:'caixa'};
-S.materiais=[];S.notas=[];S.buscaM='';
+S.materiais=[];S.notas=[];S.notasFiscais=[];S.buscaM='';
 function matById(id){return S.materiais.find(function(m){return m.id===id})}
 function normaliza(t){return String(t==null?'':t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim()}
 function porNome(a,b){return String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR')}
@@ -2677,7 +2850,7 @@ function nfePreenche(r){
   $('#nf-lig').checked=r.ligado;$('#nf-cnpj').value=r.cnpj?fmtDoc(r.cnpj):'';$('#nf-uf').value=r.uf||'PR';$('#nf-amb').value=r.ambiente||'producao';
   $('#nf-cert').innerHTML='<option value="">'+(r.certificados.length?'Escolha…':'Cadastre em Certificado digital')+'</option>'+r.certificados.map(function(c){return opt(c.id,c.nome+(c.titular?' · '+c.titular:''),c.id===r.certificado)}).join('');
   var st=[];
-  if(!r.assinaturaDisponivel)st.push('A ciência da operação é assinada pelo Windows: funciona no computador do servidor.');
+  if(!r.assinaturaDisponivel)st.push('A parte fiscal não carregou neste computador: atualize o Klistocch (precisa do Node 22.18 ou mais novo).');
   if(r.ultimaRodada)st.push(r.ultimaRodada.erro?'Última consulta falhou: '+r.ultimaRodada.erro:'Última consulta: '+new Date(r.ultimaRodada.em).toLocaleString('pt-BR')+(r.ultimo?' · '+r.ultimo.xMotivo:'')+'.');
   if(r.aguardandoXml)st.push(r.aguardandoXml+' nota(s) aguardando o XML completo da Receita.');
   if(r.proxima&&new Date(r.proxima)>new Date())st.push('Próxima consulta liberada às '+new Date(r.proxima).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.');
@@ -2724,7 +2897,7 @@ async function init(){
   renderControls();
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas')}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais')}
   render();
 }
 init();
