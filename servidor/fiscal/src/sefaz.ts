@@ -23,7 +23,8 @@ export function confiancaPadrao(): string[] | undefined {
   } catch {
     base = [];
   }
-  const extra = process.env.SGPC_CA_EXTRA ? lerCertificadosPem(process.env.SGPC_CA_EXTRA) : [];
+  const caminhoExtra = process.env.KLISTOCCH_CA_EXTRA || process.env.SGPC_CA_EXTRA;
+  const extra = caminhoExtra ? lerCertificadosPem(caminhoExtra) : [];
   if (!base.length && !extra.length) return undefined;
   if (!base.length) base = [...tls.rootCertificates];
   return [...new Set([...base, ...extra])];
@@ -35,7 +36,7 @@ export function lerCertificadosPem(caminho: string): string[] {
     ? readdirSync(caminho).filter((f) => /\.(pem|crt)$/i.test(f)).map((f) => join(caminho, f))
     : [caminho];
   const pems = arquivos.flatMap((f) => readFileSync(f, 'latin1').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? []);
-  if (!pems.length) throw new Error(`nenhum certificado PEM em ${caminho} (SGPC_CA_EXTRA)`);
+  if (!pems.length) throw new Error(`nenhum certificado PEM em ${caminho} (KLISTOCCH_CA_EXTRA / SGPC_CA_EXTRA)`);
   return pems;
 }
 let confianca: string[] | undefined | null = null;
@@ -45,10 +46,13 @@ export type ServicoUf = 'statusServico' | 'autorizacao' | 'retAutorizacao' | 'co
 export type ServicoNacional = 'distribuicaoDFe' | 'recepcaoEventoNacional';
 export type Servico = ServicoUf | ServicoNacional;
 
-/** Autorizador de uma UF. SC não tem ambiente próprio, nem para a NF-e nem para a NFC-e, e usa a SEFAZ Virtual do RS (SVRS). */
-export type Autorizador = 'SVRS';
+/**
+ * Autorizador de uma UF. SC não tem ambiente próprio, nem para a NF-e nem para a NFC-e, e usa a SEFAZ Virtual do RS (SVRS).
+ * O PR tem SEFAZ própria para a NF-e (modelo 55); a NFC-e do PR não está cadastrada aqui.
+ */
+export type Autorizador = 'SVRS' | 'PR';
 
-export const AUTORIZADOR_POR_UF: Record<string, Autorizador> = { SC: 'SVRS' };
+export const AUTORIZADOR_POR_UF: Record<string, Autorizador> = { SC: 'SVRS', PR: 'PR' };
 
 const CAMINHOS: Record<ServicoUf, { caminho: string; wsdl: string }> = {
   statusServico: { caminho: 'NfeStatusServico/NfeStatusServico4.asmx', wsdl: 'NFeStatusServico4' },
@@ -59,10 +63,26 @@ const CAMINHOS: Record<ServicoUf, { caminho: string; wsdl: string }> = {
   recepcaoEvento: { caminho: 'recepcaoevento/recepcaoevento4.asmx', wsdl: 'NFeRecepcaoEvento4' },
 };
 
-const HOSTS: Record<Autorizador, Record<55 | 65, Record<1 | 2, string>>> = {
+const HOSTS: Record<Autorizador, Partial<Record<55 | 65, Record<1 | 2, string>>>> = {
   SVRS: {
     55: { 1: 'nfe.svrs.rs.gov.br', 2: 'nfe-homologacao.svrs.rs.gov.br' },
     65: { 1: 'nfce.svrs.rs.gov.br', 2: 'nfce-homologacao.svrs.rs.gov.br' },
+  },
+  // SEFAZ-PR, NF-e 4.00. NÃO CONFERIDO contra a Relação de Serviços Web do Portal da NF-e (ver README): confirmar antes de produção.
+  PR: {
+    55: { 1: 'nfe.sefa.pr.gov.br', 2: 'homologacao.nfe.sefa.pr.gov.br' },
+  },
+};
+
+/** Caminhos próprios de um autorizador (o PR usa /nfe/<Serviço>, sem .asmx). Sem entrada aqui vale o padrão /ws/<caminho> de CAMINHOS. */
+const CAMINHOS_PROPRIOS: Partial<Record<Autorizador, Record<ServicoUf, string>>> = {
+  PR: {
+    statusServico: 'nfe/NFeStatusServico4',
+    autorizacao: 'nfe/NFeAutorizacao4',
+    retAutorizacao: 'nfe/NFeRetAutorizacao4',
+    consultaProtocolo: 'nfe/NFeConsultaProtocolo4',
+    inutilizacao: 'nfe/NFeInutilizacao4',
+    recepcaoEvento: 'nfe/NFeRecepcaoEvento4',
   },
 };
 
@@ -87,7 +107,10 @@ export function enderecoServico(uf: string, ambiente: 1 | 2, servico: Servico, m
   const aut = AUTORIZADOR_POR_UF[uf.toUpperCase()];
   if (!aut) throw new RangeError(`UF ${uf} sem autorizador cadastrado`);
   const s = CAMINHOS[servico];
-  return { url: `https://${HOSTS[aut][modelo][ambiente]}/ws/${s.caminho}`, wsdl: `http://www.portalfiscal.inf.br/nfe/wsdl/${s.wsdl}` };
+  const hosts = HOSTS[aut][modelo];
+  if (!hosts) throw new RangeError(`UF ${uf} sem autorizador cadastrado para o modelo ${modelo}`);
+  const proprio = CAMINHOS_PROPRIOS[aut]?.[servico];
+  return { url: `https://${hosts[ambiente]}/${proprio ?? `ws/${s.caminho}`}`, wsdl: `http://www.portalfiscal.inf.br/nfe/wsdl/${s.wsdl}` };
 }
 
 /** `operacao` é para o serviço que embrulha o nfeDadosMsg numa operação (a distribuição de DF-e: nfeDistDFeInteresse). */

@@ -1,6 +1,27 @@
-# @sgpc/fiscal-br
+# @klistocch/fiscal-br (vindo do SGPC @sgpc/fiscal-br)
 
-Motor tributário do Brasil para o módulo de faturamento do SGPC (versão em nuvem). Primeiro bloco do desenho de faturamento.
+Motor tributário do Brasil trazido do SGPC (branch `feat/faturamento-xml-nfe`). No Klistocch ele é carregado pelo
+`servidor/server.js` (`await import('./fiscal/src/index.ts')`, Node >= 22.18, sem dependências) e usado para: assinatura
+e protocolo da Distribuição DF-e e da ciência (`servidor/sefaz.js`), leitura do certificado A1 (`servidor/certificado.js`),
+emissão, cancelamento, carta de correção e inutilização da NF-e modelo 55 (`servidor/emissor.js`), DANFE em HTML,
+Simples Nacional (Anexo II) e formação de preço.
+
+## Paraná (SEFAZ-PR): endereços NÃO CONFERIDOS
+
+A Klistocch fica em Curitiba e emite pela SEFAZ do Paraná, que tem ambiente próprio para a NF-e (modelo 55).
+`AUTORIZADOR_POR_UF.PR = 'PR'` usa os hosts `nfe.sefa.pr.gov.br` (produção) e `homologacao.nfe.sefa.pr.gov.br`
+(homologação), com caminhos `/nfe/NFeStatusServico4`, `/nfe/NFeAutorizacao4`, `/nfe/NFeRetAutorizacao4`,
+`/nfe/NFeConsultaProtocolo4`, `/nfe/NFeInutilizacao4` e `/nfe/NFeRecepcaoEvento4` (sem `.asmx`).
+
+**Situação em 2026-10-29: não confirmado.** A Relação de Serviços Web do Portal da NF-e
+(https://www.nfe.fazenda.gov.br/portal/webServices.aspx) não pôde ser aberta daqui (o site bloqueia leitura automática)
+e os próprios hosts da SEFAZ-PR não estavam acessíveis da máquina de desenvolvimento. Os endereços seguem o padrão conhecido
+da SEFAZ-PR para a NF-e 4.00, mas **antes da primeira emissão em homologação** confira cada URL na Relação de Serviços Web
+(aba NF-e, autorizador PR) e registre aqui a data da conferência. A NFC-e do PR não está cadastrada.
+
+Também a confirmar na homologação real: a ação SOAP enviada no cabeçalho (o pacote manda `<wsdl>/nfeDadosMsg` para os
+serviços da UF; alguns servidores pedem o nome da operação do WSDL, como `nfeAutorizacaoLote`) e a cadeia ICP-Brasil
+(no Windows vêm as raízes do sistema; o instalador também traz `icp-brasil.pem`, usado como `KLISTOCCH_CA_EXTRA`).
 
 ## O que já faz
 
@@ -40,7 +61,7 @@ Alíquotas e tabelas aqui são **valores iniciais da planilha, não verdade fisc
 ## Testes
 
 ```sh
-cd nuvem/fiscal-br
+cd servidor/fiscal
 npm test        # Node >= 22.18, sem dependências
 ```
 
@@ -80,7 +101,7 @@ Os testes usam um servidor HTTPS local com certificados autoassinados (nunca a S
 
 ### Servidor Linux (nuvem): cadeia ICP-Brasil
 
-Os servidores da SEFAZ usam certificados da ICP-Brasil, que o Windows aceita e a lista de raízes do Linux não. No servidor, gere o bundle a partir do pacote oficial do ITI e aponte `SGPC_CA_EXTRA` para ele (arquivo PEM ou pasta de `.pem`/`.crt`):
+Os servidores da SEFAZ usam certificados da ICP-Brasil, que o Windows aceita e a lista de raízes do Linux não. No servidor, gere o bundle a partir do pacote oficial do ITI e aponte `KLISTOCCH_CA_EXTRA` (ou `SGPC_CA_EXTRA`) para ele (arquivo PEM ou pasta de `.pem`/`.crt`):
 
 ```
 node bin/icp-brasil.ts --saida /etc/sgpc/icp-brasil.pem      # baixa o ACcompactado.zip do ITI

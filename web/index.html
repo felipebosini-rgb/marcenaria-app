@@ -2273,7 +2273,7 @@ function nfePreenche(r){
   $('#nf-lig').checked=r.ligado;$('#nf-cnpj').value=r.cnpj?fmtDoc(r.cnpj):'';$('#nf-uf').value=r.uf||'PR';$('#nf-amb').value=r.ambiente||'producao';
   $('#nf-cert').innerHTML='<option value="">'+(r.certificados.length?'Escolha…':'Cadastre em Certificado digital')+'</option>'+r.certificados.map(function(c){return opt(c.id,c.nome+(c.titular?' · '+c.titular:''),c.id===r.certificado)}).join('');
   var st=[];
-  if(!r.assinaturaDisponivel)st.push('A ciência da operação é assinada pelo Windows: funciona no computador do servidor.');
+  if(!r.assinaturaDisponivel)st.push('A parte fiscal não carregou neste computador: atualize o Klistocch (precisa do Node 22.18 ou mais novo).');
   if(r.ultimaRodada)st.push(r.ultimaRodada.erro?'Última consulta falhou: '+r.ultimaRodada.erro:'Última consulta: '+new Date(r.ultimaRodada.em).toLocaleString('pt-BR')+(r.ultimo?' · '+r.ultimo.xMotivo:'')+'.');
   if(r.aguardandoXml)st.push(r.aguardandoXml+' nota(s) aguardando o XML completo da Receita.');
   if(r.proxima&&new Date(r.proxima)>new Date())st.push('Próxima consulta liberada às '+new Date(r.proxima).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.');

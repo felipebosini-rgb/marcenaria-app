@@ -41,6 +41,7 @@ Source: "pacote\node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "pacote\*.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "pacote\*.pem"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "pacote\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "pacote\fiscal\*"; DestDir: "{app}\fiscal"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Klistocch Servidor"; Filename: "{app}\Klistocch.exe"

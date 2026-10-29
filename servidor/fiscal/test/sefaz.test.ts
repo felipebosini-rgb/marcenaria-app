@@ -73,6 +73,15 @@ test('SC usa a SVRS e os endereços batem com o ambiente', () => {
   assert.throws(() => enderecoServico('XX', 2, 'autorizacao'), /autorizador/);
 });
 
+test('PR tem SEFAZ própria para a NF-e, com caminhos /nfe/<Serviço> sem .asmx', () => {
+  assert.equal(enderecoServico('PR', 2, 'statusServico').url, 'https://homologacao.nfe.sefa.pr.gov.br/nfe/NFeStatusServico4');
+  assert.equal(enderecoServico('pr', 1, 'autorizacao').url, 'https://nfe.sefa.pr.gov.br/nfe/NFeAutorizacao4');
+  assert.equal(enderecoServico('PR', 2, 'consultaProtocolo').url, 'https://homologacao.nfe.sefa.pr.gov.br/nfe/NFeConsultaProtocolo4');
+  assert.equal(enderecoServico('PR', 2, 'recepcaoEvento').url, 'https://homologacao.nfe.sefa.pr.gov.br/nfe/NFeRecepcaoEvento4');
+  assert.equal(enderecoServico('PR', 2, 'inutilizacao').wsdl, 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeInutilizacao4');
+  assert.throws(() => enderecoServico('PR', 2, 'autorizacao', 65), /modelo 65/, 'NFC-e do PR não está cadastrada');
+});
+
 test('mensagens de serviço validam contra os XSD oficiais',{ skip: semXmllint },  () => {
   validar(consStatServ('SC', 2), 'consStatServ_v4.00.xsd');
   validar(consReciNFe(2, '421000000012345'), 'consReciNFe_v4.00.xsd');

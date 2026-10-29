@@ -16,6 +16,8 @@ const certificado = require('./certificado');
 const segredo = require('./segredo');
 const notas = require('./notas');
 const sefaz = require('./sefaz');
+// pacote fiscal (TypeScript rodado direto pelo Node >= 22.18); carregado em iniciar(), null se o Node for antigo
+let fiscal = null;
 
 const RAIZ = __dirname;
 // Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
@@ -282,7 +284,7 @@ function resumoNfe() {
     ultimo: est.ultimo || null, ultimaRodada: est.ultimaRodada || null, ultNSU: est.ultNSU || '',
     proxima: est.aguardarAte ? new Date(est.aguardarAte).toISOString() : null,
     aguardandoXml: Object.keys(pend).length, errosCiencia: Object.keys(pend).filter((k) => pend[k].erro).map((k) => ({ chave: k, erro: pend[k].erro })).slice(0, 5),
-    assinaturaDisponivel: process.platform === 'win32',
+    assinaturaDisponivel: !!fiscal,
   };
 }
 function salvarNfe(m) {
@@ -309,10 +311,12 @@ async function consultarReceita(automatica, forcar) {
   consultando = true;
   try {
     const aberto = segredo.aberto(cfg);
-    const cert = certificado.tlsDe(aberto, n.certificado);
+    if (!fiscal) throw new cobranca.ErroCobranca('sem_fiscal', 'Esta instalação precisa do Node 22.18 ou mais novo para falar com a Receita. Atualize o Klistocch.', 503);
+    const cert = certificado.tlsDe(aberto, n.certificado, fiscal);
     const opcoes = process.env.KLISTOCCH_SEFAZ_TESTE ? JSON.parse(process.env.KLISTOCCH_SEFAZ_TESTE) : null;
-    const ctx = { db, aplicar, cfg, certificado: cert, forcar: !!forcar };
-    if (opcoes) { ctx.urls = opcoes.urls; ctx.opcoesTls = { inseguroSoParaTeste: true }; if (opcoes.assinaturaFalsa) ctx.assinar = (xml, id) => xml.replace('</evento>', '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo/></Signature></evento>'); }
+    const ctx = { fiscal, db, aplicar, cfg, certificado: cert, forcar: !!forcar };
+    // Receita simulada nos testes automáticos: outro endereço e certificado do servidor sem cadeia (a assinatura é a real)
+    if (opcoes) { ctx.urls = opcoes.urls; ctx.opcoesTls = { inseguroSoParaTeste: true }; }
     const r = await sefaz.rodada(ctx);
     n.estado = n.estado || {};
     n.estado.ultimaRodada = Object.assign({ em: new Date().toISOString(), automatica: !!automatica }, r);
@@ -499,7 +503,7 @@ const server = http.createServer(async (req, res) => {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
         const m = JSON.parse((await lerCorpo(req, 16 * 1024 * 1024)).toString('utf8'));
         try {
-          const c = certificado.guardar({ dados: DADOS, cfg, nome: m.nome, validade: m.validade, senha: m.senha, arquivo: Buffer.from(String(m.arquivoB64 || ''), 'base64') });
+          const c = certificado.guardar({ dados: DADOS, cfg, nome: m.nome, validade: m.validade, senha: m.senha, arquivo: Buffer.from(String(m.arquivoB64 || ''), 'base64'), fiscal });
           cfg.certificados[c.id].senha = segredo.proteger(cfg.certificados[c.id].senha);
           salvarConfig();
           return json(res, 200, c);
@@ -677,7 +681,21 @@ server.on('error', (e) => {
   else console.error(e.message);
   process.exit(1);
 });
-server.listen(cfg.porta, '0.0.0.0', () => {
+async function iniciar() {
+  // cadeia ICP-Brasil baixada pelo instalador (se houver): somada às raízes do sistema na conexão com a SEFAZ
+  const icp = path.join(RAIZ, 'icp-brasil.pem');
+  if (!process.env.KLISTOCCH_CA_EXTRA && !process.env.SGPC_CA_EXTRA) {
+    try { if (/BEGIN CERTIFICATE/.test(fs.readFileSync(icp, 'latin1'))) process.env.KLISTOCCH_CA_EXTRA = icp; } catch (e) { /* sem o arquivo: só as raízes do sistema */ }
+  }
+  try {
+    fiscal = await import('./fiscal/src/index.ts');
+  } catch (e) {
+    fiscal = null;
+    console.error('Aviso: Node 22.18 ou mais novo é necessário para a parte fiscal (NF-e, notas da Receita). Seguindo sem ela. (' + String(e && e.message || e).slice(0, 160) + ')');
+  }
+  server.listen(cfg.porta, '0.0.0.0', aoLigar);
+}
+function aoLigar() {
   console.log('==============================================');
   console.log(' Servidor Klistocch ligado');
   console.log('----------------------------------------------');
@@ -692,7 +710,8 @@ server.listen(cfg.porta, '0.0.0.0', () => {
   if (process.platform === 'win32' && !process.env.KLISTOCCH_SEM_NAVEGADOR) {
     require('child_process').exec('start "" http://localhost:' + cfg.porta);
   }
-});
+}
+iniciar();
 for (const sinal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
   try { process.on(sinal, () => { gravarSincrono(); process.exit(0); }); } catch (e) { /* sinal não existe nesta plataforma */ }
 }
