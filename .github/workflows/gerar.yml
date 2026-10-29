@@ -37,12 +37,15 @@ jobs:
 
       - name: Testar o pacote fiscal, a assinatura e a NF-e
         run: |
+          set -o pipefail
           sudo apt-get install -y -qq libxml2-utils >/dev/null 2>&1 || true
-          xmllint --version 2>&1 | head -1
-          (cd servidor/fiscal && npm test)
-          node tools/teste-assinatura.js
-          node tools/teste-nfe.js
-          node tools/teste-financeiro.js
+          {
+            cat /etc/os-release | head -2; node --version; openssl version; xmllint --version 2>&1 | head -1
+            (cd servidor/fiscal && npm test)
+            node tools/teste-assinatura.js
+            node tools/teste-nfe.js
+            node tools/teste-financeiro.js
+          } 2>&1 | tee testes.log
 
       - name: Compilar o app Android
         run: |
@@ -66,6 +69,7 @@ jobs:
         run: |
           mkdir -p /tmp/saida
           tail -c 300000 build.log > /tmp/saida/build.log 2>/dev/null || true
+          tail -c 300000 testes.log > /tmp/saida/testes.log 2>/dev/null || true
           echo "${{ job.status }} execucao=${GITHUB_RUN_NUMBER} commit=${GITHUB_SHA}" > /tmp/saida/status.txt
           cd /tmp/saida
           git init -q -b saida
