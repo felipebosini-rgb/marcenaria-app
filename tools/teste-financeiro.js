@@ -103,5 +103,7 @@ const mes = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()
     ok('outro computador do escritório vê o DAS', r.s === 200, r.t);
   }
   console.log(falhas ? falhas + ' falha(s).\n' + log.slice(-1500) : 'Financeiro: tudo certo.');
-  srv.kill(); fs.rmSync(DADOS, { recursive: true, force: true }); process.exit(falhas ? 1 : 0);
+  srv.kill(); await sleep(500);
+  try { fs.rmSync(DADOS, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { /* o sistema limpa a pasta temporária */ }
+  process.exit(falhas ? 1 : 0);
 })().catch((e) => { console.error('FALHOU', e, log); srv.kill(); process.exit(1); });

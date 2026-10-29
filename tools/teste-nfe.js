@@ -66,7 +66,10 @@ function pedido(method, p, body, o) {
 const op = (coll, id, data) => pedido('POST', '/api/op', { op: 'set', coll, id, data });
 const hoje = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 const mais = (d) => new Date(Date.now() - 3 * 3600e3 + d * 864e5).toISOString().slice(0, 10);
-function fim(codigo) { try { srv && srv.kill(); } catch (e) { /* já saiu */ } sim.kill(); proxy.close(); fs.rmSync(DADOS, { recursive: true, force: true }); process.exit(codigo); }
+function fim(codigo) {
+  try { srv && srv.kill(); } catch (e) { /* já saiu */ } sim.kill(); proxy.close();
+  setTimeout(() => { try { fs.rmSync(DADOS, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { /* o sistema limpa a pasta temporária */ } process.exit(codigo); }, 500);
+}
 
 (async () => {
   for (let i = 0; i < 40 && !/SEFAZ simulada em/.test(logSim); i++) await sleep(250);
