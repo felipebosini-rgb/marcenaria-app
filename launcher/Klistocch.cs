@@ -459,9 +459,48 @@ namespace Klistocch
         }
 
         // ---------- ações ----------
+        // abre o sistema numa janela própria (modo aplicativo do Edge: sem barra de endereço nem abas);
+        // sem o Edge, cai no navegador padrão
         void AbrirSistema()
         {
-            try { Process.Start("http://localhost:" + porta); } catch (Exception) { }
+            string url = "http://localhost:" + porta;
+            string edge = CaminhoEdge();
+            if (edge != null)
+            {
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(edge, "--app=" + url);
+                    psi.UseShellExecute = false;
+                    Process.Start(psi);
+                    return;
+                }
+                catch (Exception) { }
+            }
+            try { Process.Start(url); } catch (Exception) { }
+        }
+
+        // msedge.exe pelo registro (App Paths), do computador ou do usuário
+        static string CaminhoEdge()
+        {
+            string chaveApp = @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe";
+            foreach (RegistryKey raiz in new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser })
+            {
+                try
+                {
+                    using (RegistryKey k = raiz.OpenSubKey(chaveApp))
+                    {
+                        if (k == null) continue;
+                        string v = k.GetValue("") as string;
+                        if (!string.IsNullOrEmpty(v))
+                        {
+                            v = v.Trim('"');
+                            if (File.Exists(v)) return v;
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return null;
         }
 
         void AbrirPasta()

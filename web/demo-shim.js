@@ -9,7 +9,7 @@
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
-  var CHAVE = 'kl_demo_v3';
+  var CHAVE = 'kl_demo_v4';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -93,7 +93,30 @@
     };
     maisDados(cli, proj, oc);
     var compras = comprasEx(proj);
-    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, config: { geral: { wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, notasFiscais: notasFiscaisEx(), contasPagar: contasEx(compras.notas),
+      config: { geral: { mod: { fiscal: true }, wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
+  }
+
+  // ---------- NF-e emitida e contas a pagar de exemplo ----------
+  function chaveFalsa(numero) { return '4126101122233300018155001' + String(numero).padStart(9, '0') + '1' + String(10000000 + numero * 7).slice(-8) + String(numero % 10); }
+  function notasFiscaisEx() {
+    var ch = chaveFalsa(41), n = {};
+    n[ch] = { id: ch, projetoId: 'p8', clienteId: 'c2', numero: 41, serie: 1, ambiente: 1, status: 'autorizada', cStat: '100', xMotivo: 'Autorizado o uso da NF-e', protocolo: '141260000123456',
+      emitidaEm: dia(-9) + 'T10:12:00-03:00', valor: 15600, destinatario: 'Cliente', itens: [{ descricao: 'Área gourmet - Compensado naval', ncm: '94036000', cfop: '5101', csosn: '102', valor: 15600 }], parcelas: [], meioPagamento: '15', xmlArquivo: ch + '.xml', eventos: [] };
+    return n;
+  }
+  function contasEx(notas) {
+    var c = {}, i = 0;
+    Object.keys(notas).forEach(function (ch) {
+      var nt = notas[ch]; if (nt.resumo || !(nt.valor > 0)) return;
+      c['nf' + ch + '-1'] = { descricao: 'NF ' + nt.numero + ' · ' + nt.emitente.nome, fornecedor: nt.emitente.nome, valor: Math.round(nt.valor * 100) / 100, vence: dia(-[20, 6, -4, -15, -25][i % 5]), pagoEm: i % 5 < 1 ? dia(-21) : null, origem: 'nota', notaChave: ch, categoria: 'material', criadoEm: nt.emissao };
+      i++;
+    });
+    c.k1 = { descricao: 'Aluguel do galpão', fornecedor: 'Imobiliária Exemplo', valor: 4200, vence: dia(3), pagoEm: null, origem: 'manual', categoria: 'fixa', recorrente: { cada: 'mes' }, criadoEm: dia(-60) };
+    c.k2 = { descricao: 'Energia elétrica', fornecedor: 'Copel', valor: 690.4, vence: dia(9), pagoEm: null, origem: 'manual', categoria: 'fixa', criadoEm: dia(-5) };
+    c.k3 = { descricao: 'DAS do Simples', fornecedor: 'Receita Federal', valor: 2310.75, vence: dia(-9), pagoEm: dia(-10), origem: 'manual', categoria: 'imposto', criadoEm: dia(-12) };
+    c.k4 = { descricao: 'Contador', fornecedor: 'Escritório Contábil', valor: 650, vence: dia(16), pagoEm: null, origem: 'manual', categoria: 'fixa', recorrente: { cada: 'mes' }, criadoEm: dia(-40) };
+    return c;
   }
 
   // ---------- matérias-primas, notas de compra, custo e arquivos de exemplo ----------
@@ -367,11 +390,80 @@
     }
     if (/^\/api\/arquivo\/[^/]+\/abrir$/.test(caminho)) return resp(403, { erro: 'demo', mensagem: 'Na demonstração não há SketchUp para abrir. No sistema instalado, o arquivo abre direto no SketchUp do computador.' });
     if (/^\/api\/arquivo\//.test(caminho)) return resp(200, { ok: true });
+    if (caminho.indexOf('/api/fiscal/') === 0 || caminho.indexOf('/api/financeiro/') === 0) return fiscalDemo(m, caminho, obj);
     return resp(404, { erro: 'rota' });
   }
+  // ---------- nota fiscal e financeiro simulados (o sistema instalado fala com a SEFAZ do Paraná) ----------
+  var fiscalCfg = { disponivel: true, ambiente: 1, serie: 1, proximoNumero: 42, certificado: 'sicoob-klistocch', certificadoInfo: { nome: 'sicoob-klistocch', validade: dia(240), cnpj: '11222333000181' },
+    emitente: { razaoSocial: 'KLISTOCCH MOVEIS PLANEJADOS LTDA', fantasia: 'Klistocch', cnpj: '11222333000181', ie: '9044016688', crt: 1, endereco: { logradouro: 'Rua Exemplo', numero: '100', complemento: '', bairro: 'Centro', codMunicipio: '4106902', municipio: 'Curitiba', uf: 'PR', cep: '80010010', fone: '' } },
+    responsavelTecnico: { cnpj: '', contato: 'Felipe Bosini', email: '', fone: '' }, padroes: { cfop: '5101', csosn: '102', pisCofinsCst: '49', presenca: 1, naturezaOperacao: 'Venda de moveis de fabricacao propria', ncm: { cozinha: '94034000', dormitorio: '94035000', outros: '94036000' } },
+    informacoesComplementares: 'Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI.', inutilizadas: [], pulados: [], rbt12: null, anexo: 'II', aliquotaManual: null, precificacao: { margem: 0.25, comissao: 0.03, frete: 0 } };
+  var ANEXO2 = [[180000, 0.045, 0], [360000, 0.078, 5940], [720000, 0.1, 13860], [1800000, 0.112, 22500], [3600000, 0.147, 85500], [4800000, 0.3, 720000]];
+  function mesDe(d) { return String(d || '').slice(0, 7); }
+  function resumoFin(mes) {
+    var porMes = {};
+    Object.keys(cache.projetos).forEach(function (k) { (cache.projetos[k].parcelas || []).forEach(function (x) { if (x.pagoEm) porMes[mesDe(x.pagoEm)] = (porMes[mesDe(x.pagoEm)] || 0) + Number(x.valor || 0); }); });
+    var sug = 0, a = Number(mes.slice(0, 4)), mm = Number(mes.slice(5, 7));
+    for (var i = 1; i <= 12; i++) { var d = new Date(a, mm - 1 - i, 1); sug += porMes[d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')] || 0; }
+    sug = Math.max(Math.round(sug * 100) / 100, 286000); // a demonstração tem poucos meses de histórico
+    var rb = fiscalCfg.rbt12 != null ? fiscalCfg.rbt12 : sug, f = ANEXO2.filter(function (x) { return rb <= x[0]; })[0] || ANEXO2[5];
+    var al = fiscalCfg.anexo !== 'II' ? fiscalCfg.aliquotaManual : (rb > 0 ? (rb * f[1] - f[2]) / rb : 0.045), fat = Math.round((porMes[mes] || 0) * 100) / 100;
+    var das = { mes: mes, anexo: fiscalCfg.anexo, rbt12: rb, rbt12Informado: fiscalCfg.rbt12 != null, sugestaoRbt12: sug, base: 'recebimentos', faturamentoMes: fat, aliquota: al, partilha: null, das: al == null ? null : Math.round(al * fat * 100) / 100, aviso: al == null ? 'Para o Anexo ' + fiscalCfg.anexo + ' o Klistocch não tem a tabela: informe a alíquota efetiva que o contador passar.' : '' };
+    var q = fiscalCfg.precificacao, prec = al == null ? { disponivel: false } : { disponivel: true, fator: 1 / (1 - al) / (1 - (q.margem + q.comissao + q.frete)), fatorMinimo: 1 / (1 - al), aliquotaDas: al, margem: q.margem, comissao: q.comissao, frete: q.frete };
+    return { das: das, precificacao: prec };
+  }
+  function fiscalDemo(m, caminho, obj) {
+    var mes = new Date().toISOString().slice(0, 7);
+    if (caminho.indexOf('/api/financeiro/resumo') === 0) return resp(200, resumoFin((/mes=(\d{4}-\d{2})/.exec(caminho) || [])[1] || mes));
+    if (caminho === '/api/financeiro/config') { ['rbt12', 'anexo', 'aliquotaManual', 'precificacao'].forEach(function (k) { if (obj[k] !== undefined) fiscalCfg[k] = obj[k]; }); return resp(200, resumoFin(obj.mes || mes)); }
+    if (caminho === '/api/fiscal/config') { if (m === 'POST') ['emitente', 'serie', 'proximoNumero', 'ambiente', 'certificado', 'padroes', 'informacoesComplementares', 'responsavelTecnico'].forEach(function (k) { if (obj[k] !== undefined) fiscalCfg[k] = obj[k]; }); return resp(200, Object.assign({ certificados: clone(certs) }, clone(fiscalCfg))); }
+    if (caminho === '/api/fiscal/status') return resp(200, { cStat: '107', xMotivo: 'Servico em Operacao', emOperacao: true, ambiente: fiscalCfg.ambiente });
+    if (caminho === '/api/fiscal/rascunho' || caminho === '/api/fiscal/emitir') {
+      var p = cache.projetos[obj.projetoId]; if (!p) return resp(404, { erro: 'nao_encontrado', mensagem: 'Projeto não encontrado.' });
+      var c = cache.clientes[p.clienteId] || {}, doc = String(c.cpfCnpj || '').replace(/\D/g, ''), prob = [];
+      if (!doc) prob.push('Cadastre o CPF do cliente.');
+      if (!c.cep || !c.bairro) prob.push('Complete o endereço do cliente (rua e número, bairro, cidade, UF e CEP).');
+      var nm = String(p.nome || '').toLowerCase(), ncm = /cozinha/.test(nm) ? '94034000' : /dormit|quarto|closet|guarda/.test(nm) ? '94035000' : '94036000';
+      var aj = (obj.ajustes && obj.ajustes.item) || {}, valor = aj.valor ? Number(aj.valor) : Number(p.valor || 0);
+      var parc = (p.parcelas || []).map(function (x, i) { return { numero: i + 1, vencimento: x.vence < dia(0) ? dia(0) : x.vence, valor: x.valor, tipo: x.tipo, paga: !!x.pagoEm }; });
+      if (Math.round(parc.reduce(function (t, x) { return t + x.valor; }, 0) * 100) !== Math.round(valor * 100)) parc = [];
+      if (caminho === '/api/fiscal/rascunho') return resp(200, { projetoId: p.id, ambiente: fiscalCfg.ambiente, serie: 1, proximoNumero: fiscalCfg.proximoNumero, emitente: { razaoSocial: fiscalCfg.emitente.razaoSocial, cnpj: fiscalCfg.emitente.cnpj, ie: fiscalCfg.emitente.ie },
+        destinatario: { nome: c.nome || '', tipo: c.tipoPessoa === 'PJ' ? 'PJ' : 'PF', documento: doc, endereco: { logradouro: c.endereco || '', numero: '', bairro: c.bairro || '', municipio: c.cidade || 'Curitiba', uf: c.uf || 'PR', codMunicipio: '4106902', cep: c.cep || '' } },
+        item: { descricao: (aj.descricao || [p.nome, p.material].filter(Boolean).join(' - ')), ncm: aj.ncm || ncm, cfop: '5101', csosn: '102', valor: valor }, parcelas: parc, meioPagamento: parc.length ? '15' : '01',
+        meios: { '01': 'Dinheiro', '03': 'Cartão de crédito', '04': 'Cartão de débito', '15': 'Boleto', '17': 'PIX', '99': 'Outros' }, informacoesComplementares: fiscalCfg.informacoesComplementares, problemas: prob,
+        avisos: ['Demonstração: a nota não é enviada à SEFAZ. No sistema instalado ela vai para a SEFAZ do Paraná com o certificado digital.'], pisCofinsCst: '49' });
+      if (prob.length) return resp(422, { erro: 'dados', mensagem: prob[0] });
+      var num = fiscalCfg.proximoNumero++, ch = chaveFalsa(num);
+      var nf = { id: ch, projetoId: p.id, clienteId: p.clienteId, numero: num, serie: 1, ambiente: fiscalCfg.ambiente, status: 'autorizada', cStat: '100', xMotivo: 'Autorizado o uso da NF-e', protocolo: '1412600' + String(num).padStart(8, '0'),
+        emitidaEm: new Date().toISOString(), valor: valor, destinatario: c.nome, itens: [{ descricao: p.nome, ncm: ncm, cfop: '5101', csosn: '102', valor: valor }], parcelas: parc, meioPagamento: '15', xmlArquivo: ch + '.xml', eventos: [] };
+      escrever('set', 'notasFiscais', ch, nf);
+      return resp(200, clone(nf));
+    }
+    var n = cache.notasFiscais[obj.chave];
+    if (!n) return resp(404, { erro: 'nao_encontrado', mensagem: 'Nota não encontrada.' });
+    if (caminho === '/api/fiscal/consultar') return resp(200, clone(n));
+    if (caminho === '/api/fiscal/cancelar' || caminho === '/api/fiscal/cce') {
+      var txt = String(obj.justificativa || obj.correcao || '').trim();
+      if (txt.length < 15) return resp(422, { erro: 'texto', mensagem: 'Escreva pelo menos 15 letras.' });
+      var canc = caminho === '/api/fiscal/cancelar', seq = (n.eventos || []).filter(function (e) { return e.tipo === 'cce'; }).length + 1;
+      var ev = canc ? { tipo: 'cancelamento', em: new Date().toISOString(), justificativa: txt, cStat: '135' } : { tipo: 'cce', sequencia: seq, em: new Date().toISOString(), correcao: txt, cStat: '135' };
+      escrever('update', 'notasFiscais', n.id, canc ? { status: 'cancelada', eventos: (n.eventos || []).concat([ev]) } : { eventos: (n.eventos || []).concat([ev]) });
+      return resp(200, clone(cache.notasFiscais[n.id]));
+    }
+    return resp(404, { erro: 'rota' });
+  }
+  function danfeDemo(ch) {
+    var n = cache.notasFiscais[ch]; if (!n) return;
+    var w = window.open('', '_blank'); if (!w) return;
+    w.document.write('<!doctype html><meta charset="utf-8"><title>DANFE de demonstração</title><body style="font:14px sans-serif;max-width:720px;margin:24px auto;padding:0 16px">' +
+      '<h2>DANFE · NF-e nº ' + n.numero + ' (demonstração)</h2><p>' + (n.status === 'cancelada' ? '<b style="color:#b00">NOTA CANCELADA</b><br>' : '') + 'Valor: R$ ' + n.valor.toFixed(2).replace('.', ',') + '<br>Protocolo: ' + n.protocolo + '</p>' +
+      '<p>No sistema instalado, aqui abre o DANFE completo gerado do XML autorizado pela SEFAZ, pronto para imprimir ou salvar em PDF.</p></body>');
+    w.document.close();
+  }
+
   var nfeDemo = { ligado: true, cnpj: '11222333000181', uf: 'PR', ambiente: 'producao', certificado: 'sicoob-klistocch', ultimo: { xMotivo: 'Documento localizado' },
     ultimaRodada: { em: new Date(Date.now() - 50 * 60000).toISOString() }, proxima: new Date(Date.now() + 10 * 60000).toISOString(), aguardandoXml: 1, errosCiencia: [], assinaturaDisponivel: true };
-  window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api,
+  window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api, url: function (p) { return p; }, danfe: danfeDemo,
     enviar: function (arq) { var ext = (String(arq.name).split('.').pop() || '').toLowerCase(), id = 'demo-' + novoId() + '.' + ext; fotosNovas[id] = URL.createObjectURL(arq); return resp(200, { id: id, nome: arq.name, tipo: ext, tamanho: arq.size, enviadoEm: dia(0) }); },
     texto: function () { return resp(422, { erro: 'demo', mensagem: 'Na demonstração as notas já vêm prontas. No sistema instalado, o XML é lido e os itens entram na hora.' }); },
     arquivo: function () { } };
@@ -394,7 +486,7 @@
     document.body.classList.add('com-demo');
     if (CAMPO) document.body.classList.add('demo-celular');
     document.getElementById('demo-modo').onclick = function () {
-      try { localStorage.setItem('kl_tab', CAMPO ? 'clientes' : 'campo'); } catch (e) { }
+      try { localStorage.setItem('kl_tab', CAMPO ? 'inicio' : 'campo'); } catch (e) { }
       location.hash = CAMPO ? '' : 'campo'; location.reload();
     };
     document.getElementById('demo-zera').onclick = function () { try { sessionStorage.removeItem(CHAVE); } catch (e) { } location.reload(); };
