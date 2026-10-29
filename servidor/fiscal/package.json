@@ -1,0 +1,13 @@
+{
+  "name": "@klistocch/fiscal-br",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Motor fiscal (NF-e, DF-e, Simples) trazido do SGPC (nuvem/fiscal-br, PR #7) para o Klistocch",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  }
+}

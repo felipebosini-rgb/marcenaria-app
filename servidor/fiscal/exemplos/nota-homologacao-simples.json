@@ -1,0 +1,79 @@
+{
+  "ambiente": 2,
+  "cUF": "42",
+  "serie": 1,
+  "numero": 1,
+  "codigoNumerico": "00000001",
+  "emissao": "2026-10-27T10:00:00-03:00",
+  "naturezaOperacao": "Venda de mercadoria",
+  "tipoOperacao": 1,
+  "destinoOperacao": 1,
+  "consumidorFinal": 1,
+  "presenca": 2,
+  "codMunicipioFatoGerador": "4205407",
+  "versaoAplicativo": "SGPC 0.1",
+  "meioPagamento": "17",
+  "emitente": {
+    "cnpj": "DO_CERTIFICADO",
+    "razaoSocial": "SUA RAZAO SOCIAL",
+    "ie": "ISENTO",
+    "crt": 1,
+    "endereco": {
+      "logradouro": "Rua de Teste",
+      "numero": "100",
+      "bairro": "Centro",
+      "codMunicipio": "4205407",
+      "municipio": "Florianopolis",
+      "uf": "SC",
+      "cep": "88010000"
+    }
+  },
+  "destinatario": {
+    "cpf": "52998224725",
+    "razaoSocial": "CONSUMIDOR DE TESTE",
+    "indIe": 9,
+    "endereco": {
+      "logradouro": "Rua de Teste",
+      "numero": "200",
+      "bairro": "Centro",
+      "codMunicipio": "4205407",
+      "municipio": "Florianopolis",
+      "uf": "SC",
+      "cep": "88010000"
+    }
+  },
+  "itens": [
+    {
+      "codigo": "CERV1",
+      "descricao": "Cerveja Pilsen 600ml",
+      "ncm": "22030000",
+      "cest": "0302100",
+      "cfop": "5102",
+      "unidade": "UN",
+      "quantidade": 2,
+      "valorUnitario": 12.5,
+      "icms": {
+        "csosn": "102",
+        "origem": 0
+      },
+      "pis": {
+        "cst": "49",
+        "base": 0,
+        "aliquota": 0,
+        "valor": 0
+      },
+      "cofins": {
+        "cst": "49",
+        "base": 0,
+        "aliquota": 0,
+        "valor": 0
+      }
+    }
+  ],
+  "responsavelTecnico": {
+    "cnpj": "DO_CERTIFICADO",
+    "contato": "Suporte SGPC",
+    "email": "suporte@sgpc.com.br",
+    "fone": "48999999999"
+  }
+}

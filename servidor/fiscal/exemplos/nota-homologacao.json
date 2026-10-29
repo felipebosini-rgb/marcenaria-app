@@ -1,0 +1,114 @@
+{
+  "ambiente": 2,
+  "cUF": "42",
+  "serie": 1,
+  "numero": 123,
+  "codigoNumerico": "00000001",
+  "emissao": "2026-10-27T10:00:00-03:00",
+  "naturezaOperacao": "Venda de producao do estabelecimento",
+  "tipoOperacao": 1,
+  "destinoOperacao": 1,
+  "consumidorFinal": 1,
+  "presenca": 9,
+  "codMunicipioFatoGerador": "4205407",
+  "versaoAplicativo": "SGPC 0.1",
+  "meioPagamento": "15",
+  "emitente": {
+    "cnpj": "DO_CERTIFICADO",
+    "razaoSocial": "EMPRESA DE TESTE",
+    "endereco": {
+      "logradouro": "Rua A",
+      "numero": "100",
+      "bairro": "Centro",
+      "codMunicipio": "4205407",
+      "municipio": "Florianopolis",
+      "uf": "SC",
+      "cep": "88010000"
+    },
+    "ie": "250000008",
+    "crt": 3
+  },
+  "destinatario": {
+    "cnpj": "98765432000198",
+    "razaoSocial": "CLIENTE NAO CONTRIBUINTE DE TESTE",
+    "endereco": {
+      "logradouro": "Rua A",
+      "numero": "100",
+      "bairro": "Centro",
+      "codMunicipio": "4205407",
+      "municipio": "Florianopolis",
+      "uf": "SC",
+      "cep": "88010000"
+    },
+    "indIe": 9
+  },
+  "itens": [
+    {
+      "codigo": "CERV1",
+      "descricao": "Cerveja Pilsen 600ml",
+      "ncm": "22030000",
+      "cest": "0302100",
+      "cfop": "5101",
+      "unidade": "UN",
+      "quantidade": 100,
+      "valorUnitario": 10,
+      "lotes": [
+        {
+          "lote": "L001",
+          "quantidade": 100,
+          "fabricacao": "2026-10-01",
+          "validade": "2027-04-01"
+        }
+      ],
+      "icms": {
+        "cst": "00",
+        "origem": 0,
+        "base": 1000,
+        "aliquota": 0.17,
+        "valor": 170
+      },
+      "pis": {
+        "cst": "01",
+        "base": 830,
+        "aliquota": 0.0165,
+        "valor": 13.7
+      },
+      "cofins": {
+        "cst": "01",
+        "base": 830,
+        "aliquota": 0.076,
+        "valor": 63.08
+      }
+    },
+    {
+      "codigo": "REF1",
+      "gtin": "7891000100103",
+      "descricao": "Refrigerante Cola 2L",
+      "ncm": "22021000",
+      "cest": "0300100",
+      "cfop": "5102",
+      "unidade": "UN",
+      "quantidade": 50,
+      "valorUnitario": 5.5,
+      "icms": {
+        "cst": "00",
+        "origem": 0,
+        "base": 275,
+        "aliquota": 0.17,
+        "valor": 46.75
+      },
+      "pis": {
+        "cst": "04"
+      },
+      "cofins": {
+        "cst": "04"
+      }
+    }
+  ],
+  "responsavelTecnico": {
+    "cnpj": "DO_CERTIFICADO",
+    "contato": "Suporte SGPC",
+    "email": "suporte@sgpc.com.br",
+    "fone": "48999999999"
+  }
+}
