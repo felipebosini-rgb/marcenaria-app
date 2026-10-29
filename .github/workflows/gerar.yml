@@ -42,6 +42,7 @@ jobs:
           (cd servidor/fiscal && npm test)
           node tools/teste-assinatura.js
           node tools/teste-nfe.js
+          node tools/teste-financeiro.js
 
       - name: Compilar o app Android
         run: |

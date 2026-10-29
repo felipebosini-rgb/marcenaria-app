@@ -12,7 +12,7 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
   var CHAVE = 'kl_demo_v3';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
@@ -664,7 +664,14 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .mod p{margin:0;color:var(--ink-2);font-size:14px;max-width:62ch}
 .cfg{max-width:880px}
 .cfg > h2{font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-2);font-weight:600;margin:24px 0 8px}
-.so-campo #tab-clientes,.so-campo #tab-projetos,.so-campo #tab-config,.so-campo #tab-materiais{display:none!important}
+.so-campo #tab-clientes,.so-campo #tab-projetos,.so-campo #tab-config,.so-campo #tab-materiais,.so-campo #tab-financeiro{display:none!important}
+.fx{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.fx-m{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.fx-h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;align-items:baseline}
+.fx-l{display:grid;grid-template-columns:72px 1fr auto;gap:8px;align-items:center;font-size:13px}
+.fx-l b{font-variant-numeric:tabular-nums;text-align:right;min-width:92px}
+.fx-b{display:block;height:10px;border-radius:3px;min-width:2px}
+.fx-b.rec{background:var(--fin-bar)}.fx-b.pag{background:var(--orc-bar)}
 .tbl-wrap{overflow-x:auto;margin:4px 0}
 .tbl{width:100%;border-collapse:collapse;font-size:14px}
 .tbl th{text-align:left;font:600 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);padding:6px 8px;border-bottom:1px solid var(--line)}
@@ -778,6 +785,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
       <button class="tab" role="tab" id="tab-clientes" data-action="tab" data-tab="clientes"><span>Clientes</span> <span class="count" id="n-clientes">0</span></button>
       <button class="tab" role="tab" id="tab-projetos" data-action="tab" data-tab="projetos"><span>Projetos</span> <span class="count" id="n-projetos" title="Projetos em andamento">0</span></button>
       <button class="tab" role="tab" id="tab-agenda" data-action="tab" data-tab="agenda"><span>Agenda</span></button>
+      <button class="tab" role="tab" id="tab-financeiro" data-action="tab" data-tab="financeiro"><span>Financeiro</span></button>
       <button class="tab" role="tab" id="tab-materiais" data-action="tab" data-tab="materiais"><span>Compras</span> <span class="count warn" id="n-ligar" hidden title="Itens de nota para ligar">0</span></button>
       <button class="tab" role="tab" id="tab-campo" data-action="tab" data-tab="campo"><span>Campo</span></button>
       <button class="tab" role="tab" id="tab-config" data-action="tab" data-tab="config"><span>Configurações</span></button>
@@ -888,6 +896,7 @@ function renderControls(){
   if(S.tab==='config'||S.tab==='campo'){el.innerHTML='';return}
   if(S.tab==='agenda'){el.innerHTML=agendaControls();return}
   if(S.tab==='materiais'){el.innerHTML=comprasControls();return}
+  if(S.tab==='financeiro'){el.innerHTML=finControls();return}
   if(S.tab==='clientes'){
     el.innerHTML='<div class="bar"><input id="q" type="search" placeholder="Buscar por nome, telefone ou projeto" value="'+esc(S.busca)+'" aria-label="Buscar cliente">'+
       (S.canWrite?'<button class="btn primary" data-action="novo-cliente">+ Novo cliente</button>':'')+'</div>';
@@ -1130,13 +1139,15 @@ function renderSide(){
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
-  $('#page-title').textContent={clientes:'Clientes',projetos:'Projetos',agenda:'Agenda da fábrica',materiais:'Compras e matérias-primas',campo:'Campo',config:'Configurações'}[S.tab];
+  if(S.tab==='financeiro'&&(window.KL_CAMPO||!modOn('financeiro'))){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
+  $('#page-title').textContent={clientes:'Clientes',projetos:'Projetos',agenda:'Agenda da fábrica',financeiro:'Financeiro',materiais:'Compras e matérias-primas',campo:'Campo',config:'Configurações'}[S.tab];
   var nl=window.KL_CAMPO?0:itensSemVinculo().length;$('#n-ligar').hidden=!nl;$('#n-ligar').textContent=nl;
   $('#tab-agenda').hidden=!modOn('agenda');
+  $('#tab-financeiro').hidden=!!window.KL_CAMPO||!modOn('financeiro');
   renderSide();
   $('#n-clientes').textContent=S.clientes.length;
   $('#n-projetos').textContent=S.projetos.filter(function(p){return p.status!=='finalizado'}).length;
-  ['clientes','projetos','agenda','materiais','campo','config'].forEach(function(t){$('#tab-'+t).setAttribute('aria-selected',String(S.tab===t))});
+  ['clientes','projetos','agenda','financeiro','materiais','campo','config'].forEach(function(t){$('#tab-'+t).setAttribute('aria-selected',String(S.tab===t))});
   renderBanners();
   renderContent();
   renderPanel();
@@ -1145,7 +1156,7 @@ function renderContent(){
   var ready=!db||(S.ready.clientes&&S.ready.projetos&&S.ready.ocorrencias);
   if(S.booting||(S.tab!=='config'&&db&&!ready&&!S.err)){$('#content').innerHTML='<div class="loading">Carregando…</div>';return}
   if(S.tab==='config'){var ae=document.activeElement;if(ae&&$('#content').contains(ae)&&/^(TEXTAREA|INPUT)$/.test(ae.tagName)&&ae.type!=='checkbox')return}
-  $('#content').innerHTML=({clientes:viewClientes,projetos:viewProjetos,agenda:viewAgenda,materiais:viewMateriais,campo:viewCampo,config:viewConfig})[S.tab]();
+  $('#content').innerHTML=({clientes:viewClientes,projetos:viewProjetos,agenda:viewAgenda,financeiro:viewFinanceiro,materiais:viewMateriais,campo:viewCampo,config:viewConfig})[S.tab]();
 }
 
 /* ---------- toast ---------- */
@@ -1429,7 +1440,7 @@ async function apagar(kind,id){
 }
 
 /* ---------- eventos ---------- */
-function setTab(t){if(window.KL_CAMPO&&t!=="agenda")t="campo";S.tab=t;if(t!=="clientes")S.clienteId=null;try{localStorage.setItem("kl_tab",t)}catch(e){}renderControls();render()}
+function setTab(t){if(window.KL_CAMPO&&t!=="agenda")t="campo";S.tab=t;if(t==='financeiro')S.finRes=null;if(t!=="clientes")S.clienteId=null;try{localStorage.setItem("kl_tab",t)}catch(e){}renderControls();render()}
 async function act(a,el,e){
   var id=el.dataset.id;
   switch(a){
@@ -1483,6 +1494,12 @@ async function act(a,el,e){
       break}
     case 'pagamentos':modalPagamentos(id);break;
     case 'nota':modalNota(id);break;
+    case 'conta-nova':modalConta();break;
+    case 'conta-edita':modalConta(id);break;
+    case 'conta-paga':contaPaga(id,true);break;
+    case 'conta-desfaz':contaPaga(id,false);break;
+    case 'conta-apaga':if(confirm('Apagar esta conta a pagar?')){save(function(){return db.doc('contasPagar/'+id).delete()},'Conta apagada.').then(function(ok){if(ok)closeModal()})}break;
+    case 'das-salvar':dasSalvar(el);break;
     case 'nf-danfe':case 'nf-xml':case 'nf-mostra':case 'nf-consultar':case 'nf-cce':case 'nf-cancelar':case 'nf-emitir':nfAcao(a,el);break;
     case 'fiscal-salvar':fiscalSalvar(el,false);break;
     case 'fiscal-testar':fiscalSalvar(el,true);break;
@@ -1542,7 +1559,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1553,6 +1570,8 @@ document.addEventListener('change',function(e){
     var o={mod:{}};o.mod[t.dataset.mod]=t.checked;
     saveCfg(o,'Módulo '+(t.checked?'ligado':'desligado')+'.').then(function(ok){if(!ok)t.checked=!t.checked});return;
   }
+  if(t.id==='cs-marg'||t.id==='cs-com'){precifSalvar();return}
+  if(t.id==='fin-mes'){S.finMes=t.value;S.finRes=null;renderContent();return}
   if(t.dataset&&t.dataset.gcalcal){
     saveCfg({gcal:{calendarId:t.value}},'Agenda escolhida. Use Sincronizar para mover os compromissos.');return;
   }
@@ -2155,6 +2174,129 @@ function fiscalInutilizar(el){
   el.disabled=true;
   nfApi('POST','/api/fiscal/inutilizar',{de:Number(el.dataset.de),ate:Number(el.dataset.ate),justificativa:($('#fc-inut-j')||{}).value||''}).then(function(r){el.disabled=false;if(r){toast('Número '+r.de+' inutilizado (protocolo '+r.protocolo+').');fiscalPreenche(r.config)}});
 }
+/* ---------- aba Financeiro: contas a pagar, fluxo de caixa e DAS estimado ---------- */
+var CAT_CP={material:'Material',fixa:'Despesa fixa',imposto:'Imposto',outro:'Outro'};
+S.contasPagar=[];S.finMes='';S.finRes=null;
+function mesISO(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)}
+function mesAdd(m,n){var p=m.split('-').map(Number);return mesISO(new Date(p[0],p[1]-1+n,1))}
+function mesNome(m){var p=m.split('-');return MES[Number(p[1])-1]+'/'+p[0].slice(2)}
+function finControls(){
+  var atual=mesISO(new Date()),ms=[];for(var i=-6;i<=6;i++)ms.push(mesAdd(atual,i));
+  var sel=S.finMes||atual;
+  return '<div class="bar"><select id="fin-mes" aria-label="Mês das contas" style="flex:0 1 220px;width:auto">'+opt('','Todos os meses',!S.finMes)+ms.map(function(m){return opt(m,mesNome(m)+(m===atual?' (este mês)':''),m===S.finMes)}).join('')+'</select>'+
+    (S.canWrite?'<button class="btn primary" data-action="conta-nova">+ Conta a pagar</button>':'')+'</div>';
+}
+// a receber por mês (parcelas em aberto pelo vencimento) e realizado (pagas pelo pagoEm)
+function fluxoCaixa(){
+  var atual=mesISO(new Date()),meses=[];for(var i=0;i<6;i++)meses.push(mesAdd(atual,i));
+  var M={};meses.forEach(function(m){M[m]={mes:m,receber:0,pagar:0,recebido:0,pago:0}});
+  var atrasoR=0,atrasoP=0,hoje=todayISO();
+  S.projetos.forEach(function(p){(p.parcelas||[]).forEach(function(x){
+    var v=Number(x.valor)||0;
+    if(x.pagoEm){var mp=String(x.pagoEm).slice(0,7);if(M[mp])M[mp].recebido+=v}
+    else if(x.vence){if(x.vence<hoje)atrasoR+=v;var mv=x.vence.slice(0,7);if(M[mv]&&x.vence>=hoje)M[mv].receber+=v;else if(x.vence<hoje)M[atual].receber+=v}
+  })});
+  S.contasPagar.forEach(function(c){
+    var v=Number(c.valor)||0;
+    if(c.pagoEm){var mp=String(c.pagoEm).slice(0,7);if(M[mp])M[mp].pago+=v}
+    else if(c.vence){if(c.vence<hoje)atrasoP+=v;var mv=c.vence.slice(0,7);if(M[mv]&&c.vence>=hoje)M[mv].pagar+=v;else if(c.vence<hoje)M[atual].pagar+=v}
+  });
+  return {meses:meses.map(function(m){return M[m]}),atrasoR:atrasoR,atrasoP:atrasoP};
+}
+function fluxoHTML(){
+  var f=fluxoCaixa(),max=1,acum=0;
+  f.meses.forEach(function(m){max=Math.max(max,m.receber,m.pagar)});
+  var h='<section class="p-sec"><h3>Fluxo de caixa · próximos 6 meses</h3>'+
+    '<p class="muted small" style="margin:0 0 8px">A receber: parcelas dos projetos em aberto. A pagar: contas lançadas aqui. O que já venceu e não foi pago entra no mês atual'+(f.atrasoR||f.atrasoP?' (em atraso: '+money(f.atrasoR)+' a receber, '+money(f.atrasoP)+' a pagar)':'')+'.</p>'+
+    '<div class="fx">';
+  f.meses.forEach(function(m,i){
+    var saldo=m.receber-m.pagar;acum+=saldo;
+    h+='<div class="fx-m"><div class="fx-h"><b>'+mesNome(m.mes)+'</b><span class="small muted">saldo do mês <b class="num '+(saldo<0?'up':'down')+'">'+money(saldo)+'</b> · acumulado <span class="num">'+money(acum)+'</span></span></div>'+
+      '<div class="fx-l"><span>A receber</span><i class="fx-b rec" style="width:'+(m.receber/max*100).toFixed(1)+'%"></i><b class="num">'+money(m.receber)+'</b></div>'+
+      '<div class="fx-l"><span>A pagar</span><i class="fx-b pag" style="width:'+(m.pagar/max*100).toFixed(1)+'%"></i><b class="num">'+money(m.pagar)+'</b></div>'+
+      (i===0?'<div class="small muted">Realizado no mês: recebido '+money(m.recebido)+' · pago '+money(m.pago)+' · <b class="num '+(m.recebido-m.pago<0?'up':'down')+'">'+money(m.recebido-m.pago)+'</b></div>':'')+'</div>';
+  });
+  return h+'</div></section>';
+}
+function contasHTML(){
+  var hoje=todayISO(),L=S.contasPagar.filter(function(c){return !S.finMes||String(c.pagoEm||c.vence||'').slice(0,7)===S.finMes||String(c.vence||'').slice(0,7)===S.finMes})
+    .sort(function(a,b){return (!!a.pagoEm-!!b.pagoEm)||String(a.vence||'').localeCompare(String(b.vence||''))});
+  var aberto=L.filter(function(c){return !c.pagoEm}).reduce(function(t,c){return t+(Number(c.valor)||0)},0);
+  var h='<section class="p-sec"><h3>Contas a pagar'+(S.finMes?' · '+mesNome(S.finMes):'')+' <span class="small muted">'+money(aberto)+' em aberto</span></h3>';
+  if(!S.contasPagar.length)return h+'<div class="sec-empty">Nenhuma conta ainda. As notas de compra importadas viram contas a pagar sozinhas (pelas duplicatas da nota). Lance aqui aluguel, energia e outras despesas.</div></section>';
+  if(!L.length)return h+'<div class="sec-empty">Nenhuma conta neste mês.</div></section>';
+  h+='<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Vencimento</th><th>Conta</th><th>Tipo</th><th class="r">Valor</th><th>Situação</th><th></th></tr></thead><tbody>';
+  L.forEach(function(c){
+    var st=c.pagoEm?badge('ok','Paga em '+fmtDate(c.pagoEm)):c.vence<hoje?badge('bad','Vencida'):badge('neutral','Em aberto');
+    if(!c.pagoEm&&c.confirmarVencimento)st+=' '+badge('warn','Confirmar vencimento');
+    h+='<tr><td class="num">'+fmtDate(c.vence)+'</td><td><b>'+esc(c.descricao||'')+'</b>'+(c.fornecedor&&(c.descricao||'').indexOf(c.fornecedor)<0?'<div class="small muted">'+esc(c.fornecedor)+'</div>':'')+(c.recorrente?'<div class="small muted">Todo mês</div>':'')+'</td>'+
+      '<td>'+esc(CAT_CP[c.categoria]||'Outro')+(c.origem==='nota'?'<div class="small muted">da nota de compra</div>':'')+'</td><td class="r num">'+money(c.valor)+'</td><td>'+st+'</td>'+
+      '<td class="r">'+(S.canWrite?(c.pagoEm?'<button class="btn sm" data-action="conta-desfaz" data-id="'+esc(c.id)+'">Desfazer</button>':'<button class="btn sm primary" data-action="conta-paga" data-id="'+esc(c.id)+'">Marcar paga</button>')+
+        ' <button class="btn sm" data-action="conta-edita" data-id="'+esc(c.id)+'">Editar</button>':'')+'</td></tr>';
+  });
+  return h+'</tbody></table></div></section>';
+}
+function dasHTML(){
+  var r=S.finRes,d=r&&r.das;
+  var h='<section class="p-sec"><h3>DAS estimado (Simples Nacional)</h3>';
+  if(!d)return h+'<div class="sec-empty">'+(S.finRes===false?'Não foi possível calcular agora.':'Calculando…')+'</div></section>';
+  var pct=function(x){return x==null?'—':n2(x*100,2)+'%'};
+  h+='<div class="custo-res"><div><span class="small muted">Receita bruta 12 meses (RBT12)</span><b class="num">'+money(d.rbt12)+'</b><span class="small muted">'+(d.rbt12Informado?'informada':'somada pelo sistema')+'</span></div>'+
+    '<div><span class="small muted">Alíquota efetiva · Anexo '+esc(d.anexo)+'</span><b class="num">'+pct(d.aliquota)+'</b></div>'+
+    '<div><span class="small muted">Faturamento de '+mesNome(d.mes)+'</span><b class="num">'+money(d.faturamentoMes)+'</b><span class="small muted">'+(d.base==='notas'?'pelas NF-e autorizadas':'pelas parcelas recebidas')+'</span></div>'+
+    '<div><span class="small muted">DAS estimado do mês</span><b class="num">'+(d.das==null?'—':'≈ '+money(d.das))+'</b></div></div>';
+  if(d.aviso)h+='<div class="banner warn">'+esc(d.aviso)+'</div>';
+  h+='<div class="banner">Estimativa para planejar o caixa: quem apura o DAS é o contador. Marcenaria sob encomenda costuma ser indústria (Anexo II); confirme o anexo com ele.</div>';
+  if(S.canWrite)h+='<div class="two">'+fld('das-rbt','RBT12 (R$, deixe vazio para o sistema somar)','<input id="das-rbt" type="number" min="0" step="0.01" inputmode="decimal" value="'+(d.rbt12Informado?d.rbt12:'')+'" placeholder="'+d.sugestaoRbt12+'">','Soma dos 12 meses anteriores: '+money(d.sugestaoRbt12)+'.')+
+    fld('das-anx','Anexo','<select id="das-anx">'+opt('II','II · Indústria (padrão)',d.anexo==='II')+opt('I','I · Comércio',d.anexo==='I')+opt('III','III · Serviços',d.anexo==='III')+'</select>')+'</div>'+
+    (d.anexo!=='II'?fld('das-man','Alíquota efetiva informada pelo contador (%)','<input id="das-man" type="number" min="0" max="60" step="0.01" value="'+(d.aliquota!=null?n2(d.aliquota*100,2).replace(',','.'):'')+'">'):'')+
+    '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="das-salvar">Salvar e recalcular</button></div>';
+  return h+'</section>';
+}
+function finCarregar(){
+  if(!window.KlNet||!window.KlNet.api){S.finRes=false;return}
+  window.KlNet.api('GET','/api/financeiro/resumo?mes='+(S.finMes||mesISO(new Date()))).then(function(r){S.finRes=r.status===200?r.json:false;if(S.tab==='financeiro')renderContent()},function(){S.finRes=false});
+}
+function viewFinanceiro(){
+  if(S.finRes===null){S.finRes=undefined;setTimeout(finCarregar,0)}
+  return fluxoHTML()+contasHTML()+(S.finRes===false?'':dasHTML());
+}
+function dasSalvar(el){
+  var anx=$('#das-anx').value,rb=$('#das-rbt').value.trim(),man=$('#das-man');
+  var o={rbt12:rb===''?null:Number(rb),anexo:anx,mes:S.finMes||mesISO(new Date())};
+  if(man)o.aliquotaManual=man.value.trim()===''?null:Number(man.value)/100;
+  el.disabled=true;
+  cobrApi('POST','/api/financeiro/config',o).then(function(r){el.disabled=false;if(r){S.finRes=r;toast('DAS recalculado.');renderContent()}});
+}
+function modalConta(id){
+  var c=id?S.contasPagar.find(function(x){return x.id===id}):null,v=c||{categoria:'fixa',vence:todayISO()};
+  openModal('<form data-form="conta"'+(id?' data-id="'+esc(id)+'"':'')+'><h2>'+(id?'Editar conta':'Nova conta a pagar')+'</h2>'+
+    fld('cp-desc','Descrição','<input id="cp-desc" name="descricao" type="text" maxlength="120" required value="'+esc(v.descricao||'')+'" placeholder="ex.: Aluguel do galpão">')+
+    '<div class="two">'+fld('cp-forn','Fornecedor','<input id="cp-forn" name="fornecedor" type="text" maxlength="80" value="'+esc(v.fornecedor||'')+'">')+
+    fld('cp-cat','Tipo','<select id="cp-cat" name="categoria">'+Object.keys(CAT_CP).map(function(k){return opt(k,CAT_CP[k],k===v.categoria)}).join('')+'</select>')+'</div>'+
+    '<div class="two">'+fld('cp-val','Valor (R$)','<input id="cp-val" name="valor" type="number" min="0.01" step="0.01" inputmode="decimal" required value="'+(v.valor||'')+'">')+
+    fld('cp-venc','Vencimento','<input id="cp-venc" name="vence" type="date" required value="'+esc(v.vence||'')+'">')+'</div>'+
+    fld('cp-pago','Paga em (deixe vazio se ainda não pagou)','<input id="cp-pago" name="pagoEm" type="date" value="'+esc(v.pagoEm||'')+'">')+
+    '<label class="chk"><input type="checkbox" name="recorrente"'+(v.recorrente?' checked':'')+'> Repete todo mês (ao marcar como paga, a do mês seguinte é criada)</label>'+
+    actions(id?'<button type="button" class="btn" style="color:var(--bad)" data-action="conta-apaga" data-id="'+esc(id)+'">Apagar</button>':'',id?'Salvar':'Lançar conta')+'</form>');
+}
+async function subConta(f){
+  var fd=formObj(f),id=f.dataset.id,val=num(fd.get('valor'));
+  var data={descricao:String(fd.get('descricao')||'').trim(),fornecedor:String(fd.get('fornecedor')||'').trim(),categoria:String(fd.get('categoria')||'outro'),valor:val==null?0:Math.round(val*100)/100,
+    vence:fd.get('vence')||'',pagoEm:fd.get('pagoEm')||null,recorrente:fd.get('recorrente')==='on'?{cada:'mes'}:null,confirmarVencimento:false};
+  if(!data.descricao||!(data.valor>0)||!data.vence){toast('Preencha descrição, valor e vencimento.');return false}
+  if(id)return save(function(){return db.doc('contasPagar/'+id).update(data)},'Conta salva.');
+  data.origem='manual';data.criadoEm=todayISO();
+  return save(function(){return db.collection('contasPagar').doc().set(data)},'Conta lançada.');
+}
+function contaPaga(id,paga){
+  var c=S.contasPagar.find(function(x){return x.id===id});if(!c)return;
+  save(function(){return db.doc('contasPagar/'+id).update({pagoEm:paga?todayISO():null,confirmarVencimento:false})},paga?'Conta marcada como paga.':'Pagamento desfeito.').then(function(ok){
+    if(!ok||!paga||!c.recorrente)return;
+    var prox=toISO(addMonths(c.vence,1)),ja=S.contasPagar.some(function(x){return x.descricao===c.descricao&&x.vence===prox});
+    if(!ja)db.collection('contasPagar').doc().set({descricao:c.descricao,fornecedor:c.fornecedor||'',categoria:c.categoria,valor:c.valor,vence:prox,pagoEm:null,recorrente:c.recorrente,origem:'manual',criadoEm:todayISO()});
+  });
+}
 /* ---------- agenda ---------- */
 var DOW=['dom','seg','ter','qua','qui','sex','sáb'],MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 function isoAdd(iso,n){var d=parseISO(iso);d.setDate(d.getDate()+n);return toISO(d)}
@@ -2708,7 +2850,7 @@ function modalCusto(pid){
     fld('cs-folga','Folga da fita de borda (%)','<input id="cs-folga" type="number" min="0" max="80" step="1" value="'+c.folga+'">')+'</div>'+
     '<div id="custo-box"></div>'+
     '<div class="actions"><button type="button" class="btn" data-action="custo-add">+ Item (mão de obra, frete, outros)</button><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">Salvar custo</button></div></form>');
-  custoDesenha();
+  custoDesenha();precifCarregar();
 }
 function custoDesenha(){
   var box=$('#custo-box');if(!box||!S.custo)return;
@@ -2733,8 +2875,28 @@ function custoDesenha(){
   h+='<div class="custo-res"><div><span class="small muted">Custo</span><b class="num">'+money(c.total)+'</b></div>'+
     '<div><span class="small muted">Valor do projeto</span><b class="num">'+(v?money(v):'—')+'</b></div>'+
     '<div><span class="small muted">Margem</span><b class="num '+(v&&marg<0?'down':'')+'">'+(v?money(marg)+' · '+n2(marg/v*100,1)+'%':'—')+'</b></div>'+
-    '<div><span class="small muted">Preço sugerido</span><b class="num">'+money(c.total*c.mult)+'</b><label class="small muted">× <input id="cs-mult" type="number" min="1" step="0.1" value="'+c.mult+'" aria-label="Multiplicador do custo" style="width:64px"></label></div></div>';
+    precoSugeridoHTML(c)+'</div>';
   box.innerHTML=h;
+}
+// preço sugerido: pela formação de preço do Simples (módulo fiscal ligado) ou pelo multiplicador do custo
+function precoSugeridoHTML(c){
+  var q=S.precif;
+  if(q&&q.disponivel){
+    var pc=function(x){return n2(x*100,1).replace(',','.')};
+    return '<div><span class="small muted">Preço sugerido (Simples)</span><b class="num">'+money(c.total*q.fator)+'</b>'+
+      '<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · margem <input id="cs-marg" type="number" min="0" max="80" step="0.5" value="'+pc(q.margem)+'" aria-label="Margem (%)" style="width:58px">% · comissão <input id="cs-com" type="number" min="0" max="50" step="0.5" value="'+pc(q.comissao)+'" aria-label="Comissão (%)" style="width:52px">%</span>'+
+      '<span class="small muted">Mínimo para não ter prejuízo: '+money(c.total*q.fatorMinimo)+'. Confirme o DAS com o contador.</span></div>';
+  }
+  return '<div><span class="small muted">Preço sugerido</span><b class="num">'+money(c.total*c.mult)+'</b><label class="small muted">× <input id="cs-mult" type="number" min="1" step="0.1" value="'+c.mult+'" aria-label="Multiplicador do custo" style="width:64px"></label></div>';
+}
+function precifCarregar(){
+  S.precif=null;
+  if(!modOn('fiscal')||!window.KlNet||!window.KlNet.api)return;
+  window.KlNet.api('GET','/api/financeiro/resumo').then(function(r){if(r.status===200&&r.json.precificacao&&r.json.precificacao.disponivel){S.precif=r.json.precificacao;custoLe();custoDesenha()}},function(){});
+}
+function precifSalvar(){
+  var m=num(($('#cs-marg')||{}).value),k=num(($('#cs-com')||{}).value);if(m==null||k==null||!S.precif)return;
+  cobrApi('POST','/api/financeiro/config',{precificacao:{margem:m/100,comissao:k/100,frete:S.precif.frete||0}}).then(function(r){if(r&&r.precificacao.disponivel){S.precif=r.precificacao;custoLe();custoDesenha()}});
 }
 function custoLe(){
   var c=S.custo&&S.custo.c;if(!c)return;
@@ -2897,7 +3059,7 @@ async function init(){
   renderControls();
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais')}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar')}
   render();
 }
 init();

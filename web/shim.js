@@ -7,10 +7,10 @@
 (function () {
   'use strict';
   var APP = !!window.KlApp;                  // dentro do app Android
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------

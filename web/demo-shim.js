@@ -8,7 +8,7 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
   var CHAVE = 'kl_demo_v3';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------

@@ -51,6 +51,11 @@ function lerNFe(xml) {
   }
   if (!itens.length) throw new ErroCobranca('xml_invalido', 'A nota não tem itens.', 422);
   const autorizada = /<protNFe\b[\s\S]*?<cStat>100<\/cStat>/.test(xml);
+  // duplicatas da cobrança (viram contas a pagar)
+  const duplicatas = [];
+  const reDup = /<dup>([\s\S]*?)<\/dup>/g;
+  let d;
+  while ((d = reDup.exec(tag(corpo, 'cobr')))) duplicatas.push({ nDup: texto(d[1], 'nDup'), dVenc: texto(d[1], 'dVenc'), vDup: num(d[1], 'vDup') });
   return {
     chave: inf[1],
     numero: texto(ide, 'nNF'),
@@ -60,6 +65,7 @@ function lerNFe(xml) {
     destinatario: texto(dest, 'CNPJ') || texto(dest, 'CPF'),
     valor: num(total, 'vNF'),
     autorizada,
+    duplicatas,
     itens,
   };
 }
@@ -113,6 +119,7 @@ function guardarNota(ctx, nota, origem) {
   const doc = Object.assign({}, nota, { origem: origem || 'xml', importadaEm: (ja && ja.importadaEm) || new Date().toISOString().slice(0, 10) });
   ctx.aplicar('set', 'notas', nota.chave, doc);
   doc.itens.forEach((it) => { if (it.materialId) atualizaPreco(ctx, it.materialId, doc, it, it.fator); });
+  if (ctx.db.cols.contasPagar) require('./financeiro').contasDaNota(ctx, doc);
   return { chave: doc.chave, itens: doc.itens.length, vinculados: doc.itens.filter((x) => x.materialId).length };
 }
 

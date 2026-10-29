@@ -131,6 +131,7 @@ async function rodada(ctx) {
         const ev = fiscal.lerResumoEvento(d.xml);
         if (ev.tipoEvento === '110111') {
           if (ctx.db.cols.notas[ev.chave]) ctx.aplicar('update', 'notas', ev.chave, { cancelada: true });
+          if (ctx.db.cols.contasPagar) require('./financeiro').cancelarContasDaNota(ctx, ev.chave);
           delete est.pendentes[ev.chave];
         }
       }

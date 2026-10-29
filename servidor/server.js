@@ -17,6 +17,7 @@ const segredo = require('./segredo');
 const notas = require('./notas');
 const sefaz = require('./sefaz');
 const emissor = require('./emissor');
+const financeiro = require('./financeiro');
 // pacote fiscal (TypeScript rodado direto pelo Node >= 22.18); carregado em iniciar(), null se o Node for antigo
 let fiscal = null;
 
@@ -29,7 +30,7 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op)
 const SO_SERVIDOR = ['notasFiscais'];
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -50,7 +51,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} } };
 try {
   const lido = JSON.parse(fs.readFileSync(DB_ARQ, 'utf8'));
   if (lido && lido.cols) { db = lido; for (const c of COLS) if (!db.cols[c]) db.cols[c] = {}; }
@@ -233,7 +234,7 @@ function paraCampo(coll, doc) {
   return undefined; // ocorrências, configurações, matérias-primas, notas (preços) e notas fiscais não vão para a obra
 }
 function colsCampo(cols) {
-  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {} };
+  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} };
   for (const id of Object.keys(cols.clientes)) r.clientes[id] = recorte(cols.clientes[id], CAMPO_CLIENTE);
   for (const id of Object.keys(cols.projetos)) { const d = paraCampo('projetos', cols.projetos[id]); if (d) r.projetos[id] = d; }
   return r;
@@ -435,7 +436,7 @@ const server = http.createServer(async (req, res) => {
       const papelDe = autorizado(req, url);
       if (!papelDe) { anotaErro(ip); return json(res, 401, { erro: 'chave' }); }
       const campo = papelDe === 'campo';
-      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // desligamento pedido pelo launcher: grava tudo e sai
       if (p === '/api/desligar' && req.method === 'POST') {
@@ -612,6 +613,23 @@ const server = http.createServer(async (req, res) => {
         const forcar = !!process.env.KLISTOCCH_SEFAZ_TESTE && /forcar/.test((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         try { const r = await consultarReceita(false, forcar); return json(res, 200, Object.assign(resumoNfe(), { rodada: r })); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
+
+      // ---------- financeiro: DAS estimado e preço sugerido (escritório, de qualquer computador) ----------
+      if (p === '/api/financeiro/resumo' && req.method === 'GET') {
+        const mes = /^\d{4}-\d{2}$/.test(url.searchParams.get('mes') || '') ? url.searchParams.get('mes') : dataLocal().slice(0, 7);
+        const c = ctxFiscal();
+        return json(res, 200, { das: financeiro.das(c, mes), precificacao: financeiro.precificacao(c) });
+      }
+      if (p === '/api/financeiro/config' && req.method === 'POST') {
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8') || '{}');
+        const so = {};
+        for (const k of ['rbt12', 'anexo', 'aliquotaManual', 'precificacao']) if (m[k] !== undefined) so[k] = m[k];
+        const e = emissor.salvar(ctxFiscal(), so, segredo);
+        if (e) return json(res, 422, { erro: 'config', mensagem: e });
+        const c = ctxFiscal();
+        const mes = /^\d{4}-\d{2}$/.test(String(m.mes || '')) ? m.mes : dataLocal().slice(0, 7);
+        return json(res, 200, { das: financeiro.das(c, mes), precificacao: financeiro.precificacao(c) });
       }
 
       // ---------- nota fiscal eletrônica (NF-e modelo 55 do projeto) ----------

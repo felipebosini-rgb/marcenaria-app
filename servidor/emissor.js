@@ -155,7 +155,7 @@ function salvar(ctx, m, segredo) {
   if (m.precificacao) {
     const q = m.precificacao, frac = (v, d) => { const n = Number(v); return v === '' || v == null || !isFinite(n) ? d : n; };
     const pr = { margem: frac(q.margem, 0.2), comissao: frac(q.comissao, 0), frete: frac(q.frete, 0) };
-    if (pr.margem + pr.comissao + pr.frete >= 0.9 || pr.margem < 0 || pr.comissao < 0 || pr.frete < 0) return 'Margem, comissão e frete juntos precisam ficar abaixo de 90%.';
+    if (pr.margem + pr.comissao + pr.frete > 0.9 - 1e-9 || pr.margem < 0 || pr.comissao < 0 || pr.frete < 0) return 'Margem, comissão e frete juntos precisam ficar abaixo de 90%.';
     novo.precificacao = pr;
   }
   ctx.cfg.fiscal = novo;
