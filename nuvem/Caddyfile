@@ -1,0 +1,31 @@
+# HTTPS do Klistocch. O certificado sai sozinho (Let's Encrypt) para o endereço de KLISTOCCH_DOMINIO,
+# que precisa apontar (DNS tipo A) para o IP deste servidor antes de ligar.
+{
+	email {$KLISTOCCH_EMAIL_TLS}
+}
+
+{$KLISTOCCH_DOMINIO} {
+	encode gzip
+	# arquivos do SketchUp de até 400 MB; cabeçalhos em até 30 s
+	request_body {
+		max_size 410MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# a saúde é para o Docker e o Caddy, não para a internet
+	@saude path /api/saude
+	respond @saude 404
+	reverse_proxy klistocch:8080 {
+		# o Klistocch usa só o Host; X-Forwarded-Host vindo de fora daria um atalho na conferência de origem
+		header_up -X-Forwarded-Host
+		health_uri /api/saude
+		health_interval 5s
+		# na troca de versão (alguns segundos fora do ar) o pedido espera em vez de falhar
+		lb_try_duration 30s
+	}
+	# Com a Cloudflare na frente (proxy laranja), troque o bloco global por:
+	#   { servers { trusted_proxies static <faixas da Cloudflare> } }
+	# senão todo mundo aparece com o IP da Cloudflare e o limite de senhas erradas trava o escritório inteiro.
+}

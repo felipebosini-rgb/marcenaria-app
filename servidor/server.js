@@ -1,9 +1,9 @@
 'use strict';
 /*
- * Servidor Klistocch — roda no computador da marcenaria (Windows).
+ * Servidor Klistocch — roda no computador da marcenaria (Windows) ou na nuvem (KLISTOCCH_NUVEM=1, ver ambiente.js).
  * Sem dependências: só o Node. Guarda tudo em ./dados (db.json + fotos/).
- * O sistema do escritório abre em http://localhost:8787 e os celulares dos marceneiros
- * conectam pelo Wi-Fi (app Klistocch Campo).
+ * No computador, o sistema do escritório abre em http://localhost:8787 e os celulares dos marceneiros
+ * conectam pelo Wi-Fi (app Klistocch Campo). Na nuvem, todos entram pelo endereço https da empresa.
  */
 const http = require('http');
 const fs = require('fs');
@@ -21,6 +21,15 @@ const financeiro = require('./financeiro');
 // pacote fiscal (TypeScript rodado direto pelo Node >= 22.18); carregado em iniciar(), null se o Node for antigo
 let fiscal = null;
 const parcelas = require('./parcelas');
+const amb = require('./ambiente');
+const acessoMod = require('./acesso');
+const backupNuvem = require('./backup-nuvem');
+const { gravarArquivoSeguro, lerJson } = require('./arquivo');
+const NUVEM = amb.NUVEM;
+if (NUVEM && amb.problemasNuvem().length) {
+  console.error('\nO Klistocch na nuvem não liga sem estas variáveis:\n - ' + amb.problemasNuvem().join('\n - ') + '\n');
+  process.exit(2);
+}
 
 const RAIZ = __dirname;
 // Instalado no Windows: os dados ficam em ProgramData (o launcher informa por KLISTOCCH_DADOS).
@@ -39,18 +48,31 @@ const MAX_JSON = 2 * 1024 * 1024;
 
 for (const d of [DADOS, FOTOS, BACKUP, ARQUIVOS]) fs.mkdirSync(d, { recursive: true });
 
-// ---------- gravação segura ----------
-// grava num arquivo temporário, força a ida ao disco (fsync) e só então troca pelo definitivo:
-// uma queda de energia deixa o arquivo antigo ou o novo, nunca um pela metade.
-function gravarArquivoSeguro(arq, texto, sufixo) {
-  const tmp = arq + (sufixo || '.tmp');
-  const fd = fs.openSync(tmp, 'w');
-  try { fs.writeSync(fd, texto); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  for (let n = 5; ; n--) {
-    try { fs.renameSync(tmp, arq); return; }
-    catch (e) { if (n <= 1) throw e; const ate = Date.now() + 200; while (Date.now() < ate) { /* antivírus segurando o arquivo */ } }
+// ---------- trava da pasta dos dados (nuvem) ----------
+// Dois servidores na mesma pasta estragam o db.json (troca de versão malfeita, contêiner esquecido ligado).
+// A trava diz quem é o dono e recebe uma batida a cada 10 s; quem chega espera até 45 s ela ficar velha (30 s sem batida).
+const TRAVA = path.join(DADOS, 'servidor.trava');
+const EU = crypto.randomBytes(8).toString('hex');
+function lerTrava() { try { return JSON.parse(fs.readFileSync(TRAVA, 'utf8')); } catch (e) { return null; } }
+function bater() { try { gravarArquivoSeguro(TRAVA, JSON.stringify({ dono: EU, host: os.hostname(), pid: process.pid, batida: Date.now() })); } catch (e) { console.error('Trava:', e.message); } }
+function dormir(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+function soltarTrava() { const t = lerTrava(); if (t && t.dono === EU) { try { fs.unlinkSync(TRAVA); } catch (e) { /* segue */ } } }
+if (NUVEM) {
+  const ate = Date.now() + (Number(process.env.KLISTOCCH_TRAVA_ESPERA_S) || 45) * 1000;
+  for (;;) {
+    const t = lerTrava();
+    if (!t || Date.now() - Number(t.batida || 0) > 30000) {
+      bater(); dormir(1500);
+      const depois = lerTrava();
+      if (depois && depois.dono === EU) break; // outro chegou junto e ganhou: espera de novo
+    }
+    if (Date.now() > ate) { console.error('\nOutro servidor Klistocch está usando a pasta ' + DADOS + ' (' + ((lerTrava() || {}).host || '?') + '). Pare o outro antes de ligar este.\n'); process.exit(3); }
+    dormir(1000);
   }
+  setInterval(bater, 10000).unref();
 }
+
+// ---------- gravação segura (arquivo.js): cópia, fsync e troca ----------
 // avisos que a tela do escritório mostra (dados recuperados de backup etc.)
 const avisos = [];
 function avisar(texto) { avisos.push({ em: new Date().toISOString(), texto }); console.error('AVISO: ' + texto); }
@@ -62,7 +84,6 @@ function guardarIlegivel(arq) {
 
 // ---------- configuração (porta e chave de acesso) ----------
 let cfg = {};
-function lerJson(arq) { return JSON.parse(fs.readFileSync(arq, 'utf8')); }
 if (fs.existsSync(CFG_ARQ)) {
   try { cfg = lerJson(CFG_ARQ); }
   catch (e) {
@@ -73,8 +94,15 @@ if (fs.existsSync(CFG_ARQ)) {
 }
 if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) cfg = {};
 if (!cfg.porta) cfg.porta = 8787;
+const PORTA = amb.PORTA || (NUVEM ? 8080 : cfg.porta);
 if (!cfg.chave) cfg.chave = String(crypto.randomInt(100000, 1000000));
 if (!cfg.chaveCampo || cfg.chaveCampo === cfg.chave) cfg.chaveCampo = String(crypto.randomInt(100000, 1000000));
+// na nuvem a chave dos celulares tem 12 números (pela internet, 6 números se adivinham); digitada com ou sem os traços
+const soDigitos = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+if (NUVEM && soDigitos(cfg.chaveCampo).length < 12) {
+  cfg.chaveCampo = [0, 1, 2].map(() => String(crypto.randomInt(0, 10000)).padStart(4, '0')).join('-');
+  console.log('Chave nova dos celulares para a nuvem (12 números). Veja em Configurações → Celulares e passe aos marceneiros.');
+}
 // guarda também a versão anterior (config.json.bak) para recuperar se o arquivo se perder
 function salvarConfig() {
   try {
@@ -277,10 +305,21 @@ function pastaGravavel(pasta) {
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 const EXT_TIPO = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+// pedido feito no próprio computador do servidor. Na nuvem nunca: lá tudo chega pelo Caddy, de "127.0.0.1" ou da rede interna.
 function local(req) {
+  if (NUVEM) return false;
   const a = req.socket.remoteAddress || '';
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
+// endereço de quem pediu: na nuvem, o que o Caddy informa (ele apaga o X-Forwarded-For que vem de fora)
+function ipDe(req) {
+  if (amb.CONFIAR_PROXY) {
+    const x = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (x && net.isIP(x)) return x;
+  }
+  return req.socket.remoteAddress || '';
+}
+const seguroHttps = (req) => NUVEM && (!amb.CONFIAR_PROXY || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
 function igual(k, esperado) {
   const a = Buffer.from(String(k)), b = Buffer.from(String(esperado || ''));
   return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
@@ -290,6 +329,7 @@ function igual(k, esperado) {
 function hostOk(req) {
   const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
   if (!h) return false;
+  if (NUVEM) return amb.DOMINIOS.includes(h); // na nuvem, só o endereço público da empresa
   if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
   if (net.isIP(h)) return true; // endereço IP direto: o ataque de DNS rebinding sempre usa um nome de domínio
   const nome = os.hostname().toLowerCase();
@@ -318,14 +358,24 @@ function anotaErro(ip) {
   erros.set(ip, e);
   if (erros.size > 1000) erros.clear();
 }
-// 'admin' = escritório (computador e chave principal); 'campo' = celular da obra; null = sem acesso
+// 'admin' = escritório (computador e chave principal; na nuvem, usuário com sessão); 'campo' = celular da obra; null = sem acesso
 function autorizado(req, url) {
+  if (NUVEM) {
+    const s = acesso.sessao(acessoMod.cookies(req)[acessoMod.COOKIE]);
+    if (s) { req.usuario = s; return 'admin'; }
+    const k = req.headers['x-chave'] || '';
+    if (k && igual(soDigitos(k), soDigitos(cfg.chaveCampo))) return 'campo';
+    return null;
+  }
   if (local(req)) return 'admin';
   const k = req.headers['x-chave'] || url.searchParams.get('k') || '';
   if (igual(k, cfg.chave)) return 'admin';
   if (igual(k, cfg.chaveCampo)) return 'campo';
   return null;
 }
+// configurações sensíveis (banco, certificado, Receita, importação): no computador, só no próprio PC do servidor;
+// na nuvem, qualquer usuário do escritório com sessão (as senhas passam pelo https)
+const podeConfigurar = (req, papel) => (NUVEM ? papel === 'admin' : local(req));
 
 // o que o celular da obra pode ver: clientes só com nome, telefone e endereço; projetos só em produção ou instalação
 const CAMPO_CLIENTE = ['nome', 'telefone', 'endereco', 'complemento', 'bairro', 'cidade', 'uf', 'cep'];
@@ -361,12 +411,23 @@ function json(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(corpo);
 }
+// tamanho anunciado acima do limite: recusa sem ler nada
+function grandeDemais(req, max) { const n = Number(req.headers['content-length']); return isFinite(n) && n > max; }
+const erroGrande = () => Object.assign(new Error('grande'), { status: 413 });
 function lerCorpo(req, max) {
   return new Promise((ok, falha) => {
+    if (grandeDemais(req, max)) { falha(erroGrande()); return; }
     const partes = []; let n = 0;
-    req.on('data', (c) => { n += c.length; if (n > max) { falha(Object.assign(new Error('grande'), { status: 413 })); req.destroy(); } else partes.push(c); });
-    req.on('end', () => ok(Buffer.concat(partes)));
-    req.on('error', falha);
+    // 60 s sem chegar nada: desiste (conexão presa não segura memória)
+    let parado = setTimeout(() => { falha(Object.assign(new Error('parado'), { status: 408 })); req.destroy(); }, 60000);
+    const fim = () => clearTimeout(parado);
+    req.on('data', (c) => {
+      clearTimeout(parado); parado = setTimeout(() => { falha(Object.assign(new Error('parado'), { status: 408 })); req.destroy(); }, 60000);
+      n += c.length; if (n > max) { fim(); falha(erroGrande()); req.destroy(); } else partes.push(c);
+    });
+    req.on('end', () => { fim(); ok(Buffer.concat(partes)); });
+    req.on('error', (e) => { fim(); falha(e); });
+    req.on('close', fim);
   });
 }
 function ips() {
@@ -383,14 +444,23 @@ const MAX_ARQUIVO = 400 * 1024 * 1024;
 // grava o corpo do pedido direto no disco (arquivos do SketchUp podem ser grandes)
 function gravarCorpo(req, destino, max) {
   return new Promise((ok, falha) => {
+    if (grandeDemais(req, max)) { falha(erroGrande()); return; }
     const tmp = destino + '.parcial';
     const out = fs.createWriteStream(tmp);
-    let n = 0, erro = null;
-    req.on('data', (c) => { n += c.length; if (n > max && !erro) { erro = Object.assign(new Error('grande'), { status: 413 }); req.unpipe(out); out.destroy(); req.destroy(); } });
+    let n = 0, erro = null, terminou = false;
+    const parar = (e) => { if (erro || terminou) return; erro = e; req.unpipe(out); out.destroy(); req.destroy(); };
+    // 60 s sem chegar nada, ou envio cortado no meio: apaga o pedaço recebido
+    let parado = setTimeout(() => parar(Object.assign(new Error('parado'), { status: 408 })), 60000);
+    req.on('data', (c) => {
+      clearTimeout(parado); parado = setTimeout(() => parar(Object.assign(new Error('parado'), { status: 408 })), 60000);
+      n += c.length; if (n > max) parar(erroGrande());
+    });
+    req.on('end', () => { terminou = true; clearTimeout(parado); });
+    req.on('close', () => { clearTimeout(parado); if (!terminou && !erro) parar(Object.assign(new Error('cortado'), { status: 400 })); });
     req.pipe(out);
     out.on('finish', () => { if (erro) return; if (!n) { fs.unlink(tmp, () => ok(0)); return; } fs.rename(tmp, destino, (e) => e ? falha(e) : ok(n)); });
     out.on('close', () => { if (erro) fs.unlink(tmp, () => falha(erro)); });
-    req.on('error', (e) => { out.destroy(); fs.unlink(tmp, () => falha(e)); });
+    req.on('error', (e) => { parar(e); });
   });
 }
 
@@ -459,8 +529,12 @@ setTimeout(() => { if (cfg.nfe && cfg.nfe.ligado) consultarReceita(true).catch((
 // ---------- NF-e do projeto (emissor) ----------
 function ctxFiscal() {
   const t = process.env.KLISTOCCH_SEFAZ_TESTE ? JSON.parse(process.env.KLISTOCCH_SEFAZ_TESTE) : null;
-  return { fiscal, cfg, aberto: segredo.aberto(cfg), segredoAberto: segredo.abrir, gravarConfig: salvarConfig, db, aplicar, dados: DADOS, teste: t && t.nfe ? t.nfe : null };
+  // provedores simulados nos testes automáticos: { focus: url, nuvemfiscal: { api, auth } }
+  const tp = process.env.KLISTOCCH_PROVEDOR_TESTE ? JSON.parse(process.env.KLISTOCCH_PROVEDOR_TESTE) : null;
+  return { fiscal, cfg, aberto: segredo.aberto(cfg), segredoAberto: segredo.abrir, gravarConfig: salvarConfig, db, aplicar, dados: DADOS, teste: t && t.nfe ? t.nfe : null, testeProvedor: tp };
 }
+// notas enviadas ao provedor e ainda em processamento: confere a cada minuto
+setInterval(() => { emissor.acompanhar(ctxFiscal()).catch(() => {}); }, 60 * 1000).unref();
 function resumoFiscal() {
   return Object.assign(emissor.resumo(ctxFiscal()), { pulados: emissor.numerosPulados(ctxFiscal()) });
 }
@@ -527,43 +601,104 @@ async function verificarAuto() {
 setTimeout(verificarAuto, 60 * 1000);
 setInterval(verificarAuto, 3 * 3600 * 1000);
 
+// ---------- usuários e backup da nuvem ----------
+const acesso = NUVEM ? acessoMod.criar(DADOS, { adminUsuario: process.env.KLISTOCCH_ADMIN_USUARIO, adminSenha: process.env.KLISTOCCH_ADMIN_SENHA, adminNome: process.env.KLISTOCCH_ADMIN_NOME, avisar }) : null;
+if (NUVEM && !acesso.temUsuarios() && !acesso.problema()) console.error('\nNenhum usuário do escritório ainda. Defina KLISTOCCH_ADMIN_USUARIO e KLISTOCCH_ADMIN_SENHA (10 caracteres ou mais) no .env e ligue de novo.\n');
+const bkNuvem = NUVEM ? backupNuvem.criar({
+  dados: DADOS, instancia: amb.INSTANCIA, destino: backupNuvem.destinoDoAmbiente(process.env), chave: segredo.chaveDe('backup'),
+  cifrar: String(process.env.KLISTOCCH_BACKUP_DESTINO || 'pasta') === 's3' || amb.sim(process.env.KLISTOCCH_BACKUP_CIFRAR),
+  hora: process.env.KLISTOCCH_BACKUP_HORA != null && process.env.KLISTOCCH_BACKUP_HORA !== '' ? Number(process.env.KLISTOCCH_BACKUP_HORA) : 3,
+  gravarSincrono,
+}) : null;
+const MAX_SEM_LOGIN = 64 * 1024; // pedidos antes do login (entrar, avisos do banco)
+let drenando = false, emAndamento = 0;
+const msgNaNuvem = (o) => Object.assign({ erro: 'na_nuvem' }, o);
+
 // ---------- rotas ----------
 const server = http.createServer(async (req, res) => {
+  emAndamento++;
+  res.on('close', () => { emAndamento--; });
   // sem CORS: só a própria tela do servidor e o app falam com a API
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  if (drenando) res.setHeader('Connection', 'close');
   if (req.method === 'OPTIONS') { res.writeHead(405); return res.end(); }
   let url;
   try { url = new URL(req.url, 'http://x'); } catch (e) { return json(res, 400, { erro: 'url' }); }
   const p = url.pathname;
   try {
-    if (p === '/api/ping') return json(res, 200, { ok: true, nome: 'Klistocch', v: 1 });
+    if (p === '/api/ping') return json(res, 200, { ok: true, nome: 'Klistocch', v: 1, nuvem: NUVEM });
+    // verificação de saúde (Docker, Caddy): sem login, sem dados
+    if (p === '/api/saude' && req.method === 'GET') return json(res, drenando ? 503 : 200, { ok: !drenando });
 
     // aviso de pagamento do Asaas: autenticado pelo token do cabeçalho, não pela chave dos celulares
     if (p === '/webhooks/asaas' && req.method === 'POST') {
       const asaas = cfgCobranca();
       if (!cobranca.tokenOk(req.headers['asaas-access-token'], asaas.webhookToken)) return json(res, 401, { erro: 'token' });
       let corpo;
-      try { corpo = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8')); } catch (e) { return json(res, 400, { erro: 'json' }); }
+      try { corpo = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN * 4)).toString('utf8')); } catch (e) { return json(res, e.status === 413 ? 413 : 400, { erro: 'json' }); }
       return json(res, 200, cobranca.tratarWebhook({ db, aplicar }, corpo));
     }
 
     if (p.startsWith('/api/') || p.startsWith('/blob/') || p.startsWith('/arquivo/')) {
       if (!hostOk(req) || !origemOk(req)) return json(res, 403, { erro: 'origem' });
-      const ip = req.socket.remoteAddress || '';
+      const ip = ipDe(req);
+      // ---------- entrar e sair (nuvem) ----------
+      if (NUVEM && p === '/api/login' && req.method === 'POST') {
+        if (!req.headers.origin) return json(res, 403, { erro: 'origem' }); // só pela tela (o navegador manda Origin no POST)
+        const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
+        try {
+          const r = acesso.login(m.usuario, m.senha, ip, req.headers['user-agent']);
+          res.setHeader('Set-Cookie', acessoMod.cabecalhoCookie(r.token, seguroHttps(req), r.maxAgeS));
+          return json(res, 200, { ok: true, usuario: r.usuario, nome: r.nome });
+        } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
+      if (NUVEM && p === '/api/sair' && req.method === 'POST') {
+        acesso.sair(acessoMod.cookies(req)[acessoMod.COOKIE]);
+        res.setHeader('Set-Cookie', acessoMod.cabecalhoCookie('', seguroHttps(req), 0));
+        return json(res, 200, { ok: true });
+      }
       if (bloqueado(ip)) return json(res, 429, { erro: 'tentativas', mensagem: 'Muitas chaves erradas. Aguarde 10 minutos.' });
       const papelDe = autorizado(req, url);
-      if (!papelDe) { anotaErro(ip); return json(res, 401, { erro: 'chave' }); }
+      if (!papelDe) {
+        // só conta como tentativa quem mandou uma chave (sessão vencida não trava o escritório inteiro)
+        const tentou = !!(req.headers['x-chave'] || (!NUVEM && url.searchParams.get('k')));
+        if (tentou) anotaErro(ip);
+        return json(res, 401, { erro: NUVEM && !tentou ? 'login' : 'chave', mensagem: NUVEM && !tentou ? 'Entre com seu usuário e senha.' : undefined });
+      }
       const campo = papelDe === 'campo';
+      // ---------- usuários do escritório (nuvem) ----------
+      if (NUVEM && !campo && (p === '/api/sessao' || p === '/api/usuarios' || p.startsWith('/api/usuarios/') || p === '/api/senha')) {
+        try {
+          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome });
+          if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: acesso.lista() });
+          if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}')) });
+          if (p.startsWith('/api/usuarios/') && req.method === 'DELETE') return json(res, 200, { usuarios: acesso.remover(decodeURIComponent(p.slice('/api/usuarios/'.length)), req.usuario.usuario) });
+          if (p === '/api/senha' && req.method === 'POST') {
+            const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
+            return json(res, 200, acesso.trocarSenha(req.usuario.usuario, m.atual, m.nova, acessoMod.cookies(req)[acessoMod.COOKIE]));
+          }
+          return json(res, 404, { erro: 'rota' });
+        } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
       if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // desligamento pedido pelo launcher: grava tudo e sai
       if (p === '/api/desligar' && req.method === 'POST') {
+        if (NUVEM) return json(res, 409, msgNaNuvem({ mensagem: 'Na nuvem o servidor não é desligado pela tela.' }));
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
         gravarSincrono();
         json(res, 200, { ok: true });
         setTimeout(() => process.exit(0), 100);
         return;
+      }
+      // na nuvem o backup vai para o destino da implantação (pasta montada ou S3/R2), não para um pendrive
+      if (NUVEM && p === '/api/backup' && req.method === 'GET') return json(res, 200, Object.assign({ nuvem: true }, bkNuvem.resumo()));
+      if (NUVEM && p === '/api/backup' && req.method === 'POST') return json(res, 409, msgNaNuvem({ mensagem: 'Na nuvem o destino do backup é definido na implantação (KLISTOCCH_BACKUP_DESTINO).' }));
+      if (NUVEM && p === '/api/backup/agora' && req.method === 'POST') {
+        const r = await bkNuvem.rodar('manual');
+        return json(res, r.erro ? 502 : 200, Object.assign({ nuvem: true }, r, r.erro ? { mensagem: 'O backup falhou: ' + r.erro } : {}));
       }
       if (p === '/api/backup' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
@@ -590,6 +725,7 @@ const server = http.createServer(async (req, res) => {
         backupLocal();
         return json(res, 200, Object.assign({ pasta: cfg.backupPasta, local: BACKUP }, await backupExterno()));
       }
+      if (NUVEM && p === '/api/info' && req.method === 'GET') return json(res, 200, { nuvem: true, endereco: 'https://' + amb.DOMINIOS[0], chaveCampo: cfg.chaveCampo });
       if (p === '/api/info' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
         return json(res, 200, { porta: cfg.porta, chave: cfg.chave, chaveCampo: cfg.chaveCampo, ips: ips() });
@@ -617,28 +753,28 @@ const server = http.createServer(async (req, res) => {
       }
       // configuração do banco: só no próprio computador (as senhas não passam pela rede)
       if (p === '/api/cobranca/config' && req.method === 'GET') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         return json(res, 200, resumoCobranca());
       }
       if (p === '/api/cobranca/config' && req.method === 'POST') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         const erro = salvarCobranca(m);
         if (erro) return json(res, 422, { erro: 'config', mensagem: erro });
         return json(res, 200, resumoCobranca());
       }
       if (p === '/api/cobranca/testar' && req.method === 'POST') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         try { await cobranca.testarConexao({ asaas: cfgCobranca() }); return json(res, 200, { ok: true }); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       // certificado: só no próprio computador (o arquivo e a senha não passam pela rede)
       if (p === '/api/certificado' && req.method === 'GET') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         return json(res, 200, { certificados: certificado.listar(cfg) });
       }
       if (p === '/api/certificado' && req.method === 'POST') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         const m = JSON.parse((await lerCorpo(req, 16 * 1024 * 1024)).toString('utf8'));
         try {
           const c = certificado.guardar({ dados: DADOS, cfg, nome: m.nome, validade: m.validade, senha: m.senha, arquivo: Buffer.from(String(m.arquivoB64 || ''), 'base64'), fiscal });
@@ -651,7 +787,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (p.startsWith('/api/certificado/') && req.method === 'DELETE') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         const id = decodeURIComponent(p.slice('/api/certificado/'.length));
         if (!certificado.remover(cfg, id)) return json(res, 404, { erro: 'nao_encontrado' });
         salvarConfig();
@@ -676,6 +812,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (ma && req.method === 'POST' && ma[2]) {
         // abre o arquivo no programa do Windows (SketchUp para .skp). Só no computador do servidor.
+        if (NUVEM) return json(res, 409, msgNaNuvem({ mensagem: 'Na nuvem, baixe o arquivo e abra no SketchUp do seu computador.' }));
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador', mensagem: 'Abrir direto no programa só funciona no computador do servidor. Baixe o arquivo neste computador.' });
         const arq = path.join(ARQUIVOS, ma[1]);
         if (!fs.existsSync(arq)) return json(res, 404, { erro: 'nao_encontrado' });
@@ -721,11 +858,11 @@ const server = http.createServer(async (req, res) => {
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       if (p === '/api/nfe/config' && req.method === 'GET') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         return json(res, 200, resumoNfe());
       }
       if (p === '/api/nfe/config' && req.method === 'POST') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         const erro = salvarNfe(m);
         if (erro) return json(res, 422, { erro: 'config', mensagem: erro });
@@ -763,7 +900,7 @@ const server = http.createServer(async (req, res) => {
           if (p === '/api/fiscal/config' && req.method === 'GET') return json(res, 200, resumoFiscal());
           if (p === '/api/fiscal/config' && req.method === 'POST') {
             // dados da empresa e escolha do certificado: só no computador do servidor (como banco e certificado)
-            if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+            if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
             const e = emissor.salvar(ctxFiscal(), await corpo(), segredo);
             if (e) return json(res, 422, { erro: 'config', mensagem: e });
             return json(res, 200, resumoFiscal());
@@ -779,7 +916,8 @@ const server = http.createServer(async (req, res) => {
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId))) return json(res, 400, { erro: 'pedido' });
             return json(res, 200, await emissor.emitir(ctxFiscal(), String(m.projetoId), m.ajustes));
           }
-          const chaveOk = (c) => /^\d{44}$/.test(String(c || ''));
+          // id da nota: a chave (emissão direta) ou a referência "nf…" (emissão pelo provedor)
+          const chaveOk = (c) => /^(\d{44}|nf[0-9a-f]{16})$/.test(String(c || ''));
           if (p === '/api/fiscal/consultar' && req.method === 'POST') {
             const m = await corpo();
             if (!chaveOk(m.chave)) return json(res, 400, { erro: 'pedido' });
@@ -800,9 +938,15 @@ const server = http.createServer(async (req, res) => {
             const reg = await emissor.inutilizar(ctxFiscal(), m.de, m.ate, m.justificativa);
             return json(res, 200, Object.assign({}, reg, { config: resumoFiscal() }));
           }
-          let mf = p.match(/^\/api\/fiscal\/(danfe|xml)\/(\d{44})$/);
+          let mf = p.match(/^\/api\/fiscal\/(danfe|xml)\/(\d{44}|nf[0-9a-f]{16})$/);
           if (mf && req.method === 'GET') {
             if (mf[1] === 'danfe') {
+              // o PDF do provedor, quando houver; senão o DANFE montado do XML
+              const pdf = emissor.danfePdf(ctxFiscal(), mf[2]);
+              if (pdf) {
+                res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="DANFE-' + mf[2] + '.pdf"', 'Cache-Control': 'no-store', 'Content-Security-Policy': 'sandbox' });
+                return res.end(pdf);
+              }
               const h = emissor.danfe(ctxFiscal(), mf[2]);
               if (!h) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('DANFE indisponível: a nota ainda não foi autorizada.'); }
               res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': 'inline; filename="DANFE-' + mf[2] + '.html"', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:" });
@@ -900,8 +1044,11 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ cols: db.cols }));
       }
       if (p === '/api/import' && req.method === 'POST') {
-        if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
+        if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         const m = JSON.parse((await lerCorpo(req, 50 * 1024 * 1024)).toString('utf8'));
+        // cópia do banco antes de importar (a importação substitui os registros com o mesmo id)
+        gravarSincrono();
+        try { fs.copyFileSync(DB_ARQ, path.join(BACKUP, 'antes-de-importar-' + Date.now() + '.json')); } catch (e) { return json(res, 503, { erro: 'backup', mensagem: 'Não consegui guardar uma cópia antes de importar: ' + e.message }); }
         let n = 0;
         for (const c of COLS) for (const [id, doc] of Object.entries((m.cols && m.cols[c]) || {})) if (/^[A-Za-z0-9_-]{1,64}$/.test(id) && doc && typeof doc === 'object') { aplicar('set', c, id, doc); n++; }
         return json(res, 200, { importados: n });
@@ -919,17 +1066,22 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(405); res.end();
   } catch (e) {
+    if (e instanceof SyntaxError) e.status = 400; // JSON inválido no corpo
     if (!e.status) console.error('Erro em ' + p + ':', e && e.stack ? e.stack.split('\n').slice(0, 4).join(' / ') : e);
-    if (!res.headersSent) json(res, e.status || 500, { erro: e.status === 413 ? 'grande' : 'erro' });
+    if (!res.headersSent) json(res, e.status || 500, { erro: e.status === 413 ? 'grande' : e.status === 408 ? 'parado' : e.status === 400 ? 'json' : 'erro' });
     else res.end();
   }
 });
 
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') console.error('\nA porta ' + cfg.porta + ' já está em uso. O servidor Klistocch já está aberto em outra janela?');
+  if (e.code === 'EADDRINUSE') console.error('\nA porta ' + PORTA + ' já está em uso. O servidor Klistocch já está aberto em outra janela?');
   else console.error(e.message);
   process.exit(1);
 });
+// cabeçalhos em até 30 s; o corpo pode levar até 30 min (arquivo grande do SketchUp por internet lenta),
+// mas 60 s sem chegar nada derruba o envio (lerCorpo e gravarCorpo)
+server.headersTimeout = 30000;
+server.requestTimeout = 30 * 60 * 1000;
 async function iniciar() {
   // cadeia ICP-Brasil baixada pelo instalador (se houver): somada às raízes do sistema na conexão com a SEFAZ
   const icp = path.join(RAIZ, 'icp-brasil.pem');
@@ -942,25 +1094,52 @@ async function iniciar() {
     fiscal = null;
     console.error('Aviso: Node 22.18 ou mais novo é necessário para a parte fiscal (NF-e, notas da Receita). Seguindo sem ela. (' + String(e && e.message || e).slice(0, 160) + ')');
   }
-  server.listen(cfg.porta, '0.0.0.0', aoLigar);
+  server.listen(PORTA, '0.0.0.0', aoLigar);
 }
 function aoLigar() {
+  if (NUVEM) {
+    console.log('Klistocch na nuvem ligado: https://' + amb.DOMINIOS.join(', https://') + ' (porta interna ' + PORTA + ', dados em ' + DADOS + ').');
+    console.log('Backup: ' + (bkNuvem.resumo().destino === 'nenhum' ? 'DESLIGADO (KLISTOCCH_BACKUP_DESTINO=nenhum)' : bkNuvem.resumo().destino + ' ' + bkNuvem.resumo().onde) + '.');
+    return;
+  }
   console.log('==============================================');
   console.log(' Servidor Klistocch ligado');
   console.log('----------------------------------------------');
-  console.log(' Neste computador:  http://localhost:' + cfg.porta);
+  console.log(' Neste computador:  http://localhost:' + PORTA);
   console.log(' Nos celulares (Wi-Fi da marcenaria):');
-  for (const ip of ips()) console.log('     ' + ip + ':' + cfg.porta);
+  for (const ip of ips()) console.log('     ' + ip + ':' + PORTA);
   console.log(' Chave dos celulares (obra): ' + cfg.chaveCampo);
   console.log(' Chave do escritório (outros computadores): ' + cfg.chave);
   console.log(' Dados guardados em: ' + DADOS);
   console.log('==============================================');
   console.log(' Deixe esta janela aberta. Para desligar, feche-a.');
   if (process.platform === 'win32' && !process.env.KLISTOCCH_SEM_NAVEGADOR) {
-    require('child_process').exec('start "" http://localhost:' + cfg.porta);
+    require('child_process').exec('start "" http://localhost:' + PORTA);
   }
 }
 iniciar();
+/*
+ * Desligar. No computador: grava e sai na hora (o launcher espera no máximo 8 s).
+ * Na nuvem (docker stop manda SIGTERM): para de aceitar pedidos, a saúde passa a responder 503 (o Caddy deixa de mandar
+ * pedidos), espera até 25 s os pedidos em andamento (uma NF-e sendo emitida, um arquivo chegando), grava e sai.
+ */
+let saindo = false;
+function sair(codigo) {
+  if (saindo) return;
+  saindo = true;
+  const fim = () => {
+    try { gravarSincrono(); } catch (e) { console.error('Erro ao gravar ao sair:', e.message); }
+    try { if (acesso) acesso.encerrar(); } catch (e) { /* segue */ }
+    if (NUVEM) soltarTrava();
+    process.exit(codigo || 0);
+  };
+  if (!NUVEM) return fim();
+  drenando = true;
+  server.close();
+  if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+  const ate = Date.now() + 25000;
+  const t = setInterval(() => { if (emAndamento <= 0 || Date.now() > ate) { clearInterval(t); fim(); } }, 200);
+}
 for (const sinal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
-  try { process.on(sinal, () => { gravarSincrono(); process.exit(0); }); } catch (e) { /* sinal não existe nesta plataforma */ }
+  try { process.on(sinal, () => sair(0)); } catch (e) { /* sinal não existe nesta plataforma */ }
 }

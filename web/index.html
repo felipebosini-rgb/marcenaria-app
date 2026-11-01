@@ -1191,6 +1191,8 @@ async function act(a,el,e){
     case 'banco-testar':bancoTestar(el);break;
     case 'backup-salvar':backupSalvar(el,false);break;
     case 'backup-agora':backupSalvar(el,true);break;
+    case 'ac-sair':window.KlNet.sair();break;
+    case 'ac-remover':acessoRemover(el);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
     case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
@@ -1217,7 +1219,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1337,11 +1339,11 @@ function viewConfig(){
   var h='<div class="cfg"><h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que a marcenaria vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
     mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Boletos pelo Asaas ou direto no Sicredi (configure abaixo). Sicoob: A implementar.')+
     mod('agenda','Agenda e cronograma da fábrica','Agenda da semana com produção, instalações e entregas, cronograma da fábrica em semanas e fila de produção. Monta o cronograma de cada cliente.')+
-    (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel pela SEFAZ do Paraná, com DANFE, cancelamento e carta de correção. Precisa do certificado digital A1. Os padrões fiscais são sugestões: confirme com o contador.'))+
+    (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel por um provedor (Focus NFe ou Nuvem Fiscal) ou direto na SEFAZ do Paraná, com DANFE, cancelamento e carta de correção. Os padrões fiscais são sugestões: confirme com o contador.'))+
     mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
   if(m.gcal)h+=gcalCfgHTML();
-  if(!window.KL_CAMPO){if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+(m.fiscal===true?fiscalCfgHTML():'')+nfeCfgHTML()+backupCfgHTML();setTimeout(function(){certCarregar();bancoCarregar();fiscalCarregar();nfeCarregar();backupCarregar()},0)}
+  if(!window.KL_CAMPO){if(naNuvem())h+=acessoCfgHTML();if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+(m.fiscal===true?fiscalCfgHTML():'')+nfeCfgHTML()+backupCfgHTML();setTimeout(function(){if(naNuvem())acessoCarregar();certCarregar();bancoCarregar();fiscalCarregar();nfeCarregar();backupCarregar()},0)}
   if(m.whatsapp){
     var md=S.cfg.wa.modelos;
     h+='<h2>Mensagens do WhatsApp</h2><div class="banner">O sistema abre o WhatsApp (Business ou comum) com a mensagem pronta, e você toca em enviar. O envio automático, sem ninguém tocar, exige a API oficial do WhatsApp Business e um servidor próprio. Isso não é possível dentro desta página.</div>'+
@@ -1364,9 +1366,46 @@ function liberarBoleto(el){
   if(!window.confirm('A emissão deste boleto não terminou. Confira no site do banco se ele NÃO foi registrado. Liberar a parcela para gerar de novo?'))return;
   cobrApi('POST','/api/cobranca/liberar',{projetoId:el.dataset.p,indice:Number(el.dataset.i),parcelaId:el.dataset.pid||undefined}).then(function(r){if(r){toast('Parcela liberada.');window.KlNet.agora()}});
 }
+// ---------- nuvem: usuários do escritório e celulares ----------
+function naNuvem(){return !!window.KL_NUVEM}
+// onde as senhas ficam, para os avisos das configurações
+function ondeSenhas(){return naNuvem()?'As senhas ficam no servidor da nuvem, cifradas com a chave mestra da implantação.':'As chaves ficam só neste computador. Configure pelo computador do servidor.'}
+function acessoCfgHTML(){
+  return '<h2>Acesso (nuvem)</h2><div class="banner"><span>Cada pessoa do escritório entra com o próprio usuário e senha. Os celulares da obra usam o endereço e a chave abaixo.</span></div>'+
+    '<div id="ac-box"><div class="loading">Carregando…</div></div>';
+}
+function acessoCarregar(){
+  if(!$('#ac-box'))return;
+  Promise.all([window.KlNet.api('GET','/api/sessao'),window.KlNet.api('GET','/api/usuarios'),window.KlNet.api('GET','/api/info')]).then(function(rs){
+    var b=$('#ac-box');if(!b)return;
+    if(rs[0].status!==200){b.innerHTML='<p class="muted small">Não foi possível ler os usuários.</p>';return}
+    var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],inf=rs[2].json||{};
+    b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3><p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p></div>'+
+      '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+').</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
+      '<h3>Usuários do escritório</h3><div class="small">'+us.map(function(u){return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:4px 0"><span style="flex:1"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'</span>'+(u.usuario!==eu.usuario?'<button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
+      '<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
+      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+'<div></div></div>'+
+      '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>'+
+      '<form data-form="ac-senha" style="margin-top:10px"><h3>Trocar minha senha</h3><div class="two">'+fld('ac-atual','Senha atual','<input id="ac-atual" name="atual" type="password" autocomplete="current-password">')+fld('ac-nova','Senha nova','<input id="ac-nova" name="nova" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. Os outros computadores em que você entrou vão pedir a senha de novo.')+'</div>'+
+      '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Trocar senha</button></div></form>';
+  },function(){var b=$('#ac-box');if(b)b.innerHTML='<p class="muted small">Sem conexão com o servidor.</p>'});
+}
+function acessoNovo(f){
+  var fd=formObj(f);
+  // fica na tela (não é janela): devolve false para o botão voltar ao normal
+  return cobrApi('POST','/api/usuarios',{nome:String(fd.get('nome')||'').trim(),usuario:String(fd.get('usuario')||'').trim(),senha:String(fd.get('senha')||'')}).then(function(r){if(r){toast('Usuário adicionado.');acessoCarregar()}return false});
+}
+function acessoSenha(f){
+  var fd=formObj(f);
+  return cobrApi('POST','/api/senha',{atual:String(fd.get('atual')||''),nova:String(fd.get('nova')||'')}).then(function(r){if(r){toast('Senha trocada.');f.reset()}return false});
+}
+function acessoRemover(el){
+  if(!window.confirm('Remover o usuário '+el.dataset.u+'? Ele deixa de entrar no sistema na hora.'))return;
+  cobrApi('DELETE','/api/usuarios/'+encodeURIComponent(el.dataset.u)).then(function(r){if(r){toast('Usuário removido.');acessoCarregar()}});
+}
 function bancoCfgHTML(){
   var amb=function(id){return '<select id="'+id+'">'+opt('sandbox','Teste (sandbox)')+opt('producao','Produção (boletos reais)')+'</select>'};
-  return '<h2>Banco para boletos</h2><div class="banner"><span>As chaves ficam só neste computador<span id="bk-prot"></span>. Configure pelo computador do servidor.</span></div>'+
+  return '<h2>Banco para boletos</h2><div class="banner"><span>'+(naNuvem()?ondeSenhas():'As chaves ficam só neste computador<span id="bk-prot"></span>. Configure pelo computador do servidor.')+'</span></div>'+
     '<div id="bk-box"><div class="two">'+fld('bk-banco','Banco','<select id="bk-banco">'+opt('asaas','Asaas')+opt('sicredi','Sicredi (direto)')+'</select>')+'<div></div></div>'+
     '<div id="bk-asaas"><div class="two">'+fld('bk-a-amb','Ambiente',amb('bk-a-amb'))+fld('bk-a-key','Chave de API do Asaas','<input id="bk-a-key" type="password" autocomplete="off">')+'</div>'+
       '<div class="two">'+fld('bk-a-tok','Token do webhook (opcional)','<input id="bk-a-tok" type="password" autocomplete="off">')+'<div></div></div></div>'+
@@ -1383,7 +1422,7 @@ function bancoPreenche(r){
   $('#bk-s-ben').value=r.sicredi.beneficiario;$('#bk-s-coop').value=r.sicredi.cooperativa;$('#bk-s-posto').value=r.sicredi.posto;
   var g=function(id,tem){var e=$(id);e.value='';e.placeholder=tem?'•••••• guardada (deixe em branco para manter)':''};
   g('#bk-a-key',r.asaas.temChave);g('#bk-a-tok',r.asaas.temToken);g('#bk-s-key',r.sicredi.temChave);g('#bk-s-cod',r.sicredi.temCodigo);
-  $('#bk-prot').textContent=r.senhasProtegidas?', cifradas pela conta do Windows':'';
+  if($('#bk-prot'))$('#bk-prot').textContent=r.senhasProtegidas?', cifradas pela conta do Windows':'';
   var u=r.ultimaVerificacao;
   $('#bk-ult').textContent='O servidor confere os boletos em aberto a cada 3 horas.'+(u?(u.erro?' Última tentativa falhou: '+u.erro:' Última conferência: '+new Date(u.em).toLocaleString('pt-BR')+'.'):'');
   $('#bk-banco').onchange=bancoMostra;bancoMostra();
@@ -1413,12 +1452,22 @@ function bancoTestar(el){
   });
 }
 function backupCfgHTML(){
+  if(naNuvem())return '<h2>Backup</h2><div class="banner">Na nuvem, o servidor copia o banco, as configurações, as fotos, os arquivos e os XML das notas uma vez por dia para fora do servidor, e confere a cópia. O destino é definido na implantação.</div>'+
+    '<div id="bkp-box"><p class="hint" id="bkp-st">Carregando…</p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="backup-agora">Fazer backup agora</button></div></div>';
   return '<h2>Backup fora do computador</h2><div class="banner">Se este computador quebrar, os dados e as fotos ficam a salvo. Use um pendrive, HD externo ou a pasta do Google Drive ou OneDrive. O sistema copia sozinho a cada hora.</div>'+
     '<div id="bkp-box">'+fld('bkp-pasta','Pasta do backup','<input id="bkp-pasta" type="text" placeholder="ex.: E:\\ ou C:\\Users\\voce\\Google Drive">')+
     '<p class="hint" id="bkp-st"></p>'+
     '<div class="actions"><button type="button" class="btn" data-action="backup-agora">Fazer backup agora</button><span class="sp"></span><button type="button" class="btn primary" data-action="backup-salvar">Salvar pasta</button></div></div>';
 }
 function backupPreenche(r){
+  if(r&&r.nuvem){
+    var s=$('#bkp-st');if(!s)return;var u=r.ultimo;
+    if(r.destino==='nenhum'){s.innerHTML='<b style="color:var(--bad)">Backup desligado na implantação.</b> Peça para ligar (KLISTOCCH_BACKUP_DESTINO).';return}
+    s.innerHTML=(r.erro?'<b style="color:var(--bad)">Último backup falhou:</b> '+esc(r.erro)+'<br>':'')+
+      (u?'Último backup: '+esc(new Date(u.em).toLocaleString('pt-BR'))+(u.provado?', conferido':'')+(u.arquivosNovos?' ('+u.arquivosNovos+' arquivos novos)':'')+'.':'Ainda não houve backup.')+
+      (r.atrasado&&u?' <b style="color:var(--bad)">Atrasado: mais de 30 horas.</b>':'')+'<br>Destino: '+esc(r.destino==='s3'?'armazenamento S3/R2 ('+r.onde+')':'pasta '+r.onde)+(r.cifrado?', cifrado':'')+'. Cópias diárias guardadas: '+(r.diarios||0)+'.';
+    return;
+  }
   var p=$('#bkp-pasta');if(!p)return;
   if(document.activeElement!==p)p.value=r.pasta||'';
   var st=$('#bkp-st');
@@ -1436,10 +1485,11 @@ function backupCarregar(){
 function backupSalvar(el,agora){
   el.disabled=true;
   var q=agora?cobrApi('POST','/api/backup/agora',{}):cobrApi('POST','/api/backup',{pasta:$('#bkp-pasta').value.trim()});
+  if(agora)toast('Fazendo o backup… pode levar alguns minutos.');
   q.then(function(r){el.disabled=false;if(r){backupPreenche(r);toast(r.erro?'O backup falhou.':(agora?'Backup feito.':'Pasta salva.'))}});
 }
 function certCfgHTML(){
-  return '<h2>Certificado digital</h2><div class="banner">Usado pelos bancos que exigem certificado A1 (como o Sicoob). O arquivo e a senha ficam só neste computador. O vencimento é lido do próprio certificado.</div>'+
+  return '<h2>Certificado digital</h2><div class="banner">Usado para buscar as notas de compra na Receita e pelos bancos que exigem certificado A1. '+(naNuvem()?'O arquivo e a senha ficam no servidor da nuvem (a senha cifrada).':'O arquivo e a senha ficam só neste computador.')+' O vencimento é lido do próprio certificado.</div>'+
     '<div class="cfg-box"><div id="cert-lista" class="small muted">Carregando…</div>'+
     '<div class="two" style="margin-top:10px">'+fld('c-nome','Nome do certificado','<input id="c-nome" type="text" placeholder="ex.: sicoob-klistocch">')+
     '<div></div></div>'+
@@ -1448,7 +1498,7 @@ function certCfgHTML(){
     '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="cert-enviar">Guardar certificado</button></div></div>';
 }
 function certErro(r){
-  if(r.status===403)return 'Só é possível mexer nos certificados pelo computador do servidor.';
+  if(r.status===403)return naNuvem()?'Entre de novo para mexer nos certificados.':'Só é possível mexer nos certificados pelo computador do servidor.';
   return (r.json&&r.json.mensagem)||'Não foi possível concluir com o certificado.';
 }
 function certCarregar(){
@@ -1580,7 +1630,7 @@ function cobrApi(m,path,obj){
   if(!window.KlNet||!window.KlNet.api){toast('Recurso indisponível nesta tela.');return Promise.resolve(null)}
   return window.KlNet.api(m,path,obj).then(function(r){
     if(r.status>=200&&r.status<300)return r.json;
-    toast((r.json&&r.json.mensagem)||(r.status===403?'Isso só pode ser feito no computador do servidor.':'Não foi possível concluir no banco.'));return null;
+    toast((r.json&&r.json.mensagem)||(r.status===403?(naNuvem()?'Sem permissão. Entre de novo.':'Isso só pode ser feito no computador do servidor.'):r.status===401&&naNuvem()?'Sua sessão terminou. Entre de novo.':'Não foi possível concluir.'));return null;
   },function(){toast('Sem conexão com o servidor. Tente de novo quando a internet voltar.');return null});
 }
 function gerarBoleto(el){
@@ -1710,11 +1760,12 @@ function nfLinhaNota(n){
   var acoes='';
   if(n.status==='autorizada'||n.status==='cancelada')acoes+='<button type="button" class="btn sm" data-action="nf-danfe" data-ch="'+esc(n.id)+'">DANFE</button><button type="button" class="btn sm" data-action="nf-xml" data-ch="'+esc(n.id)+'">Baixar XML</button>';
   if(n.status==='autorizada')acoes+='<button type="button" class="btn sm" data-action="nf-mostra" data-alvo="nf-cce">Carta de correção</button><button type="button" class="btn sm" data-action="nf-mostra" data-alvo="nf-canc">Cancelar nota</button>';
-  if(n.status==='enviando')acoes+='<button type="button" class="btn sm" data-action="nf-consultar" data-ch="'+esc(n.id)+'">Consultar na SEFAZ</button>';
+  if(n.status==='enviando')acoes+='<button type="button" class="btn sm" data-action="nf-consultar" data-ch="'+esc(n.id)+'">'+(n.provedor?'Consultar no provedor':'Consultar na SEFAZ')+'</button>';
   var ev=(n.eventos||[]).map(function(e){return '<li>'+(e.tipo==='cancelamento'?'Cancelada':'Carta de correção '+e.sequencia)+' em '+new Date(e.em).toLocaleString('pt-BR')+(e.correcao?': '+esc(e.correcao):'')+(e.justificativa?': '+esc(e.justificativa):'')+'</li>'}).join('');
   return '<div class="banner" style="display:block"><div><b>NF-e nº '+esc(n.numero)+' série '+esc(n.serie)+'</b> '+badge(NF_CLS[n.status]||'neutral',NF_ST[n.status]||n.status)+(n.ambiente===2?' '+badge('warn','Homologação'):'')+
     ' <span class="small muted">'+money(n.valor)+(n.emitidaEm?' · '+fmtDate(n.emitidaEm.slice(0,10)):'')+(n.protocolo?' · protocolo '+esc(n.protocolo):'')+'</span></div>'+
-    (n.status!=='autorizada'&&n.cStat?'<div class="small" style="margin-top:6px">SEFAZ '+esc(n.cStat)+': '+esc(n.xMotivo||'')+(n.dica?'<br><b>O que fazer:</b> '+esc(n.dica):'')+'</div>':'')+
+    (n.status!=='autorizada'&&(n.cStat||(n.status==='rejeitada'&&n.xMotivo))?'<div class="small" style="margin-top:6px">'+(n.cStat?'SEFAZ '+esc(n.cStat)+': ':'')+esc(n.xMotivo||'')+(n.dica?'<br><b>O que fazer:</b> '+esc(n.dica):'')+'</div>':'')+
+    (n.faltaXml?'<div class="small" style="margin-top:6px">O XML autorizado ainda não veio do provedor; o Klistocch tenta baixar de novo sozinho.</div>':'')+
     (n.status==='enviando'&&!n.cStat?'<div class="small" style="margin-top:6px">'+esc(n.xMotivo||'Aguardando a resposta da SEFAZ.')+'</div>':'')+
     (ev?'<ul class="small" style="margin:6px 0 0 18px;padding:0">'+ev+'</ul>':'')+
     (acoes?'<div class="card-actions" style="margin-top:8px">'+acoes+'</div>':'')+
@@ -1733,7 +1784,7 @@ function nfDesenha(pid,r){
   var L=notasDoProjeto(pid),aberta=L.find(function(x){return x.status==='autorizada'||x.status==='enviando'});
   var h=L.map(nfLinhaNota).join('');
   if(aberta&&aberta.status==='enviando'){
-    h+='<p class="hint">A SEFAZ ainda não confirmou esta nota. "Enviar de novo" manda a mesma nota (mesmo número): se ela já tinha chegado, o sistema só busca a autorização.</p>'+
+    h+='<p class="hint">'+(aberta.provedor?'O provedor ainda não confirmou esta nota; o Klistocch confere sozinho a cada minuto. "Enviar de novo" primeiro pergunta ao provedor e só reenvia a mesma nota (mesmo número) se ela não tiver chegado.':'A SEFAZ ainda não confirmou esta nota. "Enviar de novo" manda a mesma nota (mesmo número): se ela já tinha chegado, o sistema só busca a autorização.')+'</p>'+
       '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="btn primary" data-action="nf-emitir" data-id="'+esc(pid)+'">Enviar de novo</button></div>';
     c.innerHTML=h;return;
   }
@@ -1769,7 +1820,7 @@ async function subNota(f){
 }
 function nfResultado(n){
   if(n.status==='autorizada')toast('NF-e nº '+n.numero+' autorizada.');
-  else if(n.status==='enviando')toast('A SEFAZ ainda não respondeu. Use "Consultar na SEFAZ" ou "Enviar de novo".',true);
+  else if(n.status==='enviando')toast(n.provedor?'O provedor ainda está processando. O Klistocch confere sozinho a cada minuto.':'A SEFAZ ainda não respondeu. Use "Consultar na SEFAZ" ou "Enviar de novo".',true);
   else toast('SEFAZ '+(n.cStat||'')+': '+(n.xMotivo||NF_ST[n.status]||'')+(n.dica?' — '+n.dica:''),true);
 }
 function nfAcao(a,el){
@@ -1787,8 +1838,13 @@ function nfAcao(a,el){
 
 function fiscalCfgHTML(){
   var t=function(id,l,attr,hint){return fld(id,l,'<input id="'+id+'" type="text" '+(attr||'')+'>',hint)};
-  return '<h2>Nota fiscal eletrônica (NF-e)</h2><div class="banner"><span>A NF-e do móvel sai pela SEFAZ do Paraná com o certificado A1 da empresa. Os padrões abaixo (CFOP, CSOSN, NCM, textos) são sugestões para marcenaria no Simples Nacional: <b>confirme com o contador</b> antes de usar em produção. Configure pelo computador do servidor.</span></div>'+
-    '<div id="fc-box"><h3>Empresa</h3><div class="two">'+t('fc-rs','Razão social','maxlength="60"')+t('fc-fan','Nome fantasia','maxlength="60"')+'</div>'+
+  return '<h2>Nota fiscal eletrônica (NF-e)</h2><div class="banner"><span>A NF-e do móvel sai por um provedor (Focus NFe ou Nuvem Fiscal), que guarda o certificado A1, assina e fala com a SEFAZ, ou direto na SEFAZ do Paraná. Os padrões abaixo (CFOP, CSOSN, NCM, textos) são sugestões para marcenaria no Simples Nacional: <b>confirme com o contador</b> antes de usar em produção. '+(naNuvem()?'':'Configure pelo computador do servidor.')+'</span></div>'+
+    '<div id="fc-box"><h3>Como a nota é emitida</h3><div class="two">'+fld('fc-prov','Modo de emissão','<select id="fc-prov">'+opt('','Escolha')+opt('focus','Focus NFe (API)')+opt('nuvemfiscal','Nuvem Fiscal (API)')+opt('sefaz','Direto na SEFAZ (sem provedor)')+'</select>')+'<p class="hint" id="fc-prov-d" style="align-self:end"></p></div>'+
+    '<div id="fc-focus" hidden><div class="two">'+fld('fc-fo-h','Token de homologação (Focus)','<input id="fc-fo-h" type="password" autocomplete="off">','Painel da Focus → Empresas → sua empresa → Tokens.')+fld('fc-fo-p','Token de produção (Focus)','<input id="fc-fo-p" type="password" autocomplete="off">')+'</div>'+
+      '<p class="hint">Na Focus, cadastre a empresa e envie o certificado A1 pelo painel deles. Cada ambiente tem o seu token.</p></div>'+
+    '<div id="fc-nuvem" hidden><div class="two">'+fld('fc-nf-id','Client ID (Nuvem Fiscal)','<input id="fc-nf-id" type="text" autocomplete="off" spellcheck="false">')+fld('fc-nf-sec','Client Secret (Nuvem Fiscal)','<input id="fc-nf-sec" type="password" autocomplete="off">')+'</div>'+
+      '<p class="hint">Na Nuvem Fiscal, cadastre a empresa e envie o certificado A1 pelo console deles. Use as credenciais do ambiente escolhido abaixo (sandbox para homologação).</p></div>'+
+    '<h3>Empresa</h3><div class="two">'+t('fc-rs','Razão social','maxlength="60"')+t('fc-fan','Nome fantasia','maxlength="60"')+'</div>'+
     '<div class="two">'+t('fc-cnpj','CNPJ','inputmode="numeric" placeholder="00.000.000/0000-00"')+t('fc-ie','Inscrição estadual','inputmode="numeric"')+'</div>'+
     '<div class="two">'+t('fc-lgr','Rua','maxlength="60"')+t('fc-nro','Número','maxlength="10"')+'</div>'+
     '<div class="two">'+t('fc-cpl','Complemento','maxlength="60"')+t('fc-bai','Bairro','maxlength="60"')+'</div>'+
@@ -1803,13 +1859,24 @@ function fiscalCfgHTML(){
     '<h3>Responsável técnico (opcional)</h3><div class="two">'+t('fc-rt-cnpj','CNPJ','inputmode="numeric"')+t('fc-rt-cont','Contato','maxlength="60"')+'</div>'+
     '<div class="two">'+t('fc-rt-mail','E-mail','inputmode="email" maxlength="60"')+t('fc-rt-fone','Telefone','inputmode="tel"')+'</div>'+
     '<p class="hint" id="fc-st"></p><div id="fc-pul"></div>'+
-    '<div class="actions"><button type="button" class="btn" data-action="fiscal-testar">Testar SEFAZ</button><span class="sp"></span><button type="button" class="btn primary" data-action="fiscal-salvar">Salvar nota fiscal</button></div></div>';
+    '<div class="actions"><button type="button" class="btn" data-action="fiscal-testar">Testar conexão</button><span class="sp"></span><button type="button" class="btn primary" data-action="fiscal-salvar">Salvar nota fiscal</button></div></div>';
+}
+function fiscalModo(){
+  var p=$('#fc-prov');if(!p)return;var m=p.value,M=(S.fcModos||{})[m];
+  $('#fc-focus').hidden=m!=='focus';$('#fc-nuvem').hidden=m!=='nuvemfiscal';
+  $('#fc-prov-d').textContent=M?M.descricao:'Escolha como as notas saem. O mais simples é um provedor (Focus NFe ou Nuvem Fiscal).';
+  var c=$('#fc-cert');if(c){var w=c.closest('.fld')||c.parentNode;if(w)w.hidden=m!=='sefaz'}
 }
 function fiscalPreenche(r){
   if(!$('#fc-box'))return;
+  S.fcModos=r.modos||{};
+  var pv=$('#fc-prov');if(pv){pv.value=r.provedor||'';pv.onchange=fiscalModo}
+  var ap=r.api||{},fo=ap.focus||{},nf=ap.nuvemfiscal||{},g=function(id,tem){var e=$(id);if(e){e.value='';e.placeholder=tem?'•••••• guardado (deixe em branco para manter)':''}};
+  g('#fc-fo-h',fo.temHomologacao);g('#fc-fo-p',fo.temProducao);g('#fc-nf-sec',nf.temSegredo);if($('#fc-nf-id'))$('#fc-nf-id').value=nf.clientId||'';
+  fiscalModo();
   var e=r.emitente||{},en=e.endereco||{},pd=r.padroes||{},rt=r.responsavelTecnico||{},v=function(id,x){var el=$('#'+id);if(el)el.value=x==null?'':x};
   v('fc-rs',e.razaoSocial);v('fc-fan',e.fantasia);v('fc-cnpj',e.cnpj?fmtDoc(e.cnpj):'');v('fc-ie',e.ie);v('fc-lgr',en.logradouro);v('fc-nro',en.numero);v('fc-cpl',en.complemento);v('fc-bai',en.bairro);
-  v('fc-mun',en.municipio);v('fc-cmun',en.codMunicipio);v('fc-cep',en.cep);v('fc-fone',en.fone);v('fc-amb',String(r.ambiente||2));v('fc-serie',r.serie);v('fc-num',r.proximoNumero);
+  v('fc-mun',en.municipio);v('fc-cmun',en.codMunicipio);v('fc-cep',en.cep);v('fc-fone',en.fone);v('fc-amb',String(r.ambiente||2));v('fc-serie',r.serie);v('fc-num',r.proximoSeguro||r.proximoNumero);
   v('fc-cfop',pd.cfop);v('fc-pis',pd.pisCofinsCst||'49');v('fc-ncm-c',(pd.ncm||{}).cozinha);v('fc-ncm-d',(pd.ncm||{}).dormitorio);v('fc-ncm-o',(pd.ncm||{}).outros);v('fc-nat',pd.naturezaOperacao);v('fc-inf',r.informacoesComplementares);
   v('fc-rt-cnpj',rt.cnpj?fmtDoc(rt.cnpj):'');v('fc-rt-cont',rt.contato);v('fc-rt-mail',rt.email);v('fc-rt-fone',rt.fone);
   var sc=$('#fc-cert');if(sc)sc.innerHTML='<option value="">'+(r.certificados.length?'Escolha o certificado':'Cadastre em Certificado digital')+'</option>'+r.certificados.map(function(c){return opt(c.id,c.nome+(c.validade?' (vence '+fmtDate(c.validade)+')':''),c.id===r.certificado)}).join('');
@@ -1835,7 +1902,8 @@ function fiscalDados(){
   return {emitente:{razaoSocial:g('fc-rs'),fantasia:g('fc-fan'),cnpj:d('fc-cnpj'),ie:g('fc-ie'),crt:1,endereco:{logradouro:g('fc-lgr'),numero:g('fc-nro'),complemento:g('fc-cpl'),bairro:g('fc-bai'),codMunicipio:d('fc-cmun'),municipio:g('fc-mun'),uf:'PR',cep:d('fc-cep'),fone:d('fc-fone')}},
     ambiente:Number(g('fc-amb')||2),certificado:g('fc-cert'),serie:Number(g('fc-serie')||1),proximoNumero:Number(g('fc-num')||1),
     padroes:{cfop:d('fc-cfop'),csosn:'102',pisCofinsCst:g('fc-pis'),naturezaOperacao:g('fc-nat'),ncm:{cozinha:d('fc-ncm-c'),dormitorio:d('fc-ncm-d'),outros:d('fc-ncm-o')}},
-    informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:d('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')}};
+    informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:d('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')},
+    provedor:g('fc-prov'),api:{focus:{tokenHomologacao:g('fc-fo-h'),tokenProducao:g('fc-fo-p')},nuvemfiscal:{clientId:g('fc-nf-id'),clientSecret:g('fc-nf-sec')}}};
 }
 function fiscalSalvar(el,testar){
   el.disabled=true;
@@ -1843,7 +1911,9 @@ function fiscalSalvar(el,testar){
     if(!r){el.disabled=false;return}
     fiscalPreenche(r);
     if(!testar){el.disabled=false;toast('Nota fiscal salva.');return}
-    return nfApi('POST','/api/fiscal/status',{}).then(function(s){el.disabled=false;if(s)toast(s.emOperacao?'SEFAZ do Paraná respondeu: serviço em operação ('+(s.ambiente===2?'homologação':'produção')+').':'SEFAZ respondeu '+s.cStat+': '+s.xMotivo,true)});
+    return nfApi('POST','/api/fiscal/status',{}).then(function(s){el.disabled=false;if(!s)return;
+      if(s.provedor)toast(s.emOperacao?'Provedor respondeu: '+(s.xMotivo||'credenciais aceitas')+' ('+(s.ambiente===2?'homologação':'produção')+').':'Provedor: '+(s.xMotivo||'não aceitou as credenciais'),true);
+      else toast(s.emOperacao?'SEFAZ do Paraná respondeu: serviço em operação ('+(s.ambiente===2?'homologação':'produção')+').':'SEFAZ respondeu '+s.cStat+': '+s.xMotivo,true)});
   });
 }
 function fiscalInutilizar(el){
@@ -2695,7 +2765,7 @@ function modalArquivos(pid){
     (L.length?L.map(function(a){
       var ver=/^(pdf|jpg|jpeg|png|webp)$/.test(a.tipo);
       return '<div class="pl"><span class="pl-t"><b>'+esc(a.nome)+'</b><span class="small muted">'+(ICONE[a.tipo]||a.tipo)+' · '+tamTxt(a.tamanho||0)+' · '+fmtDate(a.enviadoEm)+'</span></span>'+
-        (a.tipo==='skp'||a.tipo==='layout'?'<button class="btn sm primary" data-action="arq-abrir-pc" data-id="'+esc(a.id)+'" data-nome="'+esc(a.nome)+'">Abrir no SketchUp</button>':'')+
+        ((a.tipo==='skp'||a.tipo==='layout')&&!naNuvem()?'<button class="btn sm primary" data-action="arq-abrir-pc" data-id="'+esc(a.id)+'" data-nome="'+esc(a.nome)+'">Abrir no SketchUp</button>':'')+
         (ver?'<a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome))+'" target="_blank" rel="noopener">Ver</a>':'')+
         '<a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome,true))+'" download="'+esc(a.nome)+'">Baixar</a>'+
         (S.canWrite?'<button class="btn sm" data-action="arq-del" data-p="'+esc(pid)+'" data-id="'+esc(a.id)+'" aria-label="Remover">×</button>':'')+'</div>';

@@ -1,0 +1,39 @@
+name: Testes
+
+# Só testa (não publica nada): pedidos de alteração (PR) e quando pedido à mão.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Servidor, tela, dados, nuvem, emissão por API e parte fiscal
+        run: |
+          sudo apt-get install -y -qq libxml2-utils >/dev/null 2>&1 || true
+          for f in servidor/*.js tools/*.js; do node --check "$f"; done
+          node --check web/shim.js
+          node tools/checar-tela.js web/index.html
+          node tools/fumaca.js servidor
+          node tools/teste-dados.js servidor
+          node tools/teste-nuvem.js servidor
+          node tools/teste-emissao-api.js servidor
+          (cd servidor/fiscal && npm test)
+          node tools/teste-assinatura.js
+          node tools/teste-nfe.js
+          node tools/teste-financeiro.js
+
+  nuvem:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Imagem Docker, Caddyfile, compose e contêiner ligado
+        run: bash tools/fumaca-nuvem.sh

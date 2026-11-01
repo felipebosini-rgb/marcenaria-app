@@ -8,3 +8,4 @@ servidor/config.json
 *.apk
 node_modules/
 web/fonts/
+nuvem/.env

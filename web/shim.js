@@ -48,6 +48,7 @@
   // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
   function salvar(agora) {
     clearTimeout(tmrSalva);
+    if (st.saindo) return Promise.resolve(); // saindo da sessão (nuvem): não grava mais nada neste navegador
     if (agora) return idbPut('kv', 'estado', estado());
     tmrSalva = setTimeout(function () { idbPut('kv', 'estado', estado()); }, 250);
     return Promise.resolve();
@@ -59,6 +60,14 @@
     done: function (id, status, texto) { var p = pend[id]; if (!p) return; delete pend[id]; clearTimeout(p.t); p.ok({ status: status, texto: texto || '' }); },
     achou: function (addr) { if (achouCb) { var f = achouCb; achouCb = null; f(addr); } },
     agora: function () { tick(true); },
+    // sair (nuvem): encerra a sessão e apaga a cópia dos dados guardada neste navegador
+    sair: async function () {
+      if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
+      st.saindo = true; clearTimeout(tmrSalva);
+      try { await net('POST', '/api/sair', '{}', 'application/json', 10000); } catch (e) { }
+      try { await idbDel('kv', 'estado'); } catch (e) { }
+      location.reload();
+    },
     api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); },
     // envia um arquivo do projeto (SketchUp, PDF, imagem) direto para o servidor
     enviar: function (arquivo) { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); },
@@ -259,7 +268,12 @@
   }
   async function buscar() {
     var r = await net('GET', '/api/changes?since=' + st.seq);
-    if (r.status === 401) { st.auth = true; st.online = false; if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); } return; }
+    if (r.status === 401) {
+      // na nuvem a tela do escritório entra com usuário e senha; no computador, com a chave
+      st.auth = true; st.online = false; st.login = !APP && !!(r.json && r.json.erro === 'login');
+      if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); }
+      return;
+    }
     if (r.status !== 200 || !r.json) throw new Error('resposta');
     st.auth = false;
     var j = r.json, tocadas = [];
@@ -307,7 +321,7 @@
       document.body.appendChild(btn);
     }
     var n = st.queue.length, cor = '#2e9d57', txt = 'Conectado';
-    if (st.auth) { cor = '#c0392b'; txt = 'Informe a chave'; }
+    if (st.auth) { cor = '#c0392b'; txt = st.login ? 'Entrar' : 'Informe a chave'; }
     else if (APP && !cfgApp().addr) { cor = '#c0392b'; txt = 'Conectar ao servidor'; }
     else if (!st.online) { cor = '#d98a1c'; txt = 'Sem conexão'; }
     if (n) txt += ' · ' + n + (n === 1 ? ' pendente' : ' pendentes');
@@ -339,10 +353,10 @@
     if (APP) {
       var c = cfgApp();
       caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Servidor da marcenaria</h2>' +
-        '<p style="margin:0;color:var(--ink-2,#666);font-size:14px">Com o celular no Wi-Fi da marcenaria, toque em Procurar. Ou digite o endereço que aparece na janela do servidor.</p>' +
+        '<p style="margin:0;color:var(--ink-2,#666);font-size:14px">Com o celular no Wi-Fi da marcenaria, toque em Procurar. Ou digite o endereço que aparece na janela do servidor. Na nuvem, digite o endereço https e a chave de 12 números que o escritório passar.</p>' +
         '<button type="button" id="kl-achar" style="' + btp + '">Procurar no Wi-Fi</button><div id="kl-msg" style="font-size:14px;min-height:20px"></div>' +
-        '<label style="font-size:13px">Endereço do servidor<input id="kl-addr" style="' + inp + '" inputmode="url" autocapitalize="off" placeholder="192.168.0.10:8787" value="' + esc(c.addr) + '"></label>' +
-        '<label style="font-size:13px">Chave de acesso<input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="6 números" value="' + esc(c.key) + '"></label>' +
+        '<label style="font-size:13px">Endereço do servidor<input id="kl-addr" style="' + inp + '" inputmode="url" autocapitalize="off" placeholder="192.168.0.10:8787 ou https://…" value="' + esc(c.addr) + '"></label>' +
+        '<label style="font-size:13px">Chave de acesso<input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="6 números (na nuvem, 12)" value="' + esc(c.key) + '"></label>' +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button><button type="button" id="kl-ok" style="' + btp + '">Salvar e conectar</button></div>' +
         (st.queue.length ? '<div style="font-size:13px;color:var(--ink-2,#666)">' + st.queue.length + ' item(ns) guardado(s) no celular aguardando envio.</div>' : '') + recusadosHtml();
       document.body.appendChild(fundo);
@@ -360,9 +374,43 @@
         try { window.KlApp.salvarCfg(caixa.querySelector('#kl-addr').value.trim(), caixa.querySelector('#kl-key').value.trim()); } catch (e) { }
         st.auth = false; fechar(); pill(); tick(true);
       };
+    } else if (st.login) {
+      // ---------- entrar (nuvem) ----------
+      caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Entrar no Klistocch</h2>' +
+        '<form id="kl-login" style="display:grid;gap:10px">' +
+        '<label style="font-size:13px;display:grid;gap:6px">Usuário<input id="kl-u" name="username" style="' + inp + '" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>' +
+        '<label style="font-size:13px;display:grid;gap:6px">Senha<input id="kl-s" name="password" type="password" style="' + inp + '" autocomplete="current-password" required></label>' +
+        '<div id="kl-msg" role="alert" style="font-size:14px;min-height:20px;color:#c0392b"></div>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="submit" id="kl-ok" style="' + btp + '">Entrar</button></div></form>';
+      document.body.appendChild(fundo);
+      var f = caixa.querySelector('#kl-login'), m = caixa.querySelector('#kl-msg');
+      setTimeout(function () { try { caixa.querySelector('#kl-u').focus(); } catch (e) { } }, 50);
+      caixa.querySelector('#kl-u').oninput = caixa.querySelector('#kl-s').oninput = function () { m.textContent = ''; };
+      f.onsubmit = async function (ev) {
+        ev.preventDefault();
+        var b = caixa.querySelector('#kl-ok'); b.disabled = true; m.textContent = '';
+        try {
+          var r = await net('POST', '/api/login', JSON.stringify({ usuario: caixa.querySelector('#kl-u').value.trim(), senha: caixa.querySelector('#kl-s').value }), 'application/json', 20000);
+          if (r.status === 200) { st.auth = false; st.login = false; fechar(); location.reload(); return; }
+          m.textContent = (r.json && r.json.mensagem) || 'Não foi possível entrar. Tente de novo.';
+        } catch (e) { m.textContent = 'Sem conexão com o servidor. Confira a internet e tente de novo.'; }
+        b.disabled = false;
+      };
     } else {
       var info = null;
       try { var r = await net('GET', '/api/info'); if (r.status === 200) info = r.json; } catch (e) { }
+      if (info && info.nuvem) {
+        // ---------- conectado na nuvem: o que passar aos celulares e o botão Sair ----------
+        caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
+          '<p style="margin:0">Nos celulares (app Klistocch Campo), use:</p><div>Endereço: <b style="font-size:16px">' + esc(info.endereco) + '</b></div><div>Chave: <b style="font-size:17px">' + esc(info.chaveCampo) + '</b></div>' +
+          '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
+          recusadosHtml() +
+          '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-sair" style="' + bt + '">Sair deste computador</button><button type="button" id="kl-x" style="' + btp + '">Fechar</button></div>';
+        document.body.appendChild(fundo);
+        caixa.querySelector('#kl-x').onclick = fechar;
+        caixa.querySelector('#kl-sair').onclick = function () { window.KlNet.sair(); };
+        return;
+      }
       caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
         (info ? '<p style="margin:0">Neste computador o acesso é automático. Nos celulares (app Klistocch Campo), use:</p><div style="font-size:17px;font-weight:700">' +
           (info.ips || []).map(function (ip) { return esc(ip + ':' + info.porta); }).join('<br>') + '</div><div>Chave: <b style="font-size:17px">' + esc(info.chave) + '</b></div>'
@@ -406,6 +454,8 @@
       }
     }
     if (st.temCache) { st.pronto = true; notificar(); }
+    // a tela precisa saber se o servidor está na nuvem (login, backup, textos)
+    if (!APP) net('GET', '/api/ping').then(function (r) { if (r.json && r.json.nuvem) window.KL_NUVEM = true; }, function () { });
     function inicia() { pill(); tick(true); setInterval(function () { tick(); }, 3000); }
     if (document.body) inicia(); else document.addEventListener('DOMContentLoaded', inicia);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(true); });
