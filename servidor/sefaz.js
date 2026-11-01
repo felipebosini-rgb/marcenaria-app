@@ -116,7 +116,13 @@ async function rodada(ctx) {
     if (!fiscal.temDocumentos(r.cStat)) { res.mensagem = 'Receita: ' + r.cStat + ' ' + r.xMotivo; est.aguardarAte = Date.now() + UMA_HORA; break; }
     for (const d of r.documentos) {
       if (d.tipo === 'procNFe') {
-        try { notas.guardarNota(ctx, notas.lerNFe(d.xml), 'receita'); delete est.pendentes[notas.texto(d.xml, 'chNFe')]; res.notas++; } catch (e) { /* xml estranho: segue */ }
+        try {
+          const nota = notas.lerNFe(d.xml);
+          delete est.pendentes[nota.chave];
+          // a Receita também entrega notas em que a empresa é só transportadora ou autorizada: não são compras
+          if (nota.destinatario && nota.destinatario !== c.cnpj) { res.ignoradas = (res.ignoradas || 0) + 1; continue; }
+          notas.guardarNota(ctx, nota, 'receita'); res.notas++;
+        } catch (e) { /* xml estranho: segue */ }
       } else if (d.tipo === 'resNFe') {
         const s = lerResumo(fiscal, d.xml);
         if (!s.chave) continue;
@@ -130,7 +136,7 @@ async function rodada(ctx) {
         // cancelamento pelo fornecedor
         const ev = fiscal.lerResumoEvento(d.xml);
         if (ev.tipoEvento === '110111') {
-          if (ctx.db.cols.notas[ev.chave]) ctx.aplicar('update', 'notas', ev.chave, { cancelada: true });
+          if (ctx.db.cols.notas[ev.chave]) { notas.tirarPrecoDaNota(ctx, ev.chave); ctx.aplicar('update', 'notas', ev.chave, { cancelada: true }); }
           if (ctx.db.cols.contasPagar) require('./financeiro').cancelarContasDaNota(ctx, ev.chave);
           delete est.pendentes[ev.chave];
         }

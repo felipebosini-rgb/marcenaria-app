@@ -267,10 +267,29 @@
     setTimeout(function () { if (subs.indexOf(o) >= 0) { try { id ? cb(mkDoc(c, id)) : cb({ docs: docs(c), metadata: {} }); } catch (e) { console.error(e); } } }, 0);
     return function () { var i = subs.indexOf(o); if (i >= 0) subs.splice(i, 1); };
   }
+  // mesmas regras do servidor: fotos são acrescentadas/retiradas e o boleto da parcela é mantido
+  function regras(atual, data) {
+    data = clone(data) || {};
+    if (data.fotosAdd !== undefined || data.fotosRemove !== undefined) {
+      var add = data.fotosAdd || [], rem = data.fotosRemove || [];
+      var f = ((atual && atual.fotos) || []).filter(function (x) { return rem.indexOf(x) < 0; });
+      add.forEach(function (x) { if (f.indexOf(x) < 0) f.push(x); });
+      data.fotos = f; delete data.fotosAdd; delete data.fotosRemove;
+    }
+    if (Array.isArray(data.parcelas)) {
+      var velhas = (atual && atual.parcelas) || [];
+      data.parcelas = data.parcelas.map(function (n) {
+        if (!n || n.cobranca) return n;
+        var v = velhas.find(function (x) { return x && x.id && x.id === n.id; }) || velhas.find(function (x) { return x && !x.id && x.cobranca && x.valor === n.valor && x.vence === n.vence; });
+        return v && v.cobranca ? Object.assign({}, n, { cobranca: v.cobranca }) : n;
+      });
+    }
+    return data;
+  }
   function escrever(op, c, id, data) {
     if (op === 'delete') delete cache[c][id];
-    else if (op === 'set') cache[c][id] = clone(data);
-    else cache[c][id] = Object.assign({}, cache[c][id] || {}, clone(data));
+    else if (op === 'set') cache[c][id] = regras({}, data);
+    else cache[c][id] = Object.assign({}, cache[c][id] || {}, regras(cache[c][id], data));
     guarda(); notificar([c]);
     return Promise.resolve();
   }

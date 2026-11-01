@@ -34,6 +34,7 @@ jobs:
           node --check web/shim.js
           node tools/checar-tela.js web/index.html
           node tools/fumaca.js servidor
+          node tools/teste-dados.js servidor
 
       - name: Testar o pacote fiscal, a assinatura e a NF-e
         run: |

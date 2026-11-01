@@ -178,7 +178,7 @@ function fim(codigo) {
     r = await pedido('GET', '/api/all', undefined, { host: ipRede, chave: '654321' });
     ok('celular da obra não recebe notas fiscais', r.s === 200 && Object.keys(r.j.cols.notasFiscais || {}).length === 0 && !/procNFe|protocolo/.test(r.t), r.s);
     r = await pedido('GET', '/api/changes?since=0', undefined, { host: ipRede, chave: '654321' });
-    ok('nem pelas mudanças', r.s === 200 && !/notasFiscais/.test(r.t), r.t.slice(0, 200));
+    ok('nem pelas mudanças', r.s === 200 && !/"coll":"notasFiscais"|"notasFiscais":\{"/.test(r.t) && !/protocolo/.test(r.t), r.t.slice(0, 200));
     r = await pedido('GET', '/api/fiscal/config', undefined, { host: ipRede, chave: '654321' });
     ok('/api/fiscal/* proibido para o campo', r.s === 403, r.t);
     r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p4' }, { host: ipRede, chave: '654321' });

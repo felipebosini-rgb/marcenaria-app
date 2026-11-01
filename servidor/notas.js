@@ -106,6 +106,25 @@ function atualizaPreco(ctx, materialId, nota, item, fator) {
   ctx.aplicar('update', 'materiais', materialId, patch);
 }
 
+// nota cancelada pelo fornecedor: sai do histórico de preços e o preço volta para a nota anterior
+function tirarPrecoDaNota(ctx, chave) {
+  const nota = ctx.db.cols.notas[chave];
+  const mats = new Set(((nota && nota.itens) || []).map((x) => x.materialId).filter(Boolean));
+  for (const id of mats) {
+    const mat = ctx.db.cols.materiais[id];
+    if (!mat) continue;
+    const hist = (mat.historico || []).filter((h) => h.notaId !== chave);
+    if (hist.length === (mat.historico || []).length) continue;
+    const patch = { historico: hist };
+    if (mat.precoOrigem === 'nota') {
+      const ultimo = hist[hist.length - 1];
+      if (ultimo) Object.assign(patch, { preco: ultimo.preco, precoEm: ultimo.data, fornecedor: ultimo.fornecedor });
+      else Object.assign(patch, { preco: null, precoEm: null, precoOrigem: null, fornecedor: null });
+    }
+    ctx.aplicar('update', 'materiais', id, patch);
+  }
+}
+
 // grava a nota (id = chave). Itens com vínculo conhecido já atualizam o preço.
 function guardarNota(ctx, nota, origem) {
   const ja = ctx.db.cols.notas[nota.chave];
@@ -117,9 +136,11 @@ function guardarNota(ctx, nota, origem) {
     if (v) { it.materialId = v.materialId; it.fator = v.fator; }
   });
   const doc = Object.assign({}, nota, { origem: origem || 'xml', importadaEm: (ja && ja.importadaEm) || new Date().toISOString().slice(0, 10) });
+  if (ja && ja.cancelada) doc.cancelada = true;
   ctx.aplicar('set', 'notas', nota.chave, doc);
-  doc.itens.forEach((it) => { if (it.materialId) atualizaPreco(ctx, it.materialId, doc, it, it.fator); });
-  if (ctx.db.cols.contasPagar) require('./financeiro').contasDaNota(ctx, doc);
+  // nota cancelada não define preço
+  if (!doc.cancelada) doc.itens.forEach((it) => { if (it.materialId) atualizaPreco(ctx, it.materialId, doc, it, it.fator); });
+  if (ctx.db.cols.contasPagar && !doc.cancelada) require('./financeiro').contasDaNota(ctx, doc);
   return { chave: doc.chave, itens: doc.itens.length, vinculados: doc.itens.filter((x) => x.materialId).length };
 }
 
@@ -138,10 +159,10 @@ function vincular(ctx, chave, n, materialId, fator) {
   const vinculos = (mat.vinculos || []).filter((v) => !(v.cnpj === nota.emitente.cnpj && v.cProd === itens[i].cProd));
   vinculos.push({ cnpj: nota.emitente.cnpj, cProd: itens[i].cProd, xProd: itens[i].xProd, fornecedor: nota.emitente.nome, fator: f });
   ctx.aplicar('update', 'materiais', materialId, { vinculos });
-  atualizaPreco(ctx, materialId, Object.assign({}, nota, { itens }), itens[i], f);
+  if (!nota.cancelada) atualizaPreco(ctx, materialId, Object.assign({}, nota, { itens }), itens[i], f);
   // outras notas do mesmo fornecedor e produto, ainda sem vínculo
   for (const outra of Object.values(ctx.db.cols.notas)) {
-    if (outra.chave === chave || outra.emitente.cnpj !== nota.emitente.cnpj) continue;
+    if (outra.chave === chave || outra.cancelada || outra.emitente.cnpj !== nota.emitente.cnpj) continue;
     let mudou = false;
     const its = outra.itens.map((x) => {
       if (x.cProd === itens[i].cProd && !x.materialId) { mudou = true; return Object.assign({}, x, { materialId, fator: f }); }
@@ -155,4 +176,4 @@ function vincular(ctx, chave, n, materialId, fator) {
   return { ok: true, preco: precoDoItem(itens[i], f) };
 }
 
-module.exports = { lerNFe, guardarNota, vincular, precoDoItem, tag, texto, desescapa };
+module.exports = { lerNFe, guardarNota, vincular, tirarPrecoDaNota, precoDoItem, tag, texto, desescapa };

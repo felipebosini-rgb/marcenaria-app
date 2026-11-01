@@ -10,7 +10,7 @@
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -44,9 +44,13 @@
     });
   }
   var tmrSalva = null;
-  function salvar() {
+  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq }; }
+  // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
+  function salvar(agora) {
     clearTimeout(tmrSalva);
-    tmrSalva = setTimeout(function () { idbPut('kv', 'estado', { cache: st.cache, queue: st.queue, seq: st.seq }); }, 250);
+    if (agora) return idbPut('kv', 'estado', estado());
+    tmrSalva = setTimeout(function () { idbPut('kv', 'estado', estado()); }, 250);
+    return Promise.resolve();
   }
 
   // ---------- comunicação com o servidor ----------
@@ -121,13 +125,22 @@
   function temPendente(c, id) { return st.queue.some(function (q) { return q.coll === c && q.id === id; }); }
   function novoId() { var a = new Uint8Array(10); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return (b % 36).toString(36); }).join(''); }
 
+  // fotosAdd / fotosRemove: acrescenta ou retira da lista (o servidor faz o mesmo)
+  function mesclarFotos(atual, data) {
+    if (!data || (data.fotosAdd === undefined && data.fotosRemove === undefined)) return data;
+    var add = data.fotosAdd || [], rem = data.fotosRemove || [];
+    var fotos = ((atual && atual.fotos) || []).filter(function (f) { return rem.indexOf(f) < 0; });
+    add.forEach(function (f) { if (fotos.indexOf(f) < 0 && rem.indexOf(f) < 0) fotos.push(f); });
+    var r = Object.assign({}, data, { fotos: fotos }); delete r.fotosAdd; delete r.fotosRemove;
+    return r;
+  }
   function escrever(op, c, id, data) {
     if (op === 'delete') delete st.cache[c][id];
-    else if (op === 'set') st.cache[c][id] = clone(data);
-    else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(data));
+    else if (op === 'set') st.cache[c][id] = clone(mesclarFotos({}, data));
+    else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(mesclarFotos(st.cache[c][id], data)));
     st.queue.push({ op: op, coll: c, id: id, data: op === 'delete' ? null : clone(data) });
-    salvar(); notificar([c]); pill(); setTimeout(function () { tick(true); }, 50);
-    return Promise.resolve();
+    var gravado = salvar(true); notificar([c]); pill(); setTimeout(function () { tick(true); }, 50);
+    return gravado;
   }
   function ref(c, id) {
     return {
@@ -154,8 +167,8 @@
       });
     });
     if (st.tmp[tmp]) { try { URL.revokeObjectURL(st.tmp[tmp]); } catch (e) { } delete st.tmp[tmp]; }
-    idbDel('fotos', tmp);
-    salvar(); notificar(tocadas);
+    // só apaga a foto guardada no aparelho depois que o estado com o id do servidor foi gravado
+    return salvar(true).then(function () { notificar(tocadas); return idbDel('fotos', tmp); });
   }
   var assets = {
     upload: async function (blob, opts) {
@@ -170,7 +183,7 @@
       await idbPut('fotos', tmp, { blob: blob, type: tipo });
       st.tmp[tmp] = URL.createObjectURL(blob);
       st.queue.push({ op: 'foto', tmp: tmp });
-      salvar(); pill();
+      await salvar(true); pill();
       return { id: tmp };
     },
     delete: async function (id) {
@@ -179,7 +192,7 @@
         if (st.tmp[id]) { try { URL.revokeObjectURL(st.tmp[id]); } catch (e) { } delete st.tmp[id]; }
         await idbDel('fotos', id); salvar(); pill(); return;
       }
-      st.queue.push({ op: 'fotodel', id: id }); salvar(); setTimeout(function () { tick(true); }, 50);
+      st.queue.push({ op: 'fotodel', id: id }); salvar(true); setTimeout(function () { tick(true); }, 50);
     }
   };
   window.arquivoUrl = function (id, nome, baixar) {
@@ -197,24 +210,43 @@
 
   // ---------- sincronização ----------
   var rodando = false, outra = false, pediuChave = false;
+  // O servidor recusou de vez (sem permissão, serviço excluído, formato não aceito…): o item sai da fila
+  // para não travar o que vem atrás, mas fica guardado no aparelho e aparece em "Conexão".
+  // 401 (chave), 408/429 (aguardar) e 5xx (servidor) continuam na fila e tentam de novo.
+  function recusaDefinitiva(s) { return s >= 400 && s < 500 && s !== 401 && s !== 408 && s !== 429; }
+  async function recusar(q, r) {
+    var item = { em: new Date().toISOString(), status: r.status, motivo: (r.json && (r.json.mensagem || r.json.erro)) || '', op: q.op, coll: q.coll, id: q.id, data: q.data };
+    if (q.op === 'foto') {
+      item.foto = q.tmp; // a foto continua guardada no aparelho
+      // os próximos itens não podem mandar ao servidor o id provisório desta foto
+      st.queue.forEach(function (o) {
+        if (!o.data) return;
+        ['fotosAdd', 'fotos'].forEach(function (k) { if (Array.isArray(o.data[k])) o.data[k] = o.data[k].filter(function (x) { return x !== q.tmp; }); });
+      });
+    }
+    st.recusados.push(item);
+    if (st.recusados.length > 100) st.recusados.splice(0, st.recusados.length - 100);
+    st.queue.shift();
+    await salvar(true);
+  }
   async function enviarFila() {
     while (st.queue.length) {
       var q = st.queue[0], r;
       try {
         if (q.op === 'foto') {
           var reg = await idbGet('fotos', q.tmp);
-          if (!reg) { st.queue.shift(); continue; }
+          if (!reg) { st.queue.shift(); await salvar(true); continue; }
           r = await net('POST', '/api/foto', reg.blob, reg.type, 40000);
-          if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); trocaTmp(q.tmp, r.json.id); continue; }
+          if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); await trocaTmp(q.tmp, r.json.id); continue; }
         } else if (q.op === 'fotodel') {
           r = await net('DELETE', '/api/foto/' + encodeURIComponent(q.id));
-          if (r.status < 500 && r.status !== 401) { st.queue.shift(); continue; }
+          if (r.status < 500 && r.status !== 401) { st.queue.shift(); await salvar(true); continue; }
         } else {
           r = await net('POST', '/api/op', JSON.stringify({ op: q.op, coll: q.coll, id: q.id, data: q.data }), 'application/json');
-          if (r.status === 200) { st.queue.shift(); salvar(); continue; }
-          if (r.status === 400) { st.queue.shift(); salvar(); continue; }   // pedido inválido: descarta
+          if (r.status === 200) { st.queue.shift(); await salvar(true); continue; }
         }
         if (r && r.status === 401) { st.auth = true; return false; }
+        if (r && recusaDefinitiva(r.status)) { await recusar(q, r); pill(); continue; }
         return false;
       } catch (e) { return false; }
     }
@@ -279,7 +311,18 @@
     else if (APP && !cfgApp().addr) { cor = '#c0392b'; txt = 'Conectar ao servidor'; }
     else if (!st.online) { cor = '#d98a1c'; txt = 'Sem conexão'; }
     if (n) txt += ' · ' + n + (n === 1 ? ' pendente' : ' pendentes');
+    if (st.recusados.length) { txt += ' · ' + st.recusados.length + ' não aceito' + (st.recusados.length === 1 ? '' : 's'); if (cor === '#2e9d57') cor = '#d98a1c'; }
     btn.innerHTML = '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + cor + ';margin-right:8px"></span>' + txt;
+  }
+  var NOMES = { projetos: 'serviço', clientes: 'cliente', ocorrencias: 'ocorrência', materiais: 'matéria-prima', notas: 'nota', config: 'configuração' };
+  function recusadosHtml() {
+    if (!st.recusados.length) return '';
+    return '<div style="font-size:13px;border-top:1px solid var(--line,#ddd);padding-top:8px"><b>Não aceitos pelo servidor (' + st.recusados.length + ')</b>' +
+      '<div style="color:var(--ink-2,#666)">Ficaram guardados neste aparelho. Mostre ao escritório.</div>' +
+      st.recusados.slice(-5).reverse().map(function (x) {
+        var c = st.cache[x.coll] && st.cache[x.coll][x.id], nome = c && (c.nome || c.descricao) ? ' "' + esc(c.nome || c.descricao) + '"' : '';
+        return '<div>' + esc(new Date(x.em).toLocaleString('pt-BR')) + ' · ' + (x.op === 'foto' ? 'foto' : (NOMES[x.coll] || x.coll || '') + nome) + ' · ' + esc(x.motivo || ('erro ' + x.status)) + '</div>';
+      }).join('') + '</div>';
   }
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   async function conexao() {
@@ -301,7 +344,7 @@
         '<label style="font-size:13px">Endereço do servidor<input id="kl-addr" style="' + inp + '" inputmode="url" autocapitalize="off" placeholder="192.168.0.10:8787" value="' + esc(c.addr) + '"></label>' +
         '<label style="font-size:13px">Chave de acesso<input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="6 números" value="' + esc(c.key) + '"></label>' +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button><button type="button" id="kl-ok" style="' + btp + '">Salvar e conectar</button></div>' +
-        (st.queue.length ? '<div style="font-size:13px;color:var(--ink-2,#666)">' + st.queue.length + ' item(ns) guardado(s) no celular aguardando envio.</div>' : '');
+        (st.queue.length ? '<div style="font-size:13px;color:var(--ink-2,#666)">' + st.queue.length + ' item(ns) guardado(s) no celular aguardando envio.</div>' : '') + recusadosHtml();
       document.body.appendChild(fundo);
       var msg = caixa.querySelector('#kl-msg');
       caixa.querySelector('#kl-x').onclick = fechar;
@@ -325,6 +368,7 @@
           (info.ips || []).map(function (ip) { return esc(ip + ':' + info.porta); }).join('<br>') + '</div><div>Chave: <b style="font-size:17px">' + esc(info.chave) + '</b></div>'
           : '<p style="margin:0">Informe a chave de acesso mostrada na janela do servidor.</p><input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="Chave" value="' + esc(chavePc()) + '">') +
         '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
+        recusadosHtml() +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button>' + (info ? '' : '<button type="button" id="kl-ok" style="' + btp + '">Conectar</button>') + '</div>';
       document.body.appendChild(fundo);
       caixa.querySelector('#kl-x').onclick = fechar;
@@ -355,7 +399,7 @@
     var e = await idbGet('kv', 'estado');
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
-      st.queue = e.queue || []; st.seq = e.seq || 0; st.temCache = true;
+      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = e.seq || 0; st.temCache = true;
       for (var i = 0; i < st.queue.length; i++) {
         var q = st.queue[i];
         if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
