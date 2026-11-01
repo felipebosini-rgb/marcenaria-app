@@ -22,8 +22,11 @@ U=http://localhost:18080
 CK=$(curl -s -D - -o /dev/null -H 'Origin: http://localhost:18080' -H 'Content-Type: application/json' -d '{"usuario":"ci-teste","senha":"senha-do-ci-123"}' $U/api/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(kl_sessao=[^;]*\).*/\1/p')
 [ -n "$CK" ] || { echo "login falhou"; docker logs kl-ci; exit 1; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $CK" $U/api/all)" = 200 ] || { echo "com login deveria ser 200"; exit 1; }
-curl -s -H "Cookie: $CK" -H 'Origin: http://localhost:18080' -X POST $U/api/backup/agora | grep -q '"provado":true' || { echo "backup falhou"; docker logs kl-ci; exit 1; }
-curl -s $U/ | grep -q 'Klistocch' || { echo "tela não abriu"; exit 1; }
+# (resposta numa variável: com pipefail, "curl | grep -q" falha quando o grep fecha o cano antes do fim)
+bk=$(curl -s -H "Cookie: $CK" -H 'Origin: http://localhost:18080' -X POST $U/api/backup/agora)
+grep -q '"provado":true' <<<"$bk" || { echo "backup falhou: $bk"; docker logs kl-ci; exit 1; }
+pagina=$(curl -s $U/)
+grep -q 'Klistocch' <<<"$pagina" || { echo "tela não abriu"; exit 1; }
 docker exec kl-ci test -s /srv/servidor/icp-brasil.pem && echo "cadeia ICP-Brasil presente" || echo "Aviso: sem a cadeia ICP-Brasil na imagem"
 docker stop -t 40 kl-ci >/dev/null
 codigo=$(docker inspect -f '{{.State.ExitCode}}' kl-ci)
