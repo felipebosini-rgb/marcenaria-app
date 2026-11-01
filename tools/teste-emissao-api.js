@@ -24,7 +24,7 @@ const xmlAutorizado = (chave, n) => '<?xml version="1.0" encoding="UTF-8"?><nfeP
 const PDF = Buffer.from('%PDF-1.4\n% DANFE simulado\n' + 'x'.repeat(300));
 
 // ---------- Focus NFe simulada ----------
-const focus = { modo: 'normal', notas: {}, posts: {}, consultasAteAutorizar: 1, ultimoCorpo: null, eventos: [] };
+const focus = { modo: 'normal', notas: {}, posts: {}, consultasAteAutorizar: 1, ultimoCorpo: null, eventos: [], noDisco: {} };
 const REQ_FOCUS = ['natureza_operacao', 'data_emissao', 'tipo_documento', 'finalidade_emissao', 'local_destino', 'consumidor_final', 'presenca_comprador', 'cnpj_emitente', 'inscricao_estadual_emitente',
   'nome_destinatario', 'logradouro_destinatario', 'numero_destinatario', 'bairro_destinatario', 'municipio_destinatario', 'uf_destinatario', 'indicador_inscricao_estadual_destinatario', 'items'];
 const REQ_ITEM = ['numero_item', 'codigo_produto', 'descricao', 'cfop', 'codigo_ncm', 'quantidade_comercial', 'valor_unitario_comercial', 'valor_bruto', 'unidade_comercial', 'icms_origem', 'icms_situacao_tributaria', 'pis_situacao_tributaria', 'cofins_situacao_tributaria'];
@@ -46,8 +46,10 @@ const srvFocus = http.createServer(async (req, res) => {
     if (focus.modo === 'recusa') faltam.push('codigo_ncm (simulado)');
     if (faltam.length) return responde(res, 422, { codigo: 'erro_validacao_schema', mensagem: 'Erro de validação', erros: faltam.map((c) => ({ campo: c, mensagem: 'obrigatório' })) });
     focus.ultimoCorpo = j;
+    // a nota "enviando" já está no disco quando o pedido chega ao provedor?
+    try { focus.noDisco[ref] = fs.readFileSync(path.join(DADOS, 'db.json'), 'utf8').includes('"' + ref + '"'); } catch (e) { focus.noDisco[ref] = false; }
     const n = Number(j.numero);
-    focus.notas[ref] = { status: 'processando_autorizacao', numero: n, serie: j.serie, consultas: 0, rejeita: focus.modo === 'rejeita', lento: focus.modo === 'lento' };
+    focus.notas[ref] = { status: 'processando_autorizacao', numero: n, serie: j.serie, consultas: 0, rejeita: focus.modo === 'rejeita', lento: focus.modo === 'lento', duplicada: focus.modo === 'duplicada' };
     if (focus.modo === 'cai') { req.socket.destroy(); focus.notas[ref].consultas = 99; return; } // recebeu e processou, mas a resposta não volta
     return responde(res, 202, { cnpj_emitente: CNPJ, ref, status: 'processando_autorizacao' });
   }
@@ -56,8 +58,9 @@ const srvFocus = http.createServer(async (req, res) => {
     const nt = focus.notas[m[1]];
     if (!nt) return responde(res, 404, { codigo: 'nao_encontrado', mensagem: 'Nota fiscal não encontrada.' });
     nt.consultas++;
-    if (nt.status === 'processando_autorizacao' && !nt.lento && nt.consultas >= focus.consultasAteAutorizar) nt.status = nt.rejeita ? 'erro_autorizacao' : 'autorizado';
+    if (nt.status === 'processando_autorizacao' && !nt.lento && nt.consultas >= focus.consultasAteAutorizar) nt.status = nt.rejeita || nt.duplicada ? 'erro_autorizacao' : 'autorizado';
     const base = { cnpj_emitente: CNPJ, ref: m[1], status: nt.status };
+    if (nt.status === 'erro_autorizacao' && nt.duplicada) return responde(res, 200, Object.assign(base, { status_sefaz: '539', mensagem_sefaz: 'Rejeicao: Duplicidade de NF-e, com diferenca na Chave de Acesso' }));
     if (nt.status === 'erro_autorizacao') return responde(res, 200, Object.assign(base, { status_sefaz: '778', mensagem_sefaz: 'Rejeicao: Informado NCM inexistente' }));
     if (nt.status === 'processando_autorizacao') return responde(res, 200, base);
     return responde(res, 200, Object.assign(base, { status_sefaz: nt.status === 'cancelado' ? '135' : '100', mensagem_sefaz: 'Autorizado o uso da NF-e', chave_nfe: 'NFe' + chaveFalsa(nt.numero), numero: String(nt.numero), serie: String(nt.serie),
@@ -91,7 +94,7 @@ const srvFocus = http.createServer(async (req, res) => {
 });
 
 // ---------- Nuvem Fiscal simulada ----------
-const nuvem = { tokens: 0, notas: {}, erros: [], eventos: [] };
+const nuvem = { tokens: 0, notas: {}, erros: [], eventos: [], modo: 'normal' };
 const tipo = (v, t) => (t === 'int' ? Number.isInteger(v) : t === 'num' ? typeof v === 'number' : typeof v === 'string');
 function confereInfNFe(b) {
   const e = [], inf = b.infNFe || {};
@@ -134,6 +137,7 @@ const srvNuvem = http.createServer(async (req, res) => {
     if (e.length) { nuvem.erros.push(...e); return responde(res, 400, { error: { code: 'ValidationFailed', message: 'Dados inválidos', errors: e.map((x) => ({ field: x, message: 'tipo' })) } }); }
     const id = 'nfe_' + (++idN);
     const n = j.infNFe.ide.nNF;
+    if (nuvem.modo === 'erro') { nuvem.notas[id] = { id, ambiente: 'homologacao', status: 'erro', referencia: j.referencia, numero: n, serie: j.infNFe.ide.serie, autorizacao: { status: 'erro', mensagem: 'Timeout na comunicação com a SEFAZ antes do envio' } }; return responde(res, 200, nuvem.notas[id]); }
     nuvem.notas[id] = { id, ambiente: 'homologacao', status: 'autorizado', referencia: j.referencia, numero: n, serie: j.infNFe.ide.serie, chave: chaveFalsa(n), valor_total: j.infNFe.total.ICMSTot.vNF,
       autorizacao: { status: 'registrado', codigo_status: 100, motivo_status: 'Autorizado o uso da NF-e', numero_protocolo: '14126000000' + n } };
     return responde(res, 200, nuvem.notas[id]);
@@ -221,6 +225,7 @@ function fim(codigo) {
   const fc = focus.ultimoCorpo || {};
   ok('Focus recebeu número, série, item, CSOSN 102, PIS/COFINS 49 e as duplicatas', fc.numero === 1 && fc.serie === 1 && fc.items[0].cfop === '5101' && fc.items[0].codigo_ncm === '94034000' && fc.items[0].icms_situacao_tributaria === '102' && fc.items[0].pis_situacao_tributaria === '49' &&
     fc.cpf_destinatario === '52998224725' && fc.duplicatas && fc.duplicatas.length === 2 && fc.duplicatas[0].numero === '001' && fc.formas_pagamento[0].valor_pagamento === 10001 && fc.indicador_inscricao_estadual_destinatario === 9, fc);
+  ok('a nota "enviando" já estava gravada no disco quando o pedido saiu para o provedor', focus.noDisco[n1.id] === true, focus.noDisco);
   ok('XML autorizado e PDF guardados', n1.xmlArquivo === n1.id + '.xml' && n1.pdfArquivo === n1.id + '.pdf' && fs.existsSync(path.join(DADOS, 'arquivos', 'nfe', n1.id + '.xml')), n1);
   r = await pedido('GET', '/api/fiscal/danfe/' + n1.id);
   ok('DANFE em PDF (o do provedor)', r.s === 200 && /application\/pdf/.test(r.h['content-type']) && r.b.subarray(0, 4).toString() === '%PDF', r.s + ' ' + r.h['content-type']);
@@ -296,6 +301,20 @@ function fim(codigo) {
   r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p7' });
   ok('token corrigido: a mesma nota sai (número 7)', r.s === 200 && r.j.status === 'autorizada' && r.j.numero === 7 && r.j.id === n7.id, r.t);
 
+  // ---------- duplicidade (539): número usado por outra NF-e fora do Klistocch ----------
+  await op('projetos', 'p10', { clienteId: 'c1', nome: 'Rack sala', valor: 2500, status: 'producao' });
+  focus.modo = 'duplicada';
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p10' });
+  const n10 = r.j;
+  ok('duplicidade (539) não vira rejeitada de cara: fica em envio, conferindo', r.s === 200 && n10.status === 'enviando' && n10.duplicidade === true, r.t);
+  r = await pedido('POST', '/api/fiscal/consultar', { chave: n10.id });
+  ok('conferida de novo: rejeitada, com explicação, e o número não vai para inutilizar', r.s === 200 && r.j.status === 'rejeitada' && r.j.numeroUsadoFora === true && /não deve ser inutilizado/.test(r.j.dica), r.t);
+  r = await pedido('GET', '/api/fiscal/config');
+  ok('número usado fora não aparece em "números sem nota"', !r.j.pulados.includes(n10.numero), r.j.pulados);
+  focus.modo = 'normal';
+  const ea = require(path.join(PASTA, 'emissao-api.js'));
+  ok('resposta antiga do provedor não desfaz cancelamento nem autorização', ea.aceita({ status: 'cancelada' }, 'autorizada') === false && ea.aceita({ status: 'autorizada' }, 'processando') === false && ea.aceita({ status: 'enviando' }, 'autorizada') === true && ea.aceita({ status: 'autorizada' }, 'cancelada') === true);
+
   // ---------- celular e /api/op ----------
   r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p8' }, { chave: '654321' });
   if (IP_REDE) ok('celular da obra não emite nota', r.s === 403, r.s);
@@ -309,7 +328,7 @@ function fim(codigo) {
   ok('testar conexão com a Nuvem Fiscal', r.s === 200 && r.j.emOperacao, r.t);
   r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p8' });
   const n8 = r.j;
-  ok('Nuvem Fiscal: autorizada, infNFe com os tipos certos (inteiros, valores, códigos em texto, listas)', r.s === 200 && n8.status === 'autorizada' && n8.numero === 8 && n8.idExterno && nuvem.erros.length === 0, r.t + ' ' + nuvem.erros.join('; '));
+  ok('Nuvem Fiscal: autorizada, infNFe com os tipos certos (inteiros, valores, códigos em texto, listas)', r.s === 200 && n8.status === 'autorizada' && n8.numero === 9 && n8.idExterno && nuvem.erros.length === 0, r.t + ' ' + nuvem.erros.join('; '));
   ok('Nuvem Fiscal: XML e PDF guardados', n8.xmlArquivo && n8.pdfArquivo && fs.existsSync(path.join(DADOS, 'arquivos', 'nfe', n8.pdfArquivo)), n8);
   r = await pedido('POST', '/api/fiscal/consultar', { chave: n8.id });
   ok('consulta pela Nuvem Fiscal', r.s === 200 && r.j.status === 'autorizada', r.t);
@@ -319,10 +338,21 @@ function fim(codigo) {
   ok('cancelamento pela Nuvem Fiscal', r.s === 200 && r.j.status === 'cancelada', r.t);
   ok('um token só para todos os pedidos (guardado por 30 dias)', nuvem.tokens <= 2, nuvem.tokens);
   await op('projetos', 'p9', { clienteId: 'c1', nome: 'Painel de TV', valor: 3000, status: 'producao' });
-  await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p9' });
-  r = await pedido('POST', '/api/fiscal/config', { proximoNumero: 11 }); // pula o 10 de propósito
-  r = await pedido('POST', '/api/fiscal/inutilizar', { de: 10, ate: 10, justificativa: 'Numero pulado na configuracao' });
-  ok('inutilização pela Nuvem Fiscal', r.s === 200 && nuvem.eventos.includes('inut:10-10'), r.t);
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p9' });
+  const pula = r.j.numero + 1;
+  r = await pedido('POST', '/api/fiscal/config', { proximoNumero: pula + 1 }); // pula um número de propósito
+  r = await pedido('POST', '/api/fiscal/inutilizar', { de: pula, ate: pula, justificativa: 'Numero pulado na configuracao' });
+  ok('inutilização pela Nuvem Fiscal', r.s === 200 && nuvem.eventos.includes('inut:' + pula + '-' + pula), r.t);
+
+  // ---------- Nuvem Fiscal "erro" (não chegou à SEFAZ): o número volta ----------
+  await op('projetos', 'p11', { clienteId: 'c1', nome: 'Banheiro', valor: 4000, status: 'producao' });
+  nuvem.modo = 'erro';
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p11' });
+  const n11 = r.j;
+  ok('Nuvem Fiscal "erro" (antes da SEFAZ): rejeitada com o motivo e o número devolvido', r.s === 200 && n11.status === 'rejeitada' && n11.numeroDevolvido === true && /Timeout/.test(n11.xMotivo), r.t);
+  nuvem.modo = 'normal';
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p11' });
+  ok('a próxima emissão usa o mesmo número', r.s === 200 && r.j.status === 'autorizada' && r.j.numero === n11.numero, r.t);
 
   // ---------- numeração nunca volta para trás ----------
   r = await pedido('POST', '/api/fiscal/config', { proximoNumero: 3 });

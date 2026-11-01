@@ -12,7 +12,7 @@ services:
     init: true
     environment:
       KLISTOCCH_DOMINIO: localhost
-      KLISTOCCH_CONFIAR_PROXY: "0"        # sem o Caddy na frente
+      KLISTOCCH_CONFIAR_PROXY: "0"        # sem o Caddy na frente: o endereço é o da conexão
       KLISTOCCH_CHAVE_MESTRA: teste-local-nao-use-em-producao-0123456789
       KLISTOCCH_ADMIN_USUARIO: teste
       KLISTOCCH_ADMIN_SENHA: teste-local-123

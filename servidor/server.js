@@ -70,6 +70,7 @@ if (NUVEM) {
     dormir(1000);
   }
   setInterval(bater, 10000).unref();
+  process.on('exit', soltarTrava); // qualquer saída (inclusive "não ligo: volume errado") solta a trava
 }
 
 // ---------- gravação segura (arquivo.js): cópia, fsync e troca ----------
@@ -129,6 +130,13 @@ function ultimoBackupBom() {
   for (const n of nomes) { try { const o = lerJson(path.join(BACKUP, n)); if (bancoValido(o)) return { nome: n, db: o }; } catch (e) { /* tenta o anterior */ } }
   return null;
 }
+// Na nuvem: já houve usuários nesta pasta, mas o banco sumiu (volume montado errado, cópia pela metade). Ligar vazio
+// faria os celulares apagarem o que têm e o backup do dia esconder os anteriores: não liga.
+if (NUVEM && !fs.existsSync(DB_ARQ) && !ultimoBackupBom() && fs.existsSync(path.join(DADOS, 'usuarios.json')) && !amb.sim(process.env.KLISTOCCH_INICIAR_VAZIO)) {
+  console.error('\nA pasta dos dados (' + DADOS + ') tem usuários mas não tem o banco (db.json). Confira se o volume certo está montado ou restaure um backup (servidor/restaurar.js).' +
+    '\nSe for mesmo para começar vazio, ligue uma vez com KLISTOCCH_INICIAR_VAZIO=1.\n');
+  process.exit(2);
+}
 {
   let lido = null, problema = '';
   if (fs.existsSync(DB_ARQ)) {
@@ -152,7 +160,8 @@ function ultimoBackupBom() {
   // parcelas antigas ganham id (o boleto passa a ser achado pelo id, não pela posição)
   for (const p of Object.values(db.cols.projetos)) if (p && Array.isArray(p.parcelas) && p.parcelas.some((x) => x && !x.id)) { p.parcelas = parcelas.comIds(p.parcelas); problema = problema || 'migrou'; }
   if (problema === 'migrou') db.seq += 1; // as telas recebem a lista nova inteira
-  if (problema) { try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db)); } catch (e) { /* tenta de novo na próxima gravação */ } }
+  // primeira vez: o banco vazio já vai para o disco (assim um banco que some depois é percebido)
+  if (problema || !fs.existsSync(DB_ARQ)) { try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db)); } catch (e) { /* tenta de novo na próxima gravação */ } }
 }
 const log = []; // últimas operações para os celulares acompanharem
 let sujo = false, gravando = false;
@@ -311,10 +320,12 @@ function local(req) {
   const a = req.socket.remoteAddress || '';
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
-// endereço de quem pediu: na nuvem, o que o Caddy informa (ele apaga o X-Forwarded-For que vem de fora)
+// endereço de quem pediu: na nuvem, o X-Real-IP que o Caddy escreve ({client_ip}: o endereço real, já considerando a
+// Cloudflare quando ela é configurada como proxy confiável). O X-Forwarded-For não é usado: o primeiro item dele pode
+// vir escrito pelo próprio cliente.
 function ipDe(req) {
   if (amb.CONFIAR_PROXY) {
-    const x = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const x = String(req.headers['x-real-ip'] || '').trim();
     if (x && net.isIP(x)) return x;
   }
   return req.socket.remoteAddress || '';
@@ -346,17 +357,17 @@ function origemOk(req) {
 // Limite de chaves erradas por endereço: 10 erros em 10 minutos bloqueiam por 10 minutos.
 const erros = new Map();
 function bloqueado(ip) {
-  const e = erros.get(ip);
+  const e = erros.get(acessoMod.chaveIp(ip));
   return !!(e && e.ate && e.ate > Date.now());
 }
 function anotaErro(ip) {
-  const agora = Date.now();
-  let e = erros.get(ip);
-  if (!e || agora - e.ini > 10 * 60000) e = { n: 0, ini: agora, ate: 0 };
+  const agora = Date.now(), k = acessoMod.chaveIp(ip);
+  let e = erros.get(k);
+  if (!e || (agora - e.ini > 10 * 60000 && !(e.ate > agora))) e = { n: 0, ini: agora, ate: 0 };
   e.n += 1;
-  if (e.n >= 10) e.ate = agora + 10 * 60000;
-  erros.set(ip, e);
-  if (erros.size > 1000) erros.clear();
+  if (e.n >= 10) e.ate = Math.max(e.ate || 0, agora + 10 * 60000);
+  erros.delete(k); erros.set(k, e);
+  acessoMod.podar(erros, agora); // nunca zera tudo de uma vez
 }
 // 'admin' = escritório (computador e chave principal; na nuvem, usuário com sessão); 'campo' = celular da obra; null = sem acesso
 function autorizado(req, url) {
@@ -405,6 +416,15 @@ function colsCampo(cols) {
 function pedidoParcela(m) {
   const id = /^[A-Za-z0-9_-]{1,64}$/;
   return id.test(String(m.projetoId)) && (m.parcelaId ? id.test(String(m.parcelaId)) : Number.isInteger(m.indice));
+}
+// fotos e arquivos nunca mudam (o nome é novo a cada envio). Na nuvem o navegador guarda, mas pergunta a cada uso
+// (no-cache + ETag → 304): sem sessão não reaparecem num computador compartilhado depois de "Sair".
+const cacheArquivo = (local) => (NUVEM ? 'private, no-cache' : local);
+function naoMudou(req, res, id) {
+  if (String(req.headers['if-none-match'] || '') !== '"' + id + '"') return false;
+  res.writeHead(304, { ETag: '"' + id + '"', 'Cache-Control': cacheArquivo('private') });
+  res.end();
+  return true;
 }
 function json(res, status, obj) {
   const corpo = JSON.stringify(obj);
@@ -531,7 +551,7 @@ function ctxFiscal() {
   const t = process.env.KLISTOCCH_SEFAZ_TESTE ? JSON.parse(process.env.KLISTOCCH_SEFAZ_TESTE) : null;
   // provedores simulados nos testes automáticos: { focus: url, nuvemfiscal: { api, auth } }
   const tp = process.env.KLISTOCCH_PROVEDOR_TESTE ? JSON.parse(process.env.KLISTOCCH_PROVEDOR_TESTE) : null;
-  return { fiscal, cfg, aberto: segredo.aberto(cfg), segredoAberto: segredo.abrir, gravarConfig: salvarConfig, db, aplicar, dados: DADOS, teste: t && t.nfe ? t.nfe : null, testeProvedor: tp };
+  return { fiscal, cfg, aberto: segredo.aberto(cfg), segredoAberto: segredo.abrir, gravarConfig: salvarConfig, gravarSincrono, db, aplicar, dados: DADOS, teste: t && t.nfe ? t.nfe : null, testeProvedor: tp };
 }
 // notas enviadas ao provedor e ainda em processamento: confere a cada minuto
 setInterval(() => { emissor.acompanhar(ctxFiscal()).catch(() => {}); }, 60 * 1000).unref();
@@ -608,7 +628,7 @@ const bkNuvem = NUVEM ? backupNuvem.criar({
   dados: DADOS, instancia: amb.INSTANCIA, destino: backupNuvem.destinoDoAmbiente(process.env), chave: segredo.chaveDe('backup'),
   cifrar: String(process.env.KLISTOCCH_BACKUP_DESTINO || 'pasta') === 's3' || amb.sim(process.env.KLISTOCCH_BACKUP_CIFRAR),
   hora: process.env.KLISTOCCH_BACKUP_HORA != null && process.env.KLISTOCCH_BACKUP_HORA !== '' ? Number(process.env.KLISTOCCH_BACKUP_HORA) : 3,
-  gravarSincrono,
+  gravarSincrono, permitirVazio: amb.sim(process.env.KLISTOCCH_BACKUP_PERMITIR_VAZIO),
 }) : null;
 const MAX_SEM_LOGIN = 64 * 1024; // pedidos antes do login (entrar, avisos do banco)
 let drenando = false, emAndamento = 0;
@@ -649,7 +669,7 @@ const server = http.createServer(async (req, res) => {
         if (!req.headers.origin) return json(res, 403, { erro: 'origem' }); // só pela tela (o navegador manda Origin no POST)
         const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
         try {
-          const r = acesso.login(m.usuario, m.senha, ip, req.headers['user-agent']);
+          const r = await acesso.login(m.usuario, m.senha, ip, req.headers['user-agent']);
           res.setHeader('Set-Cookie', acessoMod.cabecalhoCookie(r.token, seguroHttps(req), r.maxAgeS));
           return json(res, 200, { ok: true, usuario: r.usuario, nome: r.nome });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
@@ -659,9 +679,11 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Set-Cookie', acessoMod.cabecalhoCookie('', seguroHttps(req), 0));
         return json(res, 200, { ok: true });
       }
-      if (bloqueado(ip)) return json(res, 429, { erro: 'tentativas', mensagem: 'Muitas chaves erradas. Aguarde 10 minutos.' });
+      // credencial válida passa sempre: um celular esquecido com a chave antiga (mesmo IP do escritório na nuvem)
+      // não pode travar quem já entrou. O bloqueio só segura quem está tentando adivinhar.
       const papelDe = autorizado(req, url);
       if (!papelDe) {
+        if (bloqueado(ip)) return json(res, 429, { erro: 'tentativas', mensagem: 'Muitas chaves erradas. Aguarde 10 minutos.' });
         // só conta como tentativa quem mandou uma chave (sessão vencida não trava o escritório inteiro)
         const tentou = !!(req.headers['x-chave'] || (!NUVEM && url.searchParams.get('k')));
         if (tentou) anotaErro(ip);
@@ -677,7 +699,7 @@ const server = http.createServer(async (req, res) => {
           if (p.startsWith('/api/usuarios/') && req.method === 'DELETE') return json(res, 200, { usuarios: acesso.remover(decodeURIComponent(p.slice('/api/usuarios/'.length)), req.usuario.usuario) });
           if (p === '/api/senha' && req.method === 'POST') {
             const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
-            return json(res, 200, acesso.trocarSenha(req.usuario.usuario, m.atual, m.nova, acessoMod.cookies(req)[acessoMod.COOKIE]));
+            return json(res, 200, await acesso.trocarSenha(req.usuario.usuario, m.atual, m.nova, acessoMod.cookies(req)[acessoMod.COOKIE]));
           }
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
@@ -825,11 +847,12 @@ const server = http.createServer(async (req, res) => {
         const arq = path.join(ARQUIVOS, ma[1]);
         if (!fs.existsSync(arq)) { res.writeHead(404); return res.end(); }
         const nome = String(url.searchParams.get('nome') || ma[1]).replace(/["\r\n]/g, '');
+        if (naoMudou(req, res, ma[1])) return;
         res.writeHead(200, {
           'Content-Type': TIPO_ARQUIVO[path.extname(arq).slice(1)] || 'application/octet-stream',
           'Content-Length': fs.statSync(arq).size,
           'Content-Disposition': (url.searchParams.get('baixar') ? 'attachment' : 'inline') + "; filename*=UTF-8''" + encodeURIComponent(nome),
-          'Cache-Control': 'private, max-age=86400',
+          'Cache-Control': cacheArquivo('private, max-age=86400'), ETag: '"' + ma[1] + '"',
         });
         return fs.createReadStream(arq).pipe(res);
       }
@@ -1036,7 +1059,8 @@ const server = http.createServer(async (req, res) => {
       if (m2 && req.method === 'GET') {
         const arq = path.join(FOTOS, m2[1]);
         if (!fs.existsSync(arq)) { res.writeHead(404); return res.end(); }
-        res.writeHead(200, { 'Content-Type': TIPOS['.' + m2[1].split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'private, max-age=31536000, immutable' });
+        if (naoMudou(req, res, m2[1])) return;
+        res.writeHead(200, { 'Content-Type': TIPOS['.' + m2[1].split('.').pop()] || 'application/octet-stream', 'Cache-Control': cacheArquivo('private, max-age=31536000, immutable'), ETag: '"' + m2[1] + '"' });
         return fs.createReadStream(arq).pipe(res);
       }
       if (p === '/api/export' && req.method === 'GET') {

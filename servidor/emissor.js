@@ -513,6 +513,8 @@ async function emitirSefaz(ctx, projetoId, ajustes) {
   const cMun = r.destinatario.endereco.codMunicipio;
   const cli = ctx.db.cols.clientes[r.clienteId];
   if (cli && cMun && cli.codIbge !== cMun) ctx.aplicar('update', 'clientes', r.clienteId, { codIbge: cMun });
+  // a nota "enviando" vai para o disco antes de falar com a SEFAZ (queda do servidor no meio não deixa o projeto sem nota)
+  if (ctx.gravarSincrono) ctx.gravarSincrono();
   return enviar(ctx, s, nota, assinada);
 }
 
@@ -616,7 +618,7 @@ function registrarInutilizacao(ctx, o) {
 function numerosPulados(ctx) {
   const f = config(ctx.cfg);
   const notas = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.serie === f.serie && n.ambiente === f.ambiente);
-  const ok = new Set(notas.filter((n) => ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status)).map((n) => n.numero));
+  const ok = new Set(notas.filter((n) => ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status) || n.numeroUsadoFora).map((n) => n.numero));
   const inut = f.inutilizadas.filter((x) => x.serie === f.serie && x.ambiente === f.ambiente);
   const r = [];
   const menor = notas.reduce((a, n) => Math.min(a, n.numero), Infinity);

@@ -118,15 +118,19 @@ function criar(o) {
     if (st === 'autorizado') res.estado = 'autorizada';
     else if (st === 'denegado') res.estado = 'denegada';
     else if (st === 'cancelado') res.estado = 'cancelada';
-    else if (st === 'rejeitado' || st === 'erro') res.estado = 'rejeitada';
+    else if (st === 'rejeitado') res.estado = 'rejeitada';
+    else if (st === 'erro') res.estado = 'recusada'; // "erro que impediu a transmissão": não chegou à SEFAZ
     else res.estado = 'processando'; // pendente
     return res;
   }
+  // todas as notas com a referência; se houver mais de uma (reenvio), vale a autorizada
+  const PRIORIDADE = { autorizado: 0, cancelado: 1, denegado: 2, pendente: 3, rejeitado: 4, erro: 5 };
   async function porReferencia(ref, a) {
-    const q = new URLSearchParams({ cpf_cnpj: cnpj, ambiente: amb(a), referencia: ref, $top: '1' }).toString();
+    const q = new URLSearchParams({ cpf_cnpj: cnpj, ambiente: amb(a), referencia: ref, $top: '10' }).toString();
     const r = await api(a, 'GET', '/nfe?' + q);
     if (r.status !== 200 || !r.json) throw new ErroCobranca('resposta', 'Resposta inesperada da Nuvem Fiscal (' + r.status + ').', 502);
-    const lista = r.json.data || [];
+    const lista = (r.json.data || []).filter((d) => !d.referencia || d.referencia === ref);
+    lista.sort((x, y) => (PRIORIDADE[x.status] == null ? 9 : PRIORIDADE[x.status]) - (PRIORIDADE[y.status] == null ? 9 : PRIORIDADE[y.status]));
     return lista.length ? lista[0] : null;
   }
   async function idDe(nota) {
@@ -163,15 +167,17 @@ function criar(o) {
       }
       return res;
     },
+    // pela referência primeiro (acha a autorizada mesmo se houve reenvio); o id guardado fica de reserva
     async consultar(nota) {
+      const d = await porReferencia(nota.ref || nota.id, nota.ambiente);
+      if (d) return interpretar(d);
       if (nota.idExterno) {
         const r = await api(nota.ambiente, 'GET', '/nfe/' + encodeURIComponent(nota.idExterno));
         if (r.status === 404) return { estado: 'nao_encontrada' };
         if (r.status !== 200 || !r.json) throw new ErroCobranca('resposta', 'Resposta inesperada da Nuvem Fiscal (' + r.status + ').', 502);
         return interpretar(r.json);
       }
-      const d = await porReferencia(nota.ref || nota.id, nota.ambiente);
-      return d ? interpretar(d) : { estado: 'nao_encontrada' };
+      return { estado: 'nao_encontrada' };
     },
     async baixarXml(nota) {
       const r = await api(nota.ambiente, 'GET', '/nfe/' + encodeURIComponent(await idDe(nota)) + '/xml', undefined, 'application/xml');

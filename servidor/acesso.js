@@ -7,7 +7,10 @@
  *    passa pela mesma conta (hash falso), para o tempo de resposta não revelar quem existe.
  *  - Sessão: 32 bytes aleatórios no cookie kl_sessao (HttpOnly, SameSite=Lax, Secure no https). No disco fica só o sha256.
  *    Vale 30 dias desde o último uso, no máximo 90 dias. Trocar a senha derruba as outras sessões do usuário.
- *  - Força bruta: 12 tentativas por minuto por endereço; 10 erros em 15 minutos travam o usuário por 15 minutos.
+ *  - Força bruta: 12 tentativas por minuto por endereço (IPv6 conta pela faixa /64); 10 erros em 15 minutos travam o
+ *    usuário por 15 minutos. Os contadores nunca são zerados de uma vez: quando passam do limite, saem os mais antigos
+ *    que não estão travados (encher a tabela com nomes inventados não destrava ninguém).
+ *  - O scrypt roda fora do laço do servidor (assíncrono), no máximo 2 de cada vez; fila longa responde "tente de novo".
  *  - O primeiro usuário vem só das variáveis KLISTOCCH_ADMIN_USUARIO/_SENHA, e só quando o arquivo de usuários nem existe.
  *    Arquivo danificado nunca vira "primeiro acesso": recupera da cópia (.bak) ou fica sem login até alguém restaurar.
  */
@@ -30,12 +33,45 @@ function hashSenha(senha) {
   const h = crypto.scryptSync(String(senha), sal, 32, SCRYPT);
   return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, sal.toString('base64'), h.toString('base64')].join('$');
 }
-function confere(senha, guardado) {
+// scrypt assíncrono (não trava o servidor), no máximo 2 ao mesmo tempo
+let rodando = 0;
+const fila = [];
+function scryptFila(senha, sal, n, op) {
+  return new Promise((ok, falha) => {
+    const vai = () => {
+      rodando++;
+      crypto.scrypt(senha, sal, n, op, (e, h) => {
+        rodando--;
+        if (fila.length) fila.shift()();
+        if (e) falha(e); else ok(h);
+      });
+    };
+    if (rodando < 2) vai();
+    else if (fila.length >= 20) falha(new ErroAcesso('ocupado', 'Muitas entradas ao mesmo tempo. Tente de novo em alguns segundos.', 503));
+    else fila.push(vai);
+  });
+}
+async function confere(senha, guardado) {
   const p = String(guardado || '').split('$');
   if (p.length !== 6 || p[0] !== 'scrypt') return false;
   const esperado = Buffer.from(p[5], 'base64');
-  const h = crypto.scryptSync(String(senha), Buffer.from(p[4], 'base64'), esperado.length, { N: Number(p[1]), r: Number(p[2]), p: Number(p[3]), maxmem: SCRYPT.maxmem });
+  const h = await scryptFila(String(senha), Buffer.from(p[4], 'base64'), esperado.length, { N: Number(p[1]), r: Number(p[2]), p: Number(p[3]), maxmem: SCRYPT.maxmem });
   return h.length === esperado.length && crypto.timingSafeEqual(h, esperado);
+}
+// contadores de tentativas: sai primeiro quem não está travado e é mais antigo; nunca zera tudo
+function podar(mapa, agora) {
+  if (mapa.size <= 5000) return;
+  for (const [k, e] of mapa) { if (!(e.ate > agora)) mapa.delete(k); if (mapa.size <= 4000) return; }
+  for (const k of mapa.keys()) { mapa.delete(k); if (mapa.size <= 20000) return; } // só travados: mantém os 20 mil mais novos
+}
+// endereço para os contadores: IPv6 conta pela faixa /64 (um aparelho troca de endereço dentro dela à vontade)
+function chaveIp(ip) {
+  const a = String(ip || '').replace(/^::ffff:/, '');
+  if (!a.includes(':')) return a;
+  const partes = a.split('::');
+  const esq = partes[0] ? partes[0].split(':') : [], dir = partes[1] ? partes[1].split(':') : [];
+  const cheio = partes.length > 1 ? esq.concat(Array(Math.max(0, 8 - esq.length - dir.length)).fill('0'), dir) : esq;
+  return cheio.slice(0, 4).map((x) => x.toLowerCase().replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
 const HASH_FALSO = hashSenha(crypto.randomBytes(16).toString('hex'));
 const sha = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
@@ -111,23 +147,24 @@ function criar(dir, opcoes) {
   function contar(mapa, k, janela, limite, trava) {
     const agora = Date.now();
     let e = mapa.get(k);
-    if (!e || agora - e.ini > janela) e = { n: 0, ini: agora, ate: 0 };
+    if (!e || (agora - e.ini > janela && !(e.ate > agora))) e = { n: 0, ini: agora, ate: 0 };
     e.n += 1;
-    if (e.n >= limite) e.ate = agora + trava;
-    mapa.set(k, e);
-    if (mapa.size > 5000) mapa.clear();
+    if (e.n >= limite) e.ate = Math.max(e.ate || 0, agora + trava);
+    mapa.delete(k); mapa.set(k, e); // vai para o fim (mais novo)
+    podar(mapa, agora);
   }
   const travado = (mapa, k) => { const e = mapa.get(k); return !!(e && e.ate > Date.now()); };
 
   // ---------- operações ----------
-  function login(usuario, senha, ip, agente) {
+  async function login(usuario, senha, ip, agente) {
     if (problema) throw new ErroAcesso('usuarios_danificados', problema, 503);
     const u = nomeUsuario(usuario);
-    if (travado(porIp, ip)) throw new ErroAcesso('tentativas', 'Muitas tentativas deste endereço. Espere um minuto.', 429);
-    contar(porIp, ip, 60000, 12, 60000);
+    const kip = chaveIp(ip);
+    if (travado(porIp, kip)) throw new ErroAcesso('tentativas', 'Muitas tentativas deste endereço. Espere um minuto.', 429);
+    contar(porIp, kip, 60000, 12, 60000);
     if (travado(porUsuario, u)) throw new ErroAcesso('tentativas', 'Muitas senhas erradas para este usuário. Espere 15 minutos.', 429);
     const reg = usuarios[u];
-    const ok = confere(String(senha || ''), reg ? reg.hash : HASH_FALSO) && !!reg;
+    const ok = (await confere(String(senha || ''), reg ? reg.hash : HASH_FALSO)) && !!reg;
     if (!ok) { contar(porUsuario, u, 15 * 60000, 10, 15 * 60000); throw new ErroAcesso('senha', 'Usuário ou senha incorretos.', 401); }
     porUsuario.delete(u);
     const token = crypto.randomBytes(32).toString('base64url');
@@ -173,9 +210,9 @@ function criar(dir, opcoes) {
     return lista();
   }
   // troca a própria senha: confere a atual e derruba as outras sessões
-  function trocarSenha(u, atual, nova, tokenAtual) {
+  async function trocarSenha(u, atual, nova, tokenAtual) {
     const reg = usuarios[u];
-    if (!reg || !confere(String(atual || ''), reg.hash)) throw new ErroAcesso('senha', 'A senha atual não confere.', 401);
+    if (!reg || !(await confere(String(atual || ''), reg.hash))) throw new ErroAcesso('senha', 'A senha atual não confere.', 401);
     const e = senhaOk(nova);
     if (e) throw new ErroAcesso('senha_fraca', e, 422);
     reg.hash = hashSenha(nova); reg.senhaEm = new Date().toISOString();
@@ -192,4 +229,4 @@ function criar(dir, opcoes) {
   };
 }
 
-module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk };
+module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar };

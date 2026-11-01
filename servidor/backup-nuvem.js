@@ -25,7 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { Transform, pipeline } = require('stream');
+const { Transform, Writable, Readable, pipeline } = require('stream');
 const s3 = require('./s3');
 const { gravarArquivoSeguro, lerJson } = require('./arquivo');
 
@@ -55,6 +55,32 @@ function fluxoCifrado(chave) {
   });
 }
 
+// abre (em fluxo) um arquivo baixado, cifrado ou não, gravando em arqSaida (ou em lugar nenhum) → sha256 do conteúdo
+async function abrirArquivo(arqEntrada, arqSaida, chave) {
+  const st = await fs.promises.stat(arqEntrada);
+  const fd = await fs.promises.open(arqEntrada, 'r');
+  const cab = Buffer.alloc(16), tag = Buffer.alloc(16);
+  let cifrado = false;
+  try {
+    await fd.read(cab, 0, 16, 0);
+    cifrado = st.size >= 32 && cab.subarray(0, 4).equals(MAGIC);
+    if (cifrado) await fd.read(tag, 0, 16, st.size - 16);
+  } finally { await fd.close(); }
+  const hash = crypto.createHash('sha256');
+  const etapas = [];
+  if (cifrado) {
+    if (!chave) throw new Error('backup cifrado: defina KLISTOCCH_CHAVE_MESTRA (a mesma da implantação)');
+    const d = crypto.createDecipheriv('aes-256-gcm', chave, cab.subarray(4, 16));
+    d.setAuthTag(tag);
+    etapas.push(st.size > 32 ? fs.createReadStream(arqEntrada, { start: 16, end: st.size - 17 }) : Readable.from([]), d);
+  } else etapas.push(fs.createReadStream(arqEntrada));
+  etapas.push(new Transform({ transform(p, _e, cb) { hash.update(p); cb(null, p); } }));
+  etapas.push(arqSaida ? fs.createWriteStream(arqSaida) : new Writable({ write(_p, _e, cb) { cb(); } }));
+  await new Promise((ok, falha) => pipeline(...etapas, (e) => (e ? falha(e) : ok())));
+  return hash.digest('hex');
+}
+const naoExiste = (e) => !!e && (e.code === 'ENOENT' || e.status === 404);
+
 // ---------- destinos ----------
 function destinoPasta(raiz) {
   raiz = path.resolve(raiz);
@@ -69,6 +95,7 @@ function destinoPasta(raiz) {
       await fs.promises.rename(tmp, d);
     },
     async baixar(chave) { return fs.promises.readFile(local(chave)); },
+    async baixarArquivo(chave, arq) { await fs.promises.copyFile(local(chave), arq); },
     async apagar(chave) { await fs.promises.rm(local(chave), { force: true }); },
   };
 }
@@ -78,6 +105,7 @@ function destinoS3(c) {
     nome: 's3', descricao: c.endpoint.replace(/^https?:\/\//, '').replace(/\/.*$/, '') + '/' + c.balde,
     async gravar(chave, corpo, tamanho) { await cli.pedir('PUT', chave, { corpo, tamanho, tipo: 'application/octet-stream' }); },
     async baixar(chave) { return (await cli.pedir('GET', chave)).corpo; },
+    async baixarArquivo(chave, arq) { await cli.pedir('GET', chave, { paraArquivo: arq }); },
     async apagar(chave) { await cli.pedir('DELETE', chave); },
   };
 }
@@ -107,6 +135,25 @@ function criar(ctx) {
   const fecha = (b) => (cifra ? cifrarBuffer(b, ctx.chave) : b);
   const abre = (b) => (b.subarray(0, 4).equals(MAGIC) ? abrirBuffer(b, ctx.chave) : b);
 
+  // o índice e a lista de arquivos do destino entram na conta antes de gravar os novos: um servidor ligado com a
+  // pasta vazia (ou recém-restaurado) nunca apaga da lista os backups que já existem lá
+  async function lerRemoto(nome) {
+    try { return JSON.parse(abre(await ctx.destino.baixar(inst + '/' + nome)).toString('utf8')); }
+    catch (e) { if (naoExiste(e)) return null; throw new Error('não consegui ler ' + nome + ' no destino do backup (' + e.message + '); nada foi gravado por cima'); }
+  }
+  async function sincronizar() {
+    const ri = await lerRemoto('indice.json');
+    if (ri && Array.isArray(ri.diarios)) {
+      const porId = new Map(indice.diarios.map((d) => [d.id, d]));
+      for (const d of ri.diarios) if (d && d.id && !porId.has(d.id)) porId.set(d.id, d);
+      indice.diarios = [...porId.values()].sort((a, b) => a.id.localeCompare(b.id));
+      if (ri.provaArquivos && (!indice.provaArquivos || String(ri.provaArquivos.em) > String(indice.provaArquivos.em))) indice.provaArquivos = ri.provaArquivos;
+    }
+    const ra = await lerRemoto('arquivos-indice.json');
+    if (ra && ra.arquivos) for (const [k, v] of Object.entries(ra.arquivos)) if (!enviados[k]) enviados[k] = v;
+  }
+  const shaLocal = async (arq) => { const h = crypto.createHash('sha256'); await new Promise((ok, falha) => pipeline(fs.createReadStream(arq), new Writable({ write(p, _e, cb) { h.update(p); cb(); } }), (e) => (e ? falha(e) : ok()))); return h.digest('hex'); };
+
   async function enviarArquivo(pasta, nome, arq, st) {
     const chave = inst + '/arquivos/' + pasta + '/' + nome;
     const hash = crypto.createHash('sha256');
@@ -130,8 +177,11 @@ function criar(ctx) {
         const arq = path.join(dir, nome);
         let st; try { st = await fs.promises.stat(arq); } catch (e) { continue; }
         if (!st.isFile()) continue;
-        const ja = enviados[inst + '/arquivos/' + rot + '/' + nome];
+        const k = inst + '/arquivos/' + rot + '/' + nome;
+        const ja = enviados[k];
         if (ja && ja.t === st.size && ja.m === Math.floor(st.mtimeMs)) continue;
+        // mesmo tamanho, outra data (arquivo restaurado ou copiado): se o conteúdo é o mesmo, não reenvia
+        if (ja && ja.t === st.size && ja.h && (await shaLocal(arq)) === ja.h) { enviados[k] = Object.assign({}, ja, { m: Math.floor(st.mtimeMs) }); continue; }
         await enviarArquivo(rot, nome, arq, st);
         if (++n % 20 === 0) gravarArquivoSeguro(MAN, JSON.stringify(enviados));
       }
@@ -151,15 +201,21 @@ function criar(ctx) {
     return manter;
   }
 
+  // sorteia até 5 arquivos (de preferência até 50 MB), baixa para um temporário e confere em fluxo (sem encher a memória)
   async function provarArquivos() {
-    const chaves = Object.keys(enviados);
-    if (!chaves.length) return { conferidos: 0 };
+    const todas = Object.keys(enviados);
+    if (!todas.length) return { conferidos: 0 };
+    const pequenas = todas.filter((k) => enviados[k].t <= 50 * 1024 * 1024);
+    const chaves = pequenas.length ? pequenas : todas;
     const amostra = [];
     for (let i = 0; i < Math.min(5, chaves.length); i++) amostra.push(chaves[crypto.randomInt(chaves.length)]);
-    for (const k of amostra) {
-      const b = abre(await ctx.destino.baixar(k));
-      if (crypto.createHash('sha256').update(b).digest('hex') !== enviados[k].h) throw new Error('prova: o arquivo ' + k.split('/').pop() + ' voltou diferente do enviado');
-    }
+    const tmp = path.join(ctx.dados, 'backup', 'prova.tmp');
+    try {
+      for (const k of amostra) {
+        await ctx.destino.baixarArquivo(k, tmp);
+        if ((await abrirArquivo(tmp, null, ctx.chave)) !== enviados[k].h) throw new Error('prova: o arquivo ' + k.split('/').pop() + ' voltou diferente do enviado');
+      }
+    } finally { await fs.promises.rm(tmp, { force: true }); }
     return { conferidos: amostra.length };
   }
 
@@ -169,11 +225,19 @@ function criar(ctx) {
     estado.rodando = true; estado.tentativa = new Date().toISOString();
     try {
       ctx.gravarSincrono();
+      await sincronizar();
       const agora = new Date();
       const id = agora.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').replace(/^(\d{4})(\d{2})(\d{2})/, '$1-$2-$3');
       const base = inst + '/diario/' + id + '/';
       const db = fs.readFileSync(path.join(ctx.dados, 'db.json'));
       const shaDb = crypto.createHash('sha256').update(db).digest('hex');
+      // banco vazio quando o último backup tinha dados (volume errado, pasta perdida): não vira "o mais recente"
+      const soma = (c) => Object.values(c || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+      const atual = JSON.parse(db.toString('utf8'));
+      const totalAgora = Object.values(atual.cols || {}).reduce((a, c) => a + Object.keys(c || {}).length, 0);
+      if (!totalAgora && indice.diarios.some((d) => soma(d.contagem) > 0) && !ctx.permitirVazio) {
+        throw new Error('o banco está vazio e o backup anterior tem dados: o backup ficou suspenso para não esconder os anteriores. Restaure (servidor/restaurar.js) ou, se o banco vazio for de propósito, defina KLISTOCCH_BACKUP_PERMITIR_VAZIO=1');
+      }
       await ctx.destino.gravar(base + 'db.json.gz', fecha(zlib.gzipSync(db)));
       for (const nome of ['config.json', 'usuarios.json']) {
         const arq = path.join(ctx.dados, nome);
@@ -235,4 +299,4 @@ function criar(ctx) {
   return { rodar, resumo, encerrar() { clearInterval(tmr); clearTimeout(tmr0); } };
 }
 
-module.exports = { criar, destinoDoAmbiente, destinoPasta, destinoS3, cifrarBuffer, abrirBuffer, fluxoCifrado, brasilia, MAGIC };
+module.exports = { criar, destinoDoAmbiente, destinoPasta, destinoS3, cifrarBuffer, abrirBuffer, fluxoCifrado, abrirArquivo, naoExiste, brasilia, MAGIC };

@@ -20,12 +20,17 @@
 	reverse_proxy klistocch:8080 {
 		# o Klistocch usa só o Host; X-Forwarded-Host vindo de fora daria um atalho na conferência de origem
 		header_up -X-Forwarded-Host
+		# endereço real de quem pediu (o Klistocch usa este, nunca o X-Forwarded-For que o cliente pode escrever)
+		header_up X-Real-IP {client_ip}
 		health_uri /api/saude
 		health_interval 5s
 		# na troca de versão (alguns segundos fora do ar) o pedido espera em vez de falhar
 		lb_try_duration 30s
 	}
-	# Com a Cloudflare na frente (proxy laranja), troque o bloco global por:
-	#   { servers { trusted_proxies static <faixas da Cloudflare> } }
+	# Com a Cloudflare na frente (proxy laranja), acrescente no bloco global do topo:
+	#   servers {
+	#     trusted_proxies static <faixas da Cloudflare: https://www.cloudflare.com/ips/>
+	#     client_ip_headers CF-Connecting-IP
+	#   }
 	# senão todo mundo aparece com o IP da Cloudflare e o limite de senhas erradas trava o escritório inteiro.
 }

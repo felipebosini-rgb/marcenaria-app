@@ -11,6 +11,8 @@ services:
       context: ..
       dockerfile: nuvem/Dockerfile
     env_file: .env
+    environment:
+      KLISTOCCH_CONFIAR_PROXY: "1"  # o Caddy escreve o X-Real-IP; a porta 8080 não é publicada (só a rede do Docker)
     restart: unless-stopped
     init: true                      # repassa o SIGTERM do "docker stop" ao Node (ele termina os pedidos e grava)
     stop_grace_period: 40s          # o servidor espera até 25 s os pedidos em andamento
@@ -21,7 +23,9 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
-    env_file: .env
+    environment:                    # só o que o Caddy usa (a chave mestra e as do S3 não vão para ele)
+      KLISTOCCH_DOMINIO: ${KLISTOCCH_DOMINIO:?defina KLISTOCCH_DOMINIO no .env}
+      KLISTOCCH_EMAIL_TLS: ${KLISTOCCH_EMAIL_TLS:-}
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

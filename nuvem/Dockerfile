@@ -11,11 +11,13 @@ COPY web/ web/
 # cadeia ICP-Brasil (a Receita usa certificados que o Linux não conhece): baixada do ITI na construção.
 # Se o site do ITI não responder, a imagem sobe sem ela e só a busca de notas de compra na Receita fica sem funcionar.
 RUN node servidor/fiscal/bin/icp-brasil.ts --saida servidor/icp-brasil.pem || echo "Aviso: sem a cadeia ICP-Brasil"
-RUN mkdir -p /dados /backups && chown node:node /dados /backups
+# /restaurado: ponto de montagem para restaurar um backup num volume novo (já com o dono certo)
+RUN mkdir -p /dados /backups /restaurado && chown node:node /dados /backups /restaurado
+# KLISTOCCH_CONFIAR_PROXY fica no docker-compose (só vale com o Caddy na frente e a porta 8080 fechada)
 ENV NODE_ENV=production TZ=America/Sao_Paulo \
-    KLISTOCCH_NUVEM=1 KLISTOCCH_DADOS=/dados KLISTOCCH_PORTA=8080 KLISTOCCH_CONFIAR_PROXY=1 KLISTOCCH_BACKUP_DIR=/backups
+    KLISTOCCH_NUVEM=1 KLISTOCCH_DADOS=/dados KLISTOCCH_PORTA=8080 KLISTOCCH_BACKUP_DIR=/backups
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:8080/api/saude').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.KLISTOCCH_PORTA||8080)+'/api/saude').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "servidor/server.js"]

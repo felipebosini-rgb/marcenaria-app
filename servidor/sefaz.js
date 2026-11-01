@@ -118,10 +118,10 @@ async function rodada(ctx) {
       if (d.tipo === 'procNFe') {
         try {
           const nota = notas.lerNFe(d.xml);
-          delete est.pendentes[nota.chave];
           // a Receita também entrega notas em que a empresa é só transportadora ou autorizada: não são compras
-          if (nota.destinatario && nota.destinatario !== c.cnpj) { res.ignoradas = (res.ignoradas || 0) + 1; continue; }
+          if (nota.destinatario && nota.destinatario !== c.cnpj) { delete est.pendentes[nota.chave]; res.ignoradas = (res.ignoradas || 0) + 1; continue; }
           notas.guardarNota(ctx, nota, 'receita'); res.notas++;
+          delete est.pendentes[nota.chave]; // só depois de guardar: se der erro, continua pendente e volta na próxima consulta
         } catch (e) { /* xml estranho: segue */ }
       } else if (d.tipo === 'resNFe') {
         const s = lerResumo(fiscal, d.xml);

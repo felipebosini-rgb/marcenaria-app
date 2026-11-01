@@ -43,6 +43,12 @@
       try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).delete(k); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; } catch (e) { ok(); }
     });
   }
+  function idbLimpar(store) {
+    return new Promise(function (ok) {
+      if (!idb) return ok();
+      try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).clear(); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; } catch (e) { ok(); }
+    });
+  }
   var tmrSalva = null;
   function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq }; }
   // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
@@ -65,7 +71,7 @@
       if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
       st.saindo = true; clearTimeout(tmrSalva);
       try { await net('POST', '/api/sair', '{}', 'application/json', 10000); } catch (e) { }
-      try { await idbDel('kv', 'estado'); } catch (e) { }
+      try { await idbDel('kv', 'estado'); await idbLimpar('fotos'); } catch (e) { }
       location.reload();
     },
     api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); },
@@ -271,6 +277,11 @@
     if (r.status === 401) {
       // na nuvem a tela do escritório entra com usuário e senha; no computador, com a chave
       st.auth = true; st.online = false; st.login = !APP && !!(r.json && r.json.erro === 'login');
+      // na nuvem, sem sessão a tela não mostra a cópia guardada neste navegador (se não há nada esperando envio, apaga)
+      if (st.login && !st.queue.length && COLS.some(function (c) { return Object.keys(st.cache[c]).length; })) {
+        COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false;
+        idbDel('kv', 'estado'); notificar();
+      }
       if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); }
       return;
     }
@@ -346,7 +357,8 @@
     caixa.setAttribute('style', 'background:var(--surface,#fff);color:var(--ink,#333);border-radius:14px;padding:18px;max-width:440px;width:100%;font:15px var(--font-body,system-ui);display:grid;gap:10px;max-height:90vh;overflow:auto');
     fundo.appendChild(caixa);
     function fechar() { fundo.remove(); }
-    fundo.addEventListener('click', function (e) { if (e.target === fundo) fechar(); });
+    // a janela de entrar (nuvem) não fecha clicando fora
+    fundo.addEventListener('click', function (e) { if (e.target === fundo && !(st.login && !APP)) fechar(); });
     var inp = 'width:100%;box-sizing:border-box;padding:12px;border:1px solid var(--line,#ccc);border-radius:8px;font-size:16px;background:var(--bg,#fff);color:inherit';
     var bt = 'padding:12px 14px;border-radius:8px;border:1px solid var(--line,#ccc);background:var(--surface,#fff);color:inherit;font:600 15px var(--font-body,system-ui);min-height:46px;cursor:pointer';
     var btp = bt + ';background:var(--accent,#7A6449);color:#fff;border-color:transparent';

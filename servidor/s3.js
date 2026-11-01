@@ -5,6 +5,7 @@
  * Envio em fluxo (não carrega arquivos grandes na memória): corpo com UNSIGNED-PAYLOAD, aceito por S3 e R2 em https.
  */
 const crypto = require('crypto');
+const fs = require('fs');
 const http = require('http');
 const https = require('https');
 
@@ -50,6 +51,15 @@ function cliente(c) {
     const mod = u.protocol === 'http:' ? http : https;
     return new Promise((ok, falha) => {
       const req = mod.request(u, { method: metodo, headers: h, agent: c.agente, timeout: 120000 }, (res) => {
+        // download direto para um arquivo (arquivos grandes não passam pela memória)
+        if (o.paraArquivo && res.statusCode === 200) {
+          const out = fs.createWriteStream(o.paraArquivo);
+          res.on('error', (e) => { out.destroy(); falha(e); });
+          out.on('error', falha);
+          out.on('finish', () => ok({ status: 200, corpo: Buffer.alloc(0), cabecalhos: res.headers }));
+          res.pipe(out);
+          return;
+        }
         const partes = [];
         res.on('data', (d) => partes.push(d));
         res.on('end', () => {

@@ -57,8 +57,33 @@ const novaRef = () => 'nf' + crypto.randomBytes(8).toString('hex');
  * Aplica o resultado do provedor na nota. Quando autorizada (ou denegada), baixa e guarda o XML e o PDF.
  * r: { estado, chave?, numero?, serie?, protocolo?, cStat?, xMotivo?, idExterno?, mensagem? }
  */
+// o que uma resposta do provedor pode mudar, conforme a situação da nota NO MOMENTO de aplicar (uma consulta lenta que
+// volta depois de um cancelamento não pode desfazê-lo)
+function aceita(atual, estado) {
+  if (!atual) return false;
+  if (atual.status === 'enviando') return true;
+  if (atual.status === 'autorizada') return estado === 'autorizada' || estado === 'cancelada';
+  if (atual.status === 'cancelada') return estado === 'cancelada';
+  if (atual.status === 'denegada') return estado === 'denegada';
+  if (atual.status === 'rejeitada') return estado === 'autorizada' || estado === 'denegada'; // o provedor sabe mais (duplicidade resolvida)
+  return false;
+}
+const DUPLICIDADE = ['204', '539'];
 async function concluir(ctx, prov, nota, r, dica) {
+  const agora = ctx.db.cols.notasFiscais[nota.id];
+  if (!aceita(agora, r.estado)) return Object.assign({}, agora);
+  nota = agora;
+  // duplicidade na SEFAZ (204/539): a nota pode já existir com este número; não vira "rejeitada" (o número iria para
+  // inutilizar e o projeto ficaria sem nota). Fica em envio e o acompanhamento consulta até achar a autorizada.
+  const dup = r.estado === 'rejeitada' && DUPLICIDADE.includes(String(r.cStat));
+  if (dup && !nota.duplicidade) {
+    ctx.aplicar('update', 'notasFiscais', nota.id, { status: 'enviando', duplicidade: true, cStat: String(r.cStat), xMotivo: String(r.xMotivo || '') + ' — o Klistocch está conferindo no provedor qual nota ficou com este número.', atualizadaEm: agoraIso() });
+    return Object.assign({}, ctx.db.cols.notasFiscais[nota.id]);
+  }
   const patch = { atualizadaEm: agoraIso(), naoConsta: false };
+  // conferido de novo e continua duplicada: o número é de outra NF-e (outro sistema, painel do provedor). Não é desta
+  // venda e não pode ser inutilizado.
+  if (dup) patch.numeroUsadoFora = true;
   if (r.idExterno) patch.idExterno = r.idExterno;
   if (r.chave) patch.chave = r.chave;
   if (r.cStat != null) patch.cStat = String(r.cStat);
@@ -79,10 +104,11 @@ async function concluir(ctx, prov, nota, r, dica) {
     if (!nota.pdfArquivo) {
       try { const pdf = await prov.baixarPdf(atual); if (pdf && pdf.length > 100 && pdf.subarray(0, 4).toString('latin1') === '%PDF') patch.pdfArquivo = gravar(ctx, nota.id + '.pdf', pdf); } catch (e) { /* o DANFE sai do XML */ }
     }
-  } else if (r.estado === 'rejeitada') {
+  } else if (r.estado === 'rejeitada' || r.estado === 'recusada') {
     patch.status = 'rejeitada';
   }
   if (patch.status && patch.status !== 'enviando') patch.dica = dica(patch.cStat || '');
+  if (dup) patch.dica = 'A SEFAZ já tem outra NF-e com o número ' + nota.numero + ' (emitida fora do Klistocch: outro sistema ou o painel do provedor). Confira com o contador, ajuste o próximo número em Configurações e emita de novo. Este número não deve ser inutilizado.';
   ctx.aplicar('update', 'notasFiscais', nota.id, patch);
   return Object.assign({}, ctx.db.cols.notasFiscais[nota.id]);
 }
@@ -103,7 +129,11 @@ async function enviar(ctx, nota, dados, dica, devolver) {
   const prov = provedor(ctx, nota.provedor);
   let r;
   try {
+    // a nota "enviando" e o número reservado vão para o disco ANTES do pedido: se o servidor cair no meio, o projeto não
+    // fica sem nota (e emitir de novo só consulta a mesma referência)
+    if (ctx.gravarSincrono) ctx.gravarSincrono();
     r = await prov.emitir({ ref: nota.id, dados, ambiente: nota.ambiente });
+    if (r && r.estado === 'recusada') throw Object.assign(new ErroCobranca('provedor', r.xMotivo || 'O provedor recusou a nota antes da SEFAZ.', 422), { recusada: true });
   } catch (e) {
     if (e && e.talvezEnviado) {
       // a nota pode ter chegado ao provedor: consulta pela referência antes de qualquer nova tentativa
@@ -212,7 +242,8 @@ async function acompanhar(ctx, dica) {
     for (const n of Object.values(ctx.db.cols.notasFiscais || {})) {
       if (!n.provedor || !PROVEDORES[n.provedor]) continue;
       const desde = Date.parse(n.emitidaEm || '') || 0;
-      if (n.status === 'enviando' && !n.naoConsta && Date.now() - desde < 2 * 24 * 3600 * 1000 && Date.now() - (Date.parse(n.consultadaEm || '') || 0) > 50000) {
+      // inclusive as "não consta": depois de uma queda de conexão o provedor pode registrar a nota um pouco depois
+      if (n.status === 'enviando' && Date.now() - desde < 2 * 24 * 3600 * 1000 && Date.now() - (Date.parse(n.consultadaEm || '') || 0) > 50000) {
         ctx.aplicar('update', 'notasFiscais', n.id, { consultadaEm: agoraIso() });
         try { await consultar(ctx, ctx.db.cols.notasFiscais[n.id], dica); } catch (e) { /* tenta no próximo minuto */ }
       } else if ((n.status === 'autorizada' || n.status === 'cancelada') && n.faltaXml && Date.now() - (Date.parse(n.consultadaEm || '') || 0) > 10 * 60000) {
@@ -227,4 +258,4 @@ async function acompanhar(ctx, dica) {
   } finally { acompanhando = false; }
 }
 
-module.exports = { PROVEDORES, emitir, consultar, cancelar, cartaCorrecao, inutilizar, testar, acompanhar, faltaCredencial, provedor };
+module.exports = { PROVEDORES, emitir, consultar, cancelar, cartaCorrecao, inutilizar, testar, acompanhar, faltaCredencial, provedor, aceita };

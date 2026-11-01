@@ -53,9 +53,11 @@ function pedido(p0, metodo, caminho, corpo, o) {
     const h = { host: o.host || DOM };
     if (o.cookie) h.cookie = o.cookie;
     if (o.chave) h['x-chave'] = o.chave;
-    if (o.ip) h['x-forwarded-for'] = o.ip;
+    if (o.ip) h['x-real-ip'] = o.ip; // o Caddy escreve o X-Real-IP
+    if (o.xff) h['x-forwarded-for'] = o.xff;
     if (o.origin !== false) h.origin = o.origin || 'https://' + DOM;
     h['x-forwarded-proto'] = o.proto || 'https';
+    Object.assign(h, o.cabecalhos || {});
     let b = null;
     if (corpo !== undefined) { b = Buffer.isBuffer(corpo) ? corpo : Buffer.from(typeof corpo === 'string' ? corpo : JSON.stringify(corpo)); h['content-type'] = o.tipo || 'application/json'; h['content-length'] = b.length; }
     const r = http.request({ host: '127.0.0.1', port: p0, method: metodo, path: caminho, headers: h }, (res) => {
@@ -103,6 +105,13 @@ function s3Falso() {
   let chaveRecusada = false; try { s3.chaveOk('klistocch/../x'); } catch (e) { chaveRecusada = true; }
   confere('nome de backup com ".." é recusado', chaveRecusada, '');
 
+  // ---------- contadores de tentativas: encher a tabela não destrava ninguém ----------
+  const ac = require(path.join(PASTA, 'acesso.js'));
+  const mapa = new Map([['felipe', { n: 10, ini: Date.now(), ate: Date.now() + 900000 }]]);
+  for (let i = 0; i < 6000; i++) mapa.set('inventado' + i, { n: 1, ini: Date.now(), ate: 0 });
+  ac.podar(mapa, Date.now());
+  confere('poda dos contadores mantém o usuário travado', mapa.has('felipe') && mapa.size <= 4000, mapa.size);
+
   // ---------- não liga sem as variáveis ----------
   const d0 = temp('sem');
   const r0 = await liga(d0, { KLISTOCCH_CHAVE_MESTRA: 'curta' }, true);
@@ -146,10 +155,18 @@ function s3Falso() {
   confere('celular não vê os usuários', r.s !== 200, r.s);
   r = await pedido(P, 'GET', '/api/cobranca/config', undefined, { chave: chaveCampo });
   confere('celular não vê a configuração do banco', r.s === 403, r.s);
-  for (let i = 0; i < 10; i++) await pedido(P, 'GET', '/api/all', undefined, { chave: '123456', ip: '198.51.100.7' });
-  r = await pedido(P, 'GET', '/api/all', undefined, { chave: chaveCampo, ip: '198.51.100.7' });
-  const outro = await pedido(P, 'GET', '/api/all', undefined, { chave: chaveCampo, ip: '198.51.100.8' });
-  confere('10 chaves erradas travam só aquele endereço (IP vem do Caddy)', r.s === 429 && outro.s === 200, r.s + '/' + outro.s);
+  // celular esquecido com a chave antiga, no mesmo IP (NAT) do escritório; o X-Forwarded-For muda a cada vez (escrito pelo cliente)
+  for (let i = 0; i < 10; i++) await pedido(P, 'GET', '/api/all', undefined, { chave: '123456', ip: '198.51.100.7', xff: '10.0.0.' + i });
+  r = await pedido(P, 'GET', '/api/all', undefined, { chave: '654321', ip: '198.51.100.7', xff: '10.9.9.9' });
+  const outro = await pedido(P, 'GET', '/api/all', undefined, { chave: '654321', ip: '198.51.100.8' });
+  confere('10 chaves erradas travam aquele endereço (X-Real-IP do Caddy; X-Forwarded-For não engana)', r.s === 429 && outro.s === 401, r.s + '/' + outro.s);
+  r = await pedido(P, 'GET', '/api/all', undefined, { cookie: ck, ip: '198.51.100.7' });
+  const cel = await pedido(P, 'GET', '/api/all', undefined, { chave: chaveCampo, ip: '198.51.100.7' });
+  confere('no endereço travado, quem já entrou e o celular com a chave certa continuam entrando', r.s === 200 && cel.s === 200, r.s + '/' + cel.s);
+  // IPv6: o mesmo aparelho troca de endereço dentro da faixa /64
+  for (let i = 0; i < 10; i++) await pedido(P, 'GET', '/api/all', undefined, { chave: '123456', ip: '2001:db8:1:2::' + (i + 1).toString(16) });
+  r = await pedido(P, 'GET', '/api/all', undefined, { chave: '123456', ip: '2001:db8:1:2:ffff::77' });
+  confere('IPv6: a trava vale para a faixa /64 inteira', r.s === 429, r.s);
 
   // ---------- configurações sensíveis na nuvem ----------
   r = await pedido(P, 'POST', '/api/cobranca/config', { banco: 'asaas', asaas: { ambiente: 'sandbox', apiKey: 'chave-secreta-do-asaas', webhookToken: 'tok-123' } }, { cookie: ck });
@@ -192,6 +209,11 @@ function s3Falso() {
   const foto = crypto.randomBytes(3000);
   r = await pedido(P, 'POST', '/api/foto', foto, { cookie: ck, tipo: 'image/jpeg' });
   const fotoId = r.j && r.j.id;
+  r = await pedido(P, 'GET', '/blob/' + fotoId, undefined, { cookie: ck });
+  const etag = r.h.etag;
+  const r304 = await pedido(P, 'GET', '/blob/' + fotoId, undefined, { cookie: ck, cabecalhos: { 'if-none-match': etag } });
+  const rSem = await pedido(P, 'GET', '/blob/' + fotoId, undefined, { cabecalhos: { 'if-none-match': etag } });
+  confere('foto na nuvem: o navegador confere a sessão a cada uso (no-cache + ETag → 304; sem sessão, 401)', r.s === 200 && /no-cache/.test(r.h['cache-control']) && r304.s === 304 && rSem.s === 401, r.s + ' ' + r.h['cache-control'] + ' ' + r304.s + ' ' + rSem.s);
   r = await pedido(P, 'POST', '/api/import', { cols: { clientes: { c2: { nome: 'Importado' } } } }, { cookie: ck });
   confere('importar guarda antes uma cópia do banco', r.s === 200 && fs.readdirSync(path.join(dados, 'backup')).some((f) => /^antes-de-importar-/.test(f)), r.t);
   r = await pedido(P, 'POST', '/api/backup/agora', {}, { cookie: ck });
@@ -229,12 +251,31 @@ function s3Falso() {
   const rr2 = spawnSync(process.execPath, [path.join(PASTA, 'restaurar.js'), nova], { env: envBase(dados), encoding: 'utf8' });
   confere('restaurar não escreve por cima de pasta com dados', rr2.status !== 0 && /não está vazia/.test(rr2.stderr), rr2.stderr);
   // a cópia restaurada liga e as senhas abrem com a mesma chave mestra
-  const s2 = await liga(nova, { KLISTOCCH_ADMIN_SENHA: '' });
+  const mesmoDestino = { KLISTOCCH_BACKUP_DIR: bkDir };
+  const indiceRemoto = () => JSON.parse(fs.readFileSync(path.join(bkDir, 'klistocch', 'indice.json'), 'utf8')).diarios.length;
+  const antes = indiceRemoto();
+  const s2 = await liga(nova, Object.assign({ KLISTOCCH_ADMIN_SENHA: '' }, mesmoDestino));
   r = await pedido(s2.porta, 'POST', '/api/login', { usuario: 'felipe', senha: 'senha-forte-123' });
   const ck2 = cookieDe(r);
   r = await pedido(s2.porta, 'GET', '/api/cobranca/config', undefined, { cookie: ck2 });
   confere('cópia restaurada liga, o login vale e a chave do banco abre', r.s === 200 && r.j.asaas && r.j.asaas.temChave, r.t);
+  r = await pedido(s2.porta, 'POST', '/api/backup/agora', {}, { cookie: ck2 });
+  confere('primeiro backup depois de restaurar continua a lista do destino (não apaga os anteriores)', r.s === 200 && indiceRemoto() === antes + 1 && r.j.diarios === antes + 1, antes + ' → ' + indiceRemoto() + ' ' + r.t.slice(0, 200));
   await desliga(s2);
+
+  // ---------- pasta de dados vazia com o mesmo destino (volume montado errado) ----------
+  const vazia = temp('vazia');
+  const s6 = await liga(vazia, mesmoDestino);
+  r = await pedido(s6.porta, 'POST', '/api/login', { usuario: 'felipe', senha: 'senha-forte-123' });
+  r = await pedido(s6.porta, 'POST', '/api/backup/agora', {}, { cookie: cookieDe(r) });
+  confere('banco vazio com backups cheios no destino: o backup fica suspenso e a lista do destino continua igual', r.s === 502 && /banco está vazio/.test(r.j.mensagem) && indiceRemoto() === antes + 1, r.s + ' ' + r.t.slice(0, 200));
+  await desliga(s6);
+  fs.rmSync(path.join(vazia, 'db.json'));
+  const s7 = await liga(vazia, mesmoDestino, true);
+  confere('pasta com usuários e sem o banco: não liga (volume errado) e explica', s7.saiu === 2 && /não tem o banco/.test(s7.log()), s7.saiu + ' ' + s7.log().slice(-200));
+  const s8 = await liga(vazia, Object.assign({ KLISTOCCH_INICIAR_VAZIO: '1' }, mesmoDestino));
+  confere('com KLISTOCCH_INICIAR_VAZIO=1 liga vazio de propósito', !!s8.porta, '');
+  await desliga(s8);
 
   // ---------- trava: dois servidores na mesma pasta ----------
   const s3a = await liga(dados);
@@ -261,6 +302,9 @@ function s3Falso() {
   const foto5 = Buffer.concat([Buffer.from('FOTO-'), crypto.randomBytes(200 * 1024)]);
   r = await pedido(s5.porta, 'POST', '/api/foto', foto5, { cookie: ck5, tipo: 'image/png' });
   const foto5Id = r.j.id;
+  const grande = Buffer.concat([Buffer.from('%PDF-1.4\n'), crypto.randomBytes(6 * 1024 * 1024)]);
+  r = await pedido(s5.porta, 'POST', '/api/arquivo?nome=projeto.pdf', grande, { cookie: ck5, tipo: 'application/pdf' });
+  const grandeId = r.j && r.j.id;
   r = await pedido(s5.porta, 'POST', '/api/backup/agora', {}, { cookie: ck5 });
   const nomes = [...fs3.objetos.keys()];
   const algumClaro = [...fs3.objetos.values()].some((b) => b.includes('Cliente Secreto') || b.includes(Buffer.from('FOTO-')));
@@ -268,7 +312,8 @@ function s3Falso() {
   await desliga(s5);
   const nova5 = path.join(temp('rest5'), 'dados');
   const rr5 = await rodar([path.join(PASTA, 'restaurar.js'), nova5], envBase(d5, envS3));
-  confere('restaurar do S3 cifrado devolve banco e foto iguais', rr5.status === 0 && JSON.parse(fs.readFileSync(path.join(nova5, 'db.json'), 'utf8')).cols.clientes.z1.nome === 'Cliente Secreto da Silva' && fs.readFileSync(path.join(nova5, 'fotos', foto5Id)).equals(foto5), rr5.stdout + rr5.stderr);
+  confere('restaurar do S3 cifrado devolve banco, foto e arquivo grande iguais (em fluxo)', rr5.status === 0 && JSON.parse(fs.readFileSync(path.join(nova5, 'db.json'), 'utf8')).cols.clientes.z1.nome === 'Cliente Secreto da Silva' &&
+    fs.readFileSync(path.join(nova5, 'fotos', foto5Id)).equals(foto5) && grandeId && fs.readFileSync(path.join(nova5, 'arquivos', grandeId)).equals(grande), rr5.stdout + rr5.stderr);
   const rr6 = await rodar([path.join(PASTA, 'restaurar.js'), path.join(temp('rest6'), 'd')], envBase(d5, Object.assign({}, envS3, { KLISTOCCH_CHAVE_MESTRA: 'outra-chave-mestra-com-mais-de-32-caracteres' })));
   confere('com outra chave mestra o backup cifrado não abre', rr6.status !== 0, rr6.stdout + rr6.stderr);
   fs3.srv.close();

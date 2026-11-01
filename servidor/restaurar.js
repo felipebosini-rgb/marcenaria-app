@@ -46,18 +46,32 @@ async function restaurar(destinoPasta, id, o) {
   }
   let arquivos = {};
   try { arquivos = JSON.parse(abre(await destino.baixar(inst + '/arquivos-indice.json')).toString('utf8')).arquivos || {}; } catch (e) { log('Aviso: sem a lista de arquivos (' + e.message + ').'); }
+  // cada arquivo: baixa para um temporário e abre em fluxo (um .skp de 300 MB não passa pela memória)
   let n = 0, ruins = 0;
+  const tmp = path.join(destinoPasta, '.restaurando.tmp');
   for (const [k, info] of Object.entries(arquivos)) {
     const m = /\/arquivos\/(fotos|arquivos|nfe|certificados)\/([A-Za-z0-9_.-]+)$/.exec(k);
     if (!m) continue;
-    const b = abre(await destino.baixar(k));
-    if (crypto.createHash('sha256').update(b).digest('hex') !== info.h) { ruins++; log('Aviso: ' + m[2] + ' veio diferente; fica de fora.'); continue; }
     const d = path.join(destinoPasta, PASTA_DE[m[1]]);
     fs.mkdirSync(d, { recursive: true });
-    fs.writeFileSync(path.join(d, m[2]), b);
-    n++;
+    const final = path.join(d, m[2]);
+    try {
+      await destino.baixarArquivo(k, tmp);
+      const h = await bk.abrirArquivo(tmp, final + '.parcial', chave);
+      if (h !== info.h) throw new Error('conteúdo diferente do enviado');
+      fs.renameSync(final + '.parcial', final);
+      n++;
+    } catch (e) {
+      ruins++;
+      fs.rmSync(final + '.parcial', { force: true });
+      log('Aviso: ' + m[2] + ' não veio (' + e.message + '); fica de fora.');
+    }
   }
+  fs.rmSync(tmp, { force: true });
   for (const p of ['fotos', 'arquivos', 'backup']) fs.mkdirSync(path.join(destinoPasta, p), { recursive: true });
+  // o servidor restaurado já conhece os backups e os arquivos que existem no destino (não reenvia nem esconde nada)
+  fs.writeFileSync(path.join(destinoPasta, 'backup', 'nuvem-indice.json'), JSON.stringify(indice, null, 1));
+  fs.writeFileSync(path.join(destinoPasta, 'backup', 'nuvem-enviados.json'), JSON.stringify(arquivos));
   log('Restaurado o backup ' + reg.id + ' (' + reg.em + ') em ' + destinoPasta + ': banco conferido, ' + n + ' arquivos' + (ruins ? ', ' + ruins + ' com problema' : '') + '.');
   return { id: reg.id, arquivos: n, ruins };
 }
