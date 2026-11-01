@@ -27,6 +27,16 @@ A NF-e é emitida pelo provedor escolhido em Configurações → Nota fiscal (Fo
 8. **Celulares**: Configurações → Acesso mostra o endereço e a chave de 12 números. No app Klistocch Campo, toque no indicador de conexão e digite os dois.
 9. **Banco, certificado e nota fiscal**: configure como no computador (Configurações). No Asaas, cadastre o webhook `https://SEU_ENDEREÇO/webhooks/asaas` com o mesmo token salvo no Klistocch.
 
+## Notas de compra pela Receita (cadeia ICP-Brasil)
+
+A busca automática das notas de compra fala direto com a Receita, que usa certificados da ICP-Brasil (o Windows conhece, o Linux não). A imagem tenta baixar a cadeia do site do ITI; se o aviso "sem a cadeia ICP-Brasil" aparecer no `docker compose logs`, gere uma vez na pasta dos dados:
+
+1. Num computador com Windows, baixe `https://acraiz.icpbrasil.gov.br/credenciadas/CertificadosAC-ICP-Brasil/ACcompactado.zip` e copie para o servidor.
+2. `docker compose cp ACcompactado.zip klistocch:/tmp/` e `docker compose exec klistocch node servidor/fiscal/bin/icp-brasil.ts --zip /tmp/ACcompactado.zip --saida /dados/icp-brasil.pem`
+3. `docker compose restart klistocch`. Confira as impressões SHA-256 das raízes que o comando mostra com as publicadas pelo ITI.
+
+A NF-e emitida pelo provedor (Focus NFe, Nuvem Fiscal) não precisa disso.
+
 ## Dia a dia
 
 - **Ver se está no ar**: `docker compose ps` (o Klistocch aparece `healthy`) e `docker compose logs -f klistocch`.

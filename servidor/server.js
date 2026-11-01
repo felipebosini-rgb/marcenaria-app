@@ -1108,9 +1108,11 @@ server.headersTimeout = 30000;
 server.requestTimeout = 30 * 60 * 1000;
 async function iniciar() {
   // cadeia ICP-Brasil baixada pelo instalador (se houver): somada às raízes do sistema na conexão com a SEFAZ
-  const icp = path.join(RAIZ, 'icp-brasil.pem');
+  // (na nuvem também na pasta dos dados, gerada a partir do pacote do ITI: ver nuvem/LEIA-ME.md)
   if (!process.env.KLISTOCCH_CA_EXTRA && !process.env.SGPC_CA_EXTRA) {
-    try { if (/BEGIN CERTIFICATE/.test(fs.readFileSync(icp, 'latin1'))) process.env.KLISTOCCH_CA_EXTRA = icp; } catch (e) { /* sem o arquivo: só as raízes do sistema */ }
+    for (const icp of [path.join(RAIZ, 'icp-brasil.pem'), path.join(DADOS, 'icp-brasil.pem')]) {
+      try { if (/BEGIN CERTIFICATE/.test(fs.readFileSync(icp, 'latin1'))) { process.env.KLISTOCCH_CA_EXTRA = icp; break; } } catch (e) { /* sem o arquivo: só as raízes do sistema */ }
+    }
   }
   try {
     fiscal = await import('./fiscal/src/index.ts');

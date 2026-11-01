@@ -8,8 +8,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends tzdata ca-certi
 WORKDIR /srv
 COPY servidor/ servidor/
 COPY web/ web/
-# cadeia ICP-Brasil (a Receita usa certificados que o Linux não conhece): baixada do ITI na construção.
-# Se o site do ITI não responder, a imagem sobe sem ela e só a busca de notas de compra na Receita fica sem funcionar.
+# cadeia ICP-Brasil (a Receita usa certificados que o Linux não conhece): tenta baixar do ITI na construção. Se não der
+# (o site do ITI também usa ICP-Brasil), a imagem sobe sem ela: só a busca de notas de compra na Receita e o modo "direto
+# na SEFAZ" precisam dela, e ela pode ser gerada depois na pasta dos dados (nuvem/LEIA-ME.md). A NF-e pelo provedor não usa.
 RUN node servidor/fiscal/bin/icp-brasil.ts --saida servidor/icp-brasil.pem || echo "Aviso: sem a cadeia ICP-Brasil"
 # /restaurado: ponto de montagem para restaurar um backup num volume novo (já com o dono certo)
 RUN mkdir -p /dados /backups /restaurado && chown node:node /dados /backups /restaurado
