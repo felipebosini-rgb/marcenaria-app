@@ -260,7 +260,11 @@ function fim(codigo) {
 
   // ---------- 5) processamento demorado ----------
   focus.modo = 'lento';
-  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p5' });
+  // dois cliques juntos: um envia, o outro espera (409), e a Focus recebe um pedido só
+  const [ra, rb] = await Promise.all([pedido('POST', '/api/fiscal/emitir', { projetoId: 'p5' }), pedido('POST', '/api/fiscal/emitir', { projetoId: 'p5' })]);
+  r = ra.s === 200 ? ra : rb;
+  const outro5 = ra.s === 200 ? rb : ra;
+  ok('dois cliques ao mesmo tempo: só um envio', r.s === 200 && outro5.s === 409 && Object.keys(focus.notas).filter((k) => focus.notas[k].numero === 5).length === 1, ra.s + ' ' + rb.s);
   const n5 = r.j;
   ok('SEFAZ demorando: nota fica "enviando" com explicação', r.s === 200 && n5.status === 'enviando' && /confere sozinho/.test(n5.xMotivo || ''), r.t);
   r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p5' });

@@ -9,7 +9,7 @@ docker run --rm -v "$PWD/nuvem/Caddyfile:/etc/caddy/Caddyfile:ro" -e KLISTOCCH_D
 cp nuvem/.env.exemplo nuvem/.env && (cd nuvem && docker compose config -q) && rm nuvem/.env
 docker rm -f kl-ci >/dev/null 2>&1 || true
 docker run -d --name kl-ci -p 127.0.0.1:18080:8080 -e KLISTOCCH_DOMINIO=localhost -e KLISTOCCH_CONFIAR_PROXY=0 \
-  -e KLISTOCCH_CHAVE_MESTRA=chave-mestra-so-do-ci-com-mais-de-32-caracteres -e KLISTOCCH_ADMIN_USUARIO=ci -e KLISTOCCH_ADMIN_SENHA=senha-do-ci-123 \
+  -e KLISTOCCH_CHAVE_MESTRA=chave-mestra-so-do-ci-com-mais-de-32-caracteres -e KLISTOCCH_ADMIN_USUARIO=ci-teste -e KLISTOCCH_ADMIN_SENHA=senha-do-ci-123 \
   -e KLISTOCCH_BACKUP_DESTINO=pasta klistocch:ci
 for i in $(seq 1 60); do
   st=$(docker inspect -f '{{.State.Health.Status}}' kl-ci); [ "$st" = healthy ] && break
@@ -19,7 +19,7 @@ done
 echo "saúde: $st"; [ "$st" = healthy ] || { docker logs kl-ci; exit 1; }
 U=http://localhost:18080
 [ "$(curl -s -o /dev/null -w '%{http_code}' $U/api/all)" = 401 ] || { echo "sem login deveria ser 401"; exit 1; }
-CK=$(curl -s -D - -o /dev/null -H 'Origin: http://localhost:18080' -H 'Content-Type: application/json' -d '{"usuario":"ci","senha":"senha-do-ci-123"}' $U/api/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(kl_sessao=[^;]*\).*/\1/p')
+CK=$(curl -s -D - -o /dev/null -H 'Origin: http://localhost:18080' -H 'Content-Type: application/json' -d '{"usuario":"ci-teste","senha":"senha-do-ci-123"}' $U/api/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(kl_sessao=[^;]*\).*/\1/p')
 [ -n "$CK" ] || { echo "login falhou"; docker logs kl-ci; exit 1; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $CK" $U/api/all)" = 200 ] || { echo "com login deveria ser 200"; exit 1; }
 curl -s -H "Cookie: $CK" -H 'Origin: http://localhost:18080' -X POST $U/api/backup/agora | grep -q '"provado":true' || { echo "backup falhou"; docker logs kl-ci; exit 1; }

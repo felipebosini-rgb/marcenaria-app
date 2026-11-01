@@ -944,7 +944,7 @@ const server = http.createServer(async (req, res) => {
               // o PDF do provedor, quando houver; senão o DANFE montado do XML
               const pdf = emissor.danfePdf(ctxFiscal(), mf[2]);
               if (pdf) {
-                res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="DANFE-' + mf[2] + '.pdf"', 'Cache-Control': 'no-store', 'Content-Security-Policy': 'sandbox' });
+                res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="DANFE-' + mf[2] + '.pdf"', 'Cache-Control': 'no-store' });
                 return res.end(pdf);
               }
               const h = emissor.danfe(ctxFiscal(), mf[2]);

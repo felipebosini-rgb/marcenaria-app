@@ -463,10 +463,16 @@ async function enviar(ctx, s, nota, assinada) {
 }
 
 const ajudaApi = { rascunho: (c, p, a) => rascunho(c, p, a), dadosNfe: (...x) => dadosNfe(...x), reservarNumero: (c) => reservarNumero(c), devolverNumero: (c, n) => devolverNumero(c, n), agora: () => sefaz.agoraBrasilia(), dica };
+// um projeto por vez: dois cliques em "Enviar de novo" (ou duas abas) não mandam a mesma nota duas vezes
+const emitindo = new Set();
 async function emitir(ctx, projetoId, ajustes) {
-  const modo = config(ctx.cfg).provedor;
-  if (modo && modo !== 'sefaz') return api.emitir(ctx, projetoId, ajustes, ajudaApi);
-  return emitirSefaz(ctx, projetoId, ajustes);
+  if (emitindo.has(projetoId)) throw erro('em_andamento', 'A nota deste projeto já está sendo enviada. Aguarde a resposta.', 409);
+  emitindo.add(projetoId);
+  try {
+    const modo = config(ctx.cfg).provedor;
+    if (modo && modo !== 'sefaz') return await api.emitir(ctx, projetoId, ajustes, ajudaApi);
+    return await emitirSefaz(ctx, projetoId, ajustes);
+  } finally { emitindo.delete(projetoId); }
 }
 async function emitirSefaz(ctx, projetoId, ajustes) {
   const F = ctx.fiscal;
