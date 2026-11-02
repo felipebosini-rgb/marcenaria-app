@@ -2527,7 +2527,7 @@ function modalMaterial(id){
     fld('mt-preco','Preço por unidade (R$)','<input id="mt-preco" name="preco" type="number" min="0" step="0.01" inputmode="decimal" value="'+(typeof v.preco==='number'?v.preco:'')+'">','Vem sozinho das notas. Digite só se não houver nota.')+'</div>'+
     '<div id="w-chapa" class="two"'+(v.unidade==='chapa'?'':' hidden')+'>'+fld('mt-comp','Comprimento da chapa (mm)','<input id="mt-comp" name="comprimentoChapa" type="number" min="100" step="1" value="'+esc(v.comprimentoChapa||2750)+'">')+
     fld('mt-larg','Largura da chapa (mm)','<input id="mt-larg" name="larguraChapa" type="number" min="100" step="1" value="'+esc(v.larguraChapa||1850)+'">')+'</div>'+
-    fld('mt-sk','Nomes no SketchUp / OpenCutList','<textarea id="mt-sk" name="nomesSketchup" rows="2" placeholder="Um por linha">'+esc((v.nomesSketchup||[]).join('\n'))+'</textarea>','O custo do projeto liga o material do SketchUp a esta matéria-prima por esses nomes.')+
+    fld('mt-sk','Nomes no SketchUp / OpenCutList','<textarea id="mt-sk" name="nomesSketchup" rows="2" placeholder="Um por linha, ex.: MDF Branco TX · 18 mm">'+esc((v.nomesSketchup||[]).join('\n'))+'</textarea>','O custo do projeto liga o material do SketchUp a esta matéria-prima por esses nomes. Para chapa e madeira, o nome leva a espessura (ex.: "MDF Branco TX · 18 mm"); o sistema preenche sozinho quando você escolhe no custo.')+
     (m&&(m.historico||[]).length?'<h3 class="fs-h">Últimas compras</h3>'+m.historico.slice(-6).reverse().map(function(x){return '<div class="pl small"><span>'+fmtDate(x.data)+' · '+esc(x.fornecedor||'')+'</span><b>'+money(x.preco)+'</b></div>'}).join(''):'')+
     (m&&(m.vinculos||[]).length?'<p class="hint">Ligada a '+m.vinculos.length+' produto(s) de fornecedor: '+m.vinculos.map(function(x){return esc(x.xProd)}).slice(0,3).join('; ')+'</p>':'')+
     actions(m?'<button type="button" class="btn danger" data-action="del-material" data-id="'+esc(id)+'">Excluir</button>':'')+'</form>');
@@ -2640,8 +2640,9 @@ function lerOpenCutList(texto){
   var H=L[0].map(normaliza),acha=function(re,nao){for(var i=0;i<H.length;i++)if(re.test(H[i])&&!(nao&&nao.test(H[i])))return i;return -1};
   var iMat=acha(/material|materia/,/tipo|type|borda|edge|chant/),iTipo=acha(/(tipo|type).*(material|materia)|(material|materia).*(tipo|type)/);
   var iQtd=acha(/^(quant|qty|qtd|count|qte|nombre|quantidade)/);
-  var iComp=acha(/comprimento|length|longueur/,/corte|cutting|bbox|debit|borda|edge/);if(iComp<0)iComp=acha(/comprimento|length|longueur/,/borda|edge/);
-  var iLarg=acha(/largura|width|largeur/,/corte|cutting|bbox|debit|borda|edge/);if(iLarg<0)iLarg=acha(/largura|width|largeur/,/borda|edge/);
+  // medidas de corte (com a sobra que o OpenCutList põe para esquadrejar) são o que sai da chapa; sem elas, as finais
+  var iComp=acha(/(comprimento|length|longueur).*(corte|cutting)|(corte|cutting).*(comprimento|length|longueur)/,/borda|edge/);if(iComp<0)iComp=acha(/comprimento|length|longueur/,/bbox|debit|borda|edge/);
+  var iLarg=acha(/(largura|width|largeur).*(corte|cutting)|(corte|cutting).*(largura|width|largeur)/,/borda|edge/);if(iLarg<0)iLarg=acha(/largura|width|largeur/,/bbox|debit|borda|edge/);
   var iEsp=acha(/espessura|thickness|epaisseur/,/corte|cutting|bbox|debit/);if(iEsp<0)iEsp=acha(/espessura|thickness|epaisseur/);
   if(iMat<0)throw new Error('Não achei a coluna de material. Exporte a lista de corte do OpenCutList em CSV.');
   var bordas=[];H.forEach(function(h,i){if(/borda|edge|chant|fita/.test(h)){var lado=/ymin|ymax|frente|fren|tras|front|back|avant|arriere/.test(h)?'comp':/xmin|xmax|esquerd|direit|left|right|gauche|droite/.test(h)?'larg':null;if(lado)bordas.push({i:i,lado:lado})}});
@@ -2651,9 +2652,11 @@ function lerOpenCutList(texto){
     var q=iQtd>=0?(parseFloat(String(r[iQtd]).replace(',','.'))||1):1,c=iComp>=0?emMM(r[iComp]):0,w=iLarg>=0?emMM(r[iLarg]):0,e=iEsp>=0?Math.round(emMM(r[iEsp])):0;
     var tipo=iTipo>=0?normaliza(r[iTipo]):'';
     var ferr=/hardware|ferrag|quincaill|acessor/.test(tipo)||(!c&&!w);
+    // madeira maciça e peças dimensionais (ripas, sarrafos) se compram por metro ou por m³, não por chapa
+    var macica=/macic|solid|dimension|massif/.test(tipo);
     var k=mat+(ferr||!e?'':' · '+e+' mm');
-    var g=grupos[k]||(grupos[k]={nome:mat,desc:k,tipo:ferr?'ferragem':'chapa',area:0,pecas:0,esp:e});
-    g.pecas+=q;if(!ferr)g.area+=c*w/1e6*q;
+    var g=grupos[k]||(grupos[k]={nome:mat,desc:k,tipo:ferr?'ferragem':macica?'madeira':'chapa',area:0,metros:0,pecas:0,esp:e});
+    g.pecas+=q;if(!ferr){g.area+=c*w/1e6*q;g.metros+=c/1000*q}
     bordas.forEach(function(b){var v=String(r[b.i]||'').trim();if(!v||v==='-'||v==='0')return;var f=fitas[v]||(fitas[v]={nome:v,desc:'Fita: '+v,tipo:'fita',metros:0});f.metros+=(b.lado==='comp'?c:w)/1000*q});
     linhas++;
   });
@@ -2666,10 +2669,11 @@ function achaMaterial(nome){
 // quantidade na unidade da matéria-prima, com a perda do corte
 function qtdCusto(it,m,perda,folga){
   if(it.qtdManual||!it.base)return Number(it.qtd)||0;
-  var b=it.base,un=m?m.unidade:(it.tipo==='fita'?'m':it.tipo==='ferragem'?'un':'m2');
+  var b=it.base,un=m?m.unidade:(it.tipo==='fita'?'m':it.tipo==='ferragem'?'un':it.tipo==='madeira'?'m':'m2');
+  var sobra=it.tipo==='fita'?folga:perda; // fita: folga; chapa e madeira: perda do corte
   if(un==='chapa')return b.area?Math.ceil(b.area*(1+perda/100)/areaChapa(m)-1e-9):0;
-  if(un==='m2')return Math.round(b.area*(1+perda/100)*100)/100;
-  if(un==='m')return Math.round((b.metros||0)*(1+folga/100)*10)/10;
+  if(un==='m2')return Math.round(b.area*(1+sobra/100)*100)/100;
+  if(un==='m')return Math.round((b.metros||0)*(1+sobra/100)*10)/10;
   return b.pecas||0;
 }
 function custoCalc(c){
@@ -2706,7 +2710,7 @@ function custoDesenha(){
   else{
     h+='<div class="tbl-wrap"><table class="tbl custo-t"><thead><tr><th>Item</th><th>Matéria-prima</th><th class="r">Qtd</th><th class="r">Preço</th><th class="r">Total</th><th></th></tr></thead><tbody>';
     c.itens.forEach(function(it,i){
-      var base=it.base?(it.base.area?n2(it.base.area,2)+' m² de peças':it.base.metros?n2(it.base.metros,1)+' m de borda':n2(it.base.pecas,0)+' un'):'';
+      var base=it.base?(it.tipo==='madeira'?n2(it.base.metros||0,1)+' m · '+n2(it.base.area||0,2)+' m²':it.base.area?n2(it.base.area,2)+' m² de peças':it.base.metros?n2(it.base.metros,1)+' m de borda':n2(it.base.pecas,0)+' un'):'';
       h+='<tr data-i="'+i+'"><td>'+(it.origem==='ocl'?'<b>'+esc(it.desc)+'</b><div class="small muted">'+base+'</div>':'<input class="cs-desc" type="text" value="'+esc(it.desc||'')+'" placeholder="Descrição" aria-label="Descrição">')+'</td>'+
         '<td><select class="cs-mat" aria-label="Matéria-prima"><option value="">'+(it.origem==='ocl'?'Escolha…':'Sem matéria-prima (valor à mão)')+'</option>'+ms.map(function(m){return opt(m.id,m.nome,m.id===it.materialId)}).join('')+'</select></td>'+
         '<td class="r"><input class="cs-qtd num" type="number" min="0" step="any" value="'+(Math.round(it.qtd*100)/100)+'" aria-label="Quantidade"><div class="small muted">'+esc(it.un||'')+(it.qtdManual&&it.base?' · <button type="button" class="lnk" data-action="custo-auto" data-i="'+i+'">automático</button>':'')+'</div></td>'+
@@ -2768,8 +2772,10 @@ async function oclImporta(file){
   try{
     var r=lerOpenCutList(await textoDoArquivo(file)),c=S.custo.c;
     c.itens=c.itens.filter(function(i){return i.origem!=='ocl'}).concat(r.grupos.map(function(g){
-      var m=achaMaterial(g.nome)||(g.esp?achaMaterial(g.nome+' '+g.esp+'mm')||achaMaterial(g.nome+' '+g.esp+' mm'):null);
-      return {desc:g.desc,nomeSk:g.nome,origem:'ocl',tipo:g.tipo,materialId:m?m.id:null,base:{area:Math.round(g.area*1000)/1000,metros:g.metros?Math.round(g.metros*100)/100:0,pecas:g.pecas}};
+      // chapa e madeira casam pelo nome COM a espessura ("MDF Branco TX · 18 mm"): o MDF de 6 mm não pode cair na chapa de 18
+      var nomeSk=g.esp&&g.tipo!=='ferragem'?g.desc:g.nome;
+      var m=achaMaterial(nomeSk)||(g.esp?achaMaterial(g.nome+' '+g.esp+'mm')||achaMaterial(g.nome+' '+g.esp+' mm'):null)||(g.esp?null:achaMaterial(g.nome));
+      return {desc:g.desc,nomeSk:nomeSk,origem:'ocl',tipo:g.tipo,materialId:m?m.id:null,base:{area:Math.round(g.area*1000)/1000,metros:g.metros?Math.round(g.metros*100)/100:0,pecas:g.pecas}};
     }));
     c.arquivo={nome:file.name,em:todayISO(),linhas:r.linhas};
     custoDesenha();toast(r.linhas+' peças lidas, '+r.grupos.length+' materiais.');
