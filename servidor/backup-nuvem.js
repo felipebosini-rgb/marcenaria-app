@@ -139,7 +139,11 @@ function criar(ctx) {
   // pasta vazia (ou recém-restaurado) nunca apaga da lista os backups que já existem lá
   async function lerRemoto(nome) {
     try { return JSON.parse(abre(await ctx.destino.baixar(inst + '/' + nome)).toString('utf8')); }
-    catch (e) { if (naoExiste(e)) return null; throw new Error('não consegui ler ' + nome + ' no destino do backup (' + e.message + '); nada foi gravado por cima'); }
+    catch (e) {
+      if (naoExiste(e)) return null;
+      const m = /authenticate|KLISTOCCH_CHAVE_MESTRA|bad decrypt/i.test(String(e.message)) ? 'o ' + nome + ' do destino está cifrado com outra chave mestra (KLISTOCCH_CHAVE_MESTRA diferente da que fez os backups)' : 'não consegui ler ' + nome + ' no destino do backup (' + e.message + ')';
+      throw new Error(m + '; nada foi gravado por cima');
+    }
   }
   async function sincronizar() {
     const ri = await lerRemoto('indice.json');

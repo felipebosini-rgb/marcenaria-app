@@ -111,6 +111,9 @@ function s3Falso() {
   for (let i = 0; i < 6000; i++) mapa.set('inventado' + i, { n: 1, ini: Date.now(), ate: 0 });
   ac.podar(mapa, Date.now());
   confere('poda dos contadores mantém o usuário travado', mapa.has('felipe') && mapa.size <= 4000, mapa.size);
+  const soTravados = new Map(); for (let i = 0; i < 5001; i++) soTravados.set('t' + i, { n: 10, ini: Date.now(), ate: Date.now() + 900000 });
+  ac.podar(soTravados, Date.now());
+  confere('poda não apaga travado enquanto couber (até 20 mil)', soTravados.size === 5001, soTravados.size);
 
   // ---------- não liga sem as variáveis ----------
   const d0 = temp('sem');
@@ -134,6 +137,8 @@ function s3Falso() {
   confere('login sem Origin (fora da tela) é recusado', r.s === 403, r.s);
   r = await pedido(P, 'POST', '/api/login', { usuario: 'felipe', senha: 'errada-errada' });
   confere('senha errada: 401 com mensagem genérica', r.s === 401 && /Usuário ou senha incorretos/.test(r.j.mensagem), r.t);
+  // 13 pessoas do mesmo escritório (mesmo endereço) entrando certo no mesmo minuto: ninguém é travado
+  for (let i = 0; i < 13; i++) { const x = await pedido(P, 'POST', '/api/login', { usuario: 'felipe', senha: 'senha-forte-123' }, { ip: '198.51.100.40' }); if (x.s !== 200) { confere('13 entradas certas seguidas do mesmo endereço não travam', false, x.s + ' na ' + (i + 1) + 'ª'); break; } if (i === 12) confere('13 entradas certas seguidas do mesmo endereço não travam', true); }
   r = await pedido(P, 'POST', '/api/login', { usuario: 'felipe', senha: 'senha-forte-123' });
   const ck = cookieDe(r);
   const sc = String((r.h['set-cookie'] || [])[0] || '');

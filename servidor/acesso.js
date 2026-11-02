@@ -7,7 +7,7 @@
  *    passa pela mesma conta (hash falso), para o tempo de resposta não revelar quem existe.
  *  - Sessão: 32 bytes aleatórios no cookie kl_sessao (HttpOnly, SameSite=Lax, Secure no https). No disco fica só o sha256.
  *    Vale 30 dias desde o último uso, no máximo 90 dias. Trocar a senha derruba as outras sessões do usuário.
- *  - Força bruta: 12 tentativas por minuto por endereço (IPv6 conta pela faixa /64); 10 erros em 15 minutos travam o
+ *  - Força bruta: 12 senhas erradas por minuto por endereço (IPv6 conta pela faixa /64); 10 erros em 15 minutos travam o
  *    usuário por 15 minutos. Os contadores nunca são zerados de uma vez: quando passam do limite, saem os mais antigos
  *    que não estão travados (encher a tabela com nomes inventados não destrava ninguém).
  *  - O scrypt roda fora do laço do servidor (assíncrono), no máximo 2 de cada vez; fila longa responde "tente de novo".
@@ -62,7 +62,8 @@ async function confere(senha, guardado) {
 function podar(mapa, agora) {
   if (mapa.size <= 5000) return;
   for (const [k, e] of mapa) { if (!(e.ate > agora)) mapa.delete(k); if (mapa.size <= 4000) return; }
-  for (const k of mapa.keys()) { mapa.delete(k); if (mapa.size <= 20000) return; } // só travados: mantém os 20 mil mais novos
+  // sobraram só travados: ficam até 20 mil (os mais novos)
+  for (const k of mapa.keys()) { if (mapa.size <= 20000) return; mapa.delete(k); }
 }
 // endereço para os contadores: IPv6 conta pela faixa /64 (um aparelho troca de endereço dentro dela à vontade)
 function chaveIp(ip) {
@@ -161,11 +162,11 @@ function criar(dir, opcoes) {
     const u = nomeUsuario(usuario);
     const kip = chaveIp(ip);
     if (travado(porIp, kip)) throw new ErroAcesso('tentativas', 'Muitas tentativas deste endereço. Espere um minuto.', 429);
-    contar(porIp, kip, 60000, 12, 60000);
     if (travado(porUsuario, u)) throw new ErroAcesso('tentativas', 'Muitas senhas erradas para este usuário. Espere 15 minutos.', 429);
     const reg = usuarios[u];
     const ok = (await confere(String(senha || ''), reg ? reg.hash : HASH_FALSO)) && !!reg;
-    if (!ok) { contar(porUsuario, u, 15 * 60000, 10, 15 * 60000); throw new ErroAcesso('senha', 'Usuário ou senha incorretos.', 401); }
+    // só os erros contam (um escritório inteiro entrando às 8h pelo mesmo endereço não é ataque)
+    if (!ok) { contar(porIp, kip, 60000, 12, 60000); contar(porUsuario, u, 15 * 60000, 10, 15 * 60000); throw new ErroAcesso('senha', 'Usuário ou senha incorretos.', 401); }
     porUsuario.delete(u);
     const token = crypto.randomBytes(32).toString('base64url');
     const agora = Date.now();

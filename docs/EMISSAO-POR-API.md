@@ -27,7 +27,7 @@ Escolha em **Configurações → Nota fiscal eletrônica → Modo de emissão**:
 
 Conferido nos testes contra provedores simulados que seguem a documentação. A documentação pública deixou em aberto:
 
-- **Focus NFe**: nome da lista de pagamento na NF-e (`formas_pagamento`, como na NFC-e), campos das duplicatas (`duplicatas`, `numero_fatura`…), campos de PIS/COFINS zerados para CST 49 (`pis_base_calculo`, `pis_aliquota_porcentual`, `pis_valor`), e o endereço dos arquivos (`caminho_xml_nota_fiscal` vem sem o host; o Klistocch usa o host da API). A Focus numera sozinha por padrão; o Klistocch manda o próprio número e série: não emita pelo painel da Focus.
+- **Focus NFe**: os dados do emitente vão junto (razão social, IE, endereço) e precisam bater com o cadastro da empresa no painel da Focus; nome da lista de pagamento na NF-e (`formas_pagamento`, como na NFC-e), campos das duplicatas (`duplicatas`, `numero_fatura`…), campos de PIS/COFINS zerados para CST 49 (`pis_base_calculo`, `pis_aliquota_porcentual`, `pis_valor`), e o endereço dos arquivos (`caminho_xml_nota_fiscal` vem sem o host; o Klistocch usa o host da API). A Focus numera sozinha por padrão; o Klistocch manda o próprio número e série: não emita pelo painel da Focus.
 - **Nuvem Fiscal**: formato do corpo de erro e o que acontece ao repetir a mesma `referencia` (o Klistocch consulta por referência antes de reenviar). O corpo da nota é o XML do próprio Klistocch (conferido contra o XSD da SEFAZ) convertido para JSON com os tipos do leiaute da Nuvem Fiscal.
 - **Contador**: CFOP 5101, CSOSN 102, PIS/COFINS CST 49, NCM 9403.40/50/60, prazo de cancelamento no PR.
 

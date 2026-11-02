@@ -36,7 +36,7 @@ function corpoNfe(d) {
     numero: d.numero, serie: d.serie,
     cnpj_emitente: em.cnpj, inscricao_estadual_emitente: em.ie, nome_emitente: em.razaoSocial, nome_fantasia_emitente: em.fantasia || undefined,
     logradouro_emitente: ee.logradouro, numero_emitente: ee.numero || 'S/N', complemento_emitente: ee.complemento || undefined, bairro_emitente: ee.bairro,
-    municipio_emitente: ee.municipio, codigo_municipio_emitente: ee.codMunicipio, uf_emitente: ee.uf, cep_emitente: ee.cep, telefone_emitente: ee.fone || undefined,
+    municipio_emitente: ee.municipio, uf_emitente: ee.uf, cep_emitente: ee.cep, telefone_emitente: ee.fone || undefined,
     regime_tributario_emitente: em.crt || 1,
     nome_destinatario: de.razaoSocial,
     logradouro_destinatario: ed.logradouro, numero_destinatario: ed.numero || 'S/N', complemento_destinatario: ed.complemento || undefined, bairro_destinatario: ed.bairro,
