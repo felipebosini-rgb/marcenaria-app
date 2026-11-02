@@ -1193,6 +1193,7 @@ async function act(a,el,e){
     case 'backup-agora':backupSalvar(el,true);break;
     case 'ac-sair':window.KlNet.sair();break;
     case 'ac-remover':acessoRemover(el);break;
+    case 'ac-senha-redef':acessoRedefinir(el);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
     case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
@@ -1232,6 +1233,7 @@ document.addEventListener('change',function(e){
   }
   if(t.id==='cs-marg'||t.id==='cs-com'){precifSalvar();return}
   if(t.id==='fin-mes'){S.finMes=t.value;S.finRes=null;renderContent();return}
+  if(t.dataset&&t.dataset.acPapel){acessoPapel(t);return}
   if(t.dataset&&t.dataset.gcalcal){
     saveCfg({gcal:{calendarId:t.value}},'Agenda escolhida. Use Sincronizar para mover os compromissos.');return;
   }
@@ -1343,7 +1345,12 @@ function viewConfig(){
     mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
   if(m.gcal)h+=gcalCfgHTML();
-  if(!window.KL_CAMPO){if(naNuvem())h+=acessoCfgHTML();if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+(m.fiscal===true?fiscalCfgHTML():'')+nfeCfgHTML()+backupCfgHTML();setTimeout(function(){if(naNuvem())acessoCarregar();certCarregar();bancoCarregar();fiscalCarregar();nfeCarregar();backupCarregar()},0)}
+  if(!window.KL_CAMPO){
+    if(naNuvem())h+=acessoCfgHTML();
+    if(naNuvem()&&S.euAdmin===false)h+='<h2>Configurações do sistema</h2><div class="banner">Banco, certificado digital, nota fiscal, notas da Receita e backup são configurados por um administrador. Seu usuário é do escritório.</div>';
+    else{if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+(m.fiscal===true?fiscalCfgHTML():'')+nfeCfgHTML()+backupCfgHTML()}
+    setTimeout(function(){if(naNuvem())acessoCarregar();certCarregar();bancoCarregar();fiscalCarregar();nfeCarregar();backupCarregar()},0);
+  }
   if(m.whatsapp){
     var md=S.cfg.wa.modelos;
     h+='<h2>Mensagens do WhatsApp</h2><div class="banner">O sistema abre o WhatsApp (Business ou comum) com a mensagem pronta, e você toca em enviar. O envio automático, sem ninguém tocar, exige a API oficial do WhatsApp Business e um servidor próprio. Isso não é possível dentro desta página.</div>'+
@@ -1368,6 +1375,7 @@ function liberarBoleto(el){
 }
 // ---------- nuvem: usuários do escritório e celulares ----------
 function naNuvem(){return !!window.KL_NUVEM}
+S.euAdmin=null; // na nuvem: true/false depois de /api/sessao (a tela de Configurações redesenha quando souber)
 // onde as senhas ficam, para os avisos das configurações
 function ondeSenhas(){return naNuvem()?'As senhas ficam no servidor da nuvem, cifradas com a chave mestra da implantação.':'As chaves ficam só neste computador. Configure pelo computador do servidor.'}
 function acessoCfgHTML(){
@@ -1379,13 +1387,18 @@ function acessoCarregar(){
   Promise.all([window.KlNet.api('GET','/api/sessao'),window.KlNet.api('GET','/api/usuarios'),window.KlNet.api('GET','/api/info')]).then(function(rs){
     var b=$('#ac-box');if(!b)return;
     if(rs[0].status!==200){b.innerHTML='<p class="muted small">Não foi possível ler os usuários.</p>';return}
-    var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],inf=rs[2].json||{};
-    b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3><p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p></div>'+
-      '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+').</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
-      '<h3>Usuários do escritório</h3><div class="small">'+us.map(function(u){return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:4px 0"><span style="flex:1"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'</span>'+(u.usuario!==eu.usuario?'<button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
-      '<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
-      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+'<div></div></div>'+
-      '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>'+
+    var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],inf=rs[2].json||{},adm=!!eu.admin;
+    if(S.euAdmin!==adm){S.euAdmin=adm;render();return}
+    var PAPEL={admin:'Administrador',escritorio:'Escritório'};
+    b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3>'+(adm?'<p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p>':'<p class="small muted">A chave dos celulares fica com o administrador.</p>')+'</div>'+
+      '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · '+esc(PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
+      '<h3>Usuários do escritório</h3><p class="hint">Administrador: configura banco, certificado, nota fiscal, backup e usuários. Escritório: usa o sistema (clientes, projetos, notas, financeiro) sem mexer nas configurações.</p><div class="small">'+us.map(function(u){
+        var eh=u.usuario===eu.usuario;
+        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:4px 0;flex-wrap:wrap"><span style="flex:1"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · '+esc(PAPEL[u.papel]||'')+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'</span>'+
+          (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-papel="'+esc(u.usuario)+'" aria-label="Papel de '+esc(u.usuario)+'">'+opt('escritorio','Escritório',u.papel==='escritorio')+opt('admin','Administrador',u.papel==='admin')+'</select><button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
+      (adm?'<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
+      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Papel','<select id="ac-p" name="papel">'+opt('escritorio','Escritório',true)+opt('admin','Administrador')+'</select>')+'</div>'+
+      '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>':'')+
       '<form data-form="ac-senha" style="margin-top:10px"><h3>Trocar minha senha</h3><div class="two">'+fld('ac-atual','Senha atual','<input id="ac-atual" name="atual" type="password" autocomplete="current-password">')+fld('ac-nova','Senha nova','<input id="ac-nova" name="nova" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. Os outros computadores em que você entrou vão pedir a senha de novo.')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Trocar senha</button></div></form>';
   },function(){var b=$('#ac-box');if(b)b.innerHTML='<p class="muted small">Sem conexão com o servidor.</p>'});
@@ -1393,11 +1406,19 @@ function acessoCarregar(){
 function acessoNovo(f){
   var fd=formObj(f);
   // fica na tela (não é janela): devolve false para o botão voltar ao normal
-  return cobrApi('POST','/api/usuarios',{nome:String(fd.get('nome')||'').trim(),usuario:String(fd.get('usuario')||'').trim(),senha:String(fd.get('senha')||'')}).then(function(r){if(r){toast('Usuário adicionado.');acessoCarregar()}return false});
+  return cobrApi('POST','/api/usuarios',{nome:String(fd.get('nome')||'').trim(),usuario:String(fd.get('usuario')||'').trim(),senha:String(fd.get('senha')||''),papel:String(fd.get('papel')||'escritorio')}).then(function(r){if(r){toast('Usuário adicionado.');acessoCarregar()}return false});
 }
 function acessoSenha(f){
   var fd=formObj(f);
   return cobrApi('POST','/api/senha',{atual:String(fd.get('atual')||''),nova:String(fd.get('nova')||'')}).then(function(r){if(r){toast('Senha trocada.');f.reset()}return false});
+}
+function acessoPapel(el){
+  cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPapel),{papel:el.value}).then(function(r){if(r)toast('Papel alterado.');acessoCarregar()});
+}
+function acessoRedefinir(el){
+  var s=window.prompt('Nova senha para '+el.dataset.u+' (pelo menos 10 caracteres). A pessoa vai precisar entrar de novo.');
+  if(!s)return;
+  cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.u),{senha:s}).then(function(r){if(r){toast('Senha redefinida.');acessoCarregar()}});
 }
 function acessoRemover(el){
   if(!window.confirm('Remover o usuário '+el.dataset.u+'? Ele deixa de entrar no sistema na hora.'))return;

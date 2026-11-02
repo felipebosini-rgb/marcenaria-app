@@ -23,7 +23,7 @@ A NF-e é emitida pelo provedor escolhido em Configurações → Nota fiscal (Fo
 4. **Código**: copie o repositório para o servidor (`git clone`) e entre em `nuvem/`.
 5. **Configuração**: `cp .env.exemplo .env` e preencha. Gere a chave mestra com `openssl rand -base64 33`. **Guarde o `.env` num cofre de senhas**: sem a chave mestra as senhas guardadas e os backups não abrem.
 6. **Ligar**: `docker compose up -d --build`. Em um ou dois minutos o Caddy tira o certificado e `https://SEU_ENDEREÇO` abre a tela de entrada.
-7. **Primeiro acesso**: entre com `KLISTOCCH_ADMIN_USUARIO` / `KLISTOCCH_ADMIN_SENHA`, troque a senha em Configurações → Acesso, crie os usuários do escritório e **apague a linha `KLISTOCCH_ADMIN_SENHA` do `.env`**.
+7. **Primeiro acesso**: entre com `KLISTOCCH_ADMIN_USUARIO` / `KLISTOCCH_ADMIN_SENHA` (é o administrador), troque a senha em Configurações → Acesso, crie os usuários e **apague a linha `KLISTOCCH_ADMIN_SENHA` do `.env`**. Dois papéis, como no SGPC: **administrador** (banco, certificado, nota fiscal, backup, usuários, importação) e **escritório** (clientes, projetos, notas, financeiro). Fica sempre pelo menos um administrador; o administrador redefine a senha de quem esqueceu.
 8. **Celulares**: Configurações → Acesso mostra o endereço e a chave de 12 números. No app Klistocch Campo, toque no indicador de conexão e digite os dois.
 9. **Banco, certificado e nota fiscal**: configure como no computador (Configurações). No Asaas, cadastre o webhook `https://SEU_ENDEREÇO/webhooks/asaas` com o mesmo token salvo no Klistocch.
 

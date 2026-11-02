@@ -386,7 +386,9 @@ function autorizado(req, url) {
 }
 // configurações sensíveis (banco, certificado, Receita, importação): no computador, só no próprio PC do servidor;
 // na nuvem, qualquer usuário do escritório com sessão (as senhas passam pelo https)
-const podeConfigurar = (req, papel) => (NUVEM ? papel === 'admin' : local(req));
+// configurações sensíveis (banco, certificado, Receita, nota fiscal, backup, importação): no computador, só no próprio PC
+// do servidor; na nuvem, só um usuário com papel de administrador
+const podeConfigurar = (req, papel) => (NUVEM ? papel === 'admin' && !!(req.usuario && req.usuario.admin) : local(req));
 
 // o que o celular da obra pode ver: clientes só com nome, telefone e endereço; projetos só em produção ou instalação
 const CAMPO_CLIENTE = ['nome', 'telefone', 'endereco', 'complemento', 'bairro', 'cidade', 'uf', 'cep'];
@@ -693,10 +695,11 @@ const server = http.createServer(async (req, res) => {
       // ---------- usuários do escritório (nuvem) ----------
       if (NUVEM && !campo && (p === '/api/sessao' || p === '/api/usuarios' || p.startsWith('/api/usuarios/') || p === '/api/senha')) {
         try {
-          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome });
+          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin });
           if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: acesso.lista() });
-          if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}')) });
+          if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'DELETE') return json(res, 200, { usuarios: acesso.remover(decodeURIComponent(p.slice('/api/usuarios/'.length)), req.usuario.usuario) });
+          if (p.startsWith('/api/usuarios/') && req.method === 'PATCH') return json(res, 200, { usuarios: acesso.alterar(decodeURIComponent(p.slice('/api/usuarios/'.length)), JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
           if (p === '/api/senha' && req.method === 'POST') {
             const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
             return json(res, 200, await acesso.trocarSenha(req.usuario.usuario, m.atual, m.nova, acessoMod.cookies(req)[acessoMod.COOKIE]));
@@ -716,6 +719,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       // na nuvem o backup vai para o destino da implantação (pasta montada ou S3/R2), não para um pendrive
+      if (NUVEM && p.startsWith('/api/backup') && !podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_admin', mensagem: 'Só um administrador mexe no backup.' });
       if (NUVEM && p === '/api/backup' && req.method === 'GET') return json(res, 200, Object.assign({ nuvem: true }, bkNuvem.resumo()));
       if (NUVEM && p === '/api/backup' && req.method === 'POST') return json(res, 409, msgNaNuvem({ mensagem: 'Na nuvem o destino do backup é definido na implantação (KLISTOCCH_BACKUP_DESTINO).' }));
       if (NUVEM && p === '/api/backup/agora' && req.method === 'POST') {
@@ -747,7 +751,8 @@ const server = http.createServer(async (req, res) => {
         backupLocal();
         return json(res, 200, Object.assign({ pasta: cfg.backupPasta, local: BACKUP }, await backupExterno()));
       }
-      if (NUVEM && p === '/api/info' && req.method === 'GET') return json(res, 200, { nuvem: true, endereco: 'https://' + amb.DOMINIOS[0], chaveCampo: cfg.chaveCampo });
+      // a chave dos celulares é dado de administrador
+      if (NUVEM && p === '/api/info' && req.method === 'GET') return json(res, podeConfigurar(req, papelDe) ? 200 : 403, podeConfigurar(req, papelDe) ? { nuvem: true, endereco: 'https://' + amb.DOMINIOS[0], chaveCampo: cfg.chaveCampo } : { erro: 'so_admin', mensagem: 'Só um administrador vê a chave dos celulares.' });
       if (p === '/api/info' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
         return json(res, 200, { porta: cfg.porta, chave: cfg.chave, chaveCampo: cfg.chaveCampo, ips: ips() });

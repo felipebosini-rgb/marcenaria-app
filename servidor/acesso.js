@@ -11,6 +11,9 @@
  *    usuário por 15 minutos. Os contadores nunca são zerados de uma vez: quando passam do limite, saem os mais antigos
  *    que não estão travados (encher a tabela com nomes inventados não destrava ninguém).
  *  - O scrypt roda fora do laço do servidor (assíncrono), no máximo 2 de cada vez; fila longa responde "tente de novo".
+ *  - Dois papéis (modelo do SGPC): 'admin' cuida das configurações (banco, certificado, nota fiscal, backup, usuários,
+ *    importação) e 'escritorio' usa o sistema (clientes, projetos, notas, financeiro) sem mexer nas configurações.
+ *    Precisa ficar sempre pelo menos um administrador. Quem já existia antes dos papéis é administrador.
  *  - O primeiro usuário vem só das variáveis KLISTOCCH_ADMIN_USUARIO/_SENHA, e só quando o arquivo de usuários nem existe.
  *    Arquivo danificado nunca vira "primeiro acesso": recupera da cópia (.bak) ou fica sem login até alguém restaurar.
  */
@@ -105,7 +108,10 @@ function criar(dir, opcoes) {
   const avisar = opcoes.avisar || ((t) => console.error('AVISO: ' + t));
   const ARQ_U = path.join(dir, 'usuarios.json');
   const ARQ_S = path.join(dir, 'sessoes.json');
-  let usuarios = {}; // usuario → { nome, hash, criadoEm, ultimoAcesso, senhaEm }
+  let usuarios = {}; // usuario → { nome, papel ('admin' | 'escritorio'), hash, criadoEm, ultimoAcesso, senhaEm }
+  const PAPEIS = ['admin', 'escritorio'];
+  const papelDe = (reg) => (reg && reg.papel === 'escritorio' ? 'escritorio' : 'admin');
+  const admins = () => Object.values(usuarios).filter((r) => papelDe(r) === 'admin').length;
   let sessoes = {};  // sha256(token) → { u, c, v, ip, ag }
   let problema = '';
 
@@ -123,7 +129,7 @@ function criar(dir, opcoes) {
     if (!usuarioOk(u)) avisar('KLISTOCCH_ADMIN_USUARIO inválido (use de 3 a 60 letras minúsculas, números, ponto, @ ou traço). Nenhum usuário criado.');
     else if (erroSenha) avisar('KLISTOCCH_ADMIN_SENHA: ' + erroSenha + ' Nenhum usuário criado.');
     else {
-      usuarios[u] = { nome: String(opcoes.adminNome || u).slice(0, 60), hash: hashSenha(opcoes.adminSenha), criadoEm: new Date().toISOString(), senhaEm: new Date().toISOString() };
+      usuarios[u] = { nome: String(opcoes.adminNome || u).slice(0, 60), papel: 'admin', hash: hashSenha(opcoes.adminSenha), criadoEm: new Date().toISOString(), senhaEm: new Date().toISOString() };
       gravarJsonComCopia(ARQ_U, { usuarios });
       console.log('Primeiro usuário do escritório criado: ' + u + '. Troque a senha no primeiro acesso e apague KLISTOCCH_ADMIN_SENHA do .env.');
     }
@@ -183,31 +189,60 @@ function criar(dir, opcoes) {
     const agora = Date.now();
     if (!usuarios[s.u] || agora - s.v > INATIVA || agora - s.c > MAXIMA) { delete sessoes[k]; agendarSessoes(); return null; }
     if (agora - s.v > 10 * 60000) { s.v = agora; agendarSessoes(); }
-    return { usuario: s.u, nome: usuarios[s.u].nome };
+    return { usuario: s.u, nome: usuarios[s.u].nome, papel: papelDe(usuarios[s.u]), admin: papelDe(usuarios[s.u]) === 'admin' };
   }
+  function exigeAdmin(quem) { if (!usuarios[quem] || papelDe(usuarios[quem]) !== 'admin') throw new ErroAcesso('so_admin', 'Só um administrador pode mexer nos usuários.', 403); }
   function sair(token) { if (token && sessoes[sha(token)]) { delete sessoes[sha(token)]; gravarSessoes(); } }
   function lista() {
-    return Object.keys(usuarios).sort().map((u) => ({ usuario: u, nome: usuarios[u].nome, criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '' }));
+    return Object.keys(usuarios).sort().map((u) => ({ usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '' }));
   }
-  function adicionar(m) {
+  function adicionar(m, quem) {
     if (problema) throw new ErroAcesso('usuarios_danificados', problema, 503);
+    exigeAdmin(quem);
     const u = nomeUsuario(m.usuario);
     if (!usuarioOk(u)) throw new ErroAcesso('usuario', 'Usuário: de 3 a 60 letras minúsculas, números, ponto, @ ou traço.', 422);
     if (usuarios[u]) throw new ErroAcesso('existe', 'Já existe o usuário ' + u + '.', 409);
     const e = senhaOk(m.senha);
     if (e) throw new ErroAcesso('senha_fraca', e, 422);
-    usuarios[u] = { nome: String(m.nome || u).trim().slice(0, 60) || u, hash: hashSenha(m.senha), criadoEm: new Date().toISOString(), senhaEm: new Date().toISOString() };
+    if (m.papel != null && !PAPEIS.includes(m.papel)) throw new ErroAcesso('papel', 'Papel inválido: administrador ou escritório.', 422);
+    usuarios[u] = { nome: String(m.nome || u).trim().slice(0, 60) || u, papel: m.papel === 'admin' ? 'admin' : 'escritorio', hash: hashSenha(m.senha), criadoEm: new Date().toISOString(), senhaEm: new Date().toISOString() };
     gravarUsuarios();
     return lista();
   }
   function remover(u, quem) {
+    exigeAdmin(quem);
     u = nomeUsuario(u);
     if (!usuarios[u]) throw new ErroAcesso('nao_encontrado', 'Usuário não encontrado.', 404);
     if (u === quem) throw new ErroAcesso('proprio', 'Você não pode remover o próprio usuário.', 409);
-    if (Object.keys(usuarios).length <= 1) throw new ErroAcesso('ultimo', 'Precisa ficar pelo menos um usuário.', 409);
+    if (papelDe(usuarios[u]) === 'admin' && admins() <= 1) throw new ErroAcesso('ultimo', 'Precisa ficar pelo menos um administrador.', 409);
     delete usuarios[u];
     for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k];
     gravarUsuarios(); gravarSessoes();
+    return lista();
+  }
+  // administrador altera outro usuário: nome, papel e/ou redefine a senha (derruba as sessões dele)
+  function alterar(u, m, quem) {
+    exigeAdmin(quem);
+    u = nomeUsuario(u);
+    const reg = usuarios[u];
+    if (!reg) throw new ErroAcesso('nao_encontrado', 'Usuário não encontrado.', 404);
+    if (m.papel != null) {
+      if (!PAPEIS.includes(m.papel)) throw new ErroAcesso('papel', 'Papel inválido: administrador ou escritório.', 422);
+      if (papelDe(reg) === 'admin' && m.papel !== 'admin' && admins() <= 1) throw new ErroAcesso('ultimo', 'Precisa ficar pelo menos um administrador.', 409);
+    }
+    if (m.senha != null && m.senha !== '') { const e = senhaOk(m.senha); if (e) throw new ErroAcesso('senha_fraca', e, 422); }
+    if (m.nome != null && !String(m.nome).trim()) throw new ErroAcesso('nome', 'Informe o nome.', 422);
+    // tudo conferido: aplica
+    if (m.nome != null) reg.nome = String(m.nome).trim().slice(0, 60);
+    if (m.papel != null) reg.papel = m.papel;
+    let derrubou = false;
+    if (m.senha != null && m.senha !== '') {
+      reg.hash = hashSenha(m.senha); reg.senhaEm = new Date().toISOString();
+      for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k];
+      derrubou = true;
+    }
+    if (m.papel != null && m.papel !== 'admin') for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k]; // deixa de ser admin: entra de novo com o papel novo
+    gravarUsuarios(); if (derrubou || m.papel != null) gravarSessoes();
     return lista();
   }
   // troca a própria senha: confere a atual e derruba as outras sessões
@@ -225,7 +260,7 @@ function criar(dir, opcoes) {
   function encerrar() { clearInterval(tmrLimpa); if (tmrS) gravarSessoes(); }
 
   return {
-    login, sessao, sair, lista, adicionar, remover, trocarSenha, encerrar,
+    login, sessao, sair, lista, adicionar, remover, alterar, trocarSenha, encerrar,
     problema: () => problema, temUsuarios: () => Object.keys(usuarios).length > 0,
   };
 }
