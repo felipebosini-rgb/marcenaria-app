@@ -31,6 +31,10 @@ Cada uma tem a opção recomendada primeiro. O resto do documento já está escr
 | D7 | Aprovação de pagamentos | Desligada; a empresa liga e define o valor a partir do qual precisa | Sempre ligada | 6 |
 | D8 | Suporte do fornecedor vendo dados da empresa | Só com liberação do administrador da empresa, por 2 h, registrada | Nunca | 8.5 |
 | D9 | Senha de dois fatores (código do celular) | Obrigatória para o painel do fornecedor; opcional para as empresas | Obrigatória para administrador e financeiro das empresas | 8.4 |
+| D10 | O que fazer com o que já foi pago antes do financeiro novo (parcelas e contas com data de pagamento) | Viram movimentos numa conta "Antes do financeiro" (não entra no saldo dos bancos; o histórico e os relatórios continuam certos) | Contar só do dia da migração em diante (o passado fica só como data no título) | 11 |
+| D11 | O boleto passa a cobrar multa e juros do atraso? | Sim: o boleto sai com os mesmos encargos do título (padrão 2% + 1% ao mês) | Boleto sem encargos (como hoje); juros só cobrados à mão | 4 (R7) |
+| D12 | Regime de apuração do Simples (base do DAS estimado) | Competência: NF-e autorizadas no mês (é o padrão do Simples) | Caixa: o que foi recebido no mês (só o valor das parcelas, sem juros) | 4 (R14) |
+| D13 | Dinheiro que chega sem título em aberto (boleto de parcela renegociada pago assim mesmo, pagamento a mais) | Entra como "valor a identificar" com aviso; o escritório decide (devolver, abater em outra parcela) | Recusar (perderia o registro de dinheiro que entrou de verdade) | 4 (R6) |
 
 
 ## 1. Onde o Klistocch está hoje
@@ -47,6 +51,8 @@ Cada uma tem a opção recomendada primeiro. O resto do documento já está escr
 | Várias empresas | uma pasta `nuvem/` + `.env` + domínio por empresa (`nuvem/LEIA-ME.md` → "Mais de uma empresa") | Cada empresa nova é uma implantação manual; sem painel, sem cobrança, sem cota; a chave mestra é a mesma em todas se alguém copiar o `.env`. |
 | Segredos | AES-256-GCM com chave `HMAC(mestra, 'klistocch|segredos')` | Mesma chave para todas as empresas que dividirem a mestra; um texto cifrado copiado de uma empresa abre na outra. |
 | Celulares | uma chave de 12 números por empresa, igual em todos os aparelhos | Não dá para desligar só o celular perdido; trocar a chave obriga a reconfigurar todos. |
+| Exportar / importar | `/api/export` devolve **todas** as coleções a qualquer sessão do escritório; `/api/import` (só administrador) grava todas as coleções, inclusive as que só o servidor grava (`notasFiscais`), sem validação | Furaria o recorte por perfil (§6) e a regra de que dinheiro só muda pelas rotas do financeiro |
+| Boleto | sai sem multa, juros nem desconto (`cobranca.js:207-214`) | O banco não cobra nada pelo atraso; "juros que o banco cobrou" seria sempre zero |
 | Arquivos | `/arquivo/<16 hex>.<ext>` só de tipos aceitos, `nosniff`, sem HTML/SVG | Falta cota por empresa (hoje até 400 MB por arquivo, sem limite total) e `Content-Security-Policy: sandbox` no que abre na tela. |
 
 O que já está bom e fica: emissão de boleto com `emitindo` e "Liberar", webhook do Asaas com token comparado em tempo
@@ -97,7 +103,7 @@ centavos com arredondamento declarado (meio para cima); a diferença de um ratei
 
 | Coleção | Para quê | Campos principais |
 |---|---|---|
-| `contasFin` | onde o dinheiro está: caixa, cada conta bancária, carteira do Asaas, maquininha, cartão de crédito da empresa | `nome`, `tipo` (`caixa`/`banco`/`asaas`/`adquirente`/`cartao`), `banco`, `agencia`, `conta` (só os 4 últimos na tela), `saldoInicial`, `saldoInicialEm`, `ativa` |
+| `contasFin` | onde o dinheiro está: caixa, cada conta bancária, carteira do Asaas, maquininha, cartão de crédito da empresa | `nome`, `tipo` (`caixa`/`banco`/`asaas`/`adquirente`/`cartao`/`historico`), `banco`, `agencia`, `conta` (só os 4 últimos na tela), `saldoInicial`, `saldoInicialEm`, `ativa` |
 | `categorias` | plano de contas gerencial (2 níveis), com o grupo da DRE | `nome`, `tipo` (`receita`/`despesa`), `pai`, `grupoDre` (`receita_bruta`, `deducoes`, `custo_material`, `custo_terceiros`, `comissoes`, `despesas_fixas`, `pessoal`, `financeiras`, `impostos_lucro`, `investimento`, `transferencia`), `ativa` |
 | `fornecedores` | quem a marcenaria paga | `nome`, `cpfCnpj` (chave quando vem da NF-e de compra), `tipo` (`material`/`terceiro`/`arquiteto`/`servico`/`imposto`/`outro`), `pix`, `banco`, `contato` |
 | `titulos` | cada valor a receber ou a pagar (uma parcela = um título) | ver abaixo |
@@ -139,7 +145,16 @@ centavos com arredondamento declarado (meio para cima); a diferença de um ratei
 ```
 
 O saldo de uma conta é `saldoInicial + Σ movimentos` (com sinal). Nada de saldo gravado que possa divergir: o
-servidor calcula e guarda em memória, recalculando ao ligar.
+servidor calcula e guarda em memória, recalculando ao ligar. Conta `adquirente` e `cartao` podem ficar negativas (o
+cartão negativo é a fatura em aberto); a do Asaas também, quando um estorno chega depois de o dinheiro ter ido para o banco.
+
+Os encargos de cada movimento têm grupo fixo na DRE, sem depender da categoria do título: juros e multa recebidos →
+receitas financeiras; desconto concedido → deduções; juros e multa pagos e tarifas → despesas financeiras; desconto
+obtido → receitas financeiras. O `principal` segue a categoria do título.
+
+Migração (D10): o que já tinha data de pagamento vira movimento na conta especial **"Antes do financeiro"** (tipo
+`historico`, fora do saldo dos bancos e do fluxo), com a data de pagamento original. Assim "pago = Σ baixas" vale para
+todo título, inclusive os antigos, e o resultado por projeto enxerga o passado.
 
 ## 4. Regras
 
@@ -155,60 +170,82 @@ Numeradas para os testes citarem (`R7` no nome do teste).
   CNPJ do emitente), da recorrência (R10), da comissão (R13), do DAS (R14) ou à mão.
 - **R3 · Status é consequência.** `pago === 0` → aberto; `0 < pago < valor` → parcial; `pago >= valor` → quitado.
   Vencido não é status: é `vence < hoje` com saldo. Assim nunca há "vencido" desatualizado gravado.
-- **R4 · Cancelar** só título sem baixa e sem boleto ativo, com motivo. Cancelado não some: fica na lista com filtro.
+- **R4 · Cancelar** só título sem baixa e sem boleto ativo, com motivo. Com boleto ativo, o botão cancela primeiro o
+  boleto no banco (Asaas/Sicredi pela API) e só então o título; boleto `emitindo` precisa ser resolvido antes (conferir
+  ou "Liberar", como hoje). Cancelado não some: fica na lista com filtro.
   Apagar de verdade só título lançado à mão, sem baixa, no mesmo dia (erro de digitação).
-- **R5 · Renegociar** = cancelar o saldo de um ou mais títulos e criar títulos novos ligados (`substitui`/`substituidoPor`),
-  com juros embutidos se a marcenaria quiser. O histórico mostra a cadeia.
+- **R5 · Renegociar** = cancelar o saldo de um ou mais títulos (com os boletos cancelados no banco, como R4) e criar
+  títulos novos ligados (`substitui`/`substituidoPor`), com juros embutidos se a marcenaria quiser. O histórico mostra a
+  cadeia. Se o cliente pagar o boleto antigo mesmo assim (o Sicredi baixa no dia seguinte), vale R6.
 
 **Baixas**
 
-- **R6 · Baixa parcial** permitida: o movimento leva `principal` ≤ saldo. Pagamento a maior: o excedente vira
-  `juros`/`multa` (se dentro do calculado) ou é recusado com a explicação (o crédito do cliente fica para depois, §12).
+- **R6 · Baixa parcial** permitida: o movimento leva `principal` ≤ saldo. Na baixa feita na tela, pagamento a maior
+  vira `juros`/`multa` (se dentro do calculado) ou é recusado com a explicação. **Dinheiro informado pelo banco nunca é
+  recusado** (D13): se o título já não tem saldo (cancelado, renegociado, quitado) ou o valor passa do saldo, o movimento
+  entra com o excedente como **"valor a identificar"** do cliente, aparece em alerta no Resumo e o escritório decide
+  (devolver, abater em outra parcela). É o mínimo de "crédito do cliente"; o resto do crédito fica para depois (§12).
 - **R7 · Juros e multa** sugeridos na tela pela regra do título (padrão da empresa: multa 2%, juros 1% ao mês pró-rata
-  por dia corrido, a partir do dia seguinte ao vencimento; vencimento em fim de semana/feriado vai para o próximo dia útil
-  antes de contar atraso). Sempre editáveis na baixa; o desconto idem. A tela mostra a conta ("3 dias de atraso: multa
-  R$ 30,00 + juros R$ 1,50").
-- **R8 · Estorno** cria um movimento `estorno` com os valores negativos do original e devolve o saldo ao título; o
-  original ganha `estornadoPor`. Só dentro de mês aberto (R15). Baixa do boleto pelo banco (webhook/verificação) é um
-  movimento como outro qualquer, com `criadoPor: 'banco'`; estorno do Asaas (`PAYMENT_REFUNDED`) gera o estorno sozinho.
+  por dia corrido, a partir do dia seguinte ao **vencimento efetivo**: o vencimento, ou o próximo dia útil se cair em fim
+  de semana/feriado). Sempre editáveis na baixa; o desconto idem. A tela mostra a conta ("3 dias de atraso: multa
+  R$ 30,00 + juros R$ 1,50"). **O boleto sai com os mesmos encargos** (D11): no Asaas `fine`, `interest` e `discount` na
+  criação da cobrança; no Sicredi os campos equivalentes da emissão — nomes a conferir na homologação dos dois.
+- **R8 · Estorno** cria um movimento `estorno` **com data própria** (hoje, ou a data do evento do banco) e os valores
+  negativos do original, e devolve o saldo ao título; o original ganha `estornadoPor` e continua no mês dele. O
+  fechamento (R15) é conferido pela data do estorno, então estornar uma baixa de mês fechado não reescreve aquele mês.
+  Estorno do Asaas (`PAYMENT_REFUNDED`) gera o estorno sozinho, mesmo que o dinheiro já tenha ido para o banco (a conta do
+  Asaas fica negativa até a transferência de volta). O webhook **sempre responde 200** e guarda o evento; se não der para
+  aplicar (título que não existe mais, conta desativada…), vira pendência no Resumo — o Asaas para a
+  fila de avisos depois de respostas de erro.
 - **R9 · Boleto pago** vira movimento na conta `asaas` (ou na conta do Sicredi) com `principal` = valor da parcela,
-  `juros`/`multa` = o que o banco cobrou a mais e `tarifa` = valor − líquido (`netValue`). A transferência do saldo do
-  Asaas para o banco é uma `transferencia` (lançada à mão ou pela conciliação).
+  `juros`/`multa` = o que o banco cobrou a mais e `tarifa` = valor − líquido (`netValue`). **Um movimento por cobrança**:
+  a chave do movimento é `banco:<id da cobrança>`; `PAYMENT_CONFIRMED` e `PAYMENT_RECEIVED` (os dois viram "paga" hoje,
+  `cobranca.js:28-33`) e a verificação de 3 em 3 horas, que vê o mesmo pagamento de novo, não criam outro. Diferença de
+  líquido que chegue depois vira um movimento `ajuste`. `RECEIVED_IN_CASH` (marcado como recebido em dinheiro no Asaas)
+  não passou pela conta do Asaas: entra no caixa com aviso "confirme onde entrou". A transferência do saldo do Asaas para
+  o banco é uma `transferencia` (lançada à mão ou pela conciliação).
 
 **Recorrências, comissões, impostos**
 
 - **R10 · Recorrência gerada pelo servidor**, uma vez por competência: ao ligar e todo dia às 6h, para cada
   recorrência ativa cria o título da competência seguinte se ainda não existe (id `rc<recorrência>-<AAAA-MM>`: gerar duas
   vezes dá o mesmo id). Substitui o "ao marcar como paga, cria a do mês seguinte" da tela.
-- **R11 · Cartão de crédito recebido** (maquininha): o recebimento entra na conta `adquirente` com `tarifa` (taxa da
-  maquininha, cadastrada por bandeira/parcelas) e cria o repasse previsto (D+30 ou parcelado) como título `receber` da
-  adquirente; o repasse quando cai é conciliado com o extrato.
-- **R12 · Cartão de crédito da empresa** (compra de material no cartão): cada compra é um título `pagar` na conta
-  `cartao`; a fatura é um título que agrupa os do mês (pagar a fatura baixa os agrupados).
+- **R11 · Cartão de crédito recebido** (maquininha): o recebimento entra na conta `adquirente` pelo valor bruto, com
+  `tarifa` (taxa da maquininha, cadastrada por bandeira/parcelas). O repasse (D+30 ou parcelado) é uma **transferência
+  prevista** adquirente → banco, que aparece no fluxo mas não é receita; quando cai, é conciliada com o extrato. Nada
+  conta duas vezes na DRE.
+- **R12 · Cartão de crédito da empresa** (compra de material no cartão): cada compra é um `pagamento` na conta `cartao`
+  (baixando o título do fornecedor, se houver); o saldo negativo do cartão é a fatura. Pagar a fatura é uma
+  **transferência** banco → cartão, prevista no vencimento da fatura. A despesa entra uma vez só, na compra.
 - **R13 · Comissão e reserva técnica (RT) do arquiteto**: no projeto, "indicado por arquiteto X, RT 10%". Cada
   recebimento do cliente gera a parte da RT como título `pagar` ao arquiteto (proporcional ao recebido) — ou, se a
   marcenaria preferir, uma única conta quando o projeto for quitado. Escolha por empresa (D6).
-- **R14 · DAS**: no dia 1º, o DAS estimado do mês anterior (já calculado em `financeiro.das`) vira título `pagar`
-  vencendo no dia 20, marcado "estimado"; o escritório troca pelo valor da guia do contador. 
+- **R14 · DAS**: no dia 1º, o DAS estimado do mês anterior vira título `pagar` vencendo no dia 20, marcado
+  "estimado"; o escritório troca pelo valor da guia do contador. A base segue o regime de apuração (D12): competência =
+  NF-e autorizadas no mês; caixa = `principal` dos recebimentos do mês (sem juros e multa, que não são receita bruta do
+  Simples). `financeiro.faturamento` passa a ler os movimentos em vez de `projetos.parcelas`. Sem alíquota (anexo sem
+  tabela e sem alíquota informada) não gera título: gera aviso.
 
 **Datas, fechamento, conciliação**
 
 - **R15 · Fechar o mês**: administrador ou financeiro fecha `AAAA-MM`; daí em diante nenhum movimento com data nesse
-  mês é criado ou estornado, e nenhum título com competência nesse mês muda de valor. Reabrir exige motivo e fica
-  registrado.
+  mês é criado, e um estorno de movimento desse mês sai com a data de hoje (R8). A competência não trava: uma NF-e de compra
+  que chega atrasada entra com a competência certa, com o aviso "a DRE de um mês fechado vai mudar". Reabrir exige motivo
+  e fica registrado.
 - **R16 · Datas** no fuso de São Paulo (`TZ=America/Sao_Paulo` no contêiner; no Windows, o do computador). Dia útil:
   sábados, domingos e feriados nacionais (fixos + Carnaval, Sexta-feira Santa e Corpus Christi pela Páscoa); feriado
   municipal cadastrável por empresa.
 - **R17 · Conciliação**: importar o OFX do banco (texto, lido sem biblioteca) ou puxar o extrato do Asaas; cada linha
   procura movimento da mesma conta com o mesmo valor e data ±3 dias ainda não conciliado; achou um só → sugere; a pessoa
-  confirma. Linha sem par: "criar movimento" (tarifa bancária, PIX recebido sem título…). Linha importada duas vezes
-  (mesmo FITID) é ignorada.
+  confirma. Linha sem par: "criar movimento" (tarifa bancária, PIX recebido sem título…). Linha importada duas vezes é
+  ignorada: a chave é conta + FITID do OFX (o FITID se repete entre bancos e contas) ou, se o banco não mandar FITID,
+  conta + data + valor + descrição.
 
 **Inadimplência**
 
 - **R18 · Situação do cliente**, calculada pelo servidor numa função só e mandada pronta à tela: em aberto (saldo dos
-  títulos `receber` não cancelados), vencido (saldo com `vence < hoje`), dias de atraso (do título vencido mais antigo,
-  dias corridos), **inadimplente = atraso > tolerância** (padrão 5 dias; 0 = no dia seguinte ao vencimento), **suspenso =
+  títulos `receber` não cancelados), vencido (saldo com vencimento efetivo < hoje, R7), dias de atraso (do título vencido
+  mais antigo, dias corridos desde o vencimento efetivo), **inadimplente = atraso > tolerância** (padrão 5 dias; 0 = no dia seguinte ao vencimento), **suspenso =
   marcado à mão com motivo, ou atraso > "suspender após"** (padrão desligado). O mesmo `>` nas duas, com teste em
   tolerância − 1, tolerância e tolerância + 1. Regra fora da faixa (negativa, acima de 365) é recusada com mensagem.
 - **R19 · Efeito**: selo no cliente e no projeto, bloco "Inadimplentes" no Início, e aviso ao agendar instalação ou
@@ -265,16 +302,22 @@ O servidor aplica, não a tela:
   dinheiro), e não vêm `movimentos` de pagamento, `extratos`, `fechamentos`, `fornecedores`, `notas` com preço.
 - Cada rota `/api/fin/*` confere a permissão da ação. A aprovação (D7), quando ligada, impede quem lançou de aprovar o
   próprio pagamento.
+- `/api/export` passa pelo mesmo recorte (cada um exporta o que pode ver; a cópia completa é do administrador) e
+  `/api/import` nunca grava as coleções que só o servidor grava (`notasFiscais`, `titulos`, `movimentos`…): importar dados
+  financeiros é uma rotina própria, com validação e diário.
 - Mudar o perfil de alguém derruba as sessões dele (já é assim ao rebaixar um administrador).
 
 ## 7. Gravar dinheiro sem perder nem duplicar
 
-- **Diário antes da memória** (regra do SGPC): toda operação `/api/fin/*` é escrita numa linha de `dados/diario.jsonl`
-  com `fsync` **antes** de mudar a memória e responder. Ao ligar, o servidor lê o `db.json` e reaplica as linhas do
-  diário com `seq` maior que o do `db.json`. Quando o `db.json` é gravado, o diário é cortado até aquele `seq`. Assim
-  "a tela disse que gravou" sempre está no disco. As outras coleções continuam como hoje (300 ms).
+- **Diário antes da memória** (regra do SGPC, `gravarOp`): **toda** gravação — não só as do financeiro — é escrita
+  numa linha de `dados/diario.jsonl` com `fsync` **antes** de mudar a memória e responder. Ao ligar, o servidor lê o
+  `db.json` e reaplica as linhas do diário com `seq` maior que o do `db.json`. Quando o `db.json` é gravado, o diário é
+  cortado até aquele `seq`. Assim "a tela disse que gravou" sempre está no disco. Só o financeiro no diário não serve:
+  um projeto novo perdido entre duas baixas deixaria o título dele sem projeto ao reaplicar. Custo: um `fsync` por
+  gravação, pouco para o movimento de uma marcenaria.
 - **Chave de operação**: a tela gera um id por clique (`op…`, aleatório) e manda junto; o servidor guarda as chaves das
-  últimas 72 h (e a chave fica no movimento). A mesma chave de novo devolve a resposta da primeira vez, sem gravar outra
+  últimas 72 h **no diário** (sobrevivem à empresa fechar por falta de uso e ao servidor reiniciar), e a chave fica no
+  movimento. A mesma chave de novo devolve a resposta da primeira vez, sem gravar outra
   baixa. É o que torna seguro a fila do navegador reenviar.
 - **Versão do título** (`v`): alterar ou baixar exige a versão que a tela viu; se mudou no meio (outra pessoa baixou),
   volta 409 "este título mudou, confira" e a tela recarrega.
@@ -298,9 +341,21 @@ O servidor aplica, não a tela:
 **C** fica com o melhor dos dois: a separação por processo e pasta, sem reescrever a gravação, e o painel/cobrança do
 SGPC. As permissões do Node foram testadas no Node 22.22.0 desta base: leitura de outra pasta → `ERR_ACCESS_DENIED`;
 abrir processo ou worker → `ERR_ACCESS_DENIED`; o processo ouve num socket dentro da própria pasta e recebe a chave pela
-ligação com o porteiro. A documentação do Node diz que essas permissões não são uma jaula contra código malicioso: aqui
-o código é nosso, e elas existem para que um erro (um caminho mal montado) nunca alcance a pasta de outra empresa. Se um
-dia houver código de terceiros rodando por empresa, o passo seguinte é A para essas.
+ligação com o porteiro.
+
+O que essas permissões **não** cobrem, e como fica coberto:
+
+- **Rede**: testado — o processo da empresa A conseguiu conversar com o socket da empresa B. Por isso o porteiro dá a
+  cada processo, na partida, um **token próprio**, e o processo recusa qualquer pedido sem ele (`X-Klistocch-Porteiro`,
+  comparado em tempo constante). A não conhece o token de B. As sessões também são de cada empresa (o processo de A não
+  tem cookie válido de B).
+- **Variáveis de ambiente**: o processo nasce com o ambiente limpo (só `PATH`, `TZ`, `NODE_ENV` e as variáveis da
+  própria empresa), como o SGPC faz com o worker (`env: {}`, `nuvem/app/inquilinos.ts:223`); nunca herda a mestra nem a
+  chave do balde.
+- **Código hostil**: a documentação do Node diz que as permissões não são uma jaula contra código malicioso. Aqui o código
+  é nosso: elas existem para que um erro (um caminho mal montado) nunca alcance a pasta de outra empresa. Reforço possível
+  na fase 7: um usuário do sistema por empresa (o porteiro precisaria iniciar como administrador do sistema). Se um dia
+  houver código de terceiros rodando por empresa, o passo seguinte é A para essas.
 
 ### 8.2 Desenho
 
@@ -312,10 +367,11 @@ Internet ─► Caddy (HTTPS; certificado só para endereço que o porteiro conf
               │  painel.<domínio>  → painel do fornecedor
               │  <domínio>/webhooks/asaas → assinatura das empresas
               │  <slug>.<domínio> ou domínio próprio → empresa
-              ▼  socket /dados/empresas/<slug>/kl.sock (só o porteiro alcança)
-           Processo da empresa: servidor/server.js com KLISTOCCH_NUVEM=1
+              ▼  socket /dados/empresas/<slug>/kl.sock + token do processo em todo pedido
+           Processo da empresa: servidor/server.js com KLISTOCCH_NUVEM=1, ambiente limpo
               --permission  lê: programa + /dados/empresas/<slug>   grava: /dados/empresas/<slug>
-              --max-old-space-size=256        chave da empresa recebida pelo porteiro na partida
+              --max-old-space-size=256
+              chave da empresa e token: lidos da entrada padrão na partida, antes de abrir o config.json
 ```
 
 ### 8.3 O porteiro
@@ -328,19 +384,26 @@ Internet ─► Caddy (HTTPS; certificado só para endereço que o porteiro conf
    domínio, `painel`, e empresas e domínios próprios existentes (SGPC `nuvem/app/servidor.ts:77-81`).
 3. **Cabeçalhos**: apaga `X-Forwarded-Host` (o `origemOk` do SGPC aceitava esse cabeçalho; deixá-lo passar furaria a
    proteção contra outro site, `servidor.ts:251-256`) e qualquer `X-Klistocch-*` que venha de fora; repassa o `X-Real-IP`
-   do Caddy. O processo da empresa só confia nesses cabeçalhos porque só o porteiro chega ao socket dele.
+   do Caddy (obrigatório: pelo socket o endereço da conexão vem vazio, e sem ele todas as travas de senha cairiam na
+   mesma chave) e `X-Forwarded-Proto: https` (sem ele o servidor não marca o cookie como `Secure`, e o navegador recusa
+   o `__Host-`: ninguém entraria). Põe o token do processo. O processo confia nesses cabeçalhos só com o token certo.
+   A lista de domínios da empresa (para o `hostOk`) vai na partida; mudança de domínio, estado ou módulos com a empresa
+   aberta vai pela ligação com o porteiro, sem reiniciar (como `atualizarModulos` do SGPC, `inquilinos.ts:257`).
 4. **Limites antes de acordar a empresa** (SGPC PR #45): `Content-Length` acima do permitido para a rota → 413 sem
    abrir nada (64 KB para entrar, 2 MB para dados, 20 MB para foto, 400 MB só para `/api/arquivo`); 60 s sem chegar
    nada → 408; recebendo mais de 512 MB ao mesmo tempo no total → 503. O processo da empresa confere a sessão antes de
    ler o corpo (já é assim).
 5. **Senhas erradas somadas entre empresas**: além do limite por empresa, o porteiro conta por endereço o total de
    logins errados em todas (60 por hora → 1 h bloqueado). Quem tenta a mesma senha em 50 empresas é barrado no porteiro.
-   O SGPC guarda as tentativas na memória de cada empresa e as perde quando ela fecha; aqui as travas passam a ser gravadas na pasta da empresa (e as do porteiro na dele).
+   No SGPC, pelo que lemos, as tentativas ficam na memória de cada empresa e se perdem quando ela fecha; aqui as travas passam a ser gravadas na pasta da empresa (e as do porteiro na dele).
 6. **Ciclo de vida**: acorda a empresa no primeiro pedido (até 30 s para ficar pronta; o pedido espera), fecha depois
-   de 15 min sem pedido (uma tela aberta pergunta a cada 3 s, então a empresa em uso não fecha), reinicia sozinha se
-   cair, com espera crescente; três quedas em 10 min → aquela empresa mostra "em manutenção" e o painel avisa, as outras
-   seguem. O porteiro trata `uncaughtException`/`unhandledRejection` registrando e seguindo (o SGPC não trata: uma
-   rejeição solta derruba todas as contas).
+   de 15 min sem pedido **e sem nada em andamento** (NF-e em envio, boleto `emitindo`, verificação de pagamentos, backup;
+   o SGPC também só fecha sem trabalho pendente, `inquilinos.ts:280`). Uma tela aberta pergunta a cada 3 s, então a empresa
+   em uso não fecha. Antes de fechar, a empresa diz ao porteiro quando é a próxima tarefa dela (recorrências às 6h, DAS no
+   dia 1º, verificação do Sicredi de 3 em 3 horas, que não tem aviso automático, lembretes) e o porteiro a acorda nessa
+   hora. Reinicia sozinha se cair, com espera crescente; três quedas em 10 min → aquela empresa mostra "em manutenção" e o painel avisa, as outras
+   seguem. O porteiro trata `uncaughtException`/`unhandledRejection` registrando e seguindo (no processo principal do SGPC
+   não encontramos esse tratamento; lá, uma rejeição solta derrubaria todas as contas).
 7. **Um dono por empresa**: a trava da pasta que já existe (batida a cada 10 s) impede dois processos na mesma empresa.
    Troca de versão como hoje (alguns segundos fora, o Caddy segura por 30 s). A troca sem parar do SGPC (azul/verde,
    `nuvem/app/repasse.ts`) fica para quando passar de ~30 empresas.
@@ -352,8 +415,10 @@ Internet ─► Caddy (HTTPS; certificado só para endereço que o porteiro conf
 ### 8.4 Chaves e dados de cada empresa
 
 - **Chave própria por empresa**: 32 bytes aleatórios, guardados no registro cifrados pela chave mestra (AES-256-GCM, com o
-  slug como dado associado). A mestra fica só no porteiro. Na partida, o porteiro entrega a chave da empresa pela ligação
-  com o processo (nem variável de ambiente, nem arquivo). `segredo.js` passa a derivar de `HMAC(chave da empresa,
+  slug como dado associado). A mestra fica só no porteiro. Na partida, o porteiro escreve a chave da empresa (e o token)
+  na entrada padrão do processo, que lê tudo de uma vez antes de abrir o `config.json` — `segredo.protegerTudo` e a chave
+  do backup são usados logo na carga, de forma síncrona (testado com as permissões ligadas). Nem variável de ambiente, nem
+  arquivo. `ambiente.js` passa a aceitar esse modo no lugar de `KLISTOCCH_CHAVE_MESTRA`. `segredo.js` passa a derivar de `HMAC(chave da empresa,
   finalidade)`, e cada senha guardada leva a empresa e o campo como dado associado: um texto cifrado copiado de uma
   empresa (ou de outro campo) para outra não abre. No SGPC a chave de cada conta é `HMAC(mestra, 'cliente|'+slug)`: não
   dá para trocar a mestra sem perder tudo, nem apagar uma empresa só. Aqui, **trocar a mestra** é recifrar as chaves do
@@ -398,13 +463,16 @@ em tempo constante, evento repetido ignorado pelo id, corpo estranho registrado 
 **Só leitura conferido depois do login** (bug nº 14 do SGPC, PR #45): quem não entrou recebe 401 e não fica sabendo da
 suspensão. Em só leitura: consultar e exportar funcionam; gravar volta 423 "assinatura em atraso: só consulta". Duas
 exceções porque são dinheiro e obrigação fiscal já em andamento: **a baixa de boleto pelo banco continua entrando** e a
-**NF-e em envio continua sendo acompanhada**.
+**NF-e em envio continua sendo acompanhada**. A fila do navegador e do celular hoje descarta o que recebe 4xx
+(`web/shim.js:231`): o 423 entra junto com 401/408/429 como "espere e tente de novo", senão fotos e andamentos tirados
+durante o atraso se perderiam. O webhook de empresa suspensa ou encerrando responde 200 e guarda o aviso.
 
 ### 8.7 Backups por empresa
 
-O `backup-nuvem.js` de hoje, por empresa, cifrado com a chave da empresa, com prefixo `<slug>/` no balde. O processo da
-empresa **gera** o arquivo cifrado; quem **envia** para o R2/S3 é o porteiro (o processo da empresa nunca recebe a chave do
-balde, que poderia apagar backups das outras). O porteiro roda um por vez durante a madrugada, acordando cada empresa.
+O `backup-nuvem.js` de hoje, por empresa, cifrado com a chave da empresa. Ele é incremental (cada foto e arquivo vai uma
+vez) e lê do destino o índice e a prova; por isso o porteiro entra como **o destino**: o processo da empresa grava, lê,
+lista e apaga pela ligação com o porteiro, que força o prefixo `<slug>/` em todas as operações e fala com o R2/S3. O
+processo da empresa nunca recebe a chave do balde (com ela daria para apagar os backups das outras). O porteiro roda um por vez durante a madrugada, acordando cada empresa.
 Prova semanal, retenção 30 diários + 12 mensais, restauração numa pasta nova (`<slug>.r<data>`) e troca no registro, com a
 pasta antiga guardada — como o SGPC (`nuvem/lib/backups.ts:162-191`). Diferença: lá o backup não é cifrado pelo programa
 (depende do balde); aqui é.
@@ -423,8 +491,10 @@ backup final → pasta apagada → 90 dias depois apaga os backups e a chave da 
 | `X-Forwarded-Host` descartado | ✓ (lá o núcleo aceitava) | ✓ no Caddyfile | também no porteiro |
 | Certificado só para empresa existente | ✓ `on_demand_tls` | domínio fixo | 8.3 |
 | Separação de dados | banco e papel por empresa | — | pasta + `--permission` |
+| Processo de uma empresa falando com o de outra | não se aplica (sem porta aberta no worker) | — | token por processo em todo pedido (8.1) |
+| Ambiente do processo da empresa | `env: {}` no worker | — | ambiente limpo; chave pela entrada padrão (8.4) |
 | Limite de memória por empresa | 768 MB por worker | — | 256 MB por processo |
-| Erro de uma empresa não derruba as outras | parcial (principal sem `unhandledRejection`) | — | 8.3 item 6 |
+| Erro de uma empresa não derruba as outras | parcial (não achamos `unhandledRejection` no principal) | — | 8.3 item 6 |
 | Chave por empresa | HMAC da mestra | uma chave para tudo | chave aleatória por empresa, mestra trocável (8.4) |
 | Cookie preso à empresa | sem `Domain`; `Secure` só com https | `Secure`, sem `Domain` | `__Host-` (8.4) |
 | Limite de senhas | por worker, perdido ao fechar | por usuário e endereço, na memória | travas gravadas + soma entre empresas no porteiro |
@@ -442,6 +512,8 @@ backup final → pasta apagada → 90 dias depois apaga os backups e a chave da 
 | Gravação de dinheiro antes de responder | `gravarOp` (log antes) | 300 ms depois | diário (§7) |
 | Repetição e versão | `X-Chave` 24 h, `X-Versao` | — | §7 |
 | Recorte por perfil no servidor | `LER`/`vistaCol` (o vendedor ainda vê todos os títulos) | tudo para qualquer sessão | §6 |
+| Exportar / importar | `/api/exportar` do núcleo | exporta tudo a qualquer sessão; importa até `notasFiscais` | recorte no exportar; importar sem as coleções do servidor (§6) |
+| Pagamento do banco contado uma vez | eventos por id (assinaturas) | parcela paga não volta | um movimento por cobrança (R9) |
 
 ## 10. Testes (rodam no CI)
 
@@ -449,26 +521,41 @@ backup final → pasta apagada → 90 dias depois apaga os backups e a chave da 
   ignorado; slug inválido, reservado ou desconhecido → mesma 404; `X-Forwarded-Host`/`X-Klistocch-Empresa` vindos de fora
   não mudam a empresa; processo da A tentando ler a pasta da B → `ERR_ACCESS_DENIED`; senha cifrada copiada da A para a B
   não abre; backup da A não abre com a chave da B; operador do painel sem liberação → nenhuma rota de dados; empresa em
-  só leitura: grava → 423, sem login → 401, webhook de boleto → baixa entra; queda de uma empresa não afeta pedidos da outra.
+  só leitura: grava → 423, sem login → 401, webhook de boleto → baixa entra, fila do navegador guarda o 423; queda de uma
+  empresa não afeta pedidos da outra; processo de A chamando o socket de B sem o token de B → recusado; o ambiente do
+  processo não tem a mestra nem a chave do balde; o backup de A não consegue gravar nem apagar fora de `a/` no balde.
 - **Dinheiro** (`tools/teste-financeiro-completo.js`, um teste por regra, com o número dela): centavos (rateio de
   R$ 1.000,00 em 3), baixa parcial, juros/multa no fim de semana e feriado, estorno, mesma chave duas vezes = uma baixa,
-  versão velha → 409, mês fechado, recorrência gerada duas vezes = uma, situação do cliente no dia do limite, migração
-  das parcelas com boleto ativo, e **desligar o servidor à força logo depois da resposta**: a baixa está lá ao ligar.
+  versão velha → 409, mês fechado (estorno sai com a data de hoje), recorrência gerada duas vezes = uma, situação do
+  cliente no dia do limite, `PAYMENT_CONFIRMED` + `PAYMENT_RECEIVED` + verificação = um movimento, boleto de título
+  renegociado pago → "valor a identificar", estorno do Asaas depois da transferência, OFX importado duas vezes, maquininha
+  e fatura do cartão sem duplicar a DRE, migração (parcelas pagas viram movimentos "Antes do financeiro"; boleto ativo e
+  `emitindo` continuam ligados; tela antiga salvando pagamentos), e **desligar o servidor à força logo depois da
+  resposta**: a baixa está lá ao ligar.
 - **Carga**: 50 empresas cadastradas, 10 abertas com uma tela cada → memória total e tempo de resposta.
 
 ## 11. Fases e entregas (uma PR cada)
 
-1. **Dinheiro seguro, uma empresa** — diário antes da memória, chave de operação, versão, auditoria, rotas
-   `/api/fin/*`, perfis com permissões e recorte de `/api/all`. Já vale para a marcenaria de hoje.
-2. **Títulos e baixas** — coleções novas, migração das parcelas e de `contasPagar` (ids mantidos; boleto continua
-   ligado; projeto antigo vindo de tela velha com `parcelas` → 409 "atualize a página"), fornecedores, categorias com plano
-   pronto, telas A receber/A pagar/baixa/estorno/cancelar/renegociar, recorrência e DAS pelo servidor, R18–R20.
-3. **Contas e conciliação** — contas financeiras, saldos, transferências, OFX, extrato do Asaas, maquininha, cartão da
-   empresa, fechamento do mês.
+1. **Dinheiro seguro, uma empresa** — diário antes da memória para todas as gravações, chave de operação, versão,
+   auditoria, rotas `/api/fin/*`, perfis com permissões, recorte de `/api/all`, `/api/changes` e `/api/export`,
+   `/api/import` sem as coleções do servidor, 423 como "espere" na fila. Já vale para a marcenaria de hoje.
+2. **Títulos, baixas e contas básicas** — coleções novas e as contas que a baixa exige (caixa, banco, Asaas, "Antes do
+   financeiro", com saldo inicial); migração das parcelas e de `contasPagar` (ids mantidos, boleto ligado, pagos viram
+   movimentos históricos); fornecedores; categorias com plano pronto; telas A receber/A pagar/baixa/estorno/cancelar/
+   renegociar; recorrência e DAS pelo servidor; R18–R20; boleto com encargos (D11). Tudo o que hoje lê
+   `projetos.parcelas` muda junto: `cobranca.js` (emitir, verificar, liberar, webhook, `mudaParcela`), `financeiro.js`
+   (`faturamento`, `das`, `precificacao`), o bloqueio de excluir projeto com boleto (`server.js:1030`, que passa a valer
+   para projeto com qualquer título baixado: só arquivar), a tela (`parcInfo`, `derive`, `finPanelHTML`, `fluxoCaixa`,
+   Início) e a demonstração. Tela antiga ainda aberta que salve "Pagamentos" no formato velho: por 30 dias o servidor
+   converte para a rota nova com as mesmas regras, em vez de recusar (a fila descartaria o 409). O app Android não muda
+   (o celular não mexe em parcelas).
+3. **Conciliação e cartões** — transferências, OFX, extrato do Asaas, maquininha, cartão da empresa, fechamento do mês.
 4. **Relatórios** — fluxo realizado e previsto, resultado por projeto, DRE, atrasos por faixa, RT e comissões.
-5. **Várias empresas** — porteiro, registro, processos com permissões, chave por empresa, `__Host-`, convites,
-   aparelhos, cotas, backups pelo porteiro, painel (sem cobrança). Pode andar em paralelo às fases 2–4 depois da 1.
-6. **Assinatura e encerramento** — cobrança pela plataforma, carência e só leitura, exportação, encerramento, dois fatores.
+5. **Várias empresas** — porteiro, registro, processos com permissões, token e ambiente limpo, chave por empresa,
+   `__Host-`, convites, aparelhos, cotas, tarefas agendadas pelo porteiro, backups com o porteiro como destino, painel
+   **já com dois fatores e papéis** (sem cobrança). Pode andar em paralelo às fases 2–4 depois da 1.
+6. **Assinatura e encerramento** — cobrança pela plataforma, carência e só leitura, exportação, encerramento, dois
+   fatores para as empresas.
 7. **Homologação** — os testes do §10 contra o servidor no ar, restauração de uma empresa de verdade, revisão
    independente de segurança antes da primeira empresa de fora.
 
@@ -477,5 +564,5 @@ A demonstração (`web/demo-shim.js`) e o `nuvem/LEIA-ME.md` mudam junto com cad
 ## 12. Fora deste projeto
 
 Pagar fornecedor por API do banco ou remessa CNAB, Open Finance, folha de pagamento, contabilidade (SPED), NFS-e,
-crédito do cliente (adiantamento que sobra), régua automática de cobrança, várias moedas, consolidado de um grupo de
+crédito do cliente além do "valor a identificar" de R6 (adiantamento que sobra, abatimento automático), régua automática de cobrança, várias moedas, consolidado de um grupo de
 empresas (D1).
