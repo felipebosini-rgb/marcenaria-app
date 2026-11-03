@@ -1,7 +1,11 @@
 # Klistocch · financeiro completo e várias empresas na nuvem
 
-Projeto escrito em 2026-11-02. Base: Klistocch na branch `nuvem-emissao-api` (PR #2: NF-e por provedor, nuvem, papéis
-administrador/escritório) e SGPC `main` em `f313862` (financeiro, nuvem multiempresa, revisão de 29/10).
+Projeto escrito em 2026-11-02 (Opus), revisado duas vezes pelo Fable contra o código (20 achados da primeira revisão
+incorporados; a segunda fechou a lógica para implantação, §13). Base: Klistocch na branch `nuvem-emissao-api` (PR #2:
+NF-e por provedor, nuvem, papéis administrador/escritório) e SGPC `main` em `f313862`.
+
+**Quem vai implantar lê nesta ordem**: §0 (o que o Felipe decidiu), §13 (decisões fechadas de implementação), §11
+(fases), e só então §3–§8 como referência da regra que está implementando.
 
 Duas mudanças de uma vez, que se apoiam uma na outra:
 
@@ -316,9 +320,11 @@ O servidor aplica, não a tela:
   um projeto novo perdido entre duas baixas deixaria o título dele sem projeto ao reaplicar. Custo: um `fsync` por
   gravação, pouco para o movimento de uma marcenaria.
 - **Chave de operação**: a tela gera um id por clique (`op…`, aleatório) e manda junto; o servidor guarda as chaves das
-  últimas 72 h **no diário** (sobrevivem à empresa fechar por falta de uso e ao servidor reiniciar), e a chave fica no
-  movimento. A mesma chave de novo devolve a resposta da primeira vez, sem gravar outra
-  baixa. É o que torna seguro a fila do navegador reenviar.
+  últimas 72 h na coleção `chavesOp` do próprio `db.json` (`chave → {em, status, corpo}`, corpo até 4 KB, podada ao
+  ligar e uma vez por hora) — assim passam pelo diário e sobrevivem à empresa fechar por falta de uso e ao servidor
+  reiniciar; o diário sozinho não serviria, porque é cortado a cada gravação do `db.json`. A chave também fica no
+  movimento. A mesma chave de novo devolve a resposta da primeira vez, sem gravar outra baixa. É o que torna seguro a
+  fila do navegador reenviar.
 - **Versão do título** (`v`): alterar ou baixar exige a versão que a tela viu; se mudou no meio (outra pessoa baixou),
   volta 409 "este título mudou, confira" e a tela recarrega.
 - **Validação no servidor**: valores inteiros positivos, datas válidas, conta ativa, categoria do tipo certo, título
@@ -536,17 +542,20 @@ backup final → pasta apagada → 90 dias depois apaga os backups e a chave da 
 
 ## 11. Fases e entregas (uma PR cada)
 
-1. **Dinheiro seguro, uma empresa** — diário antes da memória para todas as gravações, chave de operação, versão,
-   auditoria, rotas `/api/fin/*`, perfis com permissões, recorte de `/api/all`, `/api/changes` e `/api/export`,
-   `/api/import` sem as coleções do servidor, 423 como "espere" na fila. Já vale para a marcenaria de hoje.
+1. **Dinheiro seguro, uma empresa** — diário antes da memória para todas as gravações (§13.1), chave de operação e
+   versão no `/api/op` (cabeçalhos `X-Op` e `X-Versao`, §13.2), auditoria, perfis com permissões e recorte de `/api/all`,
+   `/api/changes` e `/api/export` (§13.6), `/api/import` sem as coleções do servidor, 423 como "espere" na fila, recarga da
+   tela quando a versão do servidor muda (§13.7). Nenhuma coleção nova ainda: é a base que a fase 2 usa. Já vale para a
+   marcenaria de hoje.
 2. **Títulos, baixas e contas básicas** — coleções novas e as contas que a baixa exige (caixa, banco, Asaas, "Antes do
    financeiro", com saldo inicial); migração das parcelas e de `contasPagar` (ids mantidos, boleto ligado, pagos viram
    movimentos históricos); fornecedores; categorias com plano pronto; telas A receber/A pagar/baixa/estorno/cancelar/
-   renegociar; recorrência e DAS pelo servidor; R18–R20; boleto com encargos (D11). Tudo o que hoje lê
+   renegociar; rotinas do servidor (§13.4); migração conforme §13.5; R18–R20; boleto com encargos (D11). Tudo o que hoje lê
    `projetos.parcelas` muda junto: `cobranca.js` (emitir, verificar, liberar, webhook, `mudaParcela`), `financeiro.js`
    (`faturamento`, `das`, `precificacao`), o bloqueio de excluir projeto com boleto (`server.js:1030`, que passa a valer
-   para projeto com qualquer título baixado: só arquivar), a tela (`parcInfo`, `derive`, `finPanelHTML`, `fluxoCaixa`,
-   Início) e a demonstração. Tela antiga ainda aberta que salve "Pagamentos" no formato velho: por 30 dias o servidor
+   para projeto com qualquer título baixado: só arquivar), a aba Financeiro e o painel de pagamentos do projeto
+   (`finPanelHTML`, `fluxoCaixa`, `contasHTML` passam a ler `titulos`/`movimentos`) e a demonstração. O cartão do projeto,
+   `parcInfo`, `derive` e o Início continuam lendo o espelho `projetos.parcelas` (§13.3) e não mudam. Tela antiga ainda aberta que salve "Pagamentos" no formato velho: por 30 dias o servidor
    converte para a rota nova com as mesmas regras, em vez de recusar (a fila descartaria o 409). O app Android não muda
    (o celular não mexe em parcelas).
 3. **Conciliação e cartões** — transferências, OFX, extrato do Asaas, maquininha, cartão da empresa, fechamento do mês.
@@ -566,3 +575,164 @@ A demonstração (`web/demo-shim.js`) e o `nuvem/LEIA-ME.md` mudam junto com cad
 Pagar fornecedor por API do banco ou remessa CNAB, Open Finance, folha de pagamento, contabilidade (SPED), NFS-e,
 crédito do cliente além do "valor a identificar" de R6 (adiantamento que sobra, abatimento automático), régua automática de cobrança, várias moedas, consolidado de um grupo de
 empresas (D1).
+
+## 13. Decisões fechadas de implementação (segunda revisão do Fable, 2026-11-02)
+
+O que o Opus precisa saber para não ter de decidir sozinho. Onde §3–§8 e esta seção divergirem, vale esta seção.
+
+### 13.1 Diário (fase 1)
+
+- `aplicar(op, coll, id, data)` em `server.js:212` passa a: (1) montar a linha `{seq: db.seq + 1, op, coll, id, data, em}`;
+  (2) `fs.writeSync` + `fs.fsyncSync` num descritor do `dados/diario.jsonl` que fica aberto; (3) só então mudar a memória,
+  `db.seq += 1`, `log.push`, `agendarGravacao()`. Síncrono de propósito: `aplicar` tem dezenas de chamadores que não
+  esperam promessa (`cobranca.js`, `notas.js`, `emissao-api.js`, `sefaz.js`, `financeiro.js`, webhook). Se a gravação no
+  diário falhar, `aplicar` lança e a rota responde 503 "não consegui gravar"; a memória não muda.
+- Corte: `gravarAgora` (`server.js:169`), depois do `rename` do `db.json` com `seq = N`, renomeia `diario.jsonl` →
+  `diario.anterior.jsonl` (substituindo o anterior) e abre um novo. Ao ligar: lê `db.json`, depois `diario.anterior.jsonl`
+  e `diario.jsonl` nessa ordem, aplicando só linhas com `seq > db.seq`, em ordem; linha quebrada no fim (queda no meio da
+  escrita) é descartada com aviso; linha quebrada no meio para a leitura ali e avisa. `gravarSincrono` (saída) grava o
+  `db.json` e apaga os dois diários.
+- A recuperação do backup local (`ultimoBackupBom`, `server.js:127`) continua; o diário só se aplica se o `seq` dele for
+  compatível (`> db.seq` e `< db.seq + 1000000`): depois de uma recuperação com salto de `seq`, os diários velhos são
+  guardados em `backup/` e não aplicados.
+- `log` (3000 ops em memória para `/api/changes`) não muda.
+
+### 13.2 Chave de operação e versão (fase 1)
+
+- `/api/op` aceita `X-Op: op<24 hex>` (opcional). Com chave repetida em `chavesOp` → responde o guardado, sem aplicar.
+  As rotas `/api/fin/*` (fase 2) **exigem** a chave. Coleção `chavesOp` entra em `COLS` e em `SO_SERVIDOR`; nunca vai ao
+  celular nem em `/api/all` (filtrada em `vista`, §13.6).
+- `X-Versao: <n>` (opcional em `/api/op`; obrigatório em `/api/fin/*` que alteram título): compara com `doc.v`; diferente →
+  409 `{erro:'versao', atual:<doc>}`. Todo documento gravado por `aplicar` ganha `v = (atual.v || 0) + 1` (inclusive os
+  de hoje: clientes, projetos…). A tela do financeiro usa; as outras telas ignoram o campo.
+- `web/shim.js`: a fila gera a chave ao enfileirar (não ao enviar), guarda junto com o item, e manda `X-Op` em toda
+  tentativa; 409 de versão em `/api/fin/*` é recusa definitiva com mensagem na tela (a tela recarrega o título), não reenvia.
+
+### 13.3 Títulos, movimentos, sinais
+
+- Ids: título da parcela = o id da parcela (`pc…`); se houver dois iguais no banco (5 bytes aleatórios), o segundo vira
+  `pc…-<projetoId>`. Título da nota de compra = `nf<chave>-<i>` (o mesmo de hoje, `financeiro.js:15`; `contasDaNota`
+  continua "não mexe no que existe"). Recorrência: `rc<id>-<AAAA-MM>`. DAS: `das-<AAAA-MM>`. RT: `rt<movimentoId>`.
+  Movimento: `mv` + 8 bytes hex; movimento do banco: `mvb-<id da cobrança>` (é a chave de idempotência de R9, sem precisar
+  de `chavesOp`). Tudo casa com `/^[A-Za-z0-9_-]{1,64}$/` (`server.js:1010`).
+- `movimento.valor` é sempre **positivo**; o sinal vem do tipo: `recebimento` entra em `contaFinId`; `pagamento` sai;
+  `transferencia` sai de `contaFinId` e entra em `contaDestinoId`; `estorno` aplica o inverso do movimento original (campo
+  `estornoDe`); `ajuste` tem `sinal: 1|-1` e motivo obrigatório. Saldo da conta = `saldoInicial` + Σ entradas − Σ saídas,
+  só de movimentos com `data >= saldoInicialEm`. A conta `historico` ("Antes do financeiro") não entra em saldo, fluxo nem
+  conciliação; entra em resultado por projeto e DRE.
+- Fórmulas (centavos, inteiros, arredondamento meio para cima = `Math.round`): `saldoTitulo = valor − pago`;
+  `multa = round(saldoTitulo × multaPct / 100)`; `juros = round(saldoTitulo × jurosMesPct / 100 × diasAtraso / 30)`;
+  `diasAtraso = max(0, dias(vencimentoEfetivo, dataDaBaixa))`. Rateio de parcelas: `base = floor(total / n)`, última
+  parcela recebe `total − base × (n − 1)` (igual ao `pgGerar` de hoje, `web/index.html:1687`).
+- `status` é gravado pelo servidor a cada mudança: `cancelado` e `renegociado` são explícitos e finais; os outros três
+  seguem R3. `pago` é recalculado como Σ `principal` dos movimentos não estornados do título.
+- "Valor a identificar" (R6/D13): movimento `recebimento` com `tituloId: null`, `clienteId`, `pendente: true`. Resolver:
+  **abater** = na mesma conta, um `estorno` do pendente (data de hoje) e um `recebimento` no título escolhido, os dois com a
+  mesma `chave` e `grupo`; **devolver** = `pagamento` com `tituloId: null`, `clienteId`, `resolve: <id do pendente>`. O
+  pendente ganha `resolvidoPor`. Alerta no Resumo enquanto houver pendente sem `resolvidoPor`.
+- `projetos.parcelas` **fica como espelho derivado**, regravado pelo servidor sempre que um título `receber` do projeto
+  muda: `[{id, tipo, valor (reais), vence, pagoEm (data do último movimento que quitou, ou null), cobranca}]`. Motivo: o
+  cartão do projeto, o Início, o app Android (que já ignora parcelas) e a demonstração continuam funcionando sem mudar;
+  a tela nova lê `titulos`. `/api/op` em `projetos` ignora `parcelas` vindo da tela (fora da janela de 30 dias de
+  conversão, §11.2). Um só escritor evita divergência.
+- Situação do cliente (R18): `GET /api/fin/situacao` devolve `{clienteId: {aberto, vencido, atraso, inadimplente, suspenso,
+  motivo}}` para todos os clientes, calculado na hora (cache de 60 s na memória); `/api/all` inclui o mesmo objeto em
+  `situacao`. Não é coleção: muda com o calendário, não só com gravações. A marca manual fica em `clientes.credito =
+  {suspenso, motivo, limite, por, em}` (não está em `CAMPO_CLIENTE`, então não vai ao celular).
+- Configuração do financeiro em `cfg.financeiro = { encargos: {multaPct: 2, jurosMesPct: 1}, inadimplencia: {tolerancia: 5,
+  suspenderApos: 0}, regimeDas: 'competencia'|'caixa', rt: 'por_recebimento'|'ao_quitar', aprovacao: {ligada: false,
+  acima: 0}, feriadosMunicipais: ['MM-DD'] }`, gravada por `POST /api/fin/config` (`fin.config`).
+
+### 13.4 Rotinas do servidor (fase 2)
+
+Uma função `rotinas.rodar(ctx, agora)` chamada ao ligar e a cada hora (e pelo porteiro, na fase 5, na hora que a empresa
+pediu). Idempotente: rodar duas vezes no mesmo minuto não muda nada.
+
+- Recorrências: para cada ativa, gera os títulos das competências de `max(inicio, ultimaGerada + 1)` até `mês atual + 1`
+  (no máximo 12 por rodada), `vence = min(dia, último dia do mês)`, e grava `ultimaGerada`.
+- DAS: se `hoje.dia >= 1` e não existe `das-<mês anterior>`, cria com `estimado: true`; enquanto `estimado` e sem baixa,
+  recalcula o valor a cada rodada; o escritório editar o valor põe `estimado: false`. Sem alíquota → aviso, sem título.
+- RT (D6 = por recebimento): ao gravar um `recebimento` com `principal > 0` de título de projeto com `rt.pct`, cria
+  `rt<movimentoId>` (`pagar`, fornecedor = arquiteto, `valor = round(principal × pct / 100)`, `vence = data + 30`). Estorno
+  do recebimento: cancela o RT se sem baixa; senão só alerta.
+- Verificação de boletos (`verificarAuto`, 3 h) e acompanhamento de NF-e continuam onde estão.
+
+### 13.5 Migração (fase 2, roda uma vez ao ligar, antes de atender)
+
+Ordem fixa, com `migracoes.financeiro = 2` em `cfg` ao terminar (não roda de novo). Antes de começar: cópia do `db.json` em
+`backup/antes-financeiro-<data>.json` (como `/api/import` faz).
+
+1. Contas padrão: `cf-caixa` (caixa), `cf-historico` (Antes do financeiro), `cf-asaas` se houver configuração do Asaas,
+   `cf-sicredi` se houver do Sicredi. Categorias do plano pronto (abaixo). Fornecedores: um por CNPJ distinto das notas de
+   compra (`notas[].emitente`), tipo `material`.
+2. Para cada projeto, cada parcela → título `receber` (`origem: 'projeto'`, `competencia` = mês de `vence`, `categoriaId` =
+   "Venda de móveis", `encargos` = padrão, `cobranca` copiada, `valor = round(valor × 100)`). Se `pagoEm`: movimento
+   `recebimento` em `cf-historico`, `data = pagoEm`, `principal = valor`, `forma: 'nao_informada'`, e se `cobranca.status
+   === 'paga'` com `liquido`, `tarifa = valor − round(liquido × 100)` e conta `cf-asaas`/`cf-sicredi` em vez de histórico
+   (dinheiro de verdade que entrou lá). Parcela com `cobranca` `emitindo`/`aberta` fica aberta com a cobrança ligada.
+3. Cada `contasPagar` → título `pagar` (`origem` mantida, `fornecedorId` pelo nome quando bater com um da etapa 1, senão
+   fornecedor novo tipo `outro`; `categoriaId` pelo `categoria` de hoje; `confirmarVencimento` vira `aviso`). `pagoEm` →
+   movimento `pagamento` em `cf-historico`. `recorrente: {cada:'mes'}` → uma `recorrencia` por `descricao` distinta, com
+   `ultimaGerada` = maior competência já lançada daquela descrição. A coleção `contasPagar` é esvaziada e sai de `COLS` na
+   fase seguinte (uma versão depois, para a tela antiga não quebrar).
+4. `clientes.inadimplente/devido` → `clientes.credito = {suspenso: true, motivo: 'valor em aberto informado: R$ …'}`; os dois
+   campos antigos são apagados.
+5. Regrava o espelho `projetos.parcelas` de todos os projetos (§13.3) e soma `db.seq += 1000000` → telas e celulares
+   recebem tudo de novo (`/api/changes` responde `full`).
+
+Plano de categorias pronto (`categorias`): Receitas: Venda de móveis (receita_bruta), Serviços e montagem (receita_bruta),
+Receitas financeiras (financeiras). Despesas: Chapas e madeira, Ferragens e acessórios, Fitas e acabamento (custo_material);
+Marceneiro terceirizado, Frete e montagem (custo_terceiros); Reserva técnica / comissão (comissoes); Aluguel, Energia e água,
+Internet e telefone, Contador, Software (despesas_fixas); Pró-labore, Salários e encargos (pessoal); Tarifas bancárias,
+Juros e multas pagos (financeiras); DAS – Simples Nacional (impostos_lucro); Máquinas e ferramentas (investimento).
+
+### 13.6 Recorte por perfil (fase 1)
+
+- `acesso.js`: `papel` continua (`admin`/`escritorio`) e ganha `perfil`: `admin` (tudo), `financeiro`, `escritorio`
+  (prontos) ou id de `cfg.perfis[]` `{id, nome, perms: [...]}`. Permissões: `fin.receber`, `fin.ver`, `fin.pagar`,
+  `fin.estornar`, `fin.aprovar`, `fin.config`, `proj.custo`. Usuário existente com `papel: 'escritorio'` ganha
+  `perfil: 'escritorio'` ao carregar. `sessao()` devolve `perms` resolvidas; `podeConfigurar` não muda.
+- Uma função `vista(perms, coll, doc)` ao lado de `paraCampo` (`server.js:405`): devolve o documento recortado ou `null`.
+  Aplicada em `/api/all`, `/api/changes` (sobre `log`, e `full` quando o perfil não vê a coleção de alguma op), `/api/export`
+  e `GET` de documento. Sem `fin.ver`: `titulos` só `receber` e sem `obs`; `contasFin` só `{id, nome, tipo}`; `movimentos`
+  só os de títulos `receber` (sem `pagamento`/`transferencia`); `extratos`, `fechamentos`, `fornecedores`, `recorrencias`,
+  `chavesOp` → nada; `notas` sem `itens[].custo`/`valor` quando também não tem `proj.custo`.
+- `/api/import` recusa qualquer coleção de `SO_SERVIDOR` com 400 e a lista do que foi ignorado.
+
+### 13.7 Versão do servidor e telas abertas (fase 1)
+
+`/api/ping` passa a devolver `versao: <número interno do pacote>`; `web/shim.js` guarda a versão da primeira resposta e,
+quando mudar e a fila estiver vazia, recarrega a página (`location.reload()`), com aviso de 5 s se a fila não estiver
+vazia. Isso encurta a janela de "tela antiga" da fase 2 para segundos, mas a conversão de 30 dias (§11.2) fica mesmo
+assim, para o navegador que estava sem rede.
+
+### 13.8 Porteiro: contrato com o processo da empresa (fase 5)
+
+- Partida: `spawn(node, ['--permission', '--allow-fs-read=<programa>', '--allow-fs-read=<pasta>', '--allow-fs-write=<pasta>',
+  '--max-old-space-size=256', 'servidor/server.js'], { env: {PATH, TZ, NODE_ENV: 'production', KLISTOCCH_NUVEM: '1',
+  KLISTOCCH_PORTEIRO: '1', KLISTOCCH_DADOS: <pasta>, KLISTOCCH_INSTANCIA: <slug>}, stdio: ['pipe', 'pipe', 'pipe'] })`. Na
+  entrada padrão, uma linha JSON: `{chave (base64, 32 bytes), token (hex, 32 bytes), dominios: [...], estado, modulos,
+  cota}`; o processo lê com `fs.readSync(0)` até o `\n` **antes** de `segredo.protegerTudo` (`server.js:118`) e de abrir
+  o `config.json`; `ambiente.js` aceita `KLISTOCCH_PORTEIRO=1` no lugar de `KLISTOCCH_CHAVE_MESTRA` e de `KLISTOCCH_DOMINIO`.
+  Ouve em `<pasta>/kl.sock` (modo 0600) em vez de porta; escreve `{"pronto":true}` na saída padrão quando `listen` terminar.
+- Todo pedido do porteiro leva `X-Klistocch-Porteiro: <token>`; o processo compara com `timingSafeEqual` e responde 403 a
+  qualquer pedido sem ele (inclusive `/webhooks/asaas` e `/api/saude`). O porteiro apaga qualquer `X-Klistocch-*`,
+  `X-Forwarded-*` e `X-Real-IP` que venham de fora antes de pôr os seus.
+- Mudanças em processo aberto: o porteiro escreve na entrada padrão outra linha JSON `{estado?, dominios?, modulos?, cota?}`;
+  o processo aplica sem reiniciar. O processo escreve na saída padrão `{"proximaTarefa": "<ISO>"}` quando o cálculo das
+  rotinas (§13.4) mudar e `{"ocupado": true|false}` quando entrar/sair de trabalho pendente; o porteiro só fecha a empresa
+  com `ocupado: false` e 15 min sem pedido, e a acorda em `proximaTarefa`.
+- Backup: `ctx.destino` do `backup-nuvem.js` (`gravar(chave, corpo, tamanho)`, `baixar(chave)`, `baixarArquivo(chave,
+  arq)`, `apagar(chave)`, `backup-nuvem.js:85-112`) passa a ter uma terceira implementação, `destinoPorteiro`, que fala
+  pelo socket do porteiro (`<plataforma>/porteiro.sock`, com o mesmo token); o porteiro recusa chave que não comece com
+  `<slug>/` e repassa ao `destinoS3`/`destinoPasta` da plataforma.
+- Em `nuvem/teste-local` o endereço é `http://localhost:8090`: o navegador aceita cookie `Secure`/`__Host-` em `localhost`,
+  então o teste local continua funcionando; qualquer outro endereço sem https não entra (é o comportamento desejado).
+
+### 13.9 O que o Opus deve confirmar antes de marcar pronto
+
+- Nomes dos campos de encargos no Asaas (`fine`, `interest`, `discount`) e no Sicredi, em homologação (R7).
+- Que `PAYMENT_CONFIRMED` do Asaas traz `paymentDate` (senão o movimento usa a data do evento) e quando `netValue` chega.
+- Memória real por processo da empresa com permissões ligadas (meta: < 80 MB ocioso; se passar de 120 MB, revisar o limite
+  de 256 e o tamanho da VPS: 10 empresas abertas ≈ 1,5 GB).
+- Que `fs.fsyncSync` por gravação não passa de 5 ms no disco da VPS (medir no `tools/teste-financeiro-completo.js`).
