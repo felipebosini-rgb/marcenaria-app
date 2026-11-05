@@ -10,7 +10,7 @@
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} }, queue: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -43,10 +43,21 @@
       try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).delete(k); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; } catch (e) { ok(); }
     });
   }
+  function idbLimpar(store) {
+    return new Promise(function (ok) {
+      if (!idb) return ok();
+      try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).clear(); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; } catch (e) { ok(); }
+    });
+  }
   var tmrSalva = null;
-  function salvar() {
+  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq }; }
+  // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
+  function salvar(agora) {
     clearTimeout(tmrSalva);
-    tmrSalva = setTimeout(function () { idbPut('kv', 'estado', { cache: st.cache, queue: st.queue, seq: st.seq }); }, 250);
+    if (st.saindo) return Promise.resolve(); // saindo da sessão (nuvem): não grava mais nada neste navegador
+    if (agora) return idbPut('kv', 'estado', estado());
+    tmrSalva = setTimeout(function () { idbPut('kv', 'estado', estado()); }, 250);
+    return Promise.resolve();
   }
 
   // ---------- comunicação com o servidor ----------
@@ -55,6 +66,14 @@
     done: function (id, status, texto) { var p = pend[id]; if (!p) return; delete pend[id]; clearTimeout(p.t); p.ok({ status: status, texto: texto || '' }); },
     achou: function (addr) { if (achouCb) { var f = achouCb; achouCb = null; f(addr); } },
     agora: function () { tick(true); },
+    // sair (nuvem): encerra a sessão e apaga a cópia dos dados guardada neste navegador
+    sair: async function () {
+      if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
+      st.saindo = true; clearTimeout(tmrSalva);
+      try { await net('POST', '/api/sair', '{}', 'application/json', 10000); } catch (e) { }
+      try { await idbDel('kv', 'estado'); await idbLimpar('fotos'); } catch (e) { }
+      location.reload();
+    },
     api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); },
     // envia um arquivo do projeto (SketchUp, PDF, imagem) direto para o servidor
     enviar: function (arquivo) { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); },
@@ -121,13 +140,22 @@
   function temPendente(c, id) { return st.queue.some(function (q) { return q.coll === c && q.id === id; }); }
   function novoId() { var a = new Uint8Array(10); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return (b % 36).toString(36); }).join(''); }
 
+  // fotosAdd / fotosRemove: acrescenta ou retira da lista (o servidor faz o mesmo)
+  function mesclarFotos(atual, data) {
+    if (!data || (data.fotosAdd === undefined && data.fotosRemove === undefined)) return data;
+    var add = data.fotosAdd || [], rem = data.fotosRemove || [];
+    var fotos = ((atual && atual.fotos) || []).filter(function (f) { return rem.indexOf(f) < 0; });
+    add.forEach(function (f) { if (fotos.indexOf(f) < 0 && rem.indexOf(f) < 0) fotos.push(f); });
+    var r = Object.assign({}, data, { fotos: fotos }); delete r.fotosAdd; delete r.fotosRemove;
+    return r;
+  }
   function escrever(op, c, id, data) {
     if (op === 'delete') delete st.cache[c][id];
-    else if (op === 'set') st.cache[c][id] = clone(data);
-    else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(data));
+    else if (op === 'set') st.cache[c][id] = clone(mesclarFotos({}, data));
+    else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(mesclarFotos(st.cache[c][id], data)));
     st.queue.push({ op: op, coll: c, id: id, data: op === 'delete' ? null : clone(data) });
-    salvar(); notificar([c]); pill(); setTimeout(function () { tick(true); }, 50);
-    return Promise.resolve();
+    var gravado = salvar(true); notificar([c]); pill(); setTimeout(function () { tick(true); }, 50);
+    return gravado;
   }
   function ref(c, id) {
     return {
@@ -154,8 +182,8 @@
       });
     });
     if (st.tmp[tmp]) { try { URL.revokeObjectURL(st.tmp[tmp]); } catch (e) { } delete st.tmp[tmp]; }
-    idbDel('fotos', tmp);
-    salvar(); notificar(tocadas);
+    // só apaga a foto guardada no aparelho depois que o estado com o id do servidor foi gravado
+    return salvar(true).then(function () { notificar(tocadas); return idbDel('fotos', tmp); });
   }
   var assets = {
     upload: async function (blob, opts) {
@@ -170,7 +198,7 @@
       await idbPut('fotos', tmp, { blob: blob, type: tipo });
       st.tmp[tmp] = URL.createObjectURL(blob);
       st.queue.push({ op: 'foto', tmp: tmp });
-      salvar(); pill();
+      await salvar(true); pill();
       return { id: tmp };
     },
     delete: async function (id) {
@@ -179,7 +207,7 @@
         if (st.tmp[id]) { try { URL.revokeObjectURL(st.tmp[id]); } catch (e) { } delete st.tmp[id]; }
         await idbDel('fotos', id); salvar(); pill(); return;
       }
-      st.queue.push({ op: 'fotodel', id: id }); salvar(); setTimeout(function () { tick(true); }, 50);
+      st.queue.push({ op: 'fotodel', id: id }); salvar(true); setTimeout(function () { tick(true); }, 50);
     }
   };
   window.arquivoUrl = function (id, nome, baixar) {
@@ -197,24 +225,43 @@
 
   // ---------- sincronização ----------
   var rodando = false, outra = false, pediuChave = false;
+  // O servidor recusou de vez (sem permissão, serviço excluído, formato não aceito…): o item sai da fila
+  // para não travar o que vem atrás, mas fica guardado no aparelho e aparece em "Conexão".
+  // 401 (chave), 408/429 (aguardar) e 5xx (servidor) continuam na fila e tentam de novo.
+  function recusaDefinitiva(s) { return s >= 400 && s < 500 && s !== 401 && s !== 408 && s !== 429; }
+  async function recusar(q, r) {
+    var item = { em: new Date().toISOString(), status: r.status, motivo: (r.json && (r.json.mensagem || r.json.erro)) || '', op: q.op, coll: q.coll, id: q.id, data: q.data };
+    if (q.op === 'foto') {
+      item.foto = q.tmp; // a foto continua guardada no aparelho
+      // os próximos itens não podem mandar ao servidor o id provisório desta foto
+      st.queue.forEach(function (o) {
+        if (!o.data) return;
+        ['fotosAdd', 'fotos'].forEach(function (k) { if (Array.isArray(o.data[k])) o.data[k] = o.data[k].filter(function (x) { return x !== q.tmp; }); });
+      });
+    }
+    st.recusados.push(item);
+    if (st.recusados.length > 100) st.recusados.splice(0, st.recusados.length - 100);
+    st.queue.shift();
+    await salvar(true);
+  }
   async function enviarFila() {
     while (st.queue.length) {
       var q = st.queue[0], r;
       try {
         if (q.op === 'foto') {
           var reg = await idbGet('fotos', q.tmp);
-          if (!reg) { st.queue.shift(); continue; }
+          if (!reg) { st.queue.shift(); await salvar(true); continue; }
           r = await net('POST', '/api/foto', reg.blob, reg.type, 40000);
-          if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); trocaTmp(q.tmp, r.json.id); continue; }
+          if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); await trocaTmp(q.tmp, r.json.id); continue; }
         } else if (q.op === 'fotodel') {
           r = await net('DELETE', '/api/foto/' + encodeURIComponent(q.id));
-          if (r.status < 500 && r.status !== 401) { st.queue.shift(); continue; }
+          if (r.status < 500 && r.status !== 401) { st.queue.shift(); await salvar(true); continue; }
         } else {
           r = await net('POST', '/api/op', JSON.stringify({ op: q.op, coll: q.coll, id: q.id, data: q.data }), 'application/json');
-          if (r.status === 200) { st.queue.shift(); salvar(); continue; }
-          if (r.status === 400) { st.queue.shift(); salvar(); continue; }   // pedido inválido: descarta
+          if (r.status === 200) { st.queue.shift(); await salvar(true); continue; }
         }
         if (r && r.status === 401) { st.auth = true; return false; }
+        if (r && recusaDefinitiva(r.status)) { await recusar(q, r); pill(); continue; }
         return false;
       } catch (e) { return false; }
     }
@@ -227,7 +274,17 @@
   }
   async function buscar() {
     var r = await net('GET', '/api/changes?since=' + st.seq);
-    if (r.status === 401) { st.auth = true; st.online = false; if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); } return; }
+    if (r.status === 401) {
+      // na nuvem a tela do escritório entra com usuário e senha; no computador, com a chave
+      st.auth = true; st.online = false; st.login = !APP && !!(r.json && r.json.erro === 'login');
+      // na nuvem, sem sessão a tela não mostra a cópia guardada neste navegador (se não há nada esperando envio, apaga)
+      if (st.login && !st.queue.length && COLS.some(function (c) { return Object.keys(st.cache[c]).length; })) {
+        COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false;
+        idbDel('kv', 'estado'); notificar();
+      }
+      if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); }
+      return;
+    }
     if (r.status !== 200 || !r.json) throw new Error('resposta');
     st.auth = false;
     var j = r.json, tocadas = [];
@@ -275,11 +332,22 @@
       document.body.appendChild(btn);
     }
     var n = st.queue.length, cor = '#2e9d57', txt = 'Conectado';
-    if (st.auth) { cor = '#c0392b'; txt = 'Informe a chave'; }
+    if (st.auth) { cor = '#c0392b'; txt = st.login ? 'Entrar' : 'Informe a chave'; }
     else if (APP && !cfgApp().addr) { cor = '#c0392b'; txt = 'Conectar ao servidor'; }
     else if (!st.online) { cor = '#d98a1c'; txt = 'Sem conexão'; }
     if (n) txt += ' · ' + n + (n === 1 ? ' pendente' : ' pendentes');
+    if (st.recusados.length) { txt += ' · ' + st.recusados.length + ' não aceito' + (st.recusados.length === 1 ? '' : 's'); if (cor === '#2e9d57') cor = '#d98a1c'; }
     btn.innerHTML = '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + cor + ';margin-right:8px"></span>' + txt;
+  }
+  var NOMES = { projetos: 'serviço', clientes: 'cliente', ocorrencias: 'ocorrência', materiais: 'matéria-prima', notas: 'nota', config: 'configuração' };
+  function recusadosHtml() {
+    if (!st.recusados.length) return '';
+    return '<div style="font-size:13px;border-top:1px solid var(--line,#ddd);padding-top:8px"><b>Não aceitos pelo servidor (' + st.recusados.length + ')</b>' +
+      '<div style="color:var(--ink-2,#666)">Ficaram guardados neste aparelho. Mostre ao escritório.</div>' +
+      st.recusados.slice(-5).reverse().map(function (x) {
+        var c = st.cache[x.coll] && st.cache[x.coll][x.id], nome = c && (c.nome || c.descricao) ? ' "' + esc(c.nome || c.descricao) + '"' : '';
+        return '<div>' + esc(new Date(x.em).toLocaleString('pt-BR')) + ' · ' + (x.op === 'foto' ? 'foto' : (NOMES[x.coll] || x.coll || '') + nome) + ' · ' + esc(x.motivo || ('erro ' + x.status)) + '</div>';
+      }).join('') + '</div>';
   }
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   async function conexao() {
@@ -289,19 +357,20 @@
     caixa.setAttribute('style', 'background:var(--surface,#fff);color:var(--ink,#333);border-radius:14px;padding:18px;max-width:440px;width:100%;font:15px var(--font-body,system-ui);display:grid;gap:10px;max-height:90vh;overflow:auto');
     fundo.appendChild(caixa);
     function fechar() { fundo.remove(); }
-    fundo.addEventListener('click', function (e) { if (e.target === fundo) fechar(); });
+    // a janela de entrar (nuvem) não fecha clicando fora
+    fundo.addEventListener('click', function (e) { if (e.target === fundo && !(st.login && !APP)) fechar(); });
     var inp = 'width:100%;box-sizing:border-box;padding:12px;border:1px solid var(--line,#ccc);border-radius:8px;font-size:16px;background:var(--bg,#fff);color:inherit';
     var bt = 'padding:12px 14px;border-radius:8px;border:1px solid var(--line,#ccc);background:var(--surface,#fff);color:inherit;font:600 15px var(--font-body,system-ui);min-height:46px;cursor:pointer';
     var btp = bt + ';background:var(--accent,#7A6449);color:#fff;border-color:transparent';
     if (APP) {
       var c = cfgApp();
       caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Servidor da marcenaria</h2>' +
-        '<p style="margin:0;color:var(--ink-2,#666);font-size:14px">Com o celular no Wi-Fi da marcenaria, toque em Procurar. Ou digite o endereço que aparece na janela do servidor.</p>' +
+        '<p style="margin:0;color:var(--ink-2,#666);font-size:14px">Com o celular no Wi-Fi da marcenaria, toque em Procurar. Ou digite o endereço que aparece na janela do servidor. Na nuvem, digite o endereço https e a chave de 12 números que o escritório passar.</p>' +
         '<button type="button" id="kl-achar" style="' + btp + '">Procurar no Wi-Fi</button><div id="kl-msg" style="font-size:14px;min-height:20px"></div>' +
-        '<label style="font-size:13px">Endereço do servidor<input id="kl-addr" style="' + inp + '" inputmode="url" autocapitalize="off" placeholder="192.168.0.10:8787" value="' + esc(c.addr) + '"></label>' +
-        '<label style="font-size:13px">Chave de acesso<input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="6 números" value="' + esc(c.key) + '"></label>' +
+        '<label style="font-size:13px">Endereço do servidor<input id="kl-addr" style="' + inp + '" inputmode="url" autocapitalize="off" placeholder="192.168.0.10:8787 ou https://…" value="' + esc(c.addr) + '"></label>' +
+        '<label style="font-size:13px">Chave de acesso<input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="6 números (na nuvem, 12)" value="' + esc(c.key) + '"></label>' +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button><button type="button" id="kl-ok" style="' + btp + '">Salvar e conectar</button></div>' +
-        (st.queue.length ? '<div style="font-size:13px;color:var(--ink-2,#666)">' + st.queue.length + ' item(ns) guardado(s) no celular aguardando envio.</div>' : '');
+        (st.queue.length ? '<div style="font-size:13px;color:var(--ink-2,#666)">' + st.queue.length + ' item(ns) guardado(s) no celular aguardando envio.</div>' : '') + recusadosHtml();
       document.body.appendChild(fundo);
       var msg = caixa.querySelector('#kl-msg');
       caixa.querySelector('#kl-x').onclick = fechar;
@@ -317,14 +386,49 @@
         try { window.KlApp.salvarCfg(caixa.querySelector('#kl-addr').value.trim(), caixa.querySelector('#kl-key').value.trim()); } catch (e) { }
         st.auth = false; fechar(); pill(); tick(true);
       };
+    } else if (st.login) {
+      // ---------- entrar (nuvem) ----------
+      caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Entrar no Klistocch</h2>' +
+        '<form id="kl-login" style="display:grid;gap:10px">' +
+        '<label style="font-size:13px;display:grid;gap:6px">Usuário<input id="kl-u" name="username" style="' + inp + '" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>' +
+        '<label style="font-size:13px;display:grid;gap:6px">Senha<input id="kl-s" name="password" type="password" style="' + inp + '" autocomplete="current-password" required></label>' +
+        '<div id="kl-msg" role="alert" style="font-size:14px;min-height:20px;color:#c0392b"></div>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="submit" id="kl-ok" style="' + btp + '">Entrar</button></div></form>';
+      document.body.appendChild(fundo);
+      var f = caixa.querySelector('#kl-login'), m = caixa.querySelector('#kl-msg');
+      setTimeout(function () { try { caixa.querySelector('#kl-u').focus(); } catch (e) { } }, 50);
+      caixa.querySelector('#kl-u').oninput = caixa.querySelector('#kl-s').oninput = function () { m.textContent = ''; };
+      f.onsubmit = async function (ev) {
+        ev.preventDefault();
+        var b = caixa.querySelector('#kl-ok'); b.disabled = true; m.textContent = '';
+        try {
+          var r = await net('POST', '/api/login', JSON.stringify({ usuario: caixa.querySelector('#kl-u').value.trim(), senha: caixa.querySelector('#kl-s').value }), 'application/json', 20000);
+          if (r.status === 200) { st.auth = false; st.login = false; fechar(); location.reload(); return; }
+          m.textContent = (r.json && r.json.mensagem) || 'Não foi possível entrar. Tente de novo.';
+        } catch (e) { m.textContent = 'Sem conexão com o servidor. Confira a internet e tente de novo.'; }
+        b.disabled = false;
+      };
     } else {
       var info = null;
       try { var r = await net('GET', '/api/info'); if (r.status === 200) info = r.json; } catch (e) { }
+      if (info && info.nuvem) {
+        // ---------- conectado na nuvem: o que passar aos celulares e o botão Sair ----------
+        caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
+          '<p style="margin:0">Nos celulares (app Klistocch Campo), use:</p><div>Endereço: <b style="font-size:16px">' + esc(info.endereco) + '</b></div><div>Chave: <b style="font-size:17px">' + esc(info.chaveCampo) + '</b></div>' +
+          '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
+          recusadosHtml() +
+          '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-sair" style="' + bt + '">Sair deste computador</button><button type="button" id="kl-x" style="' + btp + '">Fechar</button></div>';
+        document.body.appendChild(fundo);
+        caixa.querySelector('#kl-x').onclick = fechar;
+        caixa.querySelector('#kl-sair').onclick = function () { window.KlNet.sair(); };
+        return;
+      }
       caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
         (info ? '<p style="margin:0">Neste computador o acesso é automático. Nos celulares (app Klistocch Campo), use:</p><div style="font-size:17px;font-weight:700">' +
           (info.ips || []).map(function (ip) { return esc(ip + ':' + info.porta); }).join('<br>') + '</div><div>Chave: <b style="font-size:17px">' + esc(info.chave) + '</b></div>'
           : '<p style="margin:0">Informe a chave de acesso mostrada na janela do servidor.</p><input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="Chave" value="' + esc(chavePc()) + '">') +
         '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
+        recusadosHtml() +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button>' + (info ? '' : '<button type="button" id="kl-ok" style="' + btp + '">Conectar</button>') + '</div>';
       document.body.appendChild(fundo);
       caixa.querySelector('#kl-x').onclick = fechar;
@@ -355,13 +459,15 @@
     var e = await idbGet('kv', 'estado');
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
-      st.queue = e.queue || []; st.seq = e.seq || 0; st.temCache = true;
+      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = e.seq || 0; st.temCache = true;
       for (var i = 0; i < st.queue.length; i++) {
         var q = st.queue[i];
         if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
       }
     }
     if (st.temCache) { st.pronto = true; notificar(); }
+    // a tela precisa saber se o servidor está na nuvem (login, backup, textos)
+    if (!APP) net('GET', '/api/ping').then(function (r) { if (r.json && r.json.nuvem) window.KL_NUVEM = true; }, function () { });
     function inicia() { pill(); tick(true); setInterval(function () { tick(); }, 3000); }
     if (document.body) inicia(); else document.addEventListener('DOMContentLoaded', inicia);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(true); });

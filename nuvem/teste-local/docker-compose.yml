@@ -1,0 +1,27 @@
+# Teste da nuvem no próprio computador (Docker Desktop), sem HTTPS e sem domínio:
+#   cd nuvem/teste-local && docker compose up --build
+#   abra http://localhost:8090  (usuário teste, senha "teste-local-123")
+# Os dados ficam no volume "dados-teste"; para começar do zero: docker compose down -v
+name: klistocch-teste
+
+services:
+  klistocch:
+    build:
+      context: ../..
+      dockerfile: nuvem/Dockerfile
+    init: true
+    environment:
+      KLISTOCCH_DOMINIO: localhost
+      KLISTOCCH_CONFIAR_PROXY: "0"        # sem o Caddy na frente: o endereço é o da conexão
+      KLISTOCCH_CHAVE_MESTRA: teste-local-nao-use-em-producao-0123456789
+      KLISTOCCH_ADMIN_USUARIO: teste
+      KLISTOCCH_ADMIN_SENHA: teste-local-123
+      KLISTOCCH_BACKUP_DESTINO: pasta
+    ports: ["127.0.0.1:8090:8080"]        # só IPv4: no Windows o ::1 trava (lição do SGPC)
+    volumes:
+      - dados-teste:/dados
+      - backups-teste:/backups
+
+volumes:
+  dados-teste:
+  backups-teste:

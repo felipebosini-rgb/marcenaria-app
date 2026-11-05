@@ -2,6 +2,11 @@
 /*
  * Emissor de NF-e (modelo 55) do projeto: a nota do móvel vendido ao cliente.
  *
+ * Dois modos (cfg.fiscal.provedor):
+ *  - 'focus' ou 'nuvemfiscal' (recomendado): um provedor (API) assina e fala com a SEFAZ; ver emissao-api.js.
+ *  - 'sefaz': o próprio Klistocch assina com o certificado A1 e fala direto com a SEFAZ do Paraná (este arquivo).
+ * Nos dois, o rascunho, os padrões, as conferências e a numeração são os daqui.
+ *
  * Primeira versão: marcenaria no Simples Nacional, venda de produção própria dentro do Paraná, para consumidor final
  * não contribuinte (pessoa física, ou empresa sem inscrição estadual). Padrões (editáveis no cadastro fiscal e na nota):
  * CFOP 5101, CSOSN 102, PIS/COFINS CST 49, sem grupo de IPI, NCM 9403 por tipo de móvel. Tudo isso o contador confirma.
@@ -16,6 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { ErroCobranca } = require('./cobranca-erro');
 const sefaz = require('./sefaz');
+const api = require('./emissao-api');
 
 const erro = (codigo, mensagem, status) => new ErroCobranca(codigo, mensagem, status || 422);
 const r2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
@@ -50,7 +56,7 @@ const dica = (cStat) => DICAS[String(cStat)] || '';
 function padrao() {
   return {
     emitente: { razaoSocial: '', fantasia: '', cnpj: '', ie: '', crt: 1, endereco: { logradouro: '', numero: '', complemento: '', bairro: '', codMunicipio: '4106902', municipio: 'Curitiba', uf: 'PR', cep: '', fone: '' } },
-    serie: 1, proximoNumero: 1, ambiente: 2, certificado: '',
+    serie: 1, proximoNumero: 1, ambiente: 2, certificado: '', provedor: '', api: {},
     responsavelTecnico: { cnpj: '', contato: '', email: '', fone: '' },
     padroes: { cfop: '5101', csosn: '102', pisCofinsCst: '49', presenca: 1, naturezaOperacao: 'Venda de moveis de fabricacao propria',
       ncm: { cozinha: '94034000', dormitorio: '94035000', outros: '94036000' } },
@@ -65,7 +71,44 @@ function config(cfg) {
     responsavelTecnico: Object.assign({}, p.responsavelTecnico, f.responsavelTecnico),
     padroes: Object.assign({}, p.padroes, f.padroes, { ncm: Object.assign({}, p.padroes.ncm, f.padroes && f.padroes.ncm) }),
     inutilizadas: f.inutilizadas || [],
+    api: Object.assign({}, f.api),
+    // instalação antiga que já emitia direto (certificado escolhido e nenhum provedor) continua direto na SEFAZ
+    provedor: f.provedor != null ? f.provedor : (f.certificado ? 'sefaz' : ''),
   });
+}
+const MODOS = {
+  focus: { nome: 'Focus NFe (API)', descricao: 'O provedor guarda o certificado, assina e fala com a SEFAZ (e com a contingência). Plano pago por nota ou mensal.' },
+  nuvemfiscal: { nome: 'Nuvem Fiscal (API)', descricao: 'Mesmo papel da Focus, com outra tabela de preço. Credenciais OAuth (Client ID e Client Secret).' },
+  sefaz: { nome: 'Direto na SEFAZ (sem provedor)', descricao: 'O Klistocch assina com o certificado A1 e fala direto com a SEFAZ do Paraná. Sem mensalidade, mas sem contingência automática: use só se o contador pedir.' },
+};
+// maior número já usado (nota ou inutilização) na série e no ambiente
+function maiorUsado(ctx, serie, ambiente) {
+  const f = config(ctx.cfg);
+  let m = 0;
+  for (const n of Object.values(ctx.db.cols.notasFiscais || {})) if (n.serie === serie && n.ambiente === ambiente && !n.numeroDevolvido) m = Math.max(m, Number(n.numero) || 0);
+  for (const x of f.inutilizadas || []) if (x.serie === serie && x.ambiente === ambiente) m = Math.max(m, Number(x.ate) || 0);
+  return m;
+}
+// próximo número: o da configuração, mas nunca um já usado (configuração restaurada ou copiada de outro lugar)
+function proximoSeguro(ctx) {
+  const f = config(ctx.cfg);
+  return Math.max(Number(f.proximoNumero) || 1, maiorUsado(ctx, f.serie, f.ambiente) + 1);
+}
+// número que o provedor recusou antes da SEFAZ volta a ser o próximo, se ninguém reservou outro depois dele
+function devolverNumero(ctx, numero) {
+  const fcfg = ctx.cfg.fiscal || {};
+  if (Number(fcfg.proximoNumero) !== numero + 1) return false;
+  fcfg.proximoNumero = numero;
+  ctx.gravarConfig();
+  return true;
+}
+// reserva o número e grava a configuração ANTES de chamar a SEFAZ ou o provedor
+function reservarNumero(ctx) {
+  const fcfg = ctx.cfg.fiscal || (ctx.cfg.fiscal = {});
+  const numero = proximoSeguro(ctx);
+  fcfg.proximoNumero = numero + 1;
+  ctx.gravarConfig();
+  return numero;
 }
 
 function cpfValido(c) {
@@ -93,6 +136,11 @@ function resumo(ctx) {
     rbt12: f.rbt12 == null ? null : f.rbt12, anexo: f.anexo || 'II', aliquotaManual: f.aliquotaManual == null ? null : f.aliquotaManual,
     precificacao: f.precificacao || null,
     certificados: Object.keys(ctx.cfg.certificados || {}).map((id) => ({ id, nome: ctx.cfg.certificados[id].nome, validade: ctx.cfg.certificados[id].validade || '' })),
+    provedor: f.provedor, modos: MODOS, proximoSeguro: proximoSeguro(ctx),
+    api: {
+      focus: { temHomologacao: !!(f.api.focus && f.api.focus.tokenHomologacao), temProducao: !!(f.api.focus && f.api.focus.tokenProducao) },
+      nuvemfiscal: { clientId: (f.api.nuvemfiscal && f.api.nuvemfiscal.clientId) || '', temSegredo: !!(f.api.nuvemfiscal && f.api.nuvemfiscal.clientSecret) },
+    },
   };
 }
 
@@ -149,6 +197,31 @@ function salvar(ctx, m, segredo) {
     };
   }
   if (m.informacoesComplementares != null) novo.informacoesComplementares = String(m.informacoesComplementares).trim().slice(0, 2000);
+  if (m.provedor != null) {
+    if (!['', 'focus', 'nuvemfiscal', 'sefaz'].includes(String(m.provedor))) return 'Modo de emissão inválido.';
+    const emEnvio = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.status === 'enviando' && (n.provedor || 'sefaz') !== String(m.provedor));
+    if (emEnvio && String(m.provedor) !== atual.provedor) return 'A NF-e nº ' + emEnvio.numero + ' ainda está em envio pelo modo atual. Consulte até ela terminar antes de trocar o modo de emissão.';
+    novo.provedor = String(m.provedor);
+  }
+  if (m.api) {
+    // senha em branco = mantém a guardada
+    const ant = Object.assign({}, (ctx.cfg.fiscal && ctx.cfg.fiscal.api) || {});
+    const fo = Object.assign({}, ant.focus), nf = Object.assign({}, ant.nuvemfiscal);
+    const a = m.api, limpa = (v) => String(v || '').trim();
+    if (a.focus) {
+      for (const k of ['tokenHomologacao', 'tokenProducao']) {
+        const v = limpa(a.focus[k]);
+        if (v && !/^[A-Za-z0-9_-]{10,200}$/.test(v)) return 'O token da Focus NFe tem só letras e números (copie do painel da Focus).';
+        if (v) fo[k] = segredo.proteger(v);
+      }
+    }
+    if (a.nuvemfiscal) {
+      if (a.nuvemfiscal.clientId != null) nf.clientId = limpa(a.nuvemfiscal.clientId).slice(0, 200);
+      const sec = limpa(a.nuvemfiscal.clientSecret);
+      if (sec) nf.clientSecret = segredo.proteger(sec.slice(0, 400));
+    }
+    novo.api = { focus: fo, nuvemfiscal: nf };
+  }
   if (m.rbt12 !== undefined) { const v = m.rbt12 === null || m.rbt12 === '' ? null : Number(m.rbt12); if (v != null && !(v >= 0)) return 'Receita dos últimos 12 meses inválida.'; novo.rbt12 = v; }
   if (m.anexo != null) { if (!['I', 'II', 'III'].includes(m.anexo)) return 'Anexo inválido.'; novo.anexo = m.anexo; }
   if (m.aliquotaManual !== undefined) { const v = m.aliquotaManual === null || m.aliquotaManual === '' ? null : Number(m.aliquotaManual); if (v != null && !(v >= 0 && v < 1)) return 'Alíquota inválida (use fração, ex.: 0.10 para 10%).'; novo.aliquotaManual = v; }
@@ -193,11 +266,15 @@ function rascunho(ctx, projetoId, ajustes) {
   // emitente
   const em = f.emitente;
   if (!em.razaoSocial || !em.cnpj || !em.ie || !em.endereco.logradouro || !em.endereco.bairro || dig(em.endereco.cep).length !== 8) problemas.push('Complete os dados da empresa em Configurações → Nota fiscal eletrônica (razão social, CNPJ, inscrição estadual e endereço com CEP).');
-  // certificado
-  const cert = f.certificado && ctx.cfg.certificados && ctx.cfg.certificados[f.certificado];
-  if (!cert) problemas.push('Escolha o certificado digital A1 da empresa em Configurações → Nota fiscal eletrônica.');
-  else if (cert.validade && cert.validade < new Date().toISOString().slice(0, 10)) problemas.push('O certificado digital venceu em ' + cert.validade.split('-').reverse().join('/') + '. Renove com a certificadora.');
-  else if (cert.cnpj && em.cnpj && cert.cnpj.slice(0, 8) !== em.cnpj.slice(0, 8)) problemas.push('O certificado digital é de outro CNPJ (' + cert.cnpj + '). Use o certificado da empresa emitente.');
+  // como a nota sai: provedor (o certificado fica com ele) ou direto na SEFAZ (certificado aqui)
+  if (!f.provedor) problemas.push('Escolha como a nota é emitida (Focus NFe, Nuvem Fiscal ou direto na SEFAZ) em Configurações → Nota fiscal eletrônica.');
+  else if (f.provedor !== 'sefaz') { const falta = api.faltaCredencial(ctx, f.provedor, f.ambiente); if (falta) problemas.push(falta); }
+  else {
+    const cert = f.certificado && ctx.cfg.certificados && ctx.cfg.certificados[f.certificado];
+    if (!cert) problemas.push('Escolha o certificado digital A1 da empresa em Configurações → Nota fiscal eletrônica.');
+    else if (cert.validade && cert.validade < new Date().toISOString().slice(0, 10)) problemas.push('O certificado digital venceu em ' + cert.validade.split('-').reverse().join('/') + '. Renove com a certificadora.');
+    else if (cert.cnpj && em.cnpj && cert.cnpj.slice(0, 8) !== em.cnpj.slice(0, 8)) problemas.push('O certificado digital é de outro CNPJ (' + cert.cnpj + '). Use o certificado da empresa emitente.');
+  }
   // destinatário
   const pj = c.tipoPessoa === 'PJ';
   const doc = dig(c.cpfCnpj);
@@ -242,7 +319,7 @@ function rascunho(ctx, projetoId, ajustes) {
   const ja = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.projetoId === projetoId);
   const aberta = ja.find((n) => n.status === 'autorizada' || n.status === 'enviando');
   return {
-    projetoId, clienteId: p.clienteId, ambiente: f.ambiente, serie: f.serie, proximoNumero: f.proximoNumero, naturezaOperacao: f.padroes.naturezaOperacao,
+    projetoId, clienteId: p.clienteId, ambiente: f.ambiente, serie: f.serie, proximoNumero: proximoSeguro(ctx), naturezaOperacao: f.padroes.naturezaOperacao, provedor: f.provedor,
     emitente: { razaoSocial: em.razaoSocial, cnpj: em.cnpj, ie: em.ie, municipio: em.endereco.municipio, uf: 'PR' },
     destinatario: { nome: c.nome || '', tipo: pj ? 'PJ' : 'PF', documento: doc, email: c.email || '', endereco: destEnd },
     item, parcelas, meioPagamento: meio, meios: MEIOS, informacoesComplementares: info,
@@ -299,6 +376,11 @@ function sefazCtx(ctx) {
 }
 
 async function status(ctx) {
+  const modo = config(ctx.cfg).provedor;
+  if (modo && modo !== 'sefaz') {
+    const t = await api.testar(ctx, config(ctx.cfg).ambiente);
+    return { cStat: t.ok ? '107' : '', xMotivo: t.mensagem, emOperacao: !!t.ok, ambiente: config(ctx.cfg).ambiente, provedor: modo };
+  }
   const s = sefazCtx(ctx);
   const r = ctx.fiscal.lerRetornoStatus(await s.ir('statusServico', ctx.fiscal.consStatServ('PR', s.amb)));
   return { cStat: r.cStat, xMotivo: r.xMotivo, emOperacao: r.cStat === '107', ambiente: s.amb };
@@ -380,13 +462,26 @@ async function enviar(ctx, s, nota, assinada) {
   return concluir(ctx, nota, { status: 'rejeitada', cStat: r.cStat, xMotivo: r.xMotivo }, assinada);
 }
 
+const ajudaApi = { rascunho: (c, p, a) => rascunho(c, p, a), dadosNfe: (...x) => dadosNfe(...x), reservarNumero: (c) => reservarNumero(c), devolverNumero: (c, n) => devolverNumero(c, n), agora: () => sefaz.agoraBrasilia(), dica };
+// um projeto por vez: dois cliques em "Enviar de novo" (ou duas abas) não mandam a mesma nota duas vezes
+const emitindo = new Set();
 async function emitir(ctx, projetoId, ajustes) {
+  if (emitindo.has(projetoId)) throw erro('em_andamento', 'A nota deste projeto já está sendo enviada. Aguarde a resposta.', 409);
+  emitindo.add(projetoId);
+  try {
+    const modo = config(ctx.cfg).provedor;
+    if (modo && modo !== 'sefaz') return await api.emitir(ctx, projetoId, ajustes, ajudaApi);
+    return await emitirSefaz(ctx, projetoId, ajustes);
+  } finally { emitindo.delete(projetoId); }
+}
+async function emitirSefaz(ctx, projetoId, ajustes) {
   const F = ctx.fiscal;
   const s = sefazCtx(ctx);
   // nota em aberto deste projeto: autorizada (não emite outra) ou enviando (manda a mesma de novo, mesmo número)
   const doProjeto = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.projetoId === projetoId);
   if (doProjeto.some((n) => n.status === 'autorizada')) throw erro('ja_emitida', 'Este projeto já tem nota autorizada. Para trocar, cancele a nota antes.', 409);
   const pendente = doProjeto.find((n) => n.status === 'enviando');
+  if (pendente && pendente.provedor) throw erro('outro_modo', 'Esta nota está em envio pelo provedor ' + (api.PROVEDORES[pendente.provedor] || {}).nome + '. Volte o modo de emissão para ele para terminar.', 409);
   if (pendente) {
     const assinada = ler(ctx, pendente.id + '-assinada.xml');
     if (!assinada) throw erro('sem_xml', 'Não achei o arquivo da nota em envio. Consulte a situação na SEFAZ.', 409);
@@ -397,10 +492,7 @@ async function emitir(ctx, projetoId, ajustes) {
   const r = rascunho(ctx, projetoId, ajustes);
   if (r.problemas.length) throw erro('dados', r.problemas[0], 422);
   // reserva o número e grava a configuração ANTES de chamar a SEFAZ
-  const fcfg = ctx.cfg.fiscal || (ctx.cfg.fiscal = {});
-  const numero = config(ctx.cfg).proximoNumero;
-  fcfg.proximoNumero = numero + 1;
-  ctx.gravarConfig();
+  const numero = reservarNumero(ctx);
   let codigo;
   do { codigo = String(crypto.randomInt(10000000, 100000000)); } while (Number(codigo) === numero);
   const emissao = sefaz.agoraBrasilia();
@@ -421,12 +513,15 @@ async function emitir(ctx, projetoId, ajustes) {
   const cMun = r.destinatario.endereco.codMunicipio;
   const cli = ctx.db.cols.clientes[r.clienteId];
   if (cli && cMun && cli.codIbge !== cMun) ctx.aplicar('update', 'clientes', r.clienteId, { codIbge: cMun });
+  // a nota "enviando" vai para o disco antes de falar com a SEFAZ (queda do servidor no meio não deixa o projeto sem nota)
+  if (ctx.gravarSincrono) ctx.gravarSincrono();
   return enviar(ctx, s, nota, assinada);
 }
 
 async function consultarNota(ctx, chave) {
   const nota = ctx.db.cols.notasFiscais && ctx.db.cols.notasFiscais[chave];
   if (!nota) throw erro('nao_encontrado', 'Nota não encontrada.', 404);
+  if (nota.provedor) return api.consultar(ctx, nota, dica);
   return consultar(ctx, sefazCtx(ctx), nota);
 }
 
@@ -456,6 +551,7 @@ async function cancelar(ctx, chave, justificativa) {
   const just = String(justificativa || '').replace(/\s+/g, ' ').trim();
   if (just.length < 15) throw erro('justificativa', 'Escreva o motivo do cancelamento com pelo menos 15 letras.');
   if (!prazoCancelamentoOk(nota)) throw erro('prazo', 'Passou o prazo de 24 horas para cancelar esta nota. Fale com o contador (confirme o prazo do Paraná com ele).', 409);
+  if (nota.provedor) return api.cancelar(ctx, nota, semAcentoTexto(just));
   const s = sefazCtx(ctx);
   const ev = ctx.fiscal.gerarEventoCancelamento({ ambiente: s.amb, chave, cnpj: s.f.emitente.cnpj, dhEvento: sefaz.agoraBrasilia(), protocolo: nota.protocolo, justificativa: semAcentoTexto(just) });
   const e = await registrarEvento(ctx, s, nota, ev, 'cancelamento', { justificativa: just });
@@ -471,6 +567,7 @@ async function cartaCorrecao(ctx, chave, correcao) {
   if (txt.length < 15) throw erro('correcao', 'Descreva a correção com pelo menos 15 letras.');
   const seq = (nota.eventos || []).filter((x) => x.tipo === 'cce').length + 1;
   if (seq > 20) throw erro('limite', 'Esta nota já tem 20 cartas de correção.', 409);
+  if (nota.provedor) return api.cartaCorrecao(ctx, nota, semAcentoTexto(txt), seq);
   const s = sefazCtx(ctx);
   const ev = ctx.fiscal.gerarEventoCce({ ambiente: s.amb, chave, cnpj: s.f.emitente.cnpj, dhEvento: sefaz.agoraBrasilia(), sequencia: seq, correcao: semAcentoTexto(txt) });
   const e = await registrarEvento(ctx, s, nota, ev, 'cce', { sequencia: seq, correcao: txt });
@@ -487,10 +584,15 @@ async function inutilizar(ctx, de, ate, justificativa) {
   if (ate - de > 999) throw erro('faixa', 'Faixa grande demais (no máximo 1.000 números de uma vez).');
   const just = String(justificativa || '').replace(/\s+/g, ' ').trim();
   if (just.length < 15) throw erro('justificativa', 'Escreva o motivo com pelo menos 15 letras.');
-  const s = sefazCtx(ctx);
-  if (ate >= config(ctx.cfg).proximoNumero) throw erro('faixa', 'Só dá para inutilizar números que já passaram (o próximo é ' + config(ctx.cfg).proximoNumero + ').');
-  const usada = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.serie === s.f.serie && n.ambiente === s.amb && n.numero >= de && n.numero <= ate && ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status));
+  const fc = config(ctx.cfg);
+  if (ate >= proximoSeguro(ctx)) throw erro('faixa', 'Só dá para inutilizar números que já passaram (o próximo é ' + proximoSeguro(ctx) + ').');
+  const usada = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.serie === fc.serie && n.ambiente === fc.ambiente && n.numero >= de && n.numero <= ate && ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status));
   if (usada) throw erro('faixa', 'O número ' + usada.numero + ' tem nota ' + usada.status + ' e não pode ser inutilizado.', 409);
+  if (fc.provedor && fc.provedor !== 'sefaz') {
+    const e = await api.inutilizar(ctx, { cnpj: fc.emitente.cnpj, serie: fc.serie, de, ate, justificativa: semAcentoTexto(just), ambiente: fc.ambiente });
+    return registrarInutilizacao(ctx, { serie: fc.serie, de, ate, ambiente: fc.ambiente, protocolo: e.protocolo || '', justificativa: just, arquivo: e.xml ? gravar(ctx, 'inut-' + fc.serie + '-' + de + '-' + ate + '.xml', e.xml) : '' });
+  }
+  const s = sefazCtx(ctx);
   const F = ctx.fiscal;
   const ano = Number(sefaz.agoraBrasilia().slice(2, 4));
   const inut = F.gerarInutilizacao({ ambiente: s.amb, cUF: '41', ano, cnpj: s.f.emitente.cnpj, modelo: 55, serie: s.f.serie, numeroInicial: de, numeroFinal: ate, justificativa: semAcentoTexto(just) });
@@ -499,12 +601,15 @@ async function inutilizar(ctx, de, ate, justificativa) {
   if (!F.inutilizada(r.cStat)) throw erro('sefaz', 'A SEFAZ recusou a inutilização: ' + r.cStat + ' ' + r.xMotivo, 422);
   const nome = 'inut-' + s.f.serie + '-' + de + '-' + ate + '.xml';
   gravar(ctx, nome, F.montarProcInutilizacao(assinada, r.xml));
-  const reg = { serie: s.f.serie, de, ate, ambiente: s.amb, protocolo: r.nProt || '', em: new Date().toISOString(), justificativa: just, arquivo: nome };
+  return registrarInutilizacao(ctx, { serie: s.f.serie, de, ate, ambiente: s.amb, protocolo: r.nProt || '', justificativa: just, arquivo: nome });
+}
+function registrarInutilizacao(ctx, o) {
+  const reg = Object.assign({ em: new Date().toISOString() }, o);
   ctx.cfg.fiscal = ctx.cfg.fiscal || {};
   ctx.cfg.fiscal.inutilizadas = (ctx.cfg.fiscal.inutilizadas || []).concat([Object.assign({}, reg)]);
   ctx.gravarConfig();
   for (const n of Object.values(ctx.db.cols.notasFiscais || {})) {
-    if (n.status === 'rejeitada' && n.serie === s.f.serie && n.ambiente === s.amb && n.numero >= de && n.numero <= ate) ctx.aplicar('update', 'notasFiscais', n.id, { inutilizada: true });
+    if (n.status === 'rejeitada' && n.serie === o.serie && n.ambiente === o.ambiente && n.numero >= o.de && n.numero <= o.ate) ctx.aplicar('update', 'notasFiscais', n.id, { inutilizada: true });
   }
   return reg;
 }
@@ -513,11 +618,12 @@ async function inutilizar(ctx, de, ate, justificativa) {
 function numerosPulados(ctx) {
   const f = config(ctx.cfg);
   const notas = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.serie === f.serie && n.ambiente === f.ambiente);
-  const ok = new Set(notas.filter((n) => ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status)).map((n) => n.numero));
+  const ok = new Set(notas.filter((n) => ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status) || n.numeroUsadoFora).map((n) => n.numero));
   const inut = f.inutilizadas.filter((x) => x.serie === f.serie && x.ambiente === f.ambiente);
   const r = [];
   const menor = notas.reduce((a, n) => Math.min(a, n.numero), Infinity);
-  for (let n = isFinite(menor) ? menor : f.proximoNumero; n < f.proximoNumero && r.length < 50; n++) {
+  const prox = proximoSeguro(ctx);
+  for (let n = isFinite(menor) ? menor : prox; n < prox && r.length < 50; n++) {
     if (!ok.has(n) && !inut.some((x) => n >= x.de && n <= x.ate)) r.push(n);
   }
   return r;
@@ -532,9 +638,18 @@ function danfe(ctx, chave) {
   if (nota.status === 'cancelada') h = h.replace(/<body([^>]*)>/i, '<body$1><div style="border:3px solid #b00;color:#b00;font:700 22px sans-serif;text-align:center;padding:8px;margin:8px">NOTA CANCELADA</div>');
   return h;
 }
+// DANFE em PDF entregue pelo provedor (guardado na autorização), ou null
+function danfePdf(ctx, chave) {
+  const nota = ctx.db.cols.notasFiscais && ctx.db.cols.notasFiscais[chave];
+  if (!nota || !nota.pdfArquivo || nota.status === 'cancelada') return null;
+  try { return fs.readFileSync(arq(ctx, nota.pdfArquivo)); } catch (e) { return null; }
+}
 function xmlDe(ctx, chave) {
   const nota = ctx.db.cols.notasFiscais && ctx.db.cols.notasFiscais[chave];
   return nota && nota.xmlArquivo ? ler(ctx, nota.xmlArquivo) : '';
 }
 
-module.exports = { padrao, config, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, tipoMovel };
+// notas do provedor em processamento: consulta sozinha (chamado a cada minuto pelo servidor)
+function acompanhar(ctx) { return api.acompanhar(ctx, dica); }
+
+module.exports = { padrao, config, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, danfePdf, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, tipoMovel, acompanhar, proximoSeguro, MODOS };
