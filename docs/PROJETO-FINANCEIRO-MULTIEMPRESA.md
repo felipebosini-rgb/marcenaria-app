@@ -603,8 +603,9 @@ O que o Opus precisa saber para não ter de decidir sozinho. Onde §3–§8 e es
   As rotas `/api/fin/*` (fase 2) **exigem** a chave. Coleção `chavesOp` entra em `COLS` e em `SO_SERVIDOR`; nunca vai ao
   celular nem em `/api/all` (filtrada em `vista`, §13.6).
 - `X-Versao: <n>` (opcional em `/api/op`; obrigatório em `/api/fin/*` que alteram título): compara com `doc.v`; diferente →
-  409 `{erro:'versao', atual:<doc>}`. Todo documento gravado por `aplicar` ganha `v = (atual.v || 0) + 1` (inclusive os
-  de hoje: clientes, projetos…). A tela do financeiro usa; as outras telas ignoram o campo.
+  409 `{erro:'versao', atual:<doc>, v}` (`v = 0` quando o documento foi apagado). Todo documento gravado por `aplicar`
+  ganha `v = db.seq` da própria gravação (global e sempre crescente, como o `_v` do SGPC; com `atual.v + 1` um documento
+  apagado e criado de novo voltaria a `v = 1` e uma tela velha passaria), inclusive os de hoje: clientes, projetos… A tela do financeiro usa; as outras telas ignoram o campo.
 - `web/shim.js`: a fila gera a chave ao enfileirar (não ao enviar), guarda junto com o item, e manda `X-Op` em toda
   tentativa; 409 de versão em `/api/fin/*` é recusa definitiva com mensagem na tela (a tela recarrega o título), não reenvia.
 
@@ -621,7 +622,9 @@ O que o Opus precisa saber para não ter de decidir sozinho. Onde §3–§8 e es
   só de movimentos com `data >= saldoInicialEm`. A conta `historico` ("Antes do financeiro") não entra em saldo, fluxo nem
   conciliação; entra em resultado por projeto e DRE.
 - Fórmulas (centavos, inteiros, arredondamento meio para cima = `Math.round`): `saldoTitulo = valor − pago`;
-  `multa = round(saldoTitulo × multaPct / 100)`; `juros = round(saldoTitulo × jurosMesPct / 100 × diasAtraso / 30)`;
+  `multa = DIN.pct(saldoTitulo, multaPct)`; `juros = DIN.pct(saldoTitulo, jurosMesPct × diasAtraso / 30)` — contas em
+  inteiros (BigInt) com `prod/dinheiro.js` do SGPC portado como está para `servidor/dinheiro.js`, sem multiplicar números
+  com vírgula antes de arredondar;
   `diasAtraso = max(0, dias(vencimentoEfetivo, dataDaBaixa))`. Rateio de parcelas: `base = floor(total / n)`, última
   parcela recebe `total − base × (n − 1)` (igual ao `pgGerar` de hoje, `web/index.html:1687`).
 - `status` é gravado pelo servidor a cada mudança: `cancelado` e `renegociado` são explícitos e finais; os outros três
@@ -650,7 +653,7 @@ pediu). Idempotente: rodar duas vezes no mesmo minuto não muda nada.
 
 - Recorrências: para cada ativa, gera os títulos das competências de `max(inicio, ultimaGerada + 1)` até `mês atual + 1`
   (no máximo 12 por rodada), `vence = min(dia, último dia do mês)`, e grava `ultimaGerada`.
-- DAS: se `hoje.dia >= 1` e não existe `das-<mês anterior>`, cria com `estimado: true`; enquanto `estimado` e sem baixa,
+- DAS: se não existe `das-<mês anterior>`, cria com `estimado: true`; enquanto `estimado` e sem baixa,
   recalcula o valor a cada rodada; o escritório editar o valor põe `estimado: false`. Sem alíquota → aviso, sem título.
 - RT (D6 = por recebimento): ao gravar um `recebimento` com `principal > 0` de título de projeto com `rt.pct`, cria
   `rt<movimentoId>` (`pagar`, fornecedor = arquiteto, `valor = round(principal × pct / 100)`, `vence = data + 30`). Estorno
@@ -736,3 +739,48 @@ assim, para o navegador que estava sem rede.
 - Memória real por processo da empresa com permissões ligadas (meta: < 80 MB ocioso; se passar de 120 MB, revisar o limite
   de 256 e o tamanho da VPS: 10 empresas abertas ≈ 1,5 GB).
 - Que `fs.fsyncSync` por gravação não passa de 5 ms no disco da VPS (medir no `tools/teste-financeiro-completo.js`).
+- Com o contador: regra de dia não útil de cada guia de imposto da marcenaria (§13.11).
+
+### 13.10 Correções da comparação com o SGPC (aprovadas pelo Felipe em 2026-11-09, D21–D23)
+
+Valem sobre §3–§13.9 onde divergirem.
+
+1. **Chave de operação na mesma linha do diário.** A linha do diário passa a ser um lote: `{seq, ops: [{op, coll, id, data},
+   …], chave?, resposta?}`. `aplicarVarios(ops, {chave, resposta})` grava tudo num `fsync` só e aplica tudo ou nada; a chave
+   vai para `chavesOp` dentro do mesmo lote. `aplicar(op, coll, id, data)` vira `aplicarVarios([…])`. Assim uma queda
+   entre "gravou a baixa" e "gravou a chave" não existe, e a baixa (movimento + título + espelho do projeto + RT) custa um
+   `fsync` em vez de quatro. Os ids dos movimentos criados por rota com chave são derivados da chave (`mv-<chave>-<n>`),
+   então mesmo um reenvio fora da janela de 72 h não duplica.
+2. **"Abater" valor a identificar** (§13.3) é um lote só (estorno do pendente + recebimento no título).
+3. **Ids do banco**: ajuste de líquido `mvb-<id da cobrança>-aj`, estorno do banco `mvb-<id da cobrança>-e`. Aviso repetido
+   não duplica.
+4. **Pagamento do banco com data dentro de mês fechado** (R15 × R6/D13): entra com `data` = primeiro dia do primeiro mês
+   aberto, guarda `dataBanco` (a data real) e gera aviso no Resumo. Data do banco no futuro → `data` = hoje, com aviso.
+   Data anterior a `saldoInicialEm` da conta → recusado na conta e lançado como pendência.
+5. **Pagamento em ambiente de homologação** (sandbox do Asaas/Sicredi) não gera movimento: só registra o evento (regra do SGPC).
+6. **Estorno de movimento já conciliado com o extrato** é recusado: primeiro "desconciliar" (regra do SGPC).
+7. **`/api/changes` filtra operação por operação** pelo perfil (como o SSE do SGPC): a operação que o perfil não vê é
+   omitida; o documento que deixa de ser visível vai como `null` (apagar na tela). Nada de `full` por causa de uma coleção
+   escondida (§13.6 corrigido).
+8. **Ordem e recuperação**: num lote de baixa, o movimento vem antes do título. Ao ligar, depois de reaplicar o diário,
+   `pago`, `status` e o espelho `projetos.parcelas` são recalculados dos movimentos (fonte da verdade).
+9. **Nota de compra cancelada pelo fornecedor**: `cancelarContasDaNota` deixa de apagar. Cancela as não pagas com motivo
+   "nota cancelada pelo fornecedor" e avisa se alguma já tem pagamento (bug de hoje: apaga).
+10. **Conferências da nota de compra** antes de criar contas (do SGPC `FIN_CFOP_SEM_COBRANCA`/`finXmlConfere`): CFOP de
+    remessa, retorno, devolução, industrialização, depósito ou comodato não gera conta; nota emitida pela própria empresa
+    não gera conta; a soma das duplicatas precisa bater com o total da nota (senão cria uma conta só pelo total, com aviso).
+
+### 13.11 Dia não útil: depois para tudo, com regra própria para impostos (D22, 2026-11-09)
+
+- **Vencimento efetivo** (R7, R18) de qualquer título que cai em sábado, domingo ou feriado = **o próximo dia útil**. Juros,
+  multa e atraso contam a partir do dia seguinte ao vencimento efetivo.
+- **Impostos e encargos têm regra por guia**, porque a lei de cada um decide. Cada categoria do grupo `impostos_lucro` e
+  `pessoal` ganha `diaNaoUtil: 'depois' | 'antes'`:
+  - **DAS do Simples**: **depois** (sem expediente bancário no dia 20, paga no dia útil seguinte sem juros nem multa).
+  - **DARF** (IRRF, PIS, COFINS, CSRF quando houver), **INSS/DCTFWeb** e **FGTS**: **antes** (antecipa para o dia útil anterior).
+  - O título de imposto mostra o vencimento já ajustado e a regra usada. A confirmar com o contador (fica em §13.9).
+- **Conciliação** (R17): a janela deixa de ser em dias corridos. O movimento casa com a linha do extrato se a data da linha
+  estiver entre **o dia útil anterior** à data do movimento e **o 2º dia útil seguinte** a ela (cobre o boleto pago na sexta
+  com feriado na segunda, que o banco credita na terça; e o imposto antecipado para o dia anterior).
+- Feriados: nacionais fixos + Carnaval, Sexta-feira Santa e Corpus Christi pela Páscoa (R16), mais os municipais de
+  `cfg.financeiro.feriadosMunicipais` (para Curitiba ou a cidade da marcenaria, cadastrados pelo escritório).
