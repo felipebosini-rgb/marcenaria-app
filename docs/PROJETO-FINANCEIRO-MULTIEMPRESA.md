@@ -784,3 +784,27 @@ Valem sobre §3–§13.9 onde divergirem.
   com feriado na segunda, que o banco credita na terça; e o imposto antecipado para o dia anterior).
 - Feriados: nacionais fixos + Carnaval, Sexta-feira Santa e Corpus Christi pela Páscoa (R16), mais os municipais de
   `cfg.financeiro.feriadosMunicipais` (para Curitiba ou a cidade da marcenaria, cadastrados pelo escritório).
+
+### 13.12 Escolhas da fase 1 aprovadas (D29, 2026-11-09)
+
+O Opus fez estas escolhas na fase 1 (PR #6) onde o projeto não dizia; o Felipe aprovou como estão:
+
+- **Importação** (`/api/import`): com coleções que só o servidor grava (`notasFiscais`, `chavesOp`, depois `titulos`,
+  `movimentos`…) o pedido é recusado (400) com a lista. Com `?ignorar=1` importa o resto, pula essas coleções e devolve a
+  lista do que ficou de fora.
+- **Chave de operação do app Android antigo**: ele não manda cabeçalhos próprios, então a chave vai em `?xop=` na URL
+  (vale o mesmo que `X-Op`).
+- **Diário com linha quebrada no meio**: é pulada só quando a linha seguinte continua a sequência (era o pedaço de uma
+  escrita que falhou e nunca foi confirmada). Se faltar um número, a leitura para ali, avisa e guarda os diários em
+  `backup/` para conferência.
+- **Versão da tela** (§13.7): hash de `web/index.html` + `web/shim.js` (12 caracteres), não o número do pacote; qualquer
+  troca da tela servida faz as telas abertas recarregarem. A recarga espera a fila esvaziar e **não joga fora formulário
+  aberto com alteração** (D29 item 9): mostra "Há uma versão nova; salve e clique para atualizar" e recarrega quando o
+  formulário é salvo ou fechado (ou no clique).
+- **Promover ou rebaixar** alguém (mudar papel ou perfil) derruba as sessões dela; ela entra de novo com as permissões novas.
+
+Junto (D27–D28, mesma data): `/api/financeiro/*` exige `fin.ver` ou `proj.custo` (resumo: DAS estimado e preço sugerido) e
+gravar `/api/financeiro/config` exige também `fin.config`; o custo do projeto (`projetos.custo`, com os itens do
+SketchUp/OpenCutList e o multiplicador) e o `itens[].custo` das notas de compra só vão para quem tem `proj.custo`
+(`vista`, em `/api/all`, `/api/changes` e `/api/export`); quem não tem grava o projeto sem tocar no custo gravado. A tela
+esconde o botão "Custo", o quadro do DAS e os campos de margem e comissão para quem não pode.
