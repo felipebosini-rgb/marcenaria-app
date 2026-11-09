@@ -13,6 +13,6 @@
 
 **Atualizar**: no servidor, `cd nuvem && git pull && docker compose up -d --build`. Não há página de versões nem arquivo para baixar; os celulares pegam a tela nova sozinhos na próxima abertura com internet. Voltar uma versão: `git checkout <versão anterior> && docker compose up -d --build`.
 
-**Nota fiscal**: a NF-e sai por um provedor (Focus NFe ou Nuvem Fiscal) ou direto na SEFAZ. Como funciona e o que confirmar na homologação: [`docs/EMISSAO-POR-API.md`](docs/EMISSAO-POR-API.md).
+**Nota fiscal**: a NF-e sai por um provedor (Focus NFe ou Nuvem Fiscal) ou direto na SEFAZ. Impostos do Simples (tabela com vigência, CFOP 5101/6101/6107, CSOSN 101/102), como funciona e o que confirmar na homologação: [`docs/EMISSAO-POR-API.md`](docs/EMISSAO-POR-API.md).
 
-Testes (rodam no CI em ARM64, `ubuntu-24.04-arm`): `node tools/fumaca.js servidor`, `teste-dados.js`, `teste-nuvem.js`, `teste-campo-pwa.js`, `teste-emissao-api.js`, `teste-nfe.js`, `teste-financeiro.js` e `(cd servidor/fiscal && npm test)`; a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.
+Testes (rodam no CI em ARM64, `ubuntu-24.04-arm`): `node tools/fumaca.js servidor`, `teste-dados.js`, `teste-nuvem.js`, `teste-campo-pwa.js`, `teste-emissao-api.js`, `teste-nfe.js`, `teste-financeiro.js`, `teste-fiscal-regras.js` e `(cd servidor/fiscal && npm test)`; a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.

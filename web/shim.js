@@ -50,7 +50,7 @@
     });
   }
   var tmrSalva = null;
-  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq }; }
+  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq, recorte: st.recorte || '' }; }
   // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
   function salvar(agora) {
     clearTimeout(tmrSalva);
@@ -89,8 +89,8 @@
     return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(blob); });
   }
   function chavePc() { try { return localStorage.getItem('kl_chave') || ''; } catch (e) { return ''; } }
-  // devolve {status, json} ou rejeita (sem conexão)
-  async function net(method, caminho, corpo, tipo, ms) {
+  // devolve {status, json} ou rejeita (sem conexão). extra: cabeçalhos a mais (o app Android não manda cabeçalhos próprios)
+  async function net(method, caminho, corpo, tipo, ms, extra) {
     ms = ms || 15000;
     if (APP) {
       var bodyB64 = '';
@@ -108,6 +108,7 @@
     var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, ms);
     try {
       var h = {}; var k = chavePc(); if (k) h['x-chave'] = k; if (tipo) h['content-type'] = tipo;
+      if (extra) Object.keys(extra).forEach(function (n) { h[n] = extra[n]; });
       var r = await fetch(caminho, { method: method, headers: h, body: corpo == null ? undefined : corpo, signal: ctl.signal, cache: 'no-store' });
       var j = null; try { j = await r.json(); } catch (e) { j = null; }
       return { status: r.status, json: j };
@@ -139,6 +140,8 @@
   }
   function temPendente(c, id) { return st.queue.some(function (q) { return q.coll === c && q.id === id; }); }
   function novoId() { var a = new Uint8Array(10); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return (b % 36).toString(36); }).join(''); }
+  // chave de operação (X-Op): gerada ao enfileirar e mandada em toda tentativa; o servidor não grava duas vezes
+  function novaChave() { var a = new Uint8Array(12); crypto.getRandomValues(a); return 'op' + Array.prototype.map.call(a, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); }
 
   // fotosAdd / fotosRemove: acrescenta ou retira da lista (o servidor faz o mesmo)
   function mesclarFotos(atual, data) {
@@ -153,7 +156,7 @@
     if (op === 'delete') delete st.cache[c][id];
     else if (op === 'set') st.cache[c][id] = clone(mesclarFotos({}, data));
     else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(mesclarFotos(st.cache[c][id], data)));
-    st.queue.push({ op: op, coll: c, id: id, data: op === 'delete' ? null : clone(data) });
+    st.queue.push({ op: op, coll: c, id: id, data: op === 'delete' ? null : clone(data), chave: novaChave() });
     var gravado = salvar(true); notificar([c]); pill(); setTimeout(function () { tick(true); }, 50);
     return gravado;
   }
@@ -227,8 +230,22 @@
   var rodando = false, outra = false, pediuChave = false;
   // O servidor recusou de vez (sem permissão, serviço excluído, formato não aceito…): o item sai da fila
   // para não travar o que vem atrás, mas fica guardado no aparelho e aparece em "Conexão".
-  // 401 (chave), 408/429 (aguardar) e 5xx (servidor) continuam na fila e tentam de novo.
-  function recusaDefinitiva(s) { return s >= 400 && s < 500 && s !== 401 && s !== 408 && s !== 429; }
+  // 401 (chave), 408/423/429 (aguardar: tempo, servidor ocupado ou em manutenção) e 5xx (servidor) continuam na fila e
+  // tentam de novo. 409 de versão (outra pessoa gravou antes) é recusa definitiva, com aviso na tela.
+  function esperarETentar(s) { return s === 401 || s === 408 || s === 423 || s === 429 || s >= 500 || s === 0; }
+  function recusaDefinitiva(s) { return s >= 400 && s < 500 && !esperarETentar(s); }
+  // aviso que aparece por cima da tela por alguns segundos (a fila não tem tela própria)
+  function avisoTela(texto, ms) {
+    try {
+      if (typeof window.toast === 'function' && !window.KL_CAMPO) { window.toast(texto); return; }
+      var d = document.createElement('div');
+      d.setAttribute('role', 'status');
+      d.setAttribute('style', 'position:fixed;left:16px;right:16px;bottom:72px;z-index:120;margin:0 auto;max-width:520px;background:#3b3026;color:#fff;border-radius:10px;padding:12px 14px;font:14px var(--font-body,system-ui);box-shadow:0 4px 16px rgba(0,0,0,.25)');
+      d.textContent = texto;
+      document.body.appendChild(d);
+      setTimeout(function () { d.remove(); }, ms || 8000);
+    } catch (e) { }
+  }
   async function recusar(q, r) {
     var item = { em: new Date().toISOString(), status: r.status, motivo: (r.json && (r.json.mensagem || r.json.erro)) || '', op: q.op, coll: q.coll, id: q.id, data: q.data };
     if (q.op === 'foto') {
@@ -243,6 +260,11 @@
     if (st.recusados.length > 100) st.recusados.splice(0, st.recusados.length - 100);
     st.queue.shift();
     await salvar(true);
+    if (r.status === 409 && r.json && r.json.erro === 'versao') {
+      // a tela passa a mostrar o que está no servidor (se nada mais deste registro espera envio)
+      if (q.coll && st.cache[q.coll] && !temPendente(q.coll, q.id)) { if (r.json.atual == null) delete st.cache[q.coll][q.id]; else st.cache[q.coll][q.id] = r.json.atual; await salvar(true); notificar([q.coll]); }
+      avisoTela('Não gravado: ' + (r.json.mensagem || 'este registro mudou enquanto você editava.') + ' A tela foi atualizada com o que está no servidor.', 10000);
+    }
   }
   async function enviarFila() {
     while (st.queue.length) {
@@ -255,9 +277,12 @@
           if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); await trocaTmp(q.tmp, r.json.id); continue; }
         } else if (q.op === 'fotodel') {
           r = await net('DELETE', '/api/foto/' + encodeURIComponent(q.id));
-          if (r.status < 500 && r.status !== 401) { st.queue.shift(); await salvar(true); continue; }
+          if (!esperarETentar(r.status)) { st.queue.shift(); await salvar(true); continue; }
         } else {
-          r = await net('POST', '/api/op', JSON.stringify({ op: q.op, coll: q.coll, id: q.id, data: q.data }), 'application/json');
+          // fila de antes da chave de operação: ganha uma agora e guarda (as próximas tentativas mandam a mesma)
+          if (!q.chave) { q.chave = novaChave(); await salvar(true); }
+          var extra = q.versao != null ? { 'x-op': q.chave, 'x-versao': String(q.versao) } : { 'x-op': q.chave };
+          r = await net('POST', APP ? '/api/op?xop=' + q.chave : '/api/op', JSON.stringify({ op: q.op, coll: q.coll, id: q.id, data: q.data }), 'application/json', undefined, extra);
           if (r.status === 200) { st.queue.shift(); await salvar(true); continue; }
         }
         if (r && r.status === 401) { st.auth = true; return false; }
@@ -289,6 +314,14 @@
     if (r.status !== 200 || !r.json) throw new Error('resposta');
     st.auth = false;
     var j = r.json, tocadas = [];
+    if (j.versao) versaoServidor(j.versao);
+    // o perfil mudou (o servidor recorta de outro jeito): pega a lista inteira e larga o que não pode mais ver
+    if (j.recorte && st.recorte && j.recorte !== st.recorte && !j.full) {
+      var ra = await net('GET', '/api/all');
+      if (ra.status !== 200 || !ra.json) throw new Error('resposta');
+      j = { seq: ra.json.seq, full: true, cols: ra.json.cols, recorte: ra.json.recorte, versao: ra.json.versao };
+    }
+    if (j.recorte) st.recorte = j.recorte;
     if (j.full) {
       COLS.forEach(function (c) {
         var novo = (j.cols && j.cols[c]) || {};
@@ -303,6 +336,60 @@
     st.online = true;
     if (tocadas.length) notificar(tocadas);
   }
+  // ---------- versão do programa no servidor (§13.7) ----------
+  // Guarda a versão da primeira resposta; quando o servidor é atualizado, a tela recarrega sozinha assim que a fila
+  // estiver vazia (com alterações esperando envio, avisa e espera elas chegarem). No app Android a tela vem do próprio app.
+  function versaoServidor(v) {
+    if (!st.versao) { st.versao = v; return; }
+    if (v === st.versao || APP || st.recarregar) return;
+    st.versao = v; // uma recarga por versão nova (se o navegador não recarregar, não insiste a cada volta)
+    st.recarregar = true;
+    if (st.queue.length) avisoTela('O Klistocch foi atualizado no servidor. A tela vai recarregar assim que as alterações pendentes forem enviadas.', 5000);
+    recarregarSePuder();
+  }
+  // A regra (pura, testada em tools/teste-fase1.js): com versão nova, recarrega só sem alteração na fila, sem estar saindo e
+  // SEM formulário aberto com alteração não salva (a tela diz por window.klAlteracaoPendente()). Formulário sujo: adia e
+  // mostra "Há uma versão nova; salve e clique para atualizar"; fechado ou salvo, recarrega na volta seguinte.
+  function regraRecarga(e) {
+    if (!e.recarregar) return 'nada';
+    if (e.fila || e.saindo) return 'esperar_fila';
+    if (e.formularioSujo) return 'adiar_formulario';
+    return 'recarregar';
+  }
+  function formularioSujo() { try { return typeof window.klAlteracaoPendente === 'function' && !!window.klAlteracaoPendente(); } catch (e) { return false; } }
+  function recarregarAgora() {
+    st.recarregar = false;
+    try { if (st.faixaVersao) { st.faixaVersao.remove(); st.faixaVersao = null; } } catch (e) { }
+    salvar(true).then(function () { try { location.reload(); } catch (e) { } });
+  }
+  // faixa fixa (não some sozinha) com o botão; sem tela (testes) fica só o aviso
+  function avisoVersaoAdiada() {
+    var texto = 'Há uma versão nova; salve e clique para atualizar.';
+    if (st.avisouAdiada) return;
+    st.avisouAdiada = true;
+    try {
+      if (!document.body || !document.createElement) { avisoTela(texto, 10000); return; }
+      var d = document.createElement('div');
+      d.setAttribute('role', 'status');
+      d.setAttribute('style', 'position:fixed;left:16px;right:16px;bottom:16px;z-index:121;margin:0 auto;max-width:520px;background:#3b3026;color:#fff;border-radius:10px;padding:10px 14px;font:14px var(--font-body,system-ui);box-shadow:0 4px 16px rgba(0,0,0,.25);display:flex;gap:10px;align-items:center');
+      var t = document.createElement('span'); t.textContent = texto; t.style.flex = '1';
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Atualizar';
+      b.setAttribute('style', 'background:#fff;color:#3b3026;border:0;border-radius:8px;padding:6px 12px;font:inherit;font-weight:600;cursor:pointer');
+      b.onclick = function () { if (st.queue.length) { avisoTela('Ainda há alterações sendo enviadas. Aguarde um instante e clique de novo.', 5000); return; } recarregarAgora(); };
+      d.appendChild(t); d.appendChild(b); document.body.appendChild(d);
+      st.faixaVersao = d;
+    } catch (e) { avisoTela(texto, 10000); }
+  }
+  function recarregarSePuder() {
+    var r = regraRecarga({ recarregar: st.recarregar, fila: st.queue.length, saindo: st.saindo, formularioSujo: st.recarregar && formularioSujo() });
+    if (r === 'adiar_formulario') { avisoVersaoAdiada(); return; }
+    if (r !== 'recarregar') return;
+    recarregarAgora();
+  }
+  window.KlNet.versao = function () { return st.versao || ''; };
+  window.KlNet.regraRecarga = regraRecarga;
+  window.KlNet.atualizarAgora = function () { if (st.recarregar && !st.queue.length) recarregarAgora(); };
+
   async function tick(forcar) {
     if (rodando) { outra = true; return; }
     rodando = true;
@@ -316,6 +403,7 @@
       rodando = false;
       if (!st.pronto) { st.pronto = true; notificar(); }
       pill();
+      recarregarSePuder();
       if (outra) { outra = false; setTimeout(function () { tick(); }, 100); }
     }
   }
@@ -496,7 +584,7 @@
     var e = await idbGet('kv', 'estado');
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
-      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = e.seq || 0; st.temCache = true;
+      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = e.seq || 0; st.recorte = e.recorte || ''; st.temCache = true;
       for (var i = 0; i < st.queue.length; i++) {
         var q = st.queue[i];
         if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
@@ -504,7 +592,7 @@
     }
     if (st.temCache) { st.pronto = true; notificar(); }
     // a tela precisa saber se o servidor está na nuvem (login, backup, textos)
-    if (!APP) net('GET', '/api/ping').then(function (r) { if (r.json && r.json.nuvem) window.KL_NUVEM = true; }, function () { });
+    if (!APP) net('GET', '/api/ping').then(function (r) { if (r.json && r.json.nuvem) window.KL_NUVEM = true; if (r.json && r.json.versao) versaoServidor(r.json.versao); }, function () { });
     function inicia() { pill(); tick(true); setInterval(function () { tick(); }, 3000); }
     if (document.body) inicia(); else document.addEventListener('DOMContentLoaded', inicia);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(true); });

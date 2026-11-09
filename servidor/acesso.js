@@ -14,6 +14,10 @@
  *  - Dois papéis (modelo do SGPC): 'admin' cuida das configurações (banco, certificado, nota fiscal, backup, usuários,
  *    importação) e 'escritorio' usa o sistema (clientes, projetos, notas, financeiro) sem mexer nas configurações.
  *    Precisa ficar sempre pelo menos um administrador. Quem já existia antes dos papéis é administrador.
+ *  - Perfil (§6 e §13.6 do projeto do financeiro): diz o que cada um vê e faz no dinheiro. Prontos: 'admin' (tudo),
+ *    'financeiro' e 'escritorio'; a empresa pode criar outros em cfg.perfis [{id, nome, perms}] (e mudar os dois prontos
+ *    que não são de administrador). Perfil desconhecido fica sem nenhuma permissão, nunca "sem restrição". O papel segue
+ *    o perfil: perfil 'admin' = papel 'admin'; qualquer outro = papel 'escritorio'. Mudar o perfil derruba as sessões.
  *  - O primeiro usuário vem só das variáveis KLISTOCCH_ADMIN_USUARIO/_SENHA, e só quando o arquivo de usuários nem existe.
  *    Arquivo danificado nunca vira "primeiro acesso": recupera da cópia (.bak) ou fica sem login até alguém restaurar.
  */
@@ -26,6 +30,33 @@ const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const DIA = 24 * 3600 * 1000;
 const INATIVA = 30 * DIA, MAXIMA = 90 * DIA;
 const COOKIE = 'kl_sessao';
+
+// permissões do dinheiro (o servidor aplica: recorte de /api/all, /api/changes, /api/export e as rotas que gravam)
+const PERMISSOES = ['fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.aprovar', 'fin.config', 'proj.custo'];
+const NOME_PERMISSAO = {
+  'fin.receber': 'Plano de pagamento do projeto e receber parcelas',
+  'fin.ver': 'Ver todo o financeiro (saldos, contas a pagar, extrato, relatórios)',
+  'fin.pagar': 'Lançar e pagar contas',
+  'fin.estornar': 'Estornar, cancelar e renegociar',
+  'fin.aprovar': 'Aprovar pagamento acima do limite',
+  'fin.config': 'Fechar e reabrir mês, contas bancárias, categorias e encargos',
+  'proj.custo': 'Custo e margem do projeto (preço das notas de compra)',
+};
+const PERFIS_PADRAO = {
+  admin: { id: 'admin', nome: 'Administrador', perms: PERMISSOES.slice() },
+  financeiro: { id: 'financeiro', nome: 'Financeiro', perms: ['fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.config', 'proj.custo'] },
+  escritorio: { id: 'escritorio', nome: 'Escritório', perms: ['fin.receber'] },
+};
+const perfilIdOk = (id) => /^[a-z0-9_-]{2,40}$/.test(String(id || ''));
+// perfis valendo: os prontos + os da empresa (cfg.perfis). O de administrador não muda.
+function perfisDe(lista) {
+  const r = { admin: PERFIS_PADRAO.admin, financeiro: PERFIS_PADRAO.financeiro, escritorio: PERFIS_PADRAO.escritorio };
+  for (const p of Array.isArray(lista) ? lista : []) {
+    if (!p || !perfilIdOk(p.id) || p.id === 'admin') continue;
+    r[p.id] = { id: p.id, nome: String(p.nome || p.id).slice(0, 60), perms: (Array.isArray(p.perms) ? p.perms : []).filter((x) => PERMISSOES.includes(x)), personalizado: !PERFIS_PADRAO[p.id] };
+  }
+  return r;
+}
 
 class ErroAcesso extends Error {
   constructor(codigo, mensagem, status) { super(mensagem); this.codigo = codigo; this.status = status || 400; }
@@ -108,9 +139,14 @@ function criar(dir, opcoes) {
   const avisar = opcoes.avisar || ((t) => console.error('AVISO: ' + t));
   const ARQ_U = path.join(dir, 'usuarios.json');
   const ARQ_S = path.join(dir, 'sessoes.json');
-  let usuarios = {}; // usuario → { nome, papel ('admin' | 'escritorio'), hash, criadoEm, ultimoAcesso, senhaEm }
+  let usuarios = {}; // usuario → { nome, papel ('admin' | 'escritorio'), perfil, hash, criadoEm, ultimoAcesso, senhaEm }
   const PAPEIS = ['admin', 'escritorio'];
   const papelDe = (reg) => (reg && reg.papel === 'escritorio' ? 'escritorio' : 'admin');
+  const perfis = () => perfisDe(typeof opcoes.perfis === 'function' ? opcoes.perfis() : opcoes.perfis);
+  // perfil do usuário: administrador é sempre 'admin'; escritório sem perfil (antes dos perfis) = 'escritorio'
+  const perfilDe = (reg) => (papelDe(reg) === 'admin' ? 'admin' : (reg.perfil && reg.perfil !== 'admin' ? reg.perfil : 'escritorio'));
+  const permsDe = (reg) => { const p = perfis()[perfilDe(reg)]; return p ? p.perms.slice() : []; };
+  const nomePerfil = (id) => { const p = perfis()[id]; return p ? p.nome : 'Perfil removido (sem permissões)'; };
   const admins = () => Object.values(usuarios).filter((r) => papelDe(r) === 'admin').length;
   let sessoes = {};  // sha256(token) → { u, c, v, ip, ag }
   let problema = '';
@@ -135,6 +171,12 @@ function criar(dir, opcoes) {
     }
   }
   try { sessoes = fs.existsSync(ARQ_S) ? (lerJson(ARQ_S).sessoes || {}) : {}; } catch (e) { sessoes = {}; } // sessões perdidas: só pedem login de novo
+  // usuário de antes dos perfis ganha o perfil do papel (escritório → 'escritorio', administrador → 'admin')
+  if (!problema) {
+    let migrou = false;
+    for (const reg of Object.values(usuarios)) if (reg && reg.perfil !== perfilDe(reg)) { reg.perfil = perfilDe(reg); migrou = true; }
+    if (migrou) { try { gravarJsonComCopia(ARQ_U, { usuarios }); } catch (e) { avisar('Não consegui gravar os perfis dos usuários: ' + e.message); } }
+  }
 
   function gravarUsuarios() { gravarJsonComCopia(ARQ_U, { usuarios }); }
   let tmrS = null;
@@ -189,12 +231,31 @@ function criar(dir, opcoes) {
     const agora = Date.now();
     if (!usuarios[s.u] || agora - s.v > INATIVA || agora - s.c > MAXIMA) { delete sessoes[k]; agendarSessoes(); return null; }
     if (agora - s.v > 10 * 60000) { s.v = agora; agendarSessoes(); }
-    return { usuario: s.u, nome: usuarios[s.u].nome, papel: papelDe(usuarios[s.u]), admin: papelDe(usuarios[s.u]) === 'admin' };
+    const reg = usuarios[s.u];
+    return { usuario: s.u, nome: reg.nome, papel: papelDe(reg), admin: papelDe(reg) === 'admin', perfil: perfilDe(reg), perfilNome: nomePerfil(perfilDe(reg)), perms: permsDe(reg) };
   }
   function exigeAdmin(quem) { if (!usuarios[quem] || papelDe(usuarios[quem]) !== 'admin') throw new ErroAcesso('so_admin', 'Só um administrador pode mexer nos usuários.', 403); }
   function sair(token) { if (token && sessoes[sha(token)]) { delete sessoes[sha(token)]; gravarSessoes(); } }
   function lista() {
-    return Object.keys(usuarios).sort().map((u) => ({ usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '' }));
+    return Object.keys(usuarios).sort().map((u) => ({ usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), perfil: perfilDe(usuarios[u]), perfilNome: nomePerfil(perfilDe(usuarios[u])), perms: permsDe(usuarios[u]), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '' }));
+  }
+  // perfis para a tela escolher, com as permissões em português
+  function listaPerfis() {
+    return Object.values(perfis()).map((p) => ({ id: p.id, nome: p.nome, personalizado: !!p.personalizado, perms: p.perms.slice(), permsNomes: p.perms.map((x) => NOME_PERMISSAO[x] || x) }));
+  }
+  // {perfil} ou, de telas antigas, {papel}: devolve {papel, perfil} já conferidos
+  function papelPerfil(m, atual) {
+    if (m.perfil != null) {
+      const id = String(m.perfil);
+      if (!perfis()[id]) throw new ErroAcesso('perfil', 'Perfil inválido.', 422);
+      return { papel: id === 'admin' ? 'admin' : 'escritorio', perfil: id };
+    }
+    if (m.papel != null) {
+      if (!PAPEIS.includes(m.papel)) throw new ErroAcesso('papel', 'Papel inválido: administrador ou escritório.', 422);
+      if (m.papel === 'admin') return { papel: 'admin', perfil: 'admin' };
+      return { papel: 'escritorio', perfil: atual && papelDe(atual) === 'escritorio' ? perfilDe(atual) : 'escritorio' };
+    }
+    return null;
   }
   function adicionar(m, quem) {
     if (problema) throw new ErroAcesso('usuarios_danificados', problema, 503);
@@ -204,8 +265,8 @@ function criar(dir, opcoes) {
     if (usuarios[u]) throw new ErroAcesso('existe', 'Já existe o usuário ' + u + '.', 409);
     const e = senhaOk(m.senha);
     if (e) throw new ErroAcesso('senha_fraca', e, 422);
-    if (m.papel != null && !PAPEIS.includes(m.papel)) throw new ErroAcesso('papel', 'Papel inválido: administrador ou escritório.', 422);
-    usuarios[u] = { nome: String(m.nome || u).trim().slice(0, 60) || u, papel: m.papel === 'admin' ? 'admin' : 'escritorio', hash: hashSenha(m.senha), criadoEm: new Date().toISOString(), senhaEm: new Date().toISOString() };
+    const pp = papelPerfil(m, null) || { papel: 'escritorio', perfil: 'escritorio' };
+    usuarios[u] = { nome: String(m.nome || u).trim().slice(0, 60) || u, papel: pp.papel, perfil: pp.perfil, hash: hashSenha(m.senha), criadoEm: new Date().toISOString(), senhaEm: new Date().toISOString() };
     gravarUsuarios();
     return lista();
   }
@@ -226,23 +287,23 @@ function criar(dir, opcoes) {
     u = nomeUsuario(u);
     const reg = usuarios[u];
     if (!reg) throw new ErroAcesso('nao_encontrado', 'Usuário não encontrado.', 404);
-    if (m.papel != null) {
-      if (!PAPEIS.includes(m.papel)) throw new ErroAcesso('papel', 'Papel inválido: administrador ou escritório.', 422);
-      if (papelDe(reg) === 'admin' && m.papel !== 'admin' && admins() <= 1) throw new ErroAcesso('ultimo', 'Precisa ficar pelo menos um administrador.', 409);
-    }
+    const pp = papelPerfil(m, reg);
+    if (pp && papelDe(reg) === 'admin' && pp.papel !== 'admin' && admins() <= 1) throw new ErroAcesso('ultimo', 'Precisa ficar pelo menos um administrador.', 409);
     if (m.senha != null && m.senha !== '') { const e = senhaOk(m.senha); if (e) throw new ErroAcesso('senha_fraca', e, 422); }
     if (m.nome != null && !String(m.nome).trim()) throw new ErroAcesso('nome', 'Informe o nome.', 422);
     // tudo conferido: aplica
     if (m.nome != null) reg.nome = String(m.nome).trim().slice(0, 60);
-    if (m.papel != null) reg.papel = m.papel;
+    // mudou o perfil (ou o papel): as sessões dele caem e ele entra de novo com as permissões novas
+    const mudouPerfil = !!pp && (pp.perfil !== perfilDe(reg) || pp.papel !== papelDe(reg));
+    if (pp) { reg.papel = pp.papel; reg.perfil = pp.perfil; }
     let derrubou = false;
     if (m.senha != null && m.senha !== '') {
       reg.hash = hashSenha(m.senha); reg.senhaEm = new Date().toISOString();
       for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k];
       derrubou = true;
     }
-    if (m.papel != null && m.papel !== 'admin') for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k]; // deixa de ser admin: entra de novo com o papel novo
-    gravarUsuarios(); if (derrubou || m.papel != null) gravarSessoes();
+    if (mudouPerfil) { for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k]; derrubou = true; }
+    gravarUsuarios(); if (derrubou) gravarSessoes();
     return lista();
   }
   // troca a própria senha: confere a atual e derruba as outras sessões
@@ -260,9 +321,9 @@ function criar(dir, opcoes) {
   function encerrar() { clearInterval(tmrLimpa); if (tmrS) gravarSessoes(); }
 
   return {
-    login, sessao, sair, lista, adicionar, remover, alterar, trocarSenha, encerrar,
+    login, sessao, sair, lista, listaPerfis, adicionar, remover, alterar, trocarSenha, encerrar,
     problema: () => problema, temUsuarios: () => Object.keys(usuarios).length > 0,
   };
 }
 
-module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar };
+module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar, PERMISSOES, NOME_PERMISSAO, PERFIS_PADRAO, perfisDe };

@@ -61,6 +61,22 @@ test('Simples (CSOSN 102) valida',{ skip: semXmllint },  () => {
   validar(r.xml);
 });
 
+test('Simples com crédito (CSOSN 101): pCredSN e vCredICMSSN no grupo ICMSSN101, válido no XSD', { skip: semXmllint }, () => {
+  const r = gerarXmlNfe({ ...base, emitente: { ...base.emitente, crt: 1 }, itens: [{ ...base.itens[1], icms: { csosn: '101', origem: 0, aliquotaCredito: 0.0256, valorCredito: 7.04 } }] });
+  assert.match(r.xml, /<ICMSSN101><orig>0<\/orig><CSOSN>101<\/CSOSN><pCredSN>2\.5600<\/pCredSN><vCredICMSSN>7\.04<\/vCredICMSSN><\/ICMSSN101>/);
+  assert.match(r.xml, /<vICMS>0\.00<\/vICMS>/);
+  validar(r.xml);
+  assert.throws(() => gerarXmlNfe({ ...base, emitente: { ...base.emitente, crt: 1 }, itens: [{ ...base.itens[1], icms: { csosn: '101', origem: 0, aliquotaCredito: 0, valorCredito: 0 } }] }), /CSOSN 101/);
+});
+
+test('Simples 103, 300 e 400 saem no grupo ICMSSN102 com o próprio código e validam', { skip: semXmllint }, () => {
+  for (const csosn of ['103', '300', '400'] as const) {
+    const r = gerarXmlNfe({ ...base, emitente: { ...base.emitente, crt: 1 }, itens: [{ ...base.itens[1], icms: { csosn, origem: 0 } }] });
+    assert.ok(r.xml.includes(`<ICMSSN102><orig>0</orig><CSOSN>${csosn}</CSOSN></ICMSSN102>`));
+    validar(r.xml);
+  }
+});
+
 test('CNPJ alfanumérico: dígitos verificadores, chave de 44 caracteres e XML válido no XSD',{ skip: semXmllint },  () => {
   assert.ok(cnpjValido('11222333000181'));
   assert.ok(!cnpjValido('11222333000182'));

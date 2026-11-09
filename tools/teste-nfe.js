@@ -124,7 +124,7 @@ function fim(codigo) {
   r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p2' });
   ok('CPF inválido: recusa antes de gastar número', r.s === 422 && /CPF/.test(r.j.mensagem), r.t);
   r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p6' });
-  ok('cliente de outro estado: recusa com mensagem', r.s === 422 && /fora do Paran/.test(r.j.mensagem), r.t);
+  ok('cliente de outro estado sem código IBGE: recusa antes de gastar número, dizendo onde corrigir', r.s === 422 && /IBGE/.test(r.j.mensagem) && /Clientes/.test(r.j.mensagem), r.t);
   r = await pedido('GET', '/api/fiscal/config');
   ok('número não avançou com as recusas', r.j.proximoNumero === 2, r.t);
 
@@ -189,10 +189,47 @@ function fim(codigo) {
     ok('outro computador do escritório (chave principal) pode emitir', r.s === 200, r.t);
   } else console.log('(sem IP de rede: testes de papel pulados)');
 
+  // ---------- impostos e operações: 6107, 6101 e CSOSN 101 direto na SEFAZ (a simulada confere o XML no XSD) ----------
+  r = await pedido('GET', '/api/fiscal/config');
+  ok('instalação que já emitia: tabela com a linha padrão (102/49 sem fim) e a operação 5101/6101/6107', r.j.linhas.length === 1 && r.j.linhas[0].csosn === '102' && r.j.linhas[0].pisCofinsCst === '49' && !r.j.linhas[0].fim &&
+    r.j.operacoes.length === 1 && r.j.operacoes[0].cfopNaoContribuinte === '6107' && r.j.operacoes[0].cfopContribuinte === '6101', r.t.slice(0, 300));
+  const linhaPadrao = r.j.linhas[0];
+  r = await pedido('POST', '/api/fiscal/config', { linhas: [linhaPadrao, Object.assign({}, linhaPadrao, { id: 'dup', nome: 'Duplicada', inicio: '2026-01-01' })] });
+  ok('linhas iguais com vigências que se cruzam: recusado', r.s === 422 && /cruzam/.test(r.j.mensagem), r.t);
+  r = await pedido('POST', '/api/fiscal/config', { linhas: [linhaPadrao, { id: 'cred', nome: 'Revenda no PR com crédito', operacaoId: '*', uf: 'PR', destino: 'contribuinte', inicio: '2026-01-01', csosn: '101', creditoAliq: '', pisCofinsCst: '49' }] });
+  ok('CSOSN 101 sem alíquota do crédito: recusado', r.s === 422 && /alíquota do crédito/.test(r.j.mensagem), r.t);
+  r = await pedido('POST', '/api/fiscal/config', { linhas: [linhaPadrao, { id: 'cred', nome: 'Revenda no PR com crédito', operacaoId: '*', uf: 'PR', destino: 'contribuinte', inicio: '2026-01-01', csosn: '101', creditoAliq: 2.56, pisCofinsCst: '49' }] });
+  ok('linha 101 (crédito 2,56%) para contribuinte do PR gravada', r.s === 200 && r.j.linhas.length === 2 && r.j.linhas[1].creditoAliq === 2.56, r.t);
+  await pedido('POST', '/api/op', { op: 'update', coll: 'clientes', id: 'c4', data: { codIbge: '4209102' } });
+  await op('clientes', 'c5', { nome: 'Moveis Revenda SC Ltda', tipoPessoa: 'PJ', cpfCnpj: '12ABC34501DE35', indIe: 1, ie: '254123456', revenda: true, endereco: 'Rua D, 40', bairro: 'Centro', cidade: 'Joinville', uf: 'SC', cep: '89201000', codIbge: '4209102' });
+  await op('clientes', 'c6', { nome: 'Loja Revenda PR Ltda', tipoPessoa: 'PJ', cpfCnpj: '11222333000181', indIe: 1, ie: '9044016688', revenda: true, endereco: 'Rua E, 50', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR', cep: '80020000' });
+  await op('projetos', 'p7', { clienteId: 'c5', nome: 'Balcões para revenda', valor: 9000, status: 'producao' });
+  await op('projetos', 'p8', { clienteId: 'c6', nome: 'Armários para revenda', valor: 1000, status: 'producao' });
+  r = await pedido('POST', '/api/fiscal/rascunho', { projetoId: 'p6' });
+  ok('rascunho para SC sem IE: CFOP 6107 explicado', r.s === 200 && !r.j.problemas.length && r.j.cfop.cfop === '6107' && r.j.idDest === 2 && /não contribuinte/.test(r.j.cfop.motivo), r.t);
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p6' });
+  const ch6 = r.j && r.j.id;
+  ok('6107 (outra UF, não contribuinte): SEFAZ autoriza, XML com idDest 2', r.s === 200 && r.j.status === 'autorizada' && r.j.numero === 5 && r.j.itens[0].cfop === '6107', r.t);
+  r = await pedido('GET', '/api/fiscal/xml/' + ch6);
+  ok('XML do 6107: idDest 2, indIEDest 9, sem grupo de DIFAL', /<idDest>2<\/idDest>/.test(r.t) && /<CFOP>6107<\/CFOP>/.test(r.t) && /<indIEDest>9<\/indIEDest>/.test(r.t) && !/ICMSUFDest/.test(r.t), r.t.slice(0, 200));
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p7' });
+  const ch7 = r.j && r.j.id;
+  ok('6101 (outra UF, contribuinte com IE, CNPJ alfanumérico): SEFAZ autoriza', r.s === 200 && r.j.status === 'autorizada' && r.j.numero === 6 && r.j.itens[0].cfop === '6101', r.t);
+  r = await pedido('GET', '/api/fiscal/xml/' + ch7);
+  ok('XML do 6101: CNPJ alfanumérico, indIEDest 1 com a IE e indFinal 0', /<CNPJ>12ABC34501DE35<\/CNPJ>/.test(r.t) && /<indIEDest>1<\/indIEDest><IE>254123456<\/IE>/.test(r.t) && /<indFinal>0<\/indFinal>/.test(r.t) && /<CSOSN>102<\/CSOSN>/.test(r.t), r.t.slice(0, 200));
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p8' });
+  const ch8 = r.j && r.j.id;
+  ok('CSOSN 101 (revenda no PR): SEFAZ autoriza e a nota guarda o crédito por item', r.s === 200 && r.j.status === 'autorizada' && r.j.numero === 7 && r.j.impostos && r.j.impostos.itens[0].creditoIcms === 25.6 && r.j.impostos.itens[0].icms === 0, r.t);
+  r = await pedido('GET', '/api/fiscal/xml/' + ch8);
+  ok('XML do 101: pCredSN e vCredICMSSN e o texto do crédito nas informações complementares', /<ICMSSN101><orig>0<\/orig><CSOSN>101<\/CSOSN><pCredSN>2\.5600<\/pCredSN><vCredICMSSN>25\.60<\/vCredICMSSN><\/ICMSSN101>/.test(r.t) && /credito de ICMS no valor de R\$ 25,60; correspondente a aliquota de 2,56%/.test(r.t), r.t.slice(0, 200));
+  r = await pedido('GET', '/api/all');
+  const n1 = r.j.cols.notasFiscais[ch6];
+  ok('impostos gravados na nota: ICMS 0 (102), PIS/COFINS 0 e DAS estimado pela alíquota do mês', n1 && n1.impostos && n1.impostos.itens[0].icms === 0 && n1.impostos.itens[0].pis === 0 && n1.impostos.aliquotaDas > 0 && n1.impostos.totais.dasEstimado === Math.round(2100 * n1.impostos.aliquotaDas * 100) / 100, JSON.stringify(n1 && n1.impostos));
+
   // religa o servidor: número e notas continuam
   srv.kill(); await sleep(800); ligar();
   r = { s: 0 }; for (let i = 0; i < 40 && r.s !== 200; i++) { await sleep(250); r = await pedido('GET', '/api/fiscal/config'); }
-  ok('depois de religar o próximo número continua 5', r.j && r.j.proximoNumero === 5, r.t);
+  ok('depois de religar o próximo número continua 8 e a tabela de impostos fica', r.j && r.j.proximoNumero === 8 && r.j.linhas.length === 2, r.t);
   if (!/SEFAZ simulada/.test(logSim) || falhas) console.log(log.slice(-2000));
   console.log(falhas ? falhas + ' falha(s).' : 'NF-e: tudo certo.');
   fim(falhas ? 1 : 0);

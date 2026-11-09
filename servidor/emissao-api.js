@@ -163,7 +163,7 @@ async function enviar(ctx, nota, dados, dica, devolver) {
 }
 
 /*
- * Emissão pelo provedor. h: { rascunho, dadosNfe, reservarNumero, dica } (de emissor.js, para não duplicar a regra).
+ * Emissão pelo provedor. h: { rascunho, dadosNfe, registro, reservarNumero, dica } (de emissor.js, para não duplicar a regra).
  */
 async function emitir(ctx, projetoId, ajustes, h) {
   const doProjeto = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.projetoId === projetoId);
@@ -189,10 +189,11 @@ async function emitir(ctx, projetoId, ajustes, h) {
   const id = novaRef();
   // os dados ficam guardados: um reenvio manda exatamente a mesma nota
   gravar(ctx, id + '-dados.json', JSON.stringify(dados));
+  const reg = h.registro(ctx, r); // itens e impostos por item (emissor.registroNota)
   const nota = {
     id, provedor: prov, projetoId, clienteId: r.clienteId, numero, serie: r.serie, ambiente: r.ambiente, status: 'enviando', cStat: '', xMotivo: 'Enviando ao provedor.',
-    protocolo: '', chave: '', emitidaEm: emissao, valor: r.item.valor, destinatario: r.destinatario.nome,
-    itens: [{ descricao: r.item.descricao, ncm: r.item.ncm, cfop: r.item.cfop, csosn: r.item.csosn, valor: r.item.valor }],
+    protocolo: '', chave: '', emitidaEm: emissao, valor: reg.valor, destinatario: r.destinatario.nome,
+    itens: reg.itens, impostos: reg.impostos, operacao: reg.operacao, idDest: reg.idDest, indFinal: reg.indFinal,
     parcelas: r.parcelas, meioPagamento: r.meioPagamento, xmlArquivo: '', pdfArquivo: '', eventos: [],
   };
   ctx.aplicar('set', 'notasFiscais', id, nota);

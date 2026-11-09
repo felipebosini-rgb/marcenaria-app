@@ -322,6 +322,10 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .cc-arqs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .modal:has(.custo){width:min(1040px,100%)}
 .custo .tbl input,.custo .tbl select{min-width:0;width:100%;padding:6px 8px;font-size:14px}
+/* tabelas editáveis da nota fiscal (itens, operações, impostos): rolam dentro da caixa no celular */
+.tbl-ed input,.tbl-ed select{min-width:5.5em;width:100%;padding:6px 8px;font-size:14px}
+.tbl-ed input[type=radio]{min-width:0;width:auto}
+.tbl-ed select{min-width:9em}.tbl-ed .fc-l-nome,.tbl-ed .fc-o-nome,.tbl-ed .fc-o-nat,.tbl-ed .nf-i-desc{min-width:13em}.tbl-ed .fc-l-csosn,.tbl-ed .fc-l-pis{min-width:15em}.tbl-ed input[type=date]{min-width:10em}
 .custo .tbl .cs-mat{min-width:190px}
 .custo .tbl .cs-qtd{width:90px}.custo .tbl .cs-preco{width:100px}
 .custo-res{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px}
@@ -514,7 +518,7 @@ function projById(id){return S.projetos.find(function(p){return p.id===id})}
 
 /* ---------- badges ---------- */
 function badge(cls,t){return '<span class="badge '+cls+'">'+esc(t)+'</span>'}
-function fmtDoc(d){d=String(d).replace(/\D/g,'');return d.length===11?d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/,'$1.$2.$3-$4'):d.length===14?d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5'):d}
+function fmtDoc(d){d=String(d).toUpperCase().replace(/[^0-9A-Z]/g,'');return /^\d{11}$/.test(d)?d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/,'$1.$2.$3-$4'):d.length===14?d.replace(/(\w{2})(\w{3})(\w{3})(\w{4})(\w{2})/,'$1.$2.$3/$4-$5'):d}
 function enderecoCompleto(c){
   var l1=[c.endereco,c.complemento].filter(Boolean).join(', ');
   var l2=[c.bairro,[c.cidade,c.uf].filter(Boolean).join('/')].filter(Boolean).join(' · ');
@@ -781,6 +785,11 @@ function renderSide(){
 }
 
 /* ---------- render geral ---------- */
+// permissões do perfil (nuvem, /api/sessao). No computador do servidor vale tudo. Só esconde o que o perfil não usa:
+// quem decide é o servidor (403), a tela não mostra erro por isso.
+S.perms=null;
+function temPerm(x){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return false}return S.perms.indexOf(x)>=0}
+function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.finRes=null;S.precif=null;render()}else S.permsPedido=false},function(){S.permsPedido=false})}
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
@@ -836,8 +845,12 @@ function openModal(html){
   lockScroll();
   var f=$('#modal input:not([type=hidden]):not([type=checkbox]):not([type=file]),#modal textarea,#modal select');
   if(f&&!(window.matchMedia&&matchMedia('(pointer:coarse)').matches))f.focus();
+  S.modalFoto=modalCampos();
 }
-function closeModal(){$('#modal').innerHTML='';lockScroll()}
+function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;lockScroll()}
+// valores dos campos da janela aberta: a recarga por versão nova (web/shim.js) não joga fora formulário com alteração
+function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
+window.klAlteracaoPendente=function(){var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
 function fld(id,label,inner,hint){return '<div class="fld"><label for="'+id+'">'+label+'</label>'+inner+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'}
 function actions(del,okTxt){
   return '<div class="actions">'+(del||'')+'<span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(okTxt||'Salvar')+'</button></div>';
@@ -853,8 +866,13 @@ function modalCliente(id){
     '<div class="two">'+fld('f-tp','Tipo','<select id="f-tp" name="tipoPessoa">'+opt('PF','Pessoa física',!pj)+opt('PJ','Pessoa jurídica',pj)+'</select>')+
     fld('f-doc','CPF ou CNPJ','<input id="f-doc" name="cpfCnpj" type="text" inputmode="numeric" autocomplete="off" value="'+esc(v.cpfCnpj)+'">','Obrigatório para emitir boleto.')+'</div>'+
     fld('f-nome',pj?'Razão social ou nome fantasia':'Nome completo','<input id="f-nome" name="nome" type="text" required autocomplete="off" value="'+esc(v.nome)+'">')+
-    '<div class="two">'+fld('f-rg',pj?'Inscrição estadual':'RG','<input id="f-rg" name="rgIe" type="text" value="'+esc(v.rgIe)+'">')+
+    '<div class="two"><div id="w-rg"'+(pj?' hidden':'')+'>'+fld('f-rg','RG','<input id="f-rg" name="rgIe" type="text" value="'+esc(pj?'':v.rgIe)+'">')+'</div>'+
     fld('f-nasc',pj?'Data de abertura':'Data de nascimento','<input id="f-nasc" name="nascimento" type="date" value="'+esc(v.nascimento)+'">')+'</div>'+
+    '<h3 class="fs-h">Dados para a nota fiscal</h3>'+
+    '<div class="two">'+fld('f-indie','Inscrição estadual (ICMS)','<select id="f-indie" name="indIe">'+opt('','Automático (empresa com IE = contribuinte)',v.indIe==null||v.indIe==='')+opt('9','Não contribuinte (pessoa física ou empresa sem IE)',String(v.indIe)==='9')+opt('1','Contribuinte (tem inscrição estadual)',String(v.indIe)==='1')+opt('2','Isento de inscrição estadual',String(v.indIe)==='2')+'</select>','Decide o CFOP da venda para outro estado: com IE 6101, sem IE 6107.')+
+    fld('f-ie','Número da inscrição estadual','<input id="f-ie" name="ie" type="text" inputmode="numeric" autocomplete="off" value="'+esc(v.ie!=null&&v.ie!==''?v.ie:(pj&&!/^isent/i.test(String(v.rgIe||''))?v.rgIe:''))+'">','Obrigatório para contribuinte.')+'</div>'+
+    '<label class="chk"><input type="checkbox" id="f-rev" name="revenda"'+(v.revenda?' checked':'')+'> Compra para revender ou industrializar (não é consumidor final)</label>'+
+    '<p class="hint">Só para empresa com inscrição estadual. É o caso em que a nota pode dar crédito de ICMS ao cliente (CSOSN 101).</p>'+
     '<h3 class="fs-h">Contato</h3>'+
     '<div class="two">'+fld('f-tel','Telefone / WhatsApp','<input id="f-tel" name="telefone" type="tel" value="'+esc(v.telefone)+'">')+
     fld('f-mail','E-mail','<input id="f-mail" name="email" type="email" autocomplete="off" value="'+esc(v.email)+'">')+'</div>'+
@@ -865,6 +883,7 @@ function modalCliente(id){
     fld('f-bai','Bairro','<input id="f-bai" name="bairro" type="text" value="'+esc(v.bairro)+'">')+'</div>'+
     '<div class="two">'+fld('f-cid','Cidade','<input id="f-cid" name="cidade" type="text" value="'+esc(v.cidade)+'">')+
     fld('f-uf','UF','<select id="f-uf" name="uf"><option value="">—</option>'+uf.map(function(x){return opt(x,x,v.uf===x)}).join('')+'</select>')+'</div>'+
+    fld('f-ibge','Código IBGE da cidade','<input id="f-ibge" name="codIbge" type="text" inputmode="numeric" maxlength="7" value="'+esc(v.codIbge)+'">','7 números (Curitiba 4106902). "Buscar CEP" preenche sozinho. A nota fiscal precisa dele.')+
     '<h3 class="fs-h">Comercial</h3>'+
     '<label class="chk"><input type="checkbox" id="f-ind" name="indicacao"'+(v.indicacao?' checked':'')+'> Veio por indicação</label>'+
     '<div id="w-ind"'+(v.indicacao?'':' hidden')+'>'+fld('f-indby','Indicado por','<input id="f-indby" name="indicadoPor" type="text" value="'+esc(v.indicadoPor)+'">')+'</div>'+
@@ -992,19 +1011,25 @@ function cpfValido(d){
   for(var t=9;t<11;t++){var s=0;for(var i=0;i<t;i++)s+=Number(d[i])*(t+1-i);var r=(s*10)%11;if(r===10)r=0;if(r!==Number(d[t]))return false}
   return true;
 }
+// CNPJ numérico ou alfanumérico (a partir de 07/2026): 12 posições [0-9A-Z] e 2 dígitos; cada caractere vale o código ASCII − 48
 function cnpjValido(d){
-  if(!/^\d{14}$/.test(d)||/^(\d)\1{13}$/.test(d))return false;
-  var w1=[5,4,3,2,9,8,7,6,5,4,3,2],w2=[6,5,4,3,2,9,8,7,6,5,4,3,2];
-  function dv(n,w){var s=0;for(var i=0;i<w.length;i++)s+=Number(n[i])*w[i];var r=s%11;return r<2?0:11-r}
-  return dv(d,w1)===Number(d[12])&&dv(d,w2)===Number(d[13]);
+  d=String(d||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
+  if(!/^[0-9A-Z]{12}\d{2}$/.test(d)||/^(\d)\1{13}$/.test(d))return false;
+  var v=d.split('').map(function(c){return c.charCodeAt(0)-48});
+  function dv(n){var s=0,p=n-7;for(var i=0;i<n;i++){s+=v[i]*p--;if(p<2)p=9}var r=s%11;return r<2?0:11-r}
+  return dv(12)===v[12]&&dv(13)===v[13];
 }
 async function subCliente(f){
   var fd=formObj(f),id=f.dataset.id,inad=fd.get('inadimplente')==='on',ind=fd.get('indicacao')==='on';
-  var tp=fd.get('tipoPessoa')==='PJ'?'PJ':'PF',doc=String(fd.get('cpfCnpj')||'').replace(/\D/g,''),cep=String(fd.get('cep')||'').replace(/\D/g,'');
-  if(doc&&!(tp==='PF'?cpfValido(doc):cnpjValido(doc))){toast(tp==='PF'?'CPF inválido. Confira os números.':'CNPJ inválido. Confira os números.');return false}
+  var tp=fd.get('tipoPessoa')==='PJ'?'PJ':'PF',doc=String(fd.get('cpfCnpj')||'').toUpperCase().replace(tp==='PJ'?/[^0-9A-Z]/g:/\D/g,''),cep=String(fd.get('cep')||'').replace(/\D/g,'');
+  if(doc&&!(tp==='PF'?cpfValido(doc):cnpjValido(doc))){toast(tp==='PF'?'CPF inválido: os dígitos verificadores não batem. Confira os números.':'CNPJ inválido: os dígitos verificadores não batem. Confira (o CNPJ novo pode ter letras nas 12 primeiras posições).');return false}
   if(cep&&cep.length!==8){toast('CEP deve ter 8 números.');return false}
   var t=function(n){return String(fd.get(n)||'').trim()};
-  var data={tipoPessoa:tp,cpfCnpj:doc,rgIe:t('rgIe'),nascimento:fd.get('nascimento')||'',nome:t('nome'),telefone:t('telefone'),email:t('email'),
+  var indIe=t('indIe'),ie=/^isent/i.test(t('ie'))?'ISENTO':t('ie').replace(/\D/g,''),ibge=t('codIbge').replace(/\D/g,'');
+  if(indIe==='1'&&(!ie||ie==='ISENTO')){toast('Cliente contribuinte precisa do número da inscrição estadual (ou escolha "isento" ou "não contribuinte").');return false}
+  if(ie&&ie!=='ISENTO'&&(ie.length<2||ie.length>14)){toast('A inscrição estadual tem de 2 a 14 números.');return false}
+  if(ibge&&ibge.length!==7){toast('O código IBGE da cidade tem 7 números. Use "Buscar CEP".');return false}
+  var data={tipoPessoa:tp,cpfCnpj:doc,rgIe:tp==='PJ'?ie:t('rgIe'),ie:ie,indIe:indIe?Number(indIe):null,revenda:fd.get('revenda')==='on',codIbge:ibge,nascimento:fd.get('nascimento')||'',nome:t('nome'),telefone:t('telefone'),email:t('email'),
     cep:cep,endereco:t('endereco'),complemento:t('complemento'),bairro:t('bairro'),cidade:t('cidade'),uf:t('uf'),
     indicacao:ind,indicadoPor:ind?t('indicadoPor'):'',inadimplente:inad,devido:inad?num(fd.get('devido')):null,obs:t('obs')};
   if(!data.nome)return false;
@@ -1162,6 +1187,15 @@ async function act(a,el,e){
     case 'fiscal-salvar':fiscalSalvar(el,false);break;
     case 'fiscal-testar':fiscalSalvar(el,true);break;
     case 'fiscal-inutilizar':fiscalInutilizar(el);break;
+    case 'fc-op-add':fcLe();S.fcOps.push({id:'op'+Date.now().toString(36),nome:'',naturezaOperacao:'',cfopInterna:'5101',cfopContribuinte:'6101',cfopNaoContribuinte:'6107',padrao:!S.fcOps.length});fcDesenha();break;
+    case 'fc-op-del':fcLe();S.fcOps.splice(Number(el.dataset.i),1);if(S.fcOps.length&&!S.fcOps.some(function(o){return o.padrao}))S.fcOps[0].padrao=true;fcDesenha();break;
+    case 'fc-lin-add':fcLe();S.fcLinhas.push({id:'l'+Date.now().toString(36),nome:'',operacaoId:'*',uf:'*',destino:'*',inicio:todayISO(),fim:'',csosn:'102',creditoAliq:null,pisCofinsCst:'49'});fcDesenha();break;
+    case 'fc-lin-del':fcLe();S.fcLinhas.splice(Number(el.dataset.i),1);fcDesenha();break;
+    case 'fc-gerar-seg':{var a8=new Uint8Array(24);crypto.getRandomValues(a8);var sg=Array.prototype.map.call(a8,function(b){return ('0'+b.toString(16)).slice(-2)}).join('');var se=$('#fc-fo-w');if(se){se.type='text';se.value=sg}toast('Segredo gerado: copie para o gatilho da Focus e salve.');break}
+    case 'nf-recalc':nfRecalc();break;
+    case 'nf-it-add':{var tb=$('#nf-its');if(tb){tb.insertAdjacentHTML('beforeend',nfItRow({descricao:'',ncm:'',quantidade:1,valorUnitario:''},tb.children.length));}break}
+    case 'nf-it-del':{var rr=el.closest('tr');if(rr&&rr.parentNode.children.length>1)rr.remove();break}
+    case 'nf-imp':{var fin=$('#nf-imp-in');if(fin)fin.click();break}
     case 'pg-add':$('#pg-rows').insertAdjacentHTML('beforeend',pgRow());pgSum();break;
     case 'pg-del':{var rw=el.closest('.pg-row');if(rw)rw.remove();pgSum();break}
     case 'pg-hoje':{var r2=el.closest('.pg-row');if(r2){r2.querySelector('[name=pg_pago]').value=todayISO()}break}
@@ -1173,7 +1207,7 @@ async function act(a,el,e){
     case 'material':if(id)modalMaterial(id);break;
     case 'del-material':if(window.confirm('Excluir esta matéria-prima?')){await save(function(){return db.doc('materiais/'+id).delete()},'Matéria-prima excluída.');closeModal()}break;
     case 'ligar-item':modalLigar(el.dataset.ch,Number(el.dataset.n));break;
-    case 'custo':modalCusto(id);break;
+    case 'custo':if(temPerm('proj.custo'))modalCusto(id);break;
     case 'custo-add':if(S.custo){custoLe();S.custo.c.itens.push({desc:'',origem:'manual',materialId:null,qtd:1});custoDesenha()}break;
     case 'custo-del':if(S.custo){custoLe();S.custo.c.itens.splice(Number(el.dataset.i),1);custoDesenha()}break;
     case 'custo-auto':if(S.custo){custoLe();var ia=S.custo.c.itens[Number(el.dataset.i)];if(ia)delete ia.qtdManual;custoDesenha()}break;
@@ -1234,6 +1268,7 @@ document.addEventListener('change',function(e){
   if(t.id==='cs-marg'||t.id==='cs-com'){precifSalvar();return}
   if(t.id==='fin-mes'){S.finMes=t.value;S.finRes=null;renderContent();return}
   if(t.dataset&&t.dataset.acPapel){acessoPapel(t);return}
+  if(t.dataset&&t.dataset.acPerfil){acessoPerfil(t);return}
   if(t.dataset&&t.dataset.gcalcal){
     saveCfg({gcal:{calendarId:t.value}},'Agenda escolhida. Use Sincronizar para mover os compromissos.');return;
   }
@@ -1255,6 +1290,11 @@ document.addEventListener('change',function(e){
     custoLe();custoDesenha();return;
   }
   if(t.id==='f-ind')$('#w-ind').hidden=!t.checked;
+  if(t.id==='f-tp'){var wr=$('#w-rg');if(wr)wr.hidden=t.value==='PJ'}
+  if(t.id==='f-cid'){var ib=$('#f-ibge');if(ib)ib.value=''} // outra cidade: o código IBGE antigo não vale mais
+  if(t.classList&&t.classList.contains('fc-l-csosn')){var cr=t.closest('tr')&&t.closest('tr').querySelector('.fc-l-cred');if(cr){cr.disabled=t.value!=='101';if(t.value!=='101')cr.value=''}return}
+  if(t.id==='nf-op'){nfRecalc();return}
+  if(t.id==='nf-imp-in'){var fi=t.files[0],pi=t.dataset.p;t.value='';if(fi)nfImportar(pi,fi);return}
   if(t.id==='f-inad')$('#w-inad').hidden=!t.checked;
   if(t.id==='f-st'){
     $('#w-fech').hidden=t.value==='orcamento';
@@ -1387,17 +1427,22 @@ function acessoCarregar(){
   Promise.all([window.KlNet.api('GET','/api/sessao'),window.KlNet.api('GET','/api/usuarios'),window.KlNet.api('GET','/api/info')]).then(function(rs){
     var b=$('#ac-box');if(!b)return;
     if(rs[0].status!==200){b.innerHTML='<p class="muted small">Não foi possível ler os usuários.</p>';return}
-    var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],inf=rs[2].json||{},adm=!!eu.admin;
+    var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],pfs=(rs[1].json&&rs[1].json.perfis)||[],inf=rs[2].json||{},adm=!!eu.admin;
     if(S.euAdmin!==adm){S.euAdmin=adm;render();return}
     var PAPEL={admin:'Administrador',escritorio:'Escritório'};
+    // perfil: o que cada um vê e faz no financeiro (o servidor aplica; aqui só mostra e, para o administrador, troca)
+    var PF={};pfs.forEach(function(p){PF[p.id]=p});
+    var pfNome=function(u){var p=PF[u.perfil];return p?(p.nome+(p.personalizado?' (personalizado)':'')):(u.perfilNome||'Sem perfil')};
+    var pfPerms=function(u){var p=PF[u.perfil],L=p?p.permsNomes:[];if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão do financeiro.'};
+    var pfOpts=function(u){return pfs.map(function(p){return opt(p.id,p.nome+(p.personalizado?' (personalizado)':''),u.perfil===p.id)}).join('')};
     b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3>'+(adm?'<p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p>':'<p class="small muted">A chave dos celulares fica com o administrador.</p>')+'</div>'+
-      '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · '+esc(PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
-      '<h3>Usuários do escritório</h3><p class="hint">Administrador: configura banco, certificado, nota fiscal, backup e usuários. Escritório: usa o sistema (clientes, projetos, notas, financeiro) sem mexer nas configurações.</p><div class="small">'+us.map(function(u){
+      '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · perfil '+esc(eu.perfilNome||PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
+      '<h3>Usuários do escritório</h3><p class="hint">O perfil diz o que cada pessoa vê e faz. Administrador: tudo, inclusive banco, certificado, nota fiscal, backup e usuários. Financeiro: todo o dinheiro (receber, pagar, saldos, custos), sem as configurações. Escritório: clientes, projetos, agenda e compras, recebe as parcelas dos projetos, mas não vê contas a pagar nem o preço das notas de compra. Só o administrador muda o perfil; quem tem o perfil mudado precisa entrar de novo.</p><div class="small">'+us.map(function(u){
         var eh=u.usuario===eu.usuario;
-        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:4px 0;flex-wrap:wrap"><span style="flex:1"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · '+esc(PAPEL[u.papel]||'')+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'</span>'+
-          (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-papel="'+esc(u.usuario)+'" aria-label="Papel de '+esc(u.usuario)+'">'+opt('escritorio','Escritório',u.papel==='escritorio')+opt('admin','Administrador',u.papel==='admin')+'</select><button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
+        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span></span>'+
+          (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-perfil="'+esc(u.usuario)+'" aria-label="Perfil de '+esc(u.usuario)+'">'+pfOpts(u)+'</select><button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
       (adm?'<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
-      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Papel','<select id="ac-p" name="papel">'+opt('escritorio','Escritório',true)+opt('admin','Administrador')+'</select>')+'</div>'+
+      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Perfil','<select id="ac-p" name="perfil">'+pfOpts({perfil:'escritorio'})+'</select>')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>':'')+
       '<form data-form="ac-senha" style="margin-top:10px"><h3>Trocar minha senha</h3><div class="two">'+fld('ac-atual','Senha atual','<input id="ac-atual" name="atual" type="password" autocomplete="current-password">')+fld('ac-nova','Senha nova','<input id="ac-nova" name="nova" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. Os outros computadores em que você entrou vão pedir a senha de novo.')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Trocar senha</button></div></form>';
@@ -1406,7 +1451,7 @@ function acessoCarregar(){
 function acessoNovo(f){
   var fd=formObj(f);
   // fica na tela (não é janela): devolve false para o botão voltar ao normal
-  return cobrApi('POST','/api/usuarios',{nome:String(fd.get('nome')||'').trim(),usuario:String(fd.get('usuario')||'').trim(),senha:String(fd.get('senha')||''),papel:String(fd.get('papel')||'escritorio')}).then(function(r){if(r){toast('Usuário adicionado.');acessoCarregar()}return false});
+  return cobrApi('POST','/api/usuarios',{nome:String(fd.get('nome')||'').trim(),usuario:String(fd.get('usuario')||'').trim(),senha:String(fd.get('senha')||''),perfil:String(fd.get('perfil')||'escritorio')}).then(function(r){if(r){toast('Usuário adicionado.');acessoCarregar()}return false});
 }
 function acessoSenha(f){
   var fd=formObj(f);
@@ -1414,6 +1459,10 @@ function acessoSenha(f){
 }
 function acessoPapel(el){
   cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPapel),{papel:el.value}).then(function(r){if(r)toast('Papel alterado.');acessoCarregar()});
+}
+function acessoPerfil(el){
+  if(!window.confirm('Mudar o perfil de '+el.dataset.acPerfil+'? A pessoa vai precisar entrar de novo.')){acessoCarregar();return}
+  cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPerfil),{perfil:el.value}).then(function(r){if(r)toast('Perfil alterado. A pessoa entra de novo com as permissões novas.');acessoCarregar()});
 }
 function acessoRedefinir(el){
   var s=window.prompt('Nova senha para '+el.dataset.u+' (pelo menos 10 caracteres). A pessoa vai precisar entrar de novo.');
@@ -1675,6 +1724,7 @@ function buscarCep(){
     if(j.bairro)$('#f-bai').value=j.bairro;
     if(j.localidade)$('#f-cid').value=j.localidade;
     if(j.uf)$('#f-uf').value=j.uf;
+    if(j.ibge&&$('#f-ibge'))$('#f-ibge').value=j.ibge;
     toast('Endereço preenchido. Confira o número e o complemento.');
   }).catch(function(){toast('Não foi possível consultar o CEP. Verifique a internet.')});
 }
@@ -1738,7 +1788,7 @@ function modBtns(p){
   if(S.canWrite&&modOn('agenda')&&(p.status==='producao'||p.status==='instalacao'))h+='<button class="btn sm" data-action="agendar" data-id="'+esc(p.id)+'">Agendar</button>';
   if(!window.KL_CAMPO){
     h+='<button class="btn sm" data-action="arquivos" data-id="'+esc(p.id)+'">Arquivos'+((p.arquivos||[]).length?' ('+p.arquivos.length+')':'')+'</button>';
-    if(S.canWrite)h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+(p.custo&&p.custo.total?'Custo '+money(p.custo.total):'Custo')+'</button>';
+    if(S.canWrite&&temPerm('proj.custo'))h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+(p.custo&&p.custo.total?'Custo '+money(p.custo.total):'Custo')+'</button>';
     if(S.canWrite&&modOn('fiscal')&&p.status!=='orcamento')h+='<button class="btn sm" data-action="nota" data-id="'+esc(p.id)+'">Nota fiscal '+notaBadge(p)+'</button>';
   }
   return h;
@@ -1810,26 +1860,64 @@ function nfDesenha(pid,r){
     c.innerHTML=h;return;
   }
   if(aberta){c.innerHTML=h+'<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>';return}
-  var d=r.destinatario,en=d.endereco,it=r.item;
+  var d=r.destinatario,en=d.endereco,L2=r.itens&&r.itens.length?r.itens:[{descricao:r.item.descricao,ncm:r.item.ncm,quantidade:1,valorUnitario:r.item.valor}];
+  var lin=r.linha,cf=r.cfop||{cfop:r.item.cfop,motivo:''},tot=r.totais||{};
+  var IND={1:'contribuinte (IE '+esc(d.ie||'')+')',2:'isento de IE',9:'não contribuinte'};
   if(r.problemas.length)h+='<div class="banner warn" style="display:block"><b>Antes de emitir:</b><ul style="margin:4px 0 0 18px;padding:0">'+r.problemas.map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul></div>';
   h+=r.avisos.map(function(x){return '<div class="banner">'+esc(x)+'</div>'}).join('');
   h+='<form data-form="nota" data-id="'+esc(pid)+'">'+
     '<div class="two"><div><div class="small muted">Emitente</div><div><b>'+esc(r.emitente.razaoSocial||'—')+'</b><br><span class="small">CNPJ '+esc(fmtDoc(r.emitente.cnpj||''))+' · IE '+esc(r.emitente.ie||'—')+'</span></div></div>'+
-    '<div><div class="small muted">Cliente</div><div><b>'+esc(d.nome)+'</b><br><span class="small">'+(d.tipo==='PJ'?'CNPJ ':'CPF ')+esc(fmtDoc(d.documento||''))+'<br>'+esc([en.logradouro,en.numero].filter(Boolean).join(', '))+' · '+esc(en.bairro)+' · '+esc(en.municipio)+'/'+esc(en.uf)+'</span></div></div></div>'+
-    (en.uf==='PR'?fld('nf-cmun','Código IBGE da cidade do cliente','<input id="nf-cmun" name="codMunicipio" type="text" inputmode="numeric" maxlength="7" value="'+esc(en.codMunicipio)+'">','Curitiba é 4106902. Fica guardado no cadastro do cliente.'):'')+
-    '<h3 style="margin:14px 0 6px">Produto</h3>'+fld('nf-desc','Descrição','<input id="nf-desc" name="descricao" type="text" maxlength="120" value="'+esc(it.descricao)+'">')+
-    '<div class="two">'+fld('nf-ncm','NCM','<input id="nf-ncm" name="ncm" type="text" inputmode="numeric" maxlength="10" value="'+esc(it.ncm)+'">','9403.40.00 cozinha · 9403.50.00 dormitório · 9403.60.00 demais.')+fld('nf-val','Valor (R$)','<input id="nf-val" name="valor" type="number" min="0.01" step="0.01" inputmode="decimal" value="'+esc(it.valor)+'">')+'</div>'+
-    '<div class="two">'+fld('nf-cfop','CFOP','<input id="nf-cfop" name="cfop" type="text" inputmode="numeric" maxlength="4" value="'+esc(it.cfop)+'">','5101: venda de produção própria dentro do PR.')+fld('nf-csosn','CSOSN (Simples Nacional)','<input id="nf-csosn" type="text" value="'+esc(it.csosn)+'" disabled>','102: sem permissão de crédito. PIS/COFINS CST '+esc(r.pisCofinsCst)+'.')+'</div>'+
+    '<div><div class="small muted">Cliente</div><div><b>'+esc(d.nome)+'</b><br><span class="small">'+(d.tipo==='PJ'?'CNPJ ':'CPF ')+esc(fmtDoc(d.documento||''))+' · '+(IND[d.indIe]||'')+(d.indFinal===0?' · compra para revenda':' · consumidor final')+'<br>'+esc([en.logradouro,en.numero].filter(Boolean).join(', '))+' · '+esc(en.bairro)+' · '+esc(en.municipio)+'/'+esc(en.uf)+'</span></div></div></div>'+
+    fld('nf-cmun','Código IBGE da cidade do cliente','<input id="nf-cmun" name="codMunicipio" type="text" inputmode="numeric" maxlength="7" value="'+esc(en.codMunicipio)+'">','Curitiba é 4106902. Fica guardado no cadastro do cliente.')+
+    ((r.operacoes||[]).length>1?fld('nf-op','Operação fiscal','<select id="nf-op" name="operacaoId">'+r.operacoes.map(function(o){return opt(o.id,o.nome+(o.padrao?' (padrão)':''),r.operacao&&r.operacao.id===o.id)}).join('')+'</select>','Muda a natureza da operação e os CFOP (Configurações → Nota fiscal eletrônica → Operações).'):'')+
+    '<h3 style="margin:14px 0 6px">Itens</h3><div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Descrição</th><th>NCM</th><th class="r">Qtd.</th><th class="r">Valor unitário (R$)</th><th></th></tr></thead><tbody id="nf-its">'+L2.map(function(x,i){return nfItRow(x,i)}).join('')+'</tbody></table></div>'+
+    '<div class="card-actions"><button type="button" class="btn sm" data-action="nf-it-add">+ Item</button></div>'+
+    '<p class="hint">9403.40.00 cozinha · 9403.50.00 dormitório · 9403.60.00 demais. Para dividir o projeto (cozinha, dormitório…), acrescente itens: a soma vira o valor da nota.</p>'+
+    '<div class="two">'+fld('nf-desc-v','Desconto na nota (R$)','<input id="nf-desc-v" name="desconto" type="number" min="0" step="0.01" inputmode="decimal" value="'+esc(r.desconto||'')+'">')+fld('nf-frete','Frete cobrado na nota (R$)','<input id="nf-frete" name="frete" type="number" min="0" step="0.01" inputmode="decimal" value="'+esc(r.frete||'')+'">','Divididos entre os itens pelo valor de cada um; o último fica com os centavos que sobram.')+'</div>'+
+    '<div class="two">'+fld('nf-cfop','CFOP','<input id="nf-cfop" name="cfop" type="text" inputmode="numeric" maxlength="4" data-auto="'+esc(cf.automatico||cf.cfop||'')+'" value="'+esc(cf.cfop||'')+'">',esc(cf.motivo||''))+
+    fld('nf-csosn','Impostos (regra da tabela)','<input id="nf-csosn" type="text" value="'+esc(lin?'CSOSN '+lin.csosn+(lin.csosn==='101'?' · crédito '+String(lin.creditoAliq).replace('.',',')+'%':'')+' · PIS/COFINS '+lin.pisCofinsCst:'Sem regra vigente')+'" disabled>',lin?'Linha "'+esc(lin.nome||lin.id)+'". Mude em Configurações → Nota fiscal eletrônica → Impostos.':'Cadastre uma linha em Configurações → Nota fiscal eletrônica → Impostos.')+'</div>'+
+    '<div class="banner" style="display:block"><b>Valor da nota: '+money(tot.valorNota||0)+'</b>'+(tot.desconto||tot.frete?' <span class="small">(produtos '+money(tot.produtos)+(tot.desconto?' − desconto '+money(tot.desconto):'')+(tot.frete?' + frete '+money(tot.frete):'')+')</span>':'')+
+      '<details style="margin-top:6px"><summary class="small">Como o CFOP e os impostos foram calculados</summary><ul class="small" style="margin:6px 0 0 18px;padding:0">'+(r.explicacao||[]).map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul></details>'+
+      '<div class="card-actions" style="margin-top:6px"><button type="button" class="btn sm" data-action="nf-recalc">Atualizar cálculo</button></div></div>'+
     '<h3 style="margin:14px 0 6px">Pagamento</h3>'+fld('nf-meio','Meio de pagamento','<select id="nf-meio" name="meioPagamento">'+Object.keys(r.meios).map(function(k){return opt(k,r.meios[k],k===r.meioPagamento)}).join('')+'</select>')+
     (r.parcelas.length?'<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Duplicata</th><th>Vencimento</th><th class="r">Valor</th></tr></thead><tbody>'+r.parcelas.map(function(x){return '<tr><td>'+String(x.numero).padStart(3,'0')+' · '+esc(x.tipo)+(x.paga?' (paga)':'')+'</td><td>'+fmtDate(x.vencimento)+'</td><td class="r num">'+money(x.valor)+'</td></tr>'}).join('')+'</tbody></table></div><p class="hint">As parcelas vão na nota como duplicatas. A nota registra a cobrança; a baixa do boleto não muda a nota.</p>':'<p class="hint">Sem parcelas: a nota sai à vista.</p>')+
-    fld('nf-inf','Informações complementares','<textarea id="nf-inf" name="informacoesComplementares" rows="2" maxlength="2000">'+esc(r.informacoesComplementares)+'</textarea>')+
-    '<p class="hint">NF-e '+(r.ambiente===2?'de <b>homologação (teste, sem valor fiscal)</b>':'de <b>produção</b>')+' · série '+esc(r.serie)+' · número '+esc(r.proximoNumero)+'. CFOP, CSOSN, NCM e textos são padrões: confirme com o contador.</p>'+
-    '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button>'+(r.problemas.length?'':'<button class="btn primary" type="submit">Emitir NF-e</button>')+'</div></form>';
+    fld('nf-inf','Informações complementares','<textarea id="nf-inf" name="informacoesComplementares" rows="2" maxlength="5000">'+esc(r.informacoesComplementares)+'</textarea>',r.textoObrigatorio?'Vai na frente, obrigatório'+(r.textoCredito?' (crédito do CSOSN 101 e Simples)':' (Simples Nacional)')+': '+esc(r.textoObrigatorio)+' Seu texto pode ter até '+esc(r.limiteLivre)+' caracteres.':(r.textoCredito?'Vai junto, obrigatório no CSOSN 101: '+esc(r.textoCredito):''))+
+    '<p class="hint">NF-e '+(r.ambiente===2?'de <b>homologação (teste, sem valor fiscal)</b>':'de <b>produção</b>')+' · série '+esc(r.serie)+' · número '+esc(r.proximoNumero)+'. CFOP, CSOSN, NCM e textos vêm das tabelas de Configurações: confirme com o contador.</p>'+
+    '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button>'+(r.problemas.length?'':'<button class="btn primary" type="submit">Emitir NF-e</button>')+'</div></form>'+
+    (r.provedor==='focus'?'<p class="hint" style="margin-top:10px">Já emitiu a nota deste projeto em outro sistema? <button type="button" class="btn sm" data-action="nf-imp">Importar XML autorizado</button> (pela Focus NFe: depois dá para cancelar ou corrigir por aqui).<input type="file" id="nf-imp-in" data-p="'+esc(pid)+'" accept=".xml,application/xml,text/xml" hidden></p>':'');
   c.innerHTML=h;
+}
+function nfItRow(x,i){
+  return '<tr class="nf-it"><td><input class="nf-i-desc" type="text" maxlength="120" aria-label="Descrição do item '+(i+1)+'" value="'+esc(x.descricao||'')+'"></td>'+
+    '<td><input class="nf-i-ncm" type="text" inputmode="numeric" maxlength="10" aria-label="NCM" value="'+esc(x.ncm||'')+'" style="width:9em"></td>'+
+    '<td class="r"><input class="nf-i-qtd" type="number" min="0" step="any" inputmode="decimal" aria-label="Quantidade" value="'+esc(x.quantidade==null?1:x.quantidade)+'" style="width:5em"></td>'+
+    '<td class="r"><input class="nf-i-val" type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="Valor unitário" value="'+esc(x.valorUnitario==null?'':x.valorUnitario)+'" style="width:8em"></td>'+
+    '<td><button type="button" class="btn sm" data-action="nf-it-del" aria-label="Tirar o item">×</button></td></tr>';
 }
 function nfAjustes(f){
   var fd=formObj(f),g=function(n){return String(fd.get(n)==null?'':fd.get(n)).trim()};
-  return {item:{descricao:g('descricao'),ncm:g('ncm').replace(/\D/g,''),cfop:g('cfop').replace(/\D/g,''),valor:num(g('valor'))},destinatario:{codMunicipio:g('codMunicipio').replace(/\D/g,'')},meioPagamento:g('meioPagamento'),informacoesComplementares:g('informacoesComplementares')};
+  var rows=Array.prototype.slice.call(f.querySelectorAll('tr.nf-it')).map(function(tr){var v=function(c){var e=tr.querySelector(c);return e?e.value.trim():''};return {descricao:v('.nf-i-desc'),ncm:v('.nf-i-ncm').replace(/\D/g,''),quantidade:num(v('.nf-i-qtd')),valorUnitario:num(v('.nf-i-val'))}});
+  var cfE=f.querySelector('#nf-cfop'),cf=g('cfop').replace(/\D/g,''),auto=cfE?cfE.dataset.auto:'';
+  var a={destinatario:{codMunicipio:g('codMunicipio').replace(/\D/g,'')},meioPagamento:g('meioPagamento'),informacoesComplementares:g('informacoesComplementares'),desconto:num(g('desconto')),frete:num(g('frete'))};
+  if(g('operacaoId'))a.operacaoId=g('operacaoId');
+  // um item: o caminho de sempre (item); mais de um: a lista. CFOP só vai quando foi trocado à mão.
+  if(rows.length===1&&(rows[0].quantidade==null||rows[0].quantidade===1))a.item={descricao:rows[0].descricao,ncm:rows[0].ncm,valor:rows[0].valorUnitario,cfop:cf&&cf!==auto?cf:''};
+  else{a.itens=rows;a.item={cfop:cf&&cf!==auto?cf:''}}
+  return a;
+}
+function nfRecalc(){
+  var f=document.querySelector('form[data-form="nota"]');if(!f)return;
+  var pid=f.dataset.id;
+  nfApi('POST','/api/fiscal/rascunho',{projetoId:pid,ajustes:nfAjustes(f)}).then(function(r){if(r)nfDesenha(pid,r)});
+}
+function nfImportar(pid,arq){
+  if(arq.size>2*1024*1024){toast('Arquivo grande demais para um XML de NF-e.');return}
+  var rd=new FileReader();
+  rd.onload=function(){
+    var b=new Uint8Array(rd.result),bin='';for(var i=0;i<b.length;i++)bin+=String.fromCharCode(b[i]);
+    nfApi('POST','/api/fiscal/importar',{projetoId:pid,xmlB64:btoa(bin)}).then(function(n){if(n){toast('NF-e nº '+n.numero+' importada.');nfGuarda(n);if($('#nf-corpo'))modalNota(pid)}});
+  };
+  rd.readAsArrayBuffer(arq);
 }
 async function subNota(f){
   var pid=f.dataset.id;
@@ -1859,10 +1947,12 @@ function nfAcao(a,el){
 
 function fiscalCfgHTML(){
   var t=function(id,l,attr,hint){return fld(id,l,'<input id="'+id+'" type="text" '+(attr||'')+'>',hint)};
-  return '<h2>Nota fiscal eletrônica (NF-e)</h2><div class="banner"><span>A NF-e do móvel sai por um provedor (Focus NFe ou Nuvem Fiscal), que guarda o certificado A1, assina e fala com a SEFAZ, ou direto na SEFAZ do Paraná. Os padrões abaixo (CFOP, CSOSN, NCM, textos) são sugestões para marcenaria no Simples Nacional: <b>confirme com o contador</b> antes de usar em produção. '+(naNuvem()?'':'Configure pelo computador do servidor.')+'</span></div>'+
+  return '<h2>Nota fiscal eletrônica (NF-e)</h2><div class="banner"><span>A NF-e do móvel sai por um provedor (Focus NFe ou Nuvem Fiscal), que guarda o certificado A1, assina e fala com a SEFAZ, ou direto na SEFAZ do Paraná. As tabelas abaixo (operações com o CFOP, impostos com o CSOSN, NCM e textos) começam com sugestões para marcenaria no Simples Nacional: <b>confirme com o contador</b> antes de usar em produção. '+(naNuvem()?'':'Configure pelo computador do servidor.')+'</span></div>'+
     '<div id="fc-box"><h3>Como a nota é emitida</h3><div class="two">'+fld('fc-prov','Modo de emissão','<select id="fc-prov">'+opt('','Escolha')+opt('focus','Focus NFe (API)')+opt('nuvemfiscal','Nuvem Fiscal (API)')+opt('sefaz','Direto na SEFAZ (sem provedor)')+'</select>')+'<p class="hint" id="fc-prov-d" style="align-self:end"></p></div>'+
     '<div id="fc-focus" hidden><div class="two">'+fld('fc-fo-h','Token de homologação (Focus)','<input id="fc-fo-h" type="password" autocomplete="off">','Painel da Focus → Empresas → sua empresa → Tokens.')+fld('fc-fo-p','Token de produção (Focus)','<input id="fc-fo-p" type="password" autocomplete="off">')+'</div>'+
-      '<p class="hint">Na Focus, cadastre a empresa e envie o certificado A1 pelo painel deles. Cada ambiente tem o seu token.</p></div>'+
+      '<p class="hint">Na Focus, cadastre a empresa e envie o certificado A1 pelo painel deles. Cada ambiente tem o seu token.</p>'+
+      '<div class="two">'+fld('fc-fo-w','Segredo do aviso (opcional)','<input id="fc-fo-w" type="password" autocomplete="off" spellcheck="false"> <button type="button" class="btn sm" data-action="fc-gerar-seg">Gerar segredo</button>','Pelo menos 32 letras e números. Para apagar, digite um traço (-).')+
+      '<p class="hint" style="align-self:end">Aviso (webhook): na Focus, crie um gatilho do evento NF-e para <b id="fc-wh-url"></b> com o cabeçalho <b>X-Focus-Webhook</b> igual a este segredo. O aviso só faz o Klistocch consultar a nota na hora; sem ele, a consulta é sozinha a cada minuto. Precisa de endereço público (servidor na nuvem).</p></div></div>'+
     '<div id="fc-nuvem" hidden><div class="two">'+fld('fc-nf-id','Client ID (Nuvem Fiscal)','<input id="fc-nf-id" type="text" autocomplete="off" spellcheck="false">')+fld('fc-nf-sec','Client Secret (Nuvem Fiscal)','<input id="fc-nf-sec" type="password" autocomplete="off">')+'</div>'+
       '<p class="hint">Na Nuvem Fiscal, cadastre a empresa e envie o certificado A1 pelo console deles. Use as credenciais do ambiente escolhido abaixo (sandbox para homologação).</p></div>'+
     '<h3>Empresa</h3><div class="two">'+t('fc-rs','Razão social','maxlength="60"')+t('fc-fan','Nome fantasia','maxlength="60"')+'</div>'+
@@ -1873,9 +1963,14 @@ function fiscalCfgHTML(){
     '<div class="two">'+t('fc-cep','CEP','inputmode="numeric" maxlength="9"')+t('fc-fone','Telefone','inputmode="tel"')+'</div>'+
     '<h3>Emissão</h3><div class="two">'+fld('fc-amb','Ambiente','<select id="fc-amb">'+opt('2','Homologação (teste, sem valor fiscal)')+opt('1','Produção (notas reais)')+'</select>')+fld('fc-cert','Certificado digital','<select id="fc-cert"><option value="">Cadastre em Certificado digital</option></select>')+'</div>'+
     '<div class="two">'+t('fc-serie','Série','inputmode="numeric" maxlength="3"')+t('fc-num','Próximo número','inputmode="numeric"','Só mude se já emitia NF-e em outro sistema.')+'</div>'+
-    '<h3>Padrões da nota</h3><div class="two">'+t('fc-cfop','CFOP','inputmode="numeric" maxlength="4"','5101: venda de produção própria no PR.')+fld('fc-pis','PIS/COFINS (CST)','<select id="fc-pis">'+opt('49','49 · Outras operações de saída')+opt('99','99 · Outras operações')+opt('07','07 · Isenta')+opt('08','08 · Sem incidência')+'</select>','No Simples, PIS/COFINS são pagos no DAS.')+'</div>'+
-    '<div class="two">'+t('fc-ncm-c','NCM cozinha','inputmode="numeric" maxlength="10"')+t('fc-ncm-d','NCM dormitório','inputmode="numeric" maxlength="10"')+'</div>'+
-    '<div class="two">'+t('fc-ncm-o','NCM demais móveis','inputmode="numeric" maxlength="10"')+t('fc-nat','Natureza da operação','maxlength="60"')+'</div>'+
+    '<h3>NCM por tipo de móvel</h3><div class="two">'+t('fc-ncm-c','NCM cozinha','inputmode="numeric" maxlength="10"')+t('fc-ncm-d','NCM dormitório','inputmode="numeric" maxlength="10"')+'</div>'+
+    '<div class="two">'+t('fc-ncm-o','NCM demais móveis','inputmode="numeric" maxlength="10"','O tipo sai do nome do projeto (cozinha, dormitório, quarto, closet…).')+'<span></span></div>'+
+    '<h3>Operações fiscais</h3><p class="hint">Cada operação tem a natureza que vai na nota e três CFOP. O Klistocch escolhe o CFOP pelo cadastro do cliente: <b>no PR</b> usa o "dentro do PR" (5101); <b>em outro estado com inscrição estadual</b> usa o "contribuinte" (6101); <b>em outro estado sem IE ou isento</b> usa o "não contribuinte" (6107). A operação padrão vale quando a nota não escolhe outra (crie, por exemplo, "Venda com montagem" se o contador pedir).</p>'+
+    '<div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Nome</th><th>Natureza da operação (na nota)</th><th>CFOP no PR</th><th>Outra UF, contribuinte</th><th>Outra UF, não contribuinte</th><th>Padrão</th><th></th></tr></thead><tbody id="fc-ops"></tbody></table></div>'+
+    '<div class="card-actions"><button type="button" class="btn sm" data-action="fc-op-add">+ Operação</button></div>'+
+    '<h3>Impostos (tabela com vigência)</h3><p class="hint">Cada linha diz o CSOSN do ICMS e o CST do PIS/COFINS de um grupo de vendas, de uma data até outra (fim em branco = sem fim). Em cada nota vale a linha <b>mais específica</b> que esteja em vigor no dia: operação, depois UF do cliente, depois tipo de cliente; entre iguais, a de início mais recente. Duas linhas para as mesmas vendas com datas que se cruzam não são aceitas: para mudar uma regra, ponha a data de fim na antiga e comece a nova no dia seguinte.<br>No Simples o ICMS, o PIS e a COFINS não aparecem na nota com valor: estão no DAS. <b>CSOSN 102</b> é o padrão; o <b>101</b> deixa o cliente que revende aproveitar o crédito de ICMS (informe a alíquota que o contador passar; ela sai com o texto obrigatório na nota); 103, 300 e 400 só se o contador pedir. Não há IPI na nota (NCM 9403 tem IPI zero) nem DIFAL (o Simples está dispensado, STF ADI 5464).</p>'+
+    '<div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Nome</th><th>Operação</th><th>UF do cliente</th><th>Cliente</th><th>Início</th><th>Fim</th><th>CSOSN</th><th>Crédito (%)</th><th>PIS/COFINS</th><th></th></tr></thead><tbody id="fc-lin"></tbody></table></div>'+
+    '<div class="card-actions"><button type="button" class="btn sm" data-action="fc-lin-add">+ Linha</button></div><p class="hint" id="fc-lin-st"></p>'+
     fld('fc-inf','Informações complementares','<textarea id="fc-inf" rows="2" maxlength="2000"></textarea>','Texto do Simples Nacional que vai em toda nota.')+
     '<h3>Responsável técnico (opcional)</h3><div class="two">'+t('fc-rt-cnpj','CNPJ','inputmode="numeric"')+t('fc-rt-cont','Contato','maxlength="60"')+'</div>'+
     '<div class="two">'+t('fc-rt-mail','E-mail','inputmode="email" maxlength="60"')+t('fc-rt-fone','Telefone','inputmode="tel"')+'</div>'+
@@ -1893,12 +1988,14 @@ function fiscalPreenche(r){
   S.fcModos=r.modos||{};
   var pv=$('#fc-prov');if(pv){pv.value=r.provedor||'';pv.onchange=fiscalModo}
   var ap=r.api||{},fo=ap.focus||{},nf=ap.nuvemfiscal||{},g=function(id,tem){var e=$(id);if(e){e.value='';e.placeholder=tem?'•••••• guardado (deixe em branco para manter)':''}};
-  g('#fc-fo-h',fo.temHomologacao);g('#fc-fo-p',fo.temProducao);g('#fc-nf-sec',nf.temSegredo);if($('#fc-nf-id'))$('#fc-nf-id').value=nf.clientId||'';
+  g('#fc-fo-h',fo.temHomologacao);g('#fc-fo-p',fo.temProducao);g('#fc-nf-sec',nf.temSegredo);g('#fc-fo-w',fo.temWebhook);if($('#fc-fo-w'))$('#fc-fo-w').type='password';if($('#fc-nf-id'))$('#fc-nf-id').value=nf.clientId||'';
+  var wu=$('#fc-wh-url');if(wu)wu.textContent=location.origin+'/webhooks/focus';
+  S.fcListas=r.listas||{};S.fcOps=(r.operacoes||[]).map(function(o){return Object.assign({},o)});S.fcLinhas=(r.linhas||[]).map(function(l){return Object.assign({},l)});fcDesenha();
   fiscalModo();
   var e=r.emitente||{},en=e.endereco||{},pd=r.padroes||{},rt=r.responsavelTecnico||{},v=function(id,x){var el=$('#'+id);if(el)el.value=x==null?'':x};
   v('fc-rs',e.razaoSocial);v('fc-fan',e.fantasia);v('fc-cnpj',e.cnpj?fmtDoc(e.cnpj):'');v('fc-ie',e.ie);v('fc-lgr',en.logradouro);v('fc-nro',en.numero);v('fc-cpl',en.complemento);v('fc-bai',en.bairro);
   v('fc-mun',en.municipio);v('fc-cmun',en.codMunicipio);v('fc-cep',en.cep);v('fc-fone',en.fone);v('fc-amb',String(r.ambiente||2));v('fc-serie',r.serie);v('fc-num',r.proximoSeguro||r.proximoNumero);
-  v('fc-cfop',pd.cfop);v('fc-pis',pd.pisCofinsCst||'49');v('fc-ncm-c',(pd.ncm||{}).cozinha);v('fc-ncm-d',(pd.ncm||{}).dormitorio);v('fc-ncm-o',(pd.ncm||{}).outros);v('fc-nat',pd.naturezaOperacao);v('fc-inf',r.informacoesComplementares);
+  v('fc-ncm-c',(pd.ncm||{}).cozinha);v('fc-ncm-d',(pd.ncm||{}).dormitorio);v('fc-ncm-o',(pd.ncm||{}).outros);v('fc-inf',r.informacoesComplementares);
   v('fc-rt-cnpj',rt.cnpj?fmtDoc(rt.cnpj):'');v('fc-rt-cont',rt.contato);v('fc-rt-mail',rt.email);v('fc-rt-fone',rt.fone);
   var sc=$('#fc-cert');if(sc)sc.innerHTML='<option value="">'+(r.certificados.length?'Escolha o certificado':'Cadastre em Certificado digital')+'</option>'+r.certificados.map(function(c){return opt(c.id,c.nome+(c.validade?' (vence '+fmtDate(c.validade)+')':''),c.id===r.certificado)}).join('');
   var st=[];
@@ -1920,11 +2017,39 @@ function fiscalCarregar(){
 }
 function fiscalDados(){
   var g=function(id){var el=$('#'+id);return el?el.value.trim():''},d=function(id){return g(id).replace(/\D/g,'')};
-  return {emitente:{razaoSocial:g('fc-rs'),fantasia:g('fc-fan'),cnpj:d('fc-cnpj'),ie:g('fc-ie'),crt:1,endereco:{logradouro:g('fc-lgr'),numero:g('fc-nro'),complemento:g('fc-cpl'),bairro:g('fc-bai'),codMunicipio:d('fc-cmun'),municipio:g('fc-mun'),uf:'PR',cep:d('fc-cep'),fone:d('fc-fone')}},
+  var dn=function(id){return g(id).toUpperCase().replace(/[^0-9A-Z]/g,'')};
+  return {emitente:{razaoSocial:g('fc-rs'),fantasia:g('fc-fan'),cnpj:dn('fc-cnpj'),ie:g('fc-ie'),crt:1,endereco:{logradouro:g('fc-lgr'),numero:g('fc-nro'),complemento:g('fc-cpl'),bairro:g('fc-bai'),codMunicipio:d('fc-cmun'),municipio:g('fc-mun'),uf:'PR',cep:d('fc-cep'),fone:d('fc-fone')}},
     ambiente:Number(g('fc-amb')||2),certificado:g('fc-cert'),serie:Number(g('fc-serie')||1),proximoNumero:Number(g('fc-num')||1),
-    padroes:{cfop:d('fc-cfop'),csosn:'102',pisCofinsCst:g('fc-pis'),naturezaOperacao:g('fc-nat'),ncm:{cozinha:d('fc-ncm-c'),dormitorio:d('fc-ncm-d'),outros:d('fc-ncm-o')}},
-    informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:d('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')},
-    provedor:g('fc-prov'),api:{focus:{tokenHomologacao:g('fc-fo-h'),tokenProducao:g('fc-fo-p')},nuvemfiscal:{clientId:g('fc-nf-id'),clientSecret:g('fc-nf-sec')}}};
+    padroes:{ncm:{cozinha:d('fc-ncm-c'),dormitorio:d('fc-ncm-d'),outros:d('fc-ncm-o')}},operacoes:fcLe().ops,linhas:S.fcLinhas,
+    informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:dn('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')},
+    provedor:g('fc-prov'),api:{focus:{tokenHomologacao:g('fc-fo-h'),tokenProducao:g('fc-fo-p'),webhookSegredo:g('fc-fo-w')},nuvemfiscal:{clientId:g('fc-nf-id'),clientSecret:g('fc-nf-sec')}}};
+}
+// tabelas de operações e de impostos: o estado fica em S.fcOps / S.fcLinhas; fcLe lê a tela antes de mexer
+function fcDesenha(){
+  var to=$('#fc-ops'),tl=$('#fc-lin');if(!to||!tl)return;
+  var Li=S.fcListas||{},cs=Li.csosn||{},pc=Li.pisCofins||{},de=Li.destinos||{},ufs=Li.ufs||[];
+  var inp=function(c,v,a){return '<input class="'+c+'" type="text" value="'+esc(v==null?'':v)+'" '+(a||'')+'>'};
+  to.innerHTML=S.fcOps.map(function(o,i){return '<tr data-i="'+i+'"><td>'+inp('fc-o-nome',o.nome,'maxlength="60" aria-label="Nome da operação"')+'</td><td>'+inp('fc-o-nat',o.naturezaOperacao,'maxlength="60" aria-label="Natureza da operação"')+'</td>'+
+    '<td>'+inp('fc-o-c5',o.cfopInterna,'inputmode="numeric" maxlength="4" style="width:5em" aria-label="CFOP no PR"')+'</td><td>'+inp('fc-o-c6',o.cfopContribuinte,'inputmode="numeric" maxlength="4" style="width:5em" aria-label="CFOP outra UF contribuinte"')+'</td><td>'+inp('fc-o-c7',o.cfopNaoContribuinte,'inputmode="numeric" maxlength="4" style="width:5em" aria-label="CFOP outra UF não contribuinte"')+'</td>'+
+    '<td><input type="radio" name="fc-o-pad" class="fc-o-pad" aria-label="Operação padrão"'+(o.padrao?' checked':'')+'></td><td>'+(S.fcOps.length>1?'<button type="button" class="btn sm" data-action="fc-op-del" data-i="'+i+'" aria-label="Tirar a operação">×</button>':'')+'</td></tr>'}).join('');
+  var sel=function(c,lista,v,a){return '<select class="'+c+'" '+(a||'')+'>'+lista.map(function(x){return opt(x[0],x[1],String(v)===String(x[0]))}).join('')+'</select>'};
+  var opsL=[['*','Qualquer operação']].concat(S.fcOps.map(function(o){return [o.id,o.nome||o.id]}));
+  tl.innerHTML=S.fcLinhas.map(function(l,i){return '<tr data-i="'+i+'"><td>'+inp('fc-l-nome',l.nome,'maxlength="60" aria-label="Nome da linha"')+'</td>'+
+    '<td>'+sel('fc-l-op',opsL,l.operacaoId,'aria-label="Operação"')+'</td><td>'+sel('fc-l-uf',[['*','Qualquer UF']].concat(ufs.map(function(u){return [u,u]})),l.uf,'aria-label="UF do cliente"')+'</td>'+
+    '<td>'+sel('fc-l-dest',Object.keys(de).map(function(k){return [k,de[k]]}),l.destino,'aria-label="Tipo de cliente"')+'</td>'+
+    '<td><input class="fc-l-ini" type="date" value="'+esc(l.inicio||'')+'" aria-label="Início da vigência"></td><td><input class="fc-l-fim" type="date" value="'+esc(l.fim||'')+'" aria-label="Fim da vigência"></td>'+
+    '<td>'+sel('fc-l-csosn',Object.keys(cs).map(function(k){return [k,k+' · '+cs[k]]}),l.csosn,'aria-label="CSOSN"')+'</td>'+
+    '<td><input class="fc-l-cred" type="number" min="0" max="100" step="0.01" inputmode="decimal" style="width:6em" aria-label="Alíquota do crédito" value="'+esc(l.creditoAliq==null?'':l.creditoAliq)+'"'+(l.csosn==='101'?'':' disabled')+'></td>'+
+    '<td>'+sel('fc-l-pis',Object.keys(pc).map(function(k){return [k,k+' · '+pc[k]]}),l.pisCofinsCst,'aria-label="CST PIS/COFINS"')+'</td>'+
+    '<td><button type="button" class="btn sm" data-action="fc-lin-del" data-i="'+i+'" aria-label="Tirar a linha">×</button></td></tr>'}).join('');
+  var st=$('#fc-lin-st');if(st)st.textContent=S.fcLinhas.length?'':'Sem nenhuma linha a nota não pode ser emitida.';
+}
+function fcLe(){
+  var to=$('#fc-ops'),tl=$('#fc-lin');if(!to||!tl)return {ops:S.fcOps||[]};
+  var v=function(tr,c){var e=tr.querySelector('.'+c);return e?(e.type==='radio'?e.checked:e.value.trim()):''};
+  S.fcOps=Array.prototype.map.call(to.querySelectorAll('tr'),function(tr,i){var o=S.fcOps[i]||{};return {id:o.id||('op'+i),nome:v(tr,'fc-o-nome'),naturezaOperacao:v(tr,'fc-o-nat'),cfopInterna:v(tr,'fc-o-c5').replace(/\D/g,''),cfopContribuinte:v(tr,'fc-o-c6').replace(/\D/g,''),cfopNaoContribuinte:v(tr,'fc-o-c7').replace(/\D/g,''),padrao:v(tr,'fc-o-pad')===true}});
+  S.fcLinhas=Array.prototype.map.call(tl.querySelectorAll('tr'),function(tr,i){var l=S.fcLinhas[i]||{};var cs=v(tr,'fc-l-csosn');return {id:l.id||('l'+i),nome:v(tr,'fc-l-nome'),operacaoId:v(tr,'fc-l-op')||'*',uf:v(tr,'fc-l-uf')||'*',destino:v(tr,'fc-l-dest')||'*',inicio:v(tr,'fc-l-ini'),fim:v(tr,'fc-l-fim'),csosn:cs,creditoAliq:cs==='101'?num(v(tr,'fc-l-cred')):null,pisCofinsCst:v(tr,'fc-l-pis')}});
+  return {ops:S.fcOps,linhas:S.fcLinhas};
 }
 function fiscalSalvar(el,testar){
   el.disabled=true;
@@ -2014,7 +2139,7 @@ function dasHTML(){
     '<div><span class="small muted">DAS estimado do mês</span><b class="num">'+(d.das==null?'—':'≈ '+money(d.das))+'</b></div></div>';
   if(d.aviso)h+='<div class="banner warn">'+esc(d.aviso)+'</div>';
   h+='<div class="banner">Estimativa para planejar o caixa: quem apura o DAS é o contador. Marcenaria sob encomenda costuma ser indústria (Anexo II); confirme o anexo com ele.</div>';
-  if(S.canWrite)h+='<div class="two">'+fld('das-rbt','RBT12 (R$, deixe vazio para o sistema somar)','<input id="das-rbt" type="number" min="0" step="0.01" inputmode="decimal" value="'+(d.rbt12Informado?d.rbt12:'')+'" placeholder="'+d.sugestaoRbt12+'">','Soma dos 12 meses anteriores: '+money(d.sugestaoRbt12)+'.')+
+  if(S.canWrite&&temPerm('fin.config'))h+='<div class="two">'+fld('das-rbt','RBT12 (R$, deixe vazio para o sistema somar)','<input id="das-rbt" type="number" min="0" step="0.01" inputmode="decimal" value="'+(d.rbt12Informado?d.rbt12:'')+'" placeholder="'+d.sugestaoRbt12+'">','Soma dos 12 meses anteriores: '+money(d.sugestaoRbt12)+'.')+
     fld('das-anx','Anexo','<select id="das-anx">'+opt('II','II · Indústria (padrão)',d.anexo==='II')+opt('I','I · Comércio',d.anexo==='I')+opt('III','III · Serviços',d.anexo==='III')+'</select>')+'</div>'+
     (d.anexo!=='II'?fld('das-man','Alíquota efetiva informada pelo contador (%)','<input id="das-man" type="number" min="0" max="60" step="0.01" value="'+(d.aliquota!=null?n2(d.aliquota*100,2).replace(',','.'):'')+'">'):'')+
     '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="das-salvar">Salvar e recalcular</button></div>';
@@ -2022,6 +2147,7 @@ function dasHTML(){
 }
 function finCarregar(){
   if(!window.KlNet||!window.KlNet.api){S.finRes=false;return}
+  if(!temPerm('fin.ver')&&!temPerm('proj.custo')){S.finRes=false;return}
   window.KlNet.api('GET','/api/financeiro/resumo?mes='+(S.finMes||mesISO(new Date()))).then(function(r){S.finRes=r.status===200?r.json:false;if(S.tab==='financeiro')renderContent()},function(){S.finRes=false});
 }
 function viewFinanceiro(){
@@ -2733,7 +2859,8 @@ function precoSugeridoHTML(c){
   if(q&&q.disponivel){
     var pc=function(x){return n2(x*100,1).replace(',','.')};
     return '<div><span class="small muted">Preço sugerido (Simples)</span><b class="num">'+money(c.total*q.fator)+'</b>'+
-      '<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · margem <input id="cs-marg" type="number" min="0" max="80" step="0.5" value="'+pc(q.margem)+'" aria-label="Margem (%)" style="width:58px">% · comissão <input id="cs-com" type="number" min="0" max="50" step="0.5" value="'+pc(q.comissao)+'" aria-label="Comissão (%)" style="width:52px">%</span>'+
+      (temPerm('fin.config')?'<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · margem <input id="cs-marg" type="number" min="0" max="80" step="0.5" value="'+pc(q.margem)+'" aria-label="Margem (%)" style="width:58px">% · comissão <input id="cs-com" type="number" min="0" max="50" step="0.5" value="'+pc(q.comissao)+'" aria-label="Comissão (%)" style="width:52px">%</span>':
+        '<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · margem '+n2(q.margem*100,1)+'% · comissão '+n2(q.comissao*100,1)+'% (quem cuida do financeiro muda)</span>')+
       '<span class="small muted">Mínimo para não ter prejuízo: '+money(c.total*q.fatorMinimo)+'. Confirme o DAS com o contador.</span></div>';
   }
   return '<div><span class="small muted">Preço sugerido</span><b class="num">'+money(c.total*c.mult)+'</b><label class="small muted">× <input id="cs-mult" type="number" min="1" step="0.1" value="'+c.mult+'" aria-label="Multiplicador do custo" style="width:64px"></label></div>';
