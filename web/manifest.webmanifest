@@ -1,0 +1,17 @@
+{
+  "name": "Klistocch Campo",
+  "short_name": "Klistocch",
+  "description": "Serviços, fotos e ocorrências da obra para os marceneiros da Klistocch.",
+  "lang": "pt-BR",
+  "id": "/?campo",
+  "start_url": "/?campo",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f2ec",
+  "theme_color": "#7A6449",
+  "icons": [
+    { "src": "/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

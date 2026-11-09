@@ -1,8 +1,11 @@
 name: Testes
 
-# Só testa (não publica nada): pedidos de alteração (PR) e quando pedido à mão.
+# Só testa (não publica nada): pedidos de alteração (PR), envios para main e quando pedido à mão.
+# Roda em ARM64, o mesmo processador do servidor de verdade (Oracle Cloud Ampere).
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -10,21 +13,27 @@ permissions:
 
 jobs:
   servidor:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22.22.0'
-      - name: Servidor, tela, dados, nuvem, emissão por API e parte fiscal
+      - name: Ferramentas dos testes (xmllint para o schema da NF-e, zip para a cadeia ICP-Brasil, openssl)
         run: |
-          sudo apt-get install -y -qq libxml2-utils >/dev/null 2>&1 || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxml2-utils zip openssl >/dev/null
+          uname -m; node --version; openssl version; xmllint --version 2>&1 | head -1; zip -v | head -2 | tail -1
+      - name: Servidor, tela, dados, nuvem, campo pelo link, emissão por API e parte fiscal
+        run: |
           for f in servidor/*.js tools/*.js; do node --check "$f"; done
           node --check web/shim.js
+          node --check web/sw.js
           node tools/checar-tela.js web/index.html
           node tools/fumaca.js servidor
           node tools/teste-dados.js servidor
           node tools/teste-nuvem.js servidor
+          node tools/teste-campo-pwa.js servidor
           node tools/teste-emissao-api.js servidor
           (cd servidor/fiscal && npm test)
           node tools/teste-assinatura.js
@@ -32,8 +41,10 @@ jobs:
           node tools/teste-financeiro.js
 
   nuvem:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - name: Imagem Docker, Caddyfile, compose e contêiner ligado
+      - name: Imagem Docker (linux/arm64), Caddyfile, compose e contêiner ligado
+        env:
+          KLISTOCCH_PLATAFORMA: linux/arm64
         run: bash tools/fumaca-nuvem.sh
