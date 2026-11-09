@@ -471,6 +471,24 @@ async function testesFila() {
   const ks = chaves.c423;
   confere('fila: 423 não descarta; espera e tenta de novo com a mesma chave X-Op até entrar', tentou >= 2 && ks.length > tentou && ks.every((k) => k === ks[0]) && /^op[0-9a-f]{24}$/.test(ks[0]), JSON.stringify(ks));
   confere('versão nova do servidor com fila cheia: avisa e só recarrega depois que a fila esvaziou', recarregouCedo === 0 && w.recarregou === 1 && avisos.some((t) => /atualizado/.test(t)), 'cedo ' + recarregouCedo + ', depois ' + w.recarregou + ' ' + JSON.stringify(avisos));
+  // §13.7 + item 9: a recarga por versão nova não joga fora formulário aberto com alteração não salva
+  const RR = w.KlNet.regraRecarga;
+  confere('regra da recarga (isolada): sem versão nova nada; fila ou saindo espera; formulário sujo adia; limpo recarrega',
+    RR({ recarregar: false, fila: 0, formularioSujo: true }) === 'nada' && RR({ recarregar: true, fila: 2, formularioSujo: false }) === 'esperar_fila' &&
+    RR({ recarregar: true, fila: 0, saindo: true }) === 'esperar_fila' && RR({ recarregar: true, fila: 1, formularioSujo: true }) === 'esperar_fila' &&
+    RR({ recarregar: true, fila: 0, formularioSujo: true }) === 'adiar_formulario' && RR({ recarregar: true, fila: 0, formularioSujo: false }) === 'recarregar', 'regra');
+  let sujo = true;
+  w.klAlteracaoPendente = () => sujo;
+  const antesSujo = w.recarregou || 0, avisosAntes = avisos.length;
+  versao = 'cccccccccccc';
+  for (let i = 0; i < 3; i++) { w.KlNet.agora(); await esp(80); }
+  const recarregouSujo = (w.recarregou || 0) - antesSujo;
+  const avisoVersao = avisos.slice(avisosAntes).filter((t) => /Há uma versão nova; salve e clique para atualizar/.test(t)).length;
+  sujo = false;
+  for (let i = 0; i < 2; i++) { w.KlNet.agora(); await esp(80); }
+  confere('versão nova com formulário alterado aberto: não recarrega, avisa uma vez "Há uma versão nova; salve e clique para atualizar"; salvo/fechado, recarrega',
+    recarregouSujo === 0 && avisoVersao === 1 && (w.recarregou || 0) - antesSujo === 1, 'sujo ' + recarregouSujo + ', avisos ' + avisoVersao + ', depois ' + ((w.recarregou || 0) - antesSujo));
+  delete w.klAlteracaoPendente;
   let visto = null; db.doc('clientes/c409').onSnapshot((d) => { visto = d.data(); });
   await db.doc('clientes/c409').update({ nome: 'Da tela' });
   for (let i = 0; i < 3; i++) { w.KlNet.agora(); await esp(80); }

@@ -845,8 +845,12 @@ function openModal(html){
   lockScroll();
   var f=$('#modal input:not([type=hidden]):not([type=checkbox]):not([type=file]),#modal textarea,#modal select');
   if(f&&!(window.matchMedia&&matchMedia('(pointer:coarse)').matches))f.focus();
+  S.modalFoto=modalCampos();
 }
-function closeModal(){$('#modal').innerHTML='';lockScroll()}
+function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;lockScroll()}
+// valores dos campos da janela aberta: a recarga por versão nova (web/shim.js) não joga fora formulário com alteração
+function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
+window.klAlteracaoPendente=function(){var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
 function fld(id,label,inner,hint){return '<div class="fld"><label for="'+id+'">'+label+'</label>'+inner+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'}
 function actions(del,okTxt){
   return '<div class="actions">'+(del||'')+'<span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(okTxt||'Salvar')+'</button></div>';

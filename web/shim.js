@@ -347,12 +347,48 @@
     if (st.queue.length) avisoTela('O Klistocch foi atualizado no servidor. A tela vai recarregar assim que as alterações pendentes forem enviadas.', 5000);
     recarregarSePuder();
   }
-  function recarregarSePuder() {
-    if (!st.recarregar || st.queue.length || st.saindo) return;
+  // A regra (pura, testada em tools/teste-fase1.js): com versão nova, recarrega só sem alteração na fila, sem estar saindo e
+  // SEM formulário aberto com alteração não salva (a tela diz por window.klAlteracaoPendente()). Formulário sujo: adia e
+  // mostra "Há uma versão nova; salve e clique para atualizar"; fechado ou salvo, recarrega na volta seguinte.
+  function regraRecarga(e) {
+    if (!e.recarregar) return 'nada';
+    if (e.fila || e.saindo) return 'esperar_fila';
+    if (e.formularioSujo) return 'adiar_formulario';
+    return 'recarregar';
+  }
+  function formularioSujo() { try { return typeof window.klAlteracaoPendente === 'function' && !!window.klAlteracaoPendente(); } catch (e) { return false; } }
+  function recarregarAgora() {
     st.recarregar = false;
+    try { if (st.faixaVersao) { st.faixaVersao.remove(); st.faixaVersao = null; } } catch (e) { }
     salvar(true).then(function () { try { location.reload(); } catch (e) { } });
   }
+  // faixa fixa (não some sozinha) com o botão; sem tela (testes) fica só o aviso
+  function avisoVersaoAdiada() {
+    var texto = 'Há uma versão nova; salve e clique para atualizar.';
+    if (st.avisouAdiada) return;
+    st.avisouAdiada = true;
+    try {
+      if (!document.body || !document.createElement) { avisoTela(texto, 10000); return; }
+      var d = document.createElement('div');
+      d.setAttribute('role', 'status');
+      d.setAttribute('style', 'position:fixed;left:16px;right:16px;bottom:16px;z-index:121;margin:0 auto;max-width:520px;background:#3b3026;color:#fff;border-radius:10px;padding:10px 14px;font:14px var(--font-body,system-ui);box-shadow:0 4px 16px rgba(0,0,0,.25);display:flex;gap:10px;align-items:center');
+      var t = document.createElement('span'); t.textContent = texto; t.style.flex = '1';
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Atualizar';
+      b.setAttribute('style', 'background:#fff;color:#3b3026;border:0;border-radius:8px;padding:6px 12px;font:inherit;font-weight:600;cursor:pointer');
+      b.onclick = function () { if (st.queue.length) { avisoTela('Ainda há alterações sendo enviadas. Aguarde um instante e clique de novo.', 5000); return; } recarregarAgora(); };
+      d.appendChild(t); d.appendChild(b); document.body.appendChild(d);
+      st.faixaVersao = d;
+    } catch (e) { avisoTela(texto, 10000); }
+  }
+  function recarregarSePuder() {
+    var r = regraRecarga({ recarregar: st.recarregar, fila: st.queue.length, saindo: st.saindo, formularioSujo: st.recarregar && formularioSujo() });
+    if (r === 'adiar_formulario') { avisoVersaoAdiada(); return; }
+    if (r !== 'recarregar') return;
+    recarregarAgora();
+  }
   window.KlNet.versao = function () { return st.versao || ''; };
+  window.KlNet.regraRecarga = regraRecarga;
+  window.KlNet.atualizarAgora = function () { if (st.recarregar && !st.queue.length) recarregarAgora(); };
 
   async function tick(forcar) {
     if (rodando) { outra = true; return; }
