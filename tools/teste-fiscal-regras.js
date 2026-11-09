@@ -133,7 +133,7 @@ ok('cadastro do cliente: indicador de IE deduzido ou escolhido, contribuinte sem
 });
 
 // ---------- rateio e cálculo ----------
-ok('rateio: R$ 1.000,00 de desconto em 3 itens iguais = 333,33 + 333,33 + 333,34 (o último fica com a diferença)', () => {
+ok('rateio: R$ 1.000,00 de desconto em 3 itens iguais = 333,33 + 333,33 + 333,34 (maiores restos; empate vai para o fim)', () => {
   assert.deepStrictEqual(R.rateia(100000, [300000, 300000, 300000]), [33333, 33333, 33334]);
   assert.deepStrictEqual(R.rateia(100000, [100000, 200000, 700000]), [10000, 20000, 70000]);
   assert.deepStrictEqual(R.rateia(10, [1, 1, 1]), [3, 3, 4]);
@@ -145,7 +145,8 @@ ok('nota com 3 itens, desconto R$ 1.000,00 e frete R$ 100,01: soma das partes = 
   const c = R.calcularNota({ itens, descontoC: 100000, freteC: 10001, linha, indFinal: 1 });
   assert.deepStrictEqual(c.erros, []);
   assert.deepStrictEqual(c.itens.map((x) => x.descontoC), [33333, 33333, 33334]);
-  assert.deepStrictEqual(c.itens.map((x) => x.freteC), [3333, 3333, 3335]);
+  // frete 100,01 ÷ 3 = 33,3367 cada: sobram 2 centavos, um para cada um dos dois últimos (maiores restos, empate para o fim)
+  assert.deepStrictEqual(c.itens.map((x) => x.freteC), [3333, 3334, 3334]);
   assert.strictEqual(c.totais.vNFC, 900000 - 100000 + 10001);
   assert.strictEqual(c.itens.reduce((a, x) => a + x.vOperC, 0), c.totais.vNFC);
 });
@@ -180,6 +181,58 @@ ok('migração: instalação sem tabela ganha "Venda de móveis" CSOSN 102, PIS/
   assert.ok(!R.migrar(ja).mudou);
   const cfg = { fiscal: { padroes: { cfop: '5101' } } };
   assert.ok(emissor.migrarFiscal(cfg) && Array.isArray(cfg.fiscal.linhas) && cfg.fiscal.operacoes.venda && !emissor.migrarFiscal(cfg));
+});
+
+// ---------- correções da revisão da PR #5 (D26) ----------
+ok('rateio (D26): 990 itens de R$ 0,01 com desconto R$ 0,05 e frete R$ 0,07 fecha, sem item negativo', () => {
+  const itens = Array.from({ length: 990 }, (_, i) => ({ codigo: 'i' + i, descricao: 'I' + i, ncm: '94034000', quantidade: 1, valorUnitario: 0.01 }));
+  const c = R.calcularNota({ itens, descontoC: 5, freteC: 7, linha: L({}), indFinal: 1 });
+  assert.deepStrictEqual(c.erros, []);
+  assert.strictEqual(c.itens.reduce((a, x) => a + x.descontoC, 0), 5); assert.strictEqual(c.itens.reduce((a, x) => a + x.freteC, 0), 7);
+  assert.ok(c.itens.every((x) => x.descontoC <= 1 && x.vOperC >= 0));
+  assert.strictEqual(c.totais.vNFC, 990 - 5 + 7);
+});
+ok('rateio (D26): R$ 1.000,00 em 333,33/333,33/333,34, desconto R$ 10,00 e frete R$ 0,01 → 3,33/3,33/3,34, frete no último, vNF 990,01', () => {
+  const itens = [333.33, 333.33, 333.34].map((v, i) => ({ codigo: 'i' + i, descricao: 'Item ' + i, ncm: '94034000', quantidade: 1, valorUnitario: v }));
+  const c = R.calcularNota({ itens, descontoC: 1000, freteC: 1, linha: L({}), indFinal: 1 });
+  assert.deepStrictEqual(c.erros, []);
+  assert.deepStrictEqual(c.itens.map((x) => x.descontoC), [333, 333, 334]);
+  assert.deepStrictEqual(c.itens.map((x) => x.freteC), [0, 0, 1]);
+  assert.strictEqual(c.totais.vNFC, 99001);
+  assert.deepStrictEqual(R.rateia(5, [1, 1, 1, 1, 1, 1, 1]), [0, 0, 1, 1, 1, 1, 1]); // empate: os do fim
+  assert.deepStrictEqual(R.rateia(7, [100, 200, 300]), [1, 2, 4]); // 1,17 / 2,33 / 3,5 → o de maior fração (3,5) ganha o centavo
+});
+ok('alíquota do crédito (D26): 100% e acima recusados; 99,99% aceito; acima de 10% só avisa "confira com o contador"', () => {
+  assert.ok(R.errosLinha(L({ csosn: '101', creditoAliq: 100 }), ['venda']).some((e) => /menor que 100/.test(e)));
+  assert.ok(R.errosLinha(L({ csosn: '101', creditoAliq: 150 }), ['venda']).some((e) => /alíquota do crédito/.test(e)));
+  assert.strictEqual(R.errosLinha(L({ csosn: '101', creditoAliq: 99.99 }), ['venda']).length, 0);
+  assert.ok(R.avisosLinha(L({ csosn: '101', creditoAliq: 12 })).some((a) => /confira com o contador/i.test(a)));
+  assert.deepStrictEqual(R.avisosLinha(L({ csosn: '101', creditoAliq: 3.95 })), []);
+  assert.deepStrictEqual(R.avisosLinha(L({ csosn: '102' })), []);
+});
+ok('CFOP (D26): só os de venda da lista; 6107/6108 recusados para contribuinte e 6101/6102 para quem não é, com o CFOP certo', () => {
+  assert.deepStrictEqual(R.CFOP_VENDA, ['5101', '5102', '5103', '5104', '5116', '5117', '6101', '6102', '6103', '6104', '6107', '6108', '6116', '6117']);
+  for (const c of ['6999', '5405', '5949', '6949', '5401']) assert.ok(/não é de venda aceito/.test(R.erroCfop(c, c[0] === '5' ? 1 : 2, 9)), c);
+  assert.ok(/Use o 6101/.test(R.erroCfop('6107', 2, 1))); assert.ok(/Use o 6102/.test(R.erroCfop('6108', 2, 1)));
+  assert.ok(/Use o 6107/.test(R.erroCfop('6101', 2, 9))); assert.ok(/Use o 6108/.test(R.erroCfop('6102', 2, 2)));
+  assert.ok(/isento/.test(R.erroCfop('6101', 2, 2)));
+  for (const [c, d, i] of [['6101', 2, 1], ['6102', 2, 1], ['6107', 2, 9], ['6107', 2, 2], ['6108', 2, 9], ['5101', 1, 1], ['5102', 1, 9], ['6116', 2, 1], ['6103', 2, 1]]) assert.strictEqual(R.erroCfop(c, d, i), '', c + '/' + i);
+  // a operação também não grava CFOP fora da lista nem o par trocado
+  const m = R.normalizarOperacao({ id: 'm', nome: 'M', naturezaOperacao: 'M', cfopInterna: '5949', cfopContribuinte: '6107', cfopNaoContribuinte: '6101' });
+  const e = R.errosOperacao(m);
+  assert.ok(e.some((x) => /5949 não é de venda/.test(x)) && e.some((x) => /contribuinte de outra UF não pode ser o 6107/.test(x)) && e.some((x) => /não contribuinte de outra UF não pode ser o 6101/.test(x)));
+});
+ok('informações complementares (D26): obrigatórios primeiro, texto do Simples sem repetir, limite de 5000 sem cortar nada', () => {
+  const cred = R.textoCredito(20481, 2.56);
+  let m = R.montarInfCpl({ livre: R.TEXTO_SIMPLES, textoCredito: '', simples: true });
+  assert.deepStrictEqual([m.texto, m.falta], [R.TEXTO_SIMPLES, 0]); // a nota de hoje: igual
+  m = R.montarInfCpl({ livre: 'x'.repeat(2000), textoCredito: cred, simples: true });
+  assert.strictEqual(m.texto, cred + ' ' + R.TEXTO_SIMPLES + ' ' + 'x'.repeat(2000)); assert.strictEqual(m.falta, 0);
+  m = R.montarInfCpl({ livre: R.TEXTO_SIMPLES + ' Montagem inclusa.', textoCredito: cred, simples: true });
+  assert.strictEqual(m.texto, cred + ' ' + R.TEXTO_SIMPLES + ' Montagem inclusa.');
+  m = R.montarInfCpl({ livre: 'y'.repeat(4900), textoCredito: cred, simples: true });
+  assert.strictEqual(m.falta, cred.length + 1 + R.TEXTO_SIMPLES.length + 1 + 4900 - 5000);
+  assert.strictEqual(m.sobra, 5000 - cred.length - 1 - R.TEXTO_SIMPLES.length - 1);
 });
 
 // ---------- emissor (rascunho e XML), sem servidor ----------
@@ -292,7 +345,7 @@ ok('migração: instalação sem tabela ganha "Venda de móveis" CSOSN 102, PIS/
       assert.strictEqual(r.totais.valorNota, 8100.01);
       const g = fiscal.gerarXmlNfe(d);
       assert.strictEqual(g.vNF, 8100.01);
-      assert.ok(g.xml.includes('<vDesc>333.34</vDesc>') && g.xml.includes('<vFrete>33.35</vFrete>') && g.xml.includes('<modFrete>0</modFrete>'));
+      assert.ok(g.xml.includes('<vDesc>333.34</vDesc>') && g.xml.includes('<vFrete>33.34</vFrete>') && !g.xml.includes('<vFrete>33.35</vFrete>') && g.xml.includes('<modFrete>0</modFrete>'));
       const fc = focus.corpoNfe(d);
       assert.strictEqual(fc.formas_pagamento[0].valor_pagamento, 8100.01);
       assert.deepStrictEqual(fc.items.map((x) => x.valor_desconto), [333.33, 333.33, 333.34]);
@@ -307,6 +360,68 @@ ok('migração: instalação sem tabela ganha "Venda de móveis" CSOSN 102, PIS/
       const reg = emissor.registroNota(ctx, r);
       assert.deepStrictEqual([reg.impostos.aliquotaDas, reg.impostos.totais.dasEstimado, reg.impostos.itens[0].icms, reg.impostos.itens[0].creditoIcms], [0.045, 360.02, 0, 0]);
     });
+    // ---------- D26 no emissor (os casos do revisor: xml-3itens.js) ----------
+    const com101 = (aliq, cli) => comCliente(Object.assign({ tipoPessoa: 'PJ', cpfCnpj: '11222333000181', indIe: 1, ie: '9044016688', revenda: true }, cli || {}), (f) => { f.linhas = [Object.assign({}, f.linhas[0], { csosn: '101', creditoAliq: aliq })]; });
+    ok('D26 · CSOSN 101 com 2000 caracteres de texto livre: o texto do crédito e o do Simples vêm primeiro e nada se perde; XML válido', () => {
+      const ctx = com101(2.56);
+      const { r, d } = xmlDe(ctx, base, 'p2', { informacoesComplementares: 'x'.repeat(2000) });
+      assert.deepStrictEqual(r.problemas, []);
+      assert.ok(d.informacoesComplementares.startsWith('Permite o aproveitamento do credito de ICMS no valor de R$ 204,81'));
+      assert.ok(d.informacoesComplementares.includes(R.TEXTO_SIMPLES) && d.informacoesComplementares.endsWith('x'.repeat(2000)));
+      assert.strictEqual(d.informacoesComplementares, r.textoCredito + ' ' + R.TEXTO_SIMPLES + ' ' + 'x'.repeat(2000));
+      const xml = fiscal.gerarXmlNfe(d).xml;
+      assert.ok(/<infCpl>Permite o aproveitamento/.test(xml));
+      assert.strictEqual(focus.corpoNfe(d).informacoes_adicionais_contribuinte, d.informacoesComplementares);
+      return validaXsd(xml);
+    });
+    ok('D26 · texto livre que não cabe com o obrigatório: o rascunho bloqueia com "encurte … em N caracteres" e o dadosNfe não monta', () => {
+      const ctx = com101(2.56);
+      const r = emissor.rascunho(ctx, 'p2', { informacoesComplementares: 'y'.repeat(4900) });
+      const N = r.textoCredito.length + 1 + R.TEXTO_SIMPLES.length + 1 + 4900 - 5000;
+      assert.ok(r.problemas.some((e) => new RegExp('Encurte as informações complementares em ' + N + ' caracteres').test(e)), r.problemas.join(' | '));
+      assert.throws(() => emissor.dadosNfe(ctx, r, 8, '87654321', base.emissao), /Encurte/);
+      // cabendo exatamente no limite, sai
+      const ok5000 = emissor.rascunho(ctx, 'p2', { informacoesComplementares: 'y'.repeat(4900 - N) });
+      assert.deepStrictEqual(ok5000.problemas, []);
+      assert.strictEqual(emissor.dadosNfe(ctx, ok5000, 8, '87654321', base.emissao).informacoesComplementares.length, 5000);
+    });
+    ok('D26 · CSOSN 102 com texto próprio do escritório (sem o do Simples): o texto do Simples entra na frente', () => {
+      const { r, d } = xmlDe(comCliente({}), base, 'p2', { informacoesComplementares: 'Montagem inclusa.' });
+      assert.deepStrictEqual(r.problemas, []);
+      assert.strictEqual(d.informacoesComplementares, R.TEXTO_SIMPLES + ' Montagem inclusa.');
+    });
+    ok('D26 · CFOP digitado: 6107 para empresa de SC contribuinte e 6999 são bloqueados no rascunho, com o CFOP certo', () => {
+      const ctx = comCliente({ tipoPessoa: 'PJ', cpfCnpj: '11222333000181', indIe: 1, ie: '254123456', revenda: true, cidade: 'Joinville', uf: 'SC', cep: '89201000', codIbge: '4209102' });
+      let r = emissor.rascunho(ctx, 'p2', { item: { cfop: '6107' } });
+      assert.ok(r.problemas.some((e) => /6107/.test(e) && /Use o 6101/.test(e)), r.problemas.join(' | '));
+      r = emissor.rascunho(ctx, 'p2', { item: { cfop: '6999' } });
+      assert.ok(r.problemas.some((e) => /6999 não é de venda aceito/.test(e)), r.problemas.join(' | '));
+      r = emissor.rascunho(ctx, 'p2', { item: { cfop: '6102' } });
+      assert.deepStrictEqual(r.problemas, []);
+      const pf = comCliente({ cidade: 'Joinville', uf: 'SC', cep: '89201000', codIbge: '4209102' });
+      r = emissor.rascunho(pf, 'p2', { item: { cfop: '6101' } });
+      assert.ok(r.problemas.some((e) => /Use o 6107/.test(e)), r.problemas.join(' | '));
+    });
+    ok('D26 · alíquota do crédito 100%: bloqueada no rascunho (antes de reservar número); 12% só avisa', () => {
+      let r = emissor.rascunho(com101(100), 'p2', {});
+      assert.ok(r.problemas.some((e) => /menor que 100/.test(e)), r.problemas.join(' | '));
+      r = emissor.rascunho(com101(12), 'p2', {});
+      assert.deepStrictEqual(r.problemas, []);
+      assert.ok(r.avisos.some((a) => /Confira com o contador/.test(a)));
+    });
+    ok('D26 · emissão direta: recusa do gerador do XML aparece no rascunho (ensaio), nunca depois de reservar o número', () => {
+      const sefazCfg = (f, x) => { f.provedor = 'sefaz'; f.certificado = 'c1'; x.cfg.certificados = { c1: { validade: '2099-12-31', cnpj: f.emitente.cnpj } }; };
+      const ctx = ctxDe(base, (x) => { emissor.migrarFiscal(x.cfg); sefazCfg(x.cfg.fiscal, x); });
+      assert.deepStrictEqual(emissor.rascunho(ctx, 'p2', {}).problemas, []);
+      // cartão sem os dados do cartão: só o gerador do XML recusa
+      const r = emissor.rascunho(ctx, 'p2', { meioPagamento: '03' });
+      assert.ok(r.problemas.some((e) => /conferência do leiaute/.test(e) && /cartão/.test(e) && /nenhum número foi usado/.test(e)), r.problemas.join(' | '));
+      // linha de 101 com 100% gravada à mão (sem passar pela tela): bloqueada na tabela e o ensaio não roda com problema
+      const ctx2 = ctxDe(base, (x) => { Object.assign(x.db.cols.clientes.c2, { tipoPessoa: 'PJ', cpfCnpj: '11222333000181', indIe: 1, ie: '9044016688', revenda: true }); emissor.migrarFiscal(x.cfg); sefazCfg(x.cfg.fiscal, x); x.cfg.fiscal.linhas = [Object.assign({}, x.cfg.fiscal.linhas[0], { csosn: '101', creditoAliq: 100 })]; });
+      const antes = ctx2.cfg.fiscal.proximoNumero;
+      assert.ok(emissor.rascunho(ctx2, 'p2', {}).problemas.length > 0);
+      assert.strictEqual(ctx2.cfg.fiscal.proximoNumero, antes);
+    });
     ok('webhook da Focus: sem segredo 404, segredo errado 401, ref de nota desconhecida ou corpo estranho 200 sem fazer nada', () => {
       const SEG = 'a'.repeat(40);
       const ctx = comCliente({});
@@ -315,8 +430,11 @@ ok('migração: instalação sem tabela ganha "Venda de móveis" CSOSN 102, PIS/
       ctx.aberto.fiscal.api.focus.webhookSegredo = SEG;
       assert.strictEqual(emissor.webhookFocus(ctx, { 'x-focus-webhook': 'b'.repeat(40) }, '{}').status, 401);
       assert.strictEqual(emissor.webhookFocus(ctx, {}, '{}').status, 401);
-      assert.strictEqual(emissor.webhookFocus(ctx, { 'x-focus-webhook': SEG }, '{"ref":"nf0000000000000000","cnpj_emitente":"11222333000181"}').json.ignorado, 'nota');
-      assert.strictEqual(emissor.webhookFocus(ctx, { authorization: 'Bearer ' + SEG }, 'não é json').status, 200);
+      // autenticado: sempre 200 { ok: true }, exista a nota ou não (não revela nada)
+      for (const corpo of ['{"ref":"nf0000000000000000","cnpj_emitente":"11222333000181"}', '{"ref":"xx"}', '{"ref":"nf0000000000000000","cnpj_emitente":"99888777000161"}', 'não é json']) {
+        const w = emissor.webhookFocus(ctx, { authorization: 'Bearer ' + SEG }, corpo);
+        assert.deepStrictEqual([w.status, w.json], [200, { ok: true }], corpo);
+      }
     });
   }
   console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Regras fiscais: tudo certo (' + passou + ' testes).');

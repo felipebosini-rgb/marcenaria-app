@@ -133,16 +133,22 @@ function produtoC(qtd, unit) {
   return Number(q);
 }
 /*
- * Rateio de totalC (centavos) entre os itens, proporcional aos pesos (centavos de cada item): cada parte é truncada e o
- * ÚLTIMO item recebe a diferença, para a soma bater exatamente com o total. Sem peso nenhum, tudo vai para o último.
+ * Rateio de totalC (centavos) entre os itens, proporcional aos pesos (centavos de cada item), pelos MAIORES RESTOS: cada
+ * parte é truncada e os centavos que faltam vão, um a um, para os itens com a maior fração perdida (empate: o item mais
+ * para o fim da lista). A soma bate exatamente com o total e nenhum item recebe mais que a sua parte arredondada para
+ * cima (com total <= soma dos pesos, nenhum item passa do próprio valor). Sem peso nenhum, tudo vai para o último.
  */
 function rateia(totalC, pesos) {
   if (!pesos.length) return [];
-  const W = pesos.reduce((a, p) => a + BigInt(Math.max(0, Math.round(p))), 0n);
+  const P = pesos.map((p) => BigInt(Math.max(0, Math.round(p))));
+  const W = P.reduce((a, p) => a + p, 0n);
   if (W <= 0n) return pesos.map((p, i) => (i === pesos.length - 1 ? totalC : 0));
-  const L = pesos.map((p) => Number((BigInt(totalC) * BigInt(Math.max(0, Math.round(p)))) / W));
-  L[L.length - 1] += totalC - L.reduce((a, x) => a + x, 0);
-  return L;
+  const T = BigInt(totalC);
+  const L = P.map((p) => (T * p) / W), resto = P.map((p) => (T * p) % W);
+  let falta = Number(T - L.reduce((a, x) => a + x, 0n));
+  const ordem = P.map((_, i) => i).sort((a, b) => (resto[b] > resto[a] ? 1 : resto[b] < resto[a] ? -1 : b - a));
+  for (let k = 0; falta > 0 && k < ordem.length; k++, falta--) L[ordem[k]] += 1n;
+  return L.map(Number);
 }
 
 // ---------- operações fiscais ----------
@@ -168,6 +174,9 @@ function errosOperacao(o) {
   if (!/^5\d{3}$/.test(o.cfopInterna || '')) e.push(q + 'o CFOP dentro do PR começa com 5 (ex.: 5101).');
   if (!/^6\d{3}$/.test(o.cfopContribuinte || '')) e.push(q + 'o CFOP para contribuinte de outra UF começa com 6 (ex.: 6101).');
   if (!/^6\d{3}$/.test(o.cfopNaoContribuinte || '')) e.push(q + 'o CFOP para não contribuinte de outra UF começa com 6 (ex.: 6107).');
+  for (const c of [o.cfopInterna, o.cfopContribuinte, o.cfopNaoContribuinte]) if (/^\d{4}$/.test(c || '') && !CFOP_VENDA.includes(c)) e.push(q + 'o CFOP ' + c + ' não é de venda aceito na nota (aceitos: ' + CFOP_VENDA.join(', ') + ').');
+  if (CFOP_CONTRIBUINTE[o.cfopContribuinte]) e.push(q + 'o CFOP para contribuinte de outra UF não pode ser o ' + o.cfopContribuinte + ' (é de não contribuinte); use o ' + CFOP_CONTRIBUINTE[o.cfopContribuinte] + '.');
+  if (CFOP_NAO_CONTRIBUINTE[o.cfopNaoContribuinte]) e.push(q + 'o CFOP para não contribuinte de outra UF não pode ser o ' + o.cfopNaoContribuinte + ' (é de contribuinte); use o ' + CFOP_NAO_CONTRIBUINTE[o.cfopNaoContribuinte] + '.');
   return e;
 }
 function errosOperacoes(lista) {
@@ -212,12 +221,18 @@ function errosLinha(l, idsOperacoes) {
   if (!dataOk(l.inicio)) e.push(q + 'informe o início da vigência (dia/mês/ano).');
   if (l.fim && (!dataOk(l.fim) || l.fim < l.inicio)) e.push(q + 'o fim da vigência não pode ser antes do início.');
   if (!CSOSN[l.csosn]) e.push(q + 'CSOSN ' + (l.csosn || 'vazio') + ' não é aceito. Use 102 (padrão), 101 (com crédito) ou, se o contador pedir, 103, 300 ou 400.');
-  if (l.csosn === '101' && !(Number.isFinite(l.creditoAliq) && l.creditoAliq > 0 && l.creditoAliq <= 100)) e.push(q + 'o CSOSN 101 precisa da alíquota do crédito (em %, maior que zero), que o contador informa pela faixa do Simples.');
+  if (l.csosn === '101' && !(Number.isFinite(l.creditoAliq) && l.creditoAliq > 0 && l.creditoAliq < 100)) e.push(q + 'o CSOSN 101 precisa da alíquota do crédito (em %, maior que zero e menor que 100), que o contador informa pela faixa do Simples.');
   if (!PIS_COFINS[l.pisCofinsCst]) e.push(q + 'CST de PIS/COFINS ' + (l.pisCofinsCst || 'vazio') + ' não é aceito no Simples. Use 49 (padrão), 99, 07 ou 08.');
   if (l.uf !== '*' && !UFS.includes(l.uf)) e.push(q + 'UF de destino inválida.');
   if (!DESTINOS[l.destino]) e.push(q + 'tipo de cliente inválido.');
   if (l.operacaoId !== '*' && idsOperacoes && !idsOperacoes.includes(l.operacaoId)) e.push(q + 'a operação "' + l.operacaoId + '" não existe mais. Escolha outra ou "Qualquer operação".');
   return e;
+}
+// avisos que não bloqueiam: alíquota do crédito acima de 10% é rara no Simples (a faixa mais alta do ICMS no Anexo II fica perto de 4%)
+function avisosLinha(l) {
+  const a = [];
+  if (l && l.csosn === '101' && Number.isFinite(l.creditoAliq) && l.creditoAliq > 10 && l.creditoAliq < 100) a.push('Linha "' + (l.nome || l.id || '?') + '": alíquota do crédito de ' + fmtPct(l.creditoAliq) + ' é alta para o Simples (passa de 10%). Confira com o contador.');
+  return a;
 }
 const chaveIgual = (a, b) => a.operacaoId === b.operacaoId && a.uf === b.uf && a.destino === b.destino;
 // duas linhas com a mesma chave e vigências que se cruzam: erro (a empresa fecha uma antes de abrir a outra)
@@ -262,11 +277,35 @@ function escolherCfop(op, o) {
   if (o.indIe === 1) return { cfop: op.cfopContribuinte, idDest: 2, motivo: 'Cliente em ' + o.ufDestino + ' com inscrição estadual (contribuinte do ICMS): venda para outro estado a contribuinte (CFOP ' + op.cfopContribuinte + ').' };
   return { cfop: op.cfopNaoContribuinte, idDest: 2, motivo: 'Cliente em ' + o.ufDestino + (o.indIe === 2 ? ' isento de inscrição estadual' : ' sem inscrição estadual (não contribuinte)') + ': venda para outro estado a não contribuinte (CFOP ' + op.cfopNaoContribuinte + ').' };
 }
-// CFOP digitado à mão precisa combinar com o destino: 5xxx dentro do estado, 6xxx para outra UF
-function erroCfop(cfop, idDest) {
+/*
+ * CFOP de VENDA aceitos na nota do Klistocch (Simples Nacional). Qualquer outro é recusado, digitado na nota ou gravado
+ * numa operação. A lista é do contador: para acrescentar ou tirar um código, mexa só aqui (e rode tools/teste-fiscal-regras.js).
+ *   5101 / 6101  venda de produção do estabelecimento (móvel fabricado aqui)
+ *   5102 / 6102  venda de mercadoria comprada de terceiros (revenda)
+ *   5103 / 6103  venda de produção do estabelecimento, efetuada fora do estabelecimento
+ *   5104 / 6104  venda de mercadoria de terceiros, efetuada fora do estabelecimento
+ *   5116 / 6116  venda de produção originada de encomenda para entrega futura
+ *   5117 / 6117  venda de mercadoria de terceiros originada de encomenda para entrega futura
+ *          6107  venda de produção a NÃO contribuinte de outra UF
+ *          6108  venda de mercadoria de terceiros a NÃO contribuinte de outra UF
+ */
+const CFOP_VENDA = ['5101', '5102', '5103', '5104', '5116', '5117', '6101', '6102', '6103', '6104', '6107', '6108', '6116', '6117'];
+// para outra UF: o par "contribuinte" ↔ "não contribuinte" de cada CFOP (6101 ↔ 6107, 6102 ↔ 6108)
+const CFOP_NAO_CONTRIBUINTE = { '6101': '6107', '6102': '6108' };
+const CFOP_CONTRIBUINTE = { '6107': '6101', '6108': '6102' };
+/*
+ * CFOP que vai na nota (digitado à mão ou da operação) precisa: estar na lista de venda; combinar com o destino (5xxx dentro
+ * do estado, 6xxx para outra UF); e combinar com o cliente (indIe: 1 contribuinte, 2 isento, 9 não contribuinte), quando
+ * informado: 6107/6108 são só para quem NÃO é contribuinte; 6101/6102 para outra UF, só para contribuinte.
+ */
+function erroCfop(cfop, idDest, indIe) {
   if (!/^\d{4}$/.test(cfop || '')) return 'O CFOP tem 4 números.';
-  if (idDest === 1 && cfop[0] !== '5') return 'Venda dentro do PR usa CFOP que começa com 5 (o ' + cfop + ' é de outra UF). Corrija na nota ou na operação em Configurações → Nota fiscal eletrônica.';
-  if (idDest === 2 && cfop[0] !== '6') return 'Venda para outra UF usa CFOP que começa com 6 (o ' + cfop + ' é de dentro do estado). Corrija na nota ou na operação em Configurações → Nota fiscal eletrônica.';
+  const onde = ' Corrija na nota ou na operação em Configurações → Nota fiscal eletrônica.';
+  if (!CFOP_VENDA.includes(cfop)) return 'O CFOP ' + cfop + ' não é de venda aceito na nota (aceitos: ' + CFOP_VENDA.join(', ') + '). Se o contador pedir outro, ele precisa entrar na lista do programa.' + onde;
+  if (idDest === 1 && cfop[0] !== '5') return 'Venda dentro do PR usa CFOP que começa com 5 (o ' + cfop + ' é de outra UF).' + onde;
+  if (idDest === 2 && cfop[0] !== '6') return 'Venda para outra UF usa CFOP que começa com 6 (o ' + cfop + ' é de dentro do estado).' + onde;
+  if (idDest === 2 && indIe === 1 && CFOP_CONTRIBUINTE[cfop]) return 'O CFOP ' + cfop + ' é de venda a quem não é contribuinte do ICMS, mas o cliente tem inscrição estadual (contribuinte). Use o ' + CFOP_CONTRIBUINTE[cfop] + '.' + onde;
+  if (idDest === 2 && (indIe === 2 || indIe === 9) && CFOP_NAO_CONTRIBUINTE[cfop]) return 'O CFOP ' + cfop + ' é de venda a contribuinte do ICMS de outra UF, mas o cliente ' + (indIe === 2 ? 'é isento de inscrição estadual' : 'não tem inscrição estadual') + ' (não contribuinte). Use o ' + CFOP_NAO_CONTRIBUINTE[cfop] + '.' + onde;
   return '';
 }
 
@@ -318,6 +357,27 @@ const fmtR$ = (c) => 'R$ ' + (c / 100).toFixed(2).replace('.', ',').replace(/\B(
 const fmtPct = (v) => String(Number(v)).replace('.', ',') + '%';
 // texto obrigatório no infCpl do CSOSN 101 (Resolução CGSN 140/2018, art. 59), sem acento como o resto das informações
 const textoCredito = (creditoC, aliq) => 'Permite o aproveitamento do credito de ICMS no valor de ' + fmtR$(creditoC) + '; correspondente a aliquota de ' + fmtPct(aliq) + ', nos termos do art. 23 da LC 123/2006.';
+// texto obrigatório de toda nota do Simples (Resolução CGSN 140/2018, art. 59, I e II); é o padrão das informações complementares
+const TEXTO_SIMPLES = 'Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI.';
+const MAX_INFCPL = 5000; // leiaute da NF-e 4.00: infCpl de 1 a 5000 caracteres
+/*
+ * Informações complementares da nota: os textos OBRIGATÓRIOS vêm primeiro (crédito do 101, quando houver, e o do Simples)
+ * e o texto livre do escritório fica com o que sobra até 5000. O texto do Simples que já estiver no texto livre (é o padrão)
+ * não se repete. Se não couber, `falta` diz quantos caracteres o escritório precisa tirar; nada é cortado em silêncio.
+ * o: { livre, textoCredito, simples (true para empresa do Simples) }
+ */
+function montarInfCpl(o) {
+  const limpa = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  let livre = limpa(o.livre);
+  const obrig = [limpa(o.textoCredito), o.simples ? TEXTO_SIMPLES : ''].filter(Boolean);
+  if (o.simples) {
+    const i = livre.toLowerCase().indexOf(TEXTO_SIMPLES.toLowerCase());
+    if (i >= 0) livre = limpa(livre.slice(0, i) + ' ' + livre.slice(i + TEXTO_SIMPLES.length));
+  }
+  const obrigatorio = obrig.join(' ');
+  const texto = [obrigatorio, livre].filter(Boolean).join(' ');
+  return { texto, obrigatorio, livre, falta: Math.max(0, texto.length - MAX_INFCPL), sobra: Math.max(0, MAX_INFCPL - (obrigatorio ? obrigatorio.length + 1 : 0)) };
+}
 // explicação do cálculo para a tela, em português
 function explicar(calc, o) {
   const x = [];
@@ -326,7 +386,7 @@ function explicar(calc, o) {
   if (o.cfop) x.push('CFOP ' + o.cfop.cfop + ': ' + o.cfop.motivo);
   const t = calc.totais;
   x.push('Produtos ' + fmtR$(t.vProdC) + (t.descontoC ? ' − desconto ' + fmtR$(t.descontoC) : '') + (t.freteC ? ' + frete ' + fmtR$(t.freteC) : '') + ' = valor da nota ' + fmtR$(t.vNFC) + '.' +
-    (calc.itens.length > 1 && (t.descontoC || t.freteC) ? ' Desconto e frete são divididos entre os itens pelo valor de cada um; o último item fica com os centavos que sobram.' : ''));
+    (calc.itens.length > 1 && (t.descontoC || t.freteC) ? ' Desconto e frete são divididos entre os itens pelo valor de cada um; os centavos que sobram da divisão vão para os itens que ficaram com a maior fração.' : ''));
   const l = o.linha;
   if (l) {
     if (l.csosn === '101') x.push('ICMS: Simples Nacional, CSOSN 101. O ICMS não é destacado (vai no DAS), mas o cliente pode aproveitar o crédito de ' + fmtPct(l.creditoAliq) + ' sobre ' + fmtR$(t.vNFC) + ' = ' + fmtR$(t.creditoC) + ' (texto obrigatório nas informações complementares).');
@@ -359,6 +419,6 @@ module.exports = {
   centavos, reais, porcentagem, produtoC, rateia,
   operacaoPadrao, operacoesLista, normalizarOperacao, errosOperacao, errosOperacoes, operacaoEscolhida,
   linhaPadrao, migrar, normalizarLinha, errosLinha, errosTabela, conflitos, linhaVigente, linhaForaDaData,
-  aliquotaInterestadual, escolherCfop, erroCfop,
-  calcularNota, textoCredito, explicar, impostosGravados, fmtR$, dataOk,
+  aliquotaInterestadual, escolherCfop, erroCfop, CFOP_VENDA, avisosLinha,
+  calcularNota, textoCredito, TEXTO_SIMPLES, MAX_INFCPL, montarInfCpl, explicar, impostosGravados, fmtR$, dataOk,
 };

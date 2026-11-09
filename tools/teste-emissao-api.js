@@ -440,10 +440,10 @@ function fim(codigo) {
   r = await aviso(SEG, { ref: n27.id, cnpj_emitente: CNPJ, status: 'autorizado' });
   let st = '';
   for (let i = 0; i < 30 && st !== 'autorizada'; i++) { await esp(100); const a = await pedido('GET', '/api/all'); st = a.j.cols.notasFiscais[n27.id].status; }
-  ok('aviso autenticado: 200, consulta a nota e ela fica autorizada, sem segundo envio', r.s === 200 && /"consulta":true/.test(r.t) && st === 'autorizada' && focus.posts[n27.id] === 1 && focus.notas[n27.id].consultas > consultasAntes, r.t + ' st=' + st + ' posts=' + focus.posts[n27.id]);
+  ok('aviso autenticado: 200, consulta a nota e ela fica autorizada, sem segundo envio', r.s === 200 && r.t === '{"ok":true}' && st === 'autorizada' && focus.posts[n27.id] === 1 && focus.notas[n27.id].consultas > consultasAntes, r.t + ' st=' + st + ' posts=' + focus.posts[n27.id]);
   const postsAntes = Object.values(focus.posts).reduce((a, x) => a + x, 0);
   r = await aviso(SEG, { ref: 'nf0123456789abcdef', cnpj_emitente: CNPJ, status: 'autorizado' });
-  ok('aviso de referência desconhecida: 200 e nada é enviado', r.s === 200 && /ignorado/.test(r.t) && Object.values(focus.posts).reduce((a, x) => a + x, 0) === postsAntes, r.t);
+  ok('aviso de referência desconhecida: 200 com a mesma resposta (não revela se a nota existe) e nada é enviado', r.s === 200 && r.t === '{"ok":true}' && Object.values(focus.posts).reduce((a, x) => a + x, 0) === postsAntes, r.t);
   // importação de XML emitido em outro sistema
   const xmlFora = (cnpj, n) => '<?xml version="1.0" encoding="UTF-8"?><nfeProc versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe' + chaveFalsa(n) + '" versao="4.00"><ide><cUF>41</cUF><mod>55</mod><serie>1</serie><nNF>' + n + '</nNF><dhEmi>2026-11-05T10:00:00-03:00</dhEmi><tpAmb>2</tpAmb></ide><emit><CNPJ>' + cnpj + '</CNPJ><xNome>Klistocch</xNome></emit><dest><CPF>52998224725</CPF><xNome>Cliente de Fora</xNome></dest><total><ICMSTot><vNF>1234.56</vNF></ICMSTot></total></infNFe></NFe><protNFe versao="4.00"><infProt><chNFe>' + chaveFalsa(n) + '</chNFe><nProt>141260000000900</nProt><cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe></nfeProc>';
   r = await pedido('POST', '/api/fiscal/importar', { projetoId: 'p28', xmlB64: Buffer.from(xmlFora('99888777000161', 900)).toString('base64') });

@@ -360,7 +360,8 @@ function rascunho(ctx, projetoId, ajustes) {
   const manual = dig(ai.cfop);
   const cfop = { cfop: manual || auto.cfop, automatico: auto.cfop, idDest: auto.idDest, manual: !!manual && manual !== auto.cfop,
     motivo: manual && manual !== auto.cfop ? 'CFOP ' + manual + ' digitado na nota. O automático seria ' + auto.cfop + ': ' + auto.motivo : auto.motivo };
-  if (cfop.cfop) { const e = regras.erroCfop(cfop.cfop, cfop.idDest); if (e) problemas.push(e); }
+  // o CFOP (automático ou digitado) precisa ser de venda da lista e combinar com o destino e com o cliente (contribuinte ou não)
+  if (cfop.cfop) { const e = regras.erroCfop(cfop.cfop, cfop.idDest, indIe); if (e) problemas.push(e); }
   // regra de impostos vigente na data (a mais específica para operação, UF e tipo de cliente)
   const destino = indFinal === 1 ? 'consumidor' : 'contribuinte';
   const errTab = regras.errosTabela(f.linhas, ops.map((o) => o.id));
@@ -407,9 +408,13 @@ function rascunho(ctx, projetoId, ajustes) {
   const meio = MEIOS[ajustes.meioPagamento] ? ajustes.meioPagamento : (lista.length ? tPagDe(lista.find((x) => !x.pagoEm) || lista[0]) : '01');
   if (f.ambiente === 2) avisos.push('Ambiente de homologação (teste): a nota não tem valor fiscal. Mude para produção em Configurações quando o contador liberar.');
   if (cfop.idDest === 2) avisos.push('Venda para outro estado: confirme com o contador o CFOP ' + cfop.cfop + ' e a inscrição estadual do cliente antes de emitir em produção.');
-  const info = String(ajustes.informacoesComplementares != null ? ajustes.informacoesComplementares : f.informacoesComplementares).replace(/\s+/g, ' ').trim().slice(0, 2000);
-  // CSOSN 101: o texto do crédito é obrigatório e vai junto das informações complementares
+  if (linha) for (const a of regras.avisosLinha(linha)) avisos.push(a + ' (Configurações → Nota fiscal eletrônica → Impostos)');
+  // informações complementares: os textos obrigatórios (crédito do 101 e o do Simples) vão PRIMEIRO; o texto livre do escritório
+  // fica com o que sobra até o limite do leiaute (5000). Não cabe: bloqueia aqui, antes de reservar número; nada é cortado.
+  const info = String(ajustes.informacoesComplementares != null ? ajustes.informacoesComplementares : f.informacoesComplementares || '').replace(/\s+/g, ' ').trim();
   const textoCredito = linha && linha.csosn === '101' && calc.totais.creditoC > 0 ? regras.textoCredito(calc.totais.creditoC, linha.creditoAliq) : '';
+  const inf = regras.montarInfCpl({ livre: info, textoCredito, simples: doSimples(em) });
+  if (inf.falta) problemas.push('As informações complementares não cabem na nota junto com o texto obrigatório (' + (textoCredito ? 'crédito do CSOSN 101 e Simples Nacional' : 'Simples Nacional') + '; o limite é de ' + regras.MAX_INFCPL + ' caracteres). Encurte as informações complementares em ' + inf.falta + ' caracteres.');
   // DAS estimado do mês (financeiro.das): só para a explicação e para gravar com a nota
   let das = null;
   try { das = require('./financeiro').das(ctx, hoje.slice(0, 7)); } catch (e) { das = null; }
@@ -418,7 +423,7 @@ function rascunho(ctx, projetoId, ajustes) {
   const ja = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.projetoId === projetoId);
   const aberta = ja.find((n) => n.status === 'autorizada' || n.status === 'enviando');
   const i0 = calc.itens[0] || {};
-  return {
+  const res = {
     projetoId, clienteId: p.clienteId, ambiente: f.ambiente, serie: f.serie, proximoNumero: proximoSeguro(ctx), naturezaOperacao: op ? op.naturezaOperacao : f.padroes.naturezaOperacao, provedor: f.provedor,
     emitente: { razaoSocial: em.razaoSocial, cnpj: em.cnpj, ie: em.ie, municipio: em.endereco.municipio, uf: 'PR' },
     destinatario: { nome: c.nome || '', tipo: pj ? 'PJ' : 'PF', documento: doc, email: c.email || '', endereco: destEnd, indIe, ie: indIe === 1 ? ie : '', indFinal, consumidorFinal: indFinal === 1 },
@@ -430,10 +435,23 @@ function rascunho(ctx, projetoId, ajustes) {
     linha: linha ? { id: linha.id, nome: linha.nome, csosn: linha.csosn, creditoAliq: linha.creditoAliq, pisCofinsCst: linha.pisCofinsCst, inicio: linha.inicio, fim: linha.fim } : null,
     idDest: cfop.idDest, indFinal, aliquotaInterestadual: aliqInter, das: das && das.aliquota != null ? { mes: das.mes, aliquota: das.aliquota } : null,
     parcelas, meioPagamento: meio, meios: MEIOS, informacoesComplementares: info, textoCredito, explicacao,
+    // o que vai na nota: obrigatório + texto livre; limiteLivre = quanto o texto livre pode ter
+    textoObrigatorio: inf.obrigatorio, informacoesNota: inf.texto, limiteLivre: inf.sobra,
     problemas, avisos, notaAberta: aberta ? { id: aberta.id, status: aberta.status, numero: aberta.numero } : null,
     pisCofinsCst: linha ? linha.pisCofinsCst : '', presenca: f.padroes.presenca,
   };
+  // emissão direta: o XML é montado DEPOIS de reservar o número. Monta-se aqui um de ensaio (mesmo cálculo, número de
+  // ensaio) para que qualquer recusa do gerador apareça como problema do rascunho, nunca com um número já gasto.
+  if (!problemas.length && f.provedor === 'sefaz' && ctx.fiscal && typeof ctx.fiscal.gerarXmlNfe === 'function') {
+    const n = res.proximoNumero || 1;
+    try { ctx.fiscal.gerarXmlNfe(dadosNfe(ctx, res, n, n === 12345678 ? '87654321' : '12345678', sefaz.agoraBrasilia())); } catch (e) {
+      problemas.push('A nota não passou na conferência do leiaute da NF-e: ' + String(e && e.message || e) + '. Corrija antes de emitir (nenhum número foi usado).');
+    }
+  }
+  return res;
 }
+// empresa do Simples (CRT 1, 2 ou 4 MEI): leva o texto do Simples nas informações complementares; CRT 3 (regime normal) não
+const doSimples = (em) => Number((em && em.crt) || 1) !== 3;
 
 function dadosNfe(ctx, r, numero, codigoNumerico, emissao) {
   const f = config(ctx.cfg), em = f.emitente;
@@ -443,7 +461,10 @@ function dadosNfe(ctx, r, numero, codigoNumerico, emissao) {
   // ICMS do Simples: 101 com o crédito (alíquota em fração para o pacote fiscal); 102/103/300/400 só o código
   const icmsDe = (ic) => (ic.csosn === '101' ? { csosn: '101', origem: 0, aliquotaCredito: Number(ic.creditoAliq) / 100, valorCredito: regras.reais(ic.creditoC) } : { csosn: ic.csosn, origem: 0 });
   const rt = f.responsavelTecnico;
-  const info = [r.informacoesComplementares, r.textoCredito].filter(Boolean).join(' ').slice(0, 2000);
+  // obrigatórios primeiro (crédito do 101 e Simples) e o texto livre depois; passou do leiaute, não monta (o rascunho já bloqueia)
+  const inf = regras.montarInfCpl({ livre: r.informacoesComplementares, textoCredito: r.textoCredito, simples: doSimples(em) });
+  if (inf.falta) throw erro('dados', 'Encurte as informações complementares em ' + inf.falta + ' caracteres (o texto obrigatório não pode ficar de fora).', 422);
+  const info = inf.texto;
   const dados = {
     modelo: 55, ambiente: r.ambiente, cUF: '41', serie: r.serie, numero, codigoNumerico, emissao,
     naturezaOperacao: r.naturezaOperacao, tipoOperacao: 1, destinoOperacao: r.idDest || 1, consumidorFinal: r.indFinal === 0 ? 0 : 1, presenca: r.presenca,
@@ -792,17 +813,19 @@ function webhookFocus(ctx, cab, texto) {
   const h = (x) => crypto.createHash('sha256').update(String(x)).digest();
   if (!crypto.timingSafeEqual(h(recebido), h(segredoCfg))) return { status: 401, json: { erro: 'nao_autenticado' } };
   let b = null;
-  try { b = JSON.parse(String(texto || '')); } catch (e) { return { status: 200, json: { ok: true, ignorado: 'corpo' } }; }
+  // autenticado: a resposta é sempre a mesma ({ ok: true }), para não revelar se a nota existe ou o que foi feito
+  const OK = { status: 200, json: { ok: true } };
+  try { b = JSON.parse(String(texto || '')); } catch (e) { return OK; }
   const ref = b && typeof b.ref === 'string' ? b.ref : '';
   const f = config(ctx.cfg);
-  if (!/^nf[0-9a-f]{16}$/.test(ref)) return { status: 200, json: { ok: true, ignorado: 'ref' } };
-  if (regras.docNormal(b.cnpj_emitente) !== regras.docNormal(f.emitente.cnpj)) return { status: 200, json: { ok: true, ignorado: 'emitente' } };
+  if (!/^nf[0-9a-f]{16}$/.test(ref)) return OK;
+  if (regras.docNormal(b.cnpj_emitente) !== regras.docNormal(f.emitente.cnpj)) return OK;
   const n = ctx.db.cols.notasFiscais && Object.prototype.hasOwnProperty.call(ctx.db.cols.notasFiscais, ref) ? ctx.db.cols.notasFiscais[ref] : null;
-  if (!n || n.provedor !== 'focus' || !['enviando', 'autorizada'].includes(n.status) || emitindo.has(n.projetoId)) return { status: 200, json: { ok: true, ignorado: 'nota' } };
+  if (!n || n.provedor !== 'focus' || !['enviando', 'autorizada'].includes(n.status) || emitindo.has(n.projetoId)) return OK;
   ctx.aplicar('update', 'notasFiscais', n.id, { consultadaEm: new Date().toISOString(), avisoFocusEm: new Date().toISOString() });
   // só consulta (api.consultar nunca envia a nota); o resultado chega pela sincronização
   api.consultar(ctx, ctx.db.cols.notasFiscais[n.id], dica).catch(() => { /* o acompanhamento tenta de novo */ });
-  return { status: 200, json: { ok: true, consulta: true } };
+  return OK;
 }
 
 // ---------- importação de XML de nota emitida em outro sistema (só Focus NFe) ----------
