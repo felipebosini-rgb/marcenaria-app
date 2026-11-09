@@ -186,10 +186,10 @@ if (NUVEM && !fs.existsSync(DB_ARQ) && !ultimoBackupBom() && fs.existsSync(path.
   for (const p of Object.values(db.cols.projetos)) if (p && Array.isArray(p.parcelas) && p.parcelas.some((x) => x && !x.id)) { p.parcelas = parcelas.comIds(p.parcelas); migrou = true; }
   // versão (v) em todo documento (§13.2): os de antes desta versão ganham a de agora
   const semV = COLS.some((c) => c !== 'chavesOp' && Object.values(db.cols[c]).some((d) => d && typeof d === 'object' && !Number.isInteger(d.v)));
-  let subiuSeq = false;
+  let subiuSeq = false; const ganharamV = [];
   if (migrou || semV) {
     db.seq += 1; subiuSeq = true; // as telas recebem a lista nova inteira
-    for (const c of COLS) if (c !== 'chavesOp') for (const d of Object.values(db.cols[c])) if (d && typeof d === 'object' && !Number.isInteger(d.v)) d.v = db.seq;
+    for (const c of COLS) if (c !== 'chavesOp') for (const d of Object.values(db.cols[c])) if (d && typeof d === 'object' && !Number.isInteger(d.v)) { d.v = db.seq; ganharamV.push(d); }
     mudou = true;
   }
   // chaves de operação vencidas (72 h)
@@ -200,9 +200,14 @@ if (NUVEM && !fs.existsSync(DB_ARQ) && !ultimoBackupBom() && fs.existsSync(path.
     try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db)); diarioMod.fsyncPasta(DADOS); diario.apagar(); }
     catch (e) {
       console.error('Erro ao gravar os dados ao ligar (o diário fica até a próxima gravação):', e.message);
-      // o +1 da migração não passou pelo diário: sem desfazê-lo, as próximas linhas do diário pulariam um número em
-      // relação ao db.json do disco e a partida seguinte pararia ("pulou"). A migração refaz-se na próxima partida.
-      if (subiuSeq) db.seq -= 1;
+      // O +1 da migração não passou pelo diário: sem registro, as próximas linhas pulariam um número em relação ao
+      // db.json do disco e a partida seguinte pararia ("pulou"). Registra a migração como um lote vazio com esse número
+      // (memória = disco + diário). Se nem o diário gravar, desfaz a migração inteira na memória (seq e os v dados
+      // agora): sem isso o próximo lote repetiria o número e uma tela com a versão velha passaria (revisão, achado 1).
+      if (subiuSeq) {
+        try { diario.escrever(JSON.stringify({ seq: db.seq, em: Date.now(), ops: [], migracao: 'versao' })); }
+        catch (e2) { db.seq -= 1; for (const d of ganharamV) delete d.v; console.error('O diário também não gravou ao ligar:', e2.message); }
+      }
     }
   }
   diario.abrir();

@@ -35,6 +35,7 @@ function criar(dir, opcoes) {
   const estat = { gravacoes: 0, totalMs: 0, maxMs: 0 };
 
   function abrir() {
+    fechar(); // já aberto (gravou ao ligar): não deixa o descritor anterior para trás
     fd = fs.openSync(ATUAL, 'a');
     tam = fs.fstatSync(fd).size;
     quebrado = false;

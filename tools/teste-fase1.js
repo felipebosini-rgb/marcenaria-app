@@ -135,13 +135,42 @@ async function testesLocal() {
     fs.mkdirSync(arq + '.tmp');
     s2 = await liga(d2);
     const falhouAoLigar = /Erro ao gravar os dados ao ligar/.test(s2.log());
+    // versão depois da falha: tela A e tela B com a mesma versão; a segunda gravação precisa voltar 409 (revisão do 7863e43)
+    const t0 = await tudo(s2);
+    const vVelho = t0.cols.clientes.velho.v;
+    const vOk = Object.values(t0.cols.clientes).every((d) => !Number.isInteger(d.v) || d.v <= t0.seq);
+    const rb = await op(s2, { op: 'update', coll: 'clientes', id: 'velho', data: { tel: 'B' } }, { 'x-versao': String(vVelho) });
+    const ra = await op(s2, { op: 'update', coll: 'clientes', id: 'velho', data: { tel: 'A' } }, { 'x-versao': String(vVelho) });
+    confere('falha ao ligar: versões nunca acima do número do banco, e duas telas com a mesma versão → a segunda recebe 409', vOk && rb.s === 200 && ra.s === 409, 'v=' + vVelho + ' seq=' + t0.seq + ' B=' + rb.s + ' A=' + ra.s);
     const rn = await op(s2, { op: 'set', coll: 'clientes', id: 'novo', data: { nome: 'Novo' } });
     s2.proc.kill('SIGKILL'); await desliga(s2);
     fs.rmdirSync(arq + '.tmp');
     s2 = await liga(d2);
     const a2 = await tudo(s2);
-    confere('falha de disco na primeira partida (migração da versão): a gravação seguinte não se perde e o diário não para', falhouAoLigar && rn.s === 200 && a2.cols.clientes.novo && a2.cols.clientes.novo.nome === 'Novo' && a2.cols.clientes.velho && !/pulou/i.test(s2.log()), 'falhou ao ligar=' + falhouAoLigar + ' resp=' + rn.s + ' log=' + s2.log().slice(-300));
+    confere('falha de disco na primeira partida (migração da versão): a gravação seguinte não se perde e o diário não para', falhouAoLigar && rn.s === 200 && a2.cols.clientes.novo && a2.cols.clientes.novo.nome === 'Novo' && a2.cols.clientes.velho && a2.cols.clientes.velho.tel === 'B' && !/pulou/i.test(s2.log()), 'falhou ao ligar=' + falhouAoLigar + ' resp=' + rn.s + ' log=' + s2.log().slice(-300));
     await desliga(s2);
+    // e se nem o diário gravar ao ligar: a migração é desfeita na memória (sem v), e nada pula nem repete
+    const d3 = novaPasta();
+    let s3 = await liga(d3);
+    await op(s3, { op: 'set', coll: 'clientes', id: 'velho', data: { nome: 'Velho' } });
+    await desliga(s3);
+    const arq3 = path.join(d3, 'db.json');
+    const db3 = JSON.parse(fs.readFileSync(arq3, 'utf8'));
+    for (const c of Object.keys(db3.cols)) for (const d of Object.values(db3.cols[c])) if (d && typeof d === 'object') delete d.v;
+    fs.writeFileSync(arq3, JSON.stringify(db3));
+    fs.mkdirSync(arq3 + '.tmp');
+    fs.writeFileSync(path.join(d3, 'teste-falha-diario'), '1');
+    s3 = await liga(d3);
+    const t3 = await tudo(s3);
+    const semV = !Number.isInteger(t3.cols.clientes.velho.v) && t3.seq === db3.seq;
+    fs.unlinkSync(path.join(d3, 'teste-falha-diario'));
+    const r3 = await op(s3, { op: 'set', coll: 'clientes', id: 'novo3', data: { nome: 'Novo3' } });
+    s3.proc.kill('SIGKILL'); await desliga(s3);
+    fs.rmdirSync(arq3 + '.tmp');
+    s3 = await liga(d3);
+    const a3 = await tudo(s3);
+    confere('falha do disco e do diário ao ligar: migração desfeita na memória, a gravação seguinte não se perde', semV && r3.s === 200 && a3.cols.clientes.novo3 && !/pulou/i.test(s3.log()), 'semV=' + semV + ' seq=' + t3.seq + '/' + db3.seq + ' r=' + r3.s + ' log=' + s3.log().slice(-300));
+    await desliga(s3);
   }
 
   // ---------- 2. linha quebrada no fim do diário (queda no meio da escrita) ----------
