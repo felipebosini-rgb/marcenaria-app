@@ -151,7 +151,7 @@ function resumo(ctx) {
     disponivel: !!ctx.fiscal, emitente: f.emitente, serie: f.serie, proximoNumero: f.proximoNumero, ambiente: f.ambiente, certificado: f.certificado,
     certificadoInfo: cert ? { nome: cert.nome, validade: cert.validade || '', cnpj: cert.cnpj || '' } : null,
     responsavelTecnico: rt, padroes: padroesTela(f), informacoesComplementares: f.informacoesComplementares, inutilizadas: f.inutilizadas.slice(-20),
-    linhas: f.linhas, operacoes: regras.operacoesLista(f.operacoes), conflitos: regras.conflitos(f.linhas),
+    linhas: f.linhas, operacoes: regras.operacoesLista(f.operacoes), conflitos: regras.conflitos(f.linhas), fichas: fichas(f),
     listas: { csosn: regras.CSOSN, pisCofins: regras.PIS_COFINS, destinos: regras.DESTINOS, ufs: regras.UFS, indIe: regras.IND_IE },
     rbt12: f.rbt12 == null ? null : f.rbt12, anexo: f.anexo || 'II', aliquotaManual: f.aliquotaManual == null ? null : f.aliquotaManual,
     precificacao: f.precificacao || null,
@@ -164,6 +164,11 @@ function resumo(ctx) {
   };
 }
 
+// F5: o sinal e o "o que falta para emitir" de cada operação (pasta), no dia de hoje em Brasília
+function fichas(f) {
+  const hoje = sefaz.agoraBrasilia().slice(0, 10), cfgT = { operacoes: f.operacoes, linhas: f.linhas };
+  return Object.fromEntries(regras.operacoesLista(f.operacoes).map((o) => [o.id, regras.checklistOperacao(cfgT, o.id, hoje)]));
+}
 // padrões que a tela mostra: o CFOP e a natureza vêm da operação padrão
 function padroesTela(f) {
   const op = regras.operacaoEscolhida(regras.operacoesLista(f.operacoes)) || {};
@@ -239,7 +244,9 @@ function salvar(ctx, m, segredo) {
     linhas = m.linhas.map((l, i) => regras.normalizarLinha(Object.assign({}, l, { id: l.id || 'l' + Date.now().toString(36) + i })));
   }
   if (m.linhas != null || m.operacoes != null || m.padroes) {
-    const e = regras.errosTabela(linhas, ops.map((o) => o.id));
+    // F5: a tabela inteira passa por validarTabela (operações, linhas, vigências que se cruzam, observação até 500 letras e
+    // "regra nova só dentro de uma operação"); a conferência é contra o que está GRAVADO (ctx.cfg.fiscal), não o migrado
+    const e = regras.validarTabela({ operacoes: ops, linhas }, ctx.cfg.fiscal || null);
     if (e.length) return e[0];
     novo.linhas = linhas;
     novo.operacoes = Object.fromEntries(ops.map((o) => [o.id, o]));
@@ -355,6 +362,8 @@ function rascunho(ctx, projetoId, ajustes) {
   if (errOps.length) problemas.push(errOps[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Operações.');
   const op = regras.operacaoEscolhida(ops, ajustes.operacaoId);
   if (!op) problemas.push(ajustes.operacaoId ? 'A operação fiscal escolhida não existe mais. Escolha outra na nota.' : 'Marque uma operação fiscal como padrão em Configurações → Nota fiscal eletrônica → Operações.');
+  // F5: a ficha da operação (sinal e o que falta); vermelho bloqueia com as faltas
+  const ficha = op ? regras.checklistOperacao({ operacoes: f.operacoes, linhas: f.linhas }, op.id, hoje) : null;
   const auto = op && uf ? regras.escolherCfop(op, { ufEmitente: ufE, ufDestino: uf, indIe }) : { cfop: '', idDest: uf && uf !== ufE ? 2 : 1, motivo: '' };
   const ai = ajustes.item || {};
   const manual = dig(ai.cfop);
@@ -368,6 +377,10 @@ function rascunho(ctx, projetoId, ajustes) {
   if (errTab.length) problemas.push(errTab[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Impostos.');
   const q = { operacaoId: op ? op.id : '', uf, destino, data: hoje };
   const linha = regras.linhaVigente(f.linhas, q);
+  if (ficha && ficha.sinal === 'vermelho') {
+    // sem linha para a venda a mensagem de baixo já explica; a falta genérica "Falta a regra de ICMS" não se repete
+    for (const x of ficha.faltas) if (!(!linha && /^Falta a regra de ICMS/.test(x)) && !problemas.includes(x)) problemas.push(x);
+  }
   if (!linha) {
     problemas.push(regras.linhaForaDaData(f.linhas, q)
       ? 'Há regra de impostos para esta venda, mas nenhuma vale em ' + hoje.split('-').reverse().join('/') + ' (vigência vencida ou ainda não começou). Confira as datas em Configurações → Nota fiscal eletrônica → Impostos.'
@@ -431,14 +444,14 @@ function rascunho(ctx, projetoId, ajustes) {
     item: { codigo: i0.codigo, descricao: i0.descricao, ncm: i0.ncm, cfop: cfop.cfop, csosn: linha ? linha.csosn : '', unidade: 'UN', quantidade: i0.quantidade, valor: i0.valorUnitario, tipo: i0.tipo },
     itens: calc.itens, totais: { produtos: regras.reais(calc.totais.vProdC), desconto: regras.reais(calc.totais.descontoC), frete: regras.reais(calc.totais.freteC), valorNota: vNF, creditoIcms: regras.reais(calc.totais.creditoC) },
     totaisC: calc.totais, desconto: regras.reais(calc.totais.descontoC), frete: regras.reais(calc.totais.freteC),
-    operacao: op ? { id: op.id, nome: op.nome } : null, operacoes: ops.map((o) => ({ id: o.id, nome: o.nome, padrao: o.padrao })), cfop,
-    linha: linha ? { id: linha.id, nome: linha.nome, csosn: linha.csosn, creditoAliq: linha.creditoAliq, pisCofinsCst: linha.pisCofinsCst, inicio: linha.inicio, fim: linha.fim } : null,
+    operacao: op ? { id: op.id, nome: op.nome, observacao: op.observacao || '', sinal: ficha.sinal, faltas: ficha.faltas, avisos: ficha.avisos } : null, operacoes: ops.map((o) => ({ id: o.id, nome: o.nome, padrao: o.padrao })), cfop,
+    linha: linha ? { id: linha.id, nome: linha.nome, csosn: linha.csosn, creditoAliq: linha.creditoAliq, pisCofinsCst: regras.pisCofinsDe(linha), inicio: linha.inicio, fim: linha.fim } : null,
     idDest: cfop.idDest, indFinal, aliquotaInterestadual: aliqInter, das: das && das.aliquota != null ? { mes: das.mes, aliquota: das.aliquota } : null,
     parcelas, meioPagamento: meio, meios: MEIOS, informacoesComplementares: info, textoCredito, explicacao,
     // o que vai na nota: obrigatório + texto livre; limiteLivre = quanto o texto livre pode ter
     textoObrigatorio: inf.obrigatorio, informacoesNota: inf.texto, limiteLivre: inf.sobra,
     problemas, avisos, notaAberta: aberta ? { id: aberta.id, status: aberta.status, numero: aberta.numero } : null,
-    pisCofinsCst: linha ? linha.pisCofinsCst : '', presenca: f.padroes.presenca,
+    pisCofinsCst: linha ? regras.pisCofinsDe(linha) : '', presenca: f.padroes.presenca,
   };
   // emissão direta: o XML é montado DEPOIS de reservar o número. Monta-se aqui um de ensaio (mesmo cálculo, número de
   // ensaio) para que qualquer recusa do gerador apareça como problema do rascunho, nunca com um número já gasto.

@@ -235,6 +235,119 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
   assert.strictEqual(m.sobra, 5000 - cred.length - 1 - R.TEXTO_SIMPLES.length - 1);
 });
 
+// ---------- ficha por operação (F5): checklistOperacao e validarTabela, portados do SGPC (fiscal_calc.test.js, F1) ----------
+{
+  const D = '2026-11-09';
+  const opV = R.operacaoPadrao({}), opM = Object.assign({}, opV, { id: 'montagem', nome: 'Venda com montagem', padrao: false });
+  const ops = { venda: opV, montagem: opM };
+  const herd = L({ id: 'padrao', nome: 'Venda de móveis', inicio: '2000-01-01' });
+  const ck = (linhas, op, o) => R.checklistOperacao(Object.assign({ operacoes: ops, linhas }, o || {}), op || 'venda', D);
+  ok('F5 checklist: instalação de hoje (só a linha herdada 102/49) → verde, com a herdada e o IBS/CBS só como informação', () => {
+    const c = ck([herd]);
+    assert.deepStrictEqual([c.sinal, c.faltas, c.avisos, c.proprias, c.herdadas], ['verde', [], [], 0, 1]);
+    assert.ok(c.info.some((x) => /herdada/.test(x) && /Copiar para esta operação/.test(x)) && c.info.some((x) => /IBS\/CBS/.test(x) && /2027/.test(x)));
+  });
+  ok('F5 checklist: operação sem regra de ICMS (as regras são de outra operação) → vermelho com o que fazer', () => {
+    const c = ck([L({ id: 'm1', operacaoId: 'montagem' })]);
+    assert.strictEqual(c.sinal, 'vermelho');
+    assert.ok(c.faltas.some((x) => /Falta a regra de ICMS \(CSOSN\)/.test(x) && /Nova regra/.test(x)), c.faltas.join(' | '));
+    assert.strictEqual(ck([L({ id: 'm1', operacaoId: 'montagem' })], 'montagem').sinal, 'verde');
+  });
+  ok('F5 checklist: regras só vencidas → vermelho ("vencidas ou ainda não começaram")', () => {
+    const c = ck([L({ id: 'v1', operacaoId: 'venda', inicio: '2025-01-01', fim: '2025-12-31' })]);
+    assert.strictEqual(c.sinal, 'vermelho');
+    assert.ok(c.faltas.some((x) => /vencidas ou ainda não começaram/.test(x)));
+  });
+  ok('F5 checklist: CSOSN 101 sem alíquota do crédito → vermelho', () => {
+    const c = ck([herd, L({ id: 'c1', operacaoId: 'venda', uf: 'PR', destino: 'contribuinte', csosn: '101', creditoAliq: '' })]);
+    assert.strictEqual(c.sinal, 'vermelho');
+    assert.ok(c.faltas.some((x) => /101 precisa da alíquota do crédito/.test(x)), c.faltas.join(' | '));
+    assert.strictEqual(ck([herd, L({ id: 'c1', operacaoId: 'venda', uf: 'PR', destino: 'contribuinte', csosn: '101', creditoAliq: 2.56 })]).sinal, 'verde');
+  });
+  ok('F5 checklist: regra vencendo em até 30 dias sem a seguinte → amarelo; com a seguinte cadastrada → verde', () => {
+    const vence = L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-30' });
+    let c = ck([vence]);
+    assert.strictEqual(c.sinal, 'amarelo');
+    assert.ok(c.avisos.some((x) => /vence em 30\/11\/2026/.test(x) && /01\/12\/2026/.test(x)), c.avisos.join(' | '));
+    c = ck([vence, L({ id: 'b', operacaoId: 'venda', inicio: '2026-12-01' })]);
+    assert.strictEqual(c.sinal, 'verde', c.avisos.join(' | '));
+    assert.strictEqual(ck([L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-12-20' })]).sinal, 'verde'); // 41 dias: ainda não avisa
+  });
+  ok('F5 checklist: PIS/COFINS em branco → aviso (não falta) e a nota usa 49', () => {
+    const l = L({ id: 'p', operacaoId: 'venda', pisCofinsCst: '' });
+    assert.strictEqual(l.pisCofinsCst, '');
+    assert.deepStrictEqual(R.errosLinha(l, ['venda']), []);
+    const c = ck([l]);
+    assert.deepStrictEqual([c.sinal, c.faltas.length], ['amarelo', 0]);
+    assert.ok(c.avisos.some((x) => /sem CST de PIS\/COFINS/.test(x) && /49/.test(x)));
+    const n = R.calcularNota({ itens: [{ descricao: 'Mesa', ncm: '94036000', quantidade: 1, valorUnitario: 100 }], linha: l, indFinal: 1 });
+    assert.deepStrictEqual([n.itens[0].pis.cst, n.itens[0].cofins.cst], ['49', '49']);
+  });
+  ok('F5 checklist: CFOP fora da lista de venda → vermelho; nenhuma operação padrão → aviso; só regra de uma UF → aviso', () => {
+    let c = R.checklistOperacao({ operacoes: { venda: Object.assign({}, opV, { cfopInterna: '5949' }) }, linhas: [herd] }, 'venda', D);
+    assert.strictEqual(c.sinal, 'vermelho');
+    assert.ok(c.faltas.some((x) => /5949 não é de venda/.test(x)));
+    c = R.checklistOperacao({ operacoes: { venda: Object.assign({}, opV, { padrao: false }) }, linhas: [herd] }, 'venda', D);
+    assert.ok(c.sinal === 'amarelo' && c.avisos.some((x) => /Nenhuma operação está marcada como padrão/.test(x)));
+    c = ck([L({ id: 'pr', operacaoId: 'venda', uf: 'PR' })]);
+    assert.ok(c.sinal === 'amarelo' && c.avisos.some((x) => /Qualquer UF/.test(x)));
+    assert.strictEqual(R.checklistOperacao({ operacoes: ops, linhas: [herd] }, 'sumiu', D).sinal, 'vermelho');
+  });
+  const antes = { linhas: [herd], operacoes: { venda: opV } };
+  const tab = (linhas, operacoes) => ({ operacoes: operacoes || [opV], linhas });
+  ok('F5 validarTabela: regra nova sem operação recusada; a herdada que já existia continua aceita; dentro da operação aceita', () => {
+    assert.deepStrictEqual(R.validarTabela(tab([herd]), antes), []);
+    assert.deepStrictEqual(R.validarTabela(tab([herd, Object.assign({}, herd, { fim: '2026-12-31' })].slice(1)), antes), []); // mexer na herdada antiga: ok
+    const e = R.validarTabela(tab([herd, L({ id: 'nova', nome: 'Nova', uf: 'SC' })]), antes);
+    assert.ok(e.some((x) => /"Nova": regra nova precisa estar dentro de uma operação/.test(x)), e.join(' | '));
+    assert.deepStrictEqual(R.validarTabela(tab([herd, L({ id: 'nova', nome: 'Nova', operacaoId: 'venda', uf: 'SC' })]), antes), []);
+  });
+  ok('F5 validarTabela: primeira gravação (nada gravado) entra inteira, inclusive regra sem operação', () => {
+    const t = tab([L({ id: 'g1', nome: 'Geral' }), L({ id: 'g2', nome: 'SC', uf: 'SC' })]);
+    assert.deepStrictEqual(R.validarTabela(t, null), []);
+    assert.deepStrictEqual(R.validarTabela(t, { emitente: {} }), []); // config.fiscal sem linhas gravadas
+    assert.ok(R.validarTabela(t, antes).length === 2);
+  });
+  ok('F5 validarTabela: observação da operação até 500 letras (501 recusada; não-texto recusado)', () => {
+    assert.deepStrictEqual(R.validarTabela(tab([herd], [Object.assign({}, opV, { observacao: 'x'.repeat(500) })]), antes), []);
+    let e = R.validarTabela(tab([herd], [Object.assign({}, opV, { observacao: 'x'.repeat(501) })]), antes);
+    assert.ok(e.some((x) => /até 500 letras \(hoje tem 501\)/.test(x)), e.join(' | '));
+    e = R.validarTabela(tab([herd], { venda: Object.assign({}, opV, { observacao: 12 }) }), antes);
+    assert.ok(e.some((x) => /precisa ser um texto/.test(x)));
+    assert.strictEqual(R.normalizarOperacao(Object.assign({}, opV, { observacao: '  ver com o contador \r\n' })).observacao, 'ver com o contador');
+  });
+  ok('F5 validarTabela: remover operação que tem regra recusado; sem regra, aceito; vigências que se cruzam e erros antigos continuam', () => {
+    const m1 = L({ id: 'm1', operacaoId: 'montagem' });
+    const ant2 = { linhas: [herd, m1], operacoes: ops };
+    let e = R.validarTabela(tab([herd, m1], [opV]), ant2);
+    assert.ok(e.some((x) => /a operação "montagem" não existe mais/.test(x)), e.join(' | '));
+    assert.deepStrictEqual(R.validarTabela(tab([herd], [opV]), ant2), []);
+    e = R.validarTabela(tab([herd, L({ id: 'm2', operacaoId: 'venda' }), L({ id: 'm3', operacaoId: 'venda', inicio: '2026-06-01' })]), antes);
+    assert.ok(e.some((x) => /cruzam/.test(x)));
+    assert.ok(R.validarTabela(tab([herd], [opV, Object.assign({}, opM, { padrao: true })]), antes).some((x) => /exatamente uma operação como padrão/.test(x)));
+  });
+  ok('F5 duplicar operação mantém as regras (ids novos) e a herdada copiada vira própria da pasta', () => {
+    const v1 = L({ id: 'v1', operacaoId: 'venda', nome: 'Venda PR' }), v2 = L({ id: 'v2', operacaoId: 'venda', nome: 'Revenda 101', uf: 'PR', destino: 'contribuinte', csosn: '101', creditoAliq: 2.56 });
+    const ant = { linhas: [herd, v1, v2], operacoes: { venda: opV } };
+    // o que a tela faz em "Duplicar operação" (fcAcao em web/index.html): operação nova, não padrão, com cópia das regras próprias
+    const dup = Object.assign({}, opV, { id: 'opdup', nome: 'Venda de móveis (cópia)', padrao: false });
+    const copias = [v1, v2].map((l, i) => Object.assign({}, l, { id: 'lc' + i, operacaoId: 'opdup' }));
+    const t = tab([herd, v1, v2].concat(copias), [opV, dup]);
+    assert.deepStrictEqual(R.validarTabela(t, ant), []);
+    const a = R.checklistOperacao(t, 'venda', D), b = R.checklistOperacao(t, 'opdup', D);
+    assert.deepStrictEqual([b.sinal, b.proprias, b.faltas], [a.sinal, 2, a.faltas]);
+    assert.strictEqual(R.linhaVigente(t.linhas.map(R.normalizarLinha), { operacaoId: 'opdup', uf: 'PR', destino: 'contribuinte', data: D }).id, 'lc1');
+    // "Copiar para esta operação": a herdada vira regra própria (id novo, operacaoId da pasta) e passa a valer no lugar dela
+    const copia = Object.assign({}, herd, { id: 'lh', operacaoId: 'montagem' });
+    const t2 = tab([herd, copia], [opV, opM]);
+    assert.deepStrictEqual(R.validarTabela(t2, { linhas: [herd], operacoes: ops }), []);
+    const c = R.checklistOperacao(t2, 'montagem', D);
+    assert.deepStrictEqual([c.sinal, c.proprias], ['verde', 1]);
+    assert.ok(!c.info.some((x) => /herdada/.test(x)));
+    assert.strictEqual(R.linhaVigente(t2.linhas.map(R.normalizarLinha), { operacaoId: 'montagem', uf: 'PR', destino: 'consumidor', data: D }).id, 'lh');
+  });
+}
+
 // ---------- emissor (rascunho e XML), sem servidor ----------
 (async () => {
   let fiscal = null;
@@ -422,6 +535,35 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
       assert.ok(emissor.rascunho(ctx2, 'p2', {}).problemas.length > 0);
       assert.strictEqual(ctx2.cfg.fiscal.proximoNumero, antes);
     });
+    ok('F5 rascunho: operação com ficha vermelha (sem regra de ICMS) bloqueia a emissão com a lista de faltas; a padrão segue verde', () => {
+      const ctx = comCliente({}, (f) => {
+        f.operacoes.montagem = Object.assign({}, f.operacoes.venda, { id: 'montagem', nome: 'Venda com montagem', padrao: false });
+        f.linhas = [Object.assign({}, f.linhas[0], { operacaoId: 'venda' })];
+      });
+      let r = emissor.rascunho(ctx, 'p2', { operacaoId: 'montagem' });
+      assert.deepStrictEqual([r.operacao.id, r.operacao.sinal], ['montagem', 'vermelho']);
+      assert.ok(r.problemas.some((e) => /Nenhuma regra de impostos vale para esta venda/.test(e)), r.problemas.join(' | '));
+      r = emissor.rascunho(ctx, 'p2', {});
+      assert.deepStrictEqual([r.operacao.id, r.operacao.sinal, r.problemas], ['venda', 'verde', []]);
+      // 101 sem alíquota gravado à mão (fora da tela): a falta da ficha aparece no rascunho
+      const ctx2 = comCliente({}, (f) => { f.linhas.push({ id: 'c', nome: 'Revenda', operacaoId: 'venda', uf: 'SC', destino: '*', inicio: '2026-01-01', fim: '', csosn: '101', creditoAliq: null, pisCofinsCst: '49' }); });
+      r = emissor.rascunho(ctx2, 'p2', {});
+      assert.strictEqual(r.operacao.sinal, 'vermelho');
+      assert.ok(r.problemas.some((e) => /101 precisa da alíquota do crédito/.test(e)));
+    });
+    {
+      const ctx = comCliente({}, (f) => {
+        f.operacoes.montagem = Object.assign({}, f.operacoes.venda, { id: 'montagem', nome: 'Venda com montagem', padrao: false });
+        f.linhas = [Object.assign({}, f.linhas[0], { operacaoId: 'venda' })];
+      });
+      const antesN = ctx.cfg.fiscal.proximoNumero;
+      let err = null;
+      try { await emissor.emitir(ctx, 'p2', { operacaoId: 'montagem' }); } catch (e) { err = e; }
+      ok('F5 emitir com a operação vermelha: recusado (422, dados) antes de reservar número', () => {
+        assert.ok(err, 'emitiu');
+        assert.deepStrictEqual([err.status, err.codigo || err.code, ctx.cfg.fiscal.proximoNumero], [422, 'dados', antesN]);
+      });
+    }
     ok('webhook da Focus: sem segredo 404, segredo errado 401, ref de nota desconhecida ou corpo estranho 200 sem fazer nada', () => {
       const SEG = 'a'.repeat(40);
       const ctx = comCliente({});
