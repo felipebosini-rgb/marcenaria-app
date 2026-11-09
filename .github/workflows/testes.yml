@@ -24,7 +24,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libxml2-utils zip openssl >/dev/null
           uname -m; node --version; openssl version; xmllint --version 2>&1 | head -1; zip -v | head -2 | tail -1
-      - name: Servidor, tela, dados, nuvem, campo pelo link, emissão por API e parte fiscal
+      - name: Servidor, tela, dados, nuvem, campo pelo link, emissão por API, parte fiscal e impostos
         run: |
           for f in servidor/*.js tools/*.js; do node --check "$f"; done
           node --check web/shim.js
@@ -39,6 +39,7 @@ jobs:
           node tools/teste-assinatura.js
           node tools/teste-nfe.js
           node tools/teste-financeiro.js
+          node tools/teste-fiscal-regras.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm
