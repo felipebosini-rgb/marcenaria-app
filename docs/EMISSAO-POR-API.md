@@ -71,6 +71,33 @@ O escritório pode criar outras (ex.: "Venda com montagem") e escolher na nota. 
 - *403 "CNPJ do emitente não autorizado"*: mensagem dizendo para conferir o CNPJ em Configurações e a conta do token; a nota fica em envio com o mesmo número.
 - *Importação de XML* (`POST /v2/nfe/importacao`): na nota do projeto, "Importar XML autorizado" traz uma NF-e emitida em outro sistema (mesmo CNPJ e ambiente) para cancelar ou corrigir por aqui. O número importado conta como usado. Só o administrador importa (no computador do servidor; na nuvem, usuário administrador), como em `/api/fiscal/config`.
 
+### Ficha por operação (F5)
+
+Portada do SGPC (PR #125: `FISCAL.checklistOperacao`, `FISCAL.validarTabela`, `fisCfgConfere` e a pasta por operação de `tela_fiscal.js`) e adaptada ao Simples Nacional. Em **Configurações → Nota fiscal eletrônica → Operações fiscais e impostos**, cada operação é uma **pasta**:
+
+- **Dados**: nome, natureza da operação (vai na nota), os três CFOP (no PR, outra UF contribuinte, outra UF não contribuinte) e uma **observação** de até 500 letras (para o escritório e o contador; não vai na nota).
+- **Sinal** (verde, amarelo, vermelho) e a lista **"O que falta para emitir"**, de `checklistOperacao(cfg, operacao, hoje)` em `fiscal-regras.js` sobre o que está **salvo**:
+  - *vermelho* (a nota da operação não sai; o rascunho bloqueia com essas faltas): nenhuma regra de ICMS (CSOSN) valendo hoje para a operação; CSOSN 101 sem a alíquota do crédito (ou outro erro da regra); CFOP fora da lista `CFOP_VENDA` ou que não combina (5xxx/6xxx, contribuinte/não contribuinte); regras da pasta com vigências que se cruzam.
+  - *amarelo* (emite, mas confira): regra que vence em até 30 dias sem a seguinte cadastrada; PIS/COFINS em branco (a nota usa 49); regras que valem só para algumas UF ou tipos de cliente; nenhuma operação marcada como padrão; alíquota do crédito acima de 10%.
+  - *informação* (não muda a cor): a pasta usa regra herdada; IBS/CBS a partir de 2027.
+- **Abas**: **ICMS** (CSOSN e crédito do 101, vigência, UF e tipo de cliente de cada regra; "Nova regra" cria a regra dentro da pasta), **PIS/COFINS** (CST 49, 99, 07 ou 08 de cada regra; em branco = 49) e **IBS/CBS** (só texto: o Simples não informa em 2026).
+- **Regras herdadas**: as linhas de antes da F5, sem operação (`operacaoId: '*'`), como a linha padrão migrada 102/49. Continuam valendo para todas as operações (a nota de hoje sai igual) e aparecem em cada pasta com **"Copiar para esta operação"** e **"Copiar todas"**: a cópia vira regra própria da pasta (id novo), mais específica que a herdada. Na seção "Regras herdadas" dá para mudar a vigência delas ou tirá-las.
+- **Duplicar operação** (copia as regras próprias com ids novos), **Remover operação** (só sem regras próprias; o servidor recusa remover operação que ainda tem regra) e **Marcar como padrão**.
+
+**Conferência ao gravar** (`validarTabela(cfg, antes)`, chamada por `emissor.salvar`, único caminho que grava operações e regras em `config.fiscal`): a rota `POST /api/fiscal/config` responde **422** `{ erro: 'config', mensagem }` com a primeira mensagem e não grava nada quando: regra **nova** (id que não existia) vem sem operação; observação passa de 500 letras (ou não é texto); uma regra aponta para operação removida; e os erros de antes (vigências que se cruzam, CSOSN/CST fora da lista, 101 sem alíquota, CFOP, uma operação padrão). Na **primeira gravação** da tabela (nada gravado ainda: instalação nova ou restaurada) a tabela entra como veio, como no SGPC.
+
+**Rascunho da nota**: mostra a operação escolhida, o sinal e a observação dela; com sinal vermelho as faltas entram em "Antes de emitir" e a emissão é recusada (422) antes de reservar número.
+
+**Diferenças em relação ao SGPC**: no Klistocch uma regra leva o CSOSN e o CST do PIS/COFINS juntos (no SGPC é uma regra por tributo), então as abas são vistas da mesma regra; só o ICMS é obrigatório; IBS/CBS é informativo. Não foram portados (regime normal e bebidas): CST 51 com diferimento, desoneração, crédito presumido/cBenef, ICMS-ST, DIFAL na nota, IS, IPI, GTIN/CEST por embalagem e devoluções; o comentário da ficha em `fiscal-regras.js` diz onde entrariam se a empresa saísse do Simples.
+
+**O que o contador confere em cada pasta**:
+1. natureza da operação e os três CFOP (estão na lista de venda e combinam com o tipo de cliente);
+2. o CSOSN de cada regra (102 padrão; 101 só para quem revende ou industrializa, com a alíquota do crédito da faixa atual do Simples; 103, 300 e 400 só se for o caso);
+3. o CST do PIS/COFINS (49 padrão do Simples);
+4. as vigências: a regra que vence tem a seguinte cadastrada (sinal amarelo avisa 30 dias antes);
+5. se as regras herdadas devem ser copiadas para cada operação (recomendado: deixa a pasta completa) ou continuar valendo para todas;
+6. a observação da pasta (o que ele combinou com o escritório para aquela operação).
+
 ### Pendências do contador (não bloqueiam)
 
 Os padrões continuam 5101/102/49 até alguém mudar a tabela. Confirmar com o contador:

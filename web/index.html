@@ -233,6 +233,20 @@ ol.visitas li{margin-bottom:2px}
 .hint{font-size:12.5px;color:var(--ink-2)}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media (max-width:520px){.two{grid-template-columns:1fr}}
+.fc-pasta{border:1px solid var(--line);border-radius:6px;margin:0 0 10px;background:var(--surface);min-width:0}
+.fc-pasta>summary{cursor:pointer;padding:10px 12px;line-height:1.6;overflow-wrap:anywhere}
+.fc-pasta-c{padding:0 12px 12px;min-width:0}
+.fc-sinal{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px;background:var(--line)}
+.fc-sinal.s-verde{background:var(--fin)}.fc-sinal.s-amarelo{background:var(--warn)}.fc-sinal.s-vermelho{background:var(--bad)}
+.fc-cfops{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:520px){.fc-cfops{grid-template-columns:1fr}}
+.fc-chk{border:1px solid var(--line);border-radius:4px;padding:8px 12px;margin:0 0 12px;font-size:14px;overflow-wrap:anywhere}
+.fc-chk ul{margin:4px 0 0 18px;padding:0}.fc-chk.s-vermelho{background:var(--bad-bg);border-color:transparent}.fc-chk.s-amarelo{background:var(--warn-bg);border-color:transparent}.fc-chk.s-verde{background:var(--fin-bg);border-color:transparent}
+.fc-chk .fc-falta{color:var(--bad);font-weight:600}.fc-chk .fc-info{color:var(--ink-2)}
+.fc-abas{margin:4px 0 10px}
+.fc-regra{border:1px solid var(--line);border-radius:6px;padding:10px 10px 0;margin:0 0 8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11em),1fr));gap:0 12px;min-width:0}
+.fc-regra-a{grid-column:1/-1;margin-bottom:10px}
+.fc-herdadas{border-top:1px dashed var(--line);padding-top:8px;margin:8px 0;overflow-wrap:anywhere}.fc-herdadas ul{margin:6px 0 8px 18px;padding:0}.fc-herdadas li{margin-bottom:6px}
 .chk{display:flex;gap:8px;align-items:center;margin:2px 0 12px;font-weight:500}
 .chk input{width:18px;height:18px;accent-color:var(--accent)}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
@@ -1187,10 +1201,8 @@ async function act(a,el,e){
     case 'fiscal-salvar':fiscalSalvar(el,false);break;
     case 'fiscal-testar':fiscalSalvar(el,true);break;
     case 'fiscal-inutilizar':fiscalInutilizar(el);break;
-    case 'fc-op-add':fcLe();S.fcOps.push({id:'op'+Date.now().toString(36),nome:'',naturezaOperacao:'',cfopInterna:'5101',cfopContribuinte:'6101',cfopNaoContribuinte:'6107',padrao:!S.fcOps.length});fcDesenha();break;
-    case 'fc-op-del':fcLe();S.fcOps.splice(Number(el.dataset.i),1);if(S.fcOps.length&&!S.fcOps.some(function(o){return o.padrao}))S.fcOps[0].padrao=true;fcDesenha();break;
-    case 'fc-lin-add':fcLe();S.fcLinhas.push({id:'l'+Date.now().toString(36),nome:'',operacaoId:'*',uf:'*',destino:'*',inicio:todayISO(),fim:'',csosn:'102',creditoAliq:null,pisCofinsCst:'49'});fcDesenha();break;
-    case 'fc-lin-del':fcLe();S.fcLinhas.splice(Number(el.dataset.i),1);fcDesenha();break;
+    case 'fc-op-add':case 'fc-op-del':case 'fc-op-pad':case 'fc-op-dup':case 'fc-lin-add':case 'fc-lin-del':case 'fc-copiar':case 'fc-copiar-todas':fcAcao(a,el);break;
+    case 'fc-aba':fcAba(el);break;
     case 'fc-gerar-seg':{var a8=new Uint8Array(24);crypto.getRandomValues(a8);var sg=Array.prototype.map.call(a8,function(b){return ('0'+b.toString(16)).slice(-2)}).join('');var se=$('#fc-fo-w');if(se){se.type='text';se.value=sg}toast('Segredo gerado: copie para o gatilho da Focus e salve.');break}
     case 'nf-recalc':nfRecalc();break;
     case 'nf-it-add':{var tb=$('#nf-its');if(tb){tb.insertAdjacentHTML('beforeend',nfItRow({descricao:'',ncm:'',quantidade:1,valorUnitario:''},tb.children.length));}break}
@@ -1292,7 +1304,7 @@ document.addEventListener('change',function(e){
   if(t.id==='f-ind')$('#w-ind').hidden=!t.checked;
   if(t.id==='f-tp'){var wr=$('#w-rg');if(wr)wr.hidden=t.value==='PJ'}
   if(t.id==='f-cid'){var ib=$('#f-ibge');if(ib)ib.value=''} // outra cidade: o código IBGE antigo não vale mais
-  if(t.classList&&t.classList.contains('fc-l-csosn')){var cr=t.closest('tr')&&t.closest('tr').querySelector('.fc-l-cred');if(cr){cr.disabled=t.value!=='101';if(t.value!=='101')cr.value=''}return}
+  if(t.classList&&t.classList.contains('fc-l-csosn')){var cr=t.closest('.fc-regra')&&t.closest('.fc-regra').querySelector('.fc-l-cred');if(cr){cr.disabled=t.value!=='101';if(t.value!=='101')cr.value=''}return}
   if(t.id==='nf-op'){nfRecalc();return}
   if(t.id==='nf-imp-in'){var fi=t.files[0],pi=t.dataset.p;t.value='';if(fi)nfImportar(pi,fi);return}
   if(t.id==='f-inad')$('#w-inad').hidden=!t.checked;
@@ -1870,6 +1882,7 @@ function nfDesenha(pid,r){
     '<div><div class="small muted">Cliente</div><div><b>'+esc(d.nome)+'</b><br><span class="small">'+(d.tipo==='PJ'?'CNPJ ':'CPF ')+esc(fmtDoc(d.documento||''))+' · '+(IND[d.indIe]||'')+(d.indFinal===0?' · compra para revenda':' · consumidor final')+'<br>'+esc([en.logradouro,en.numero].filter(Boolean).join(', '))+' · '+esc(en.bairro)+' · '+esc(en.municipio)+'/'+esc(en.uf)+'</span></div></div></div>'+
     fld('nf-cmun','Código IBGE da cidade do cliente','<input id="nf-cmun" name="codMunicipio" type="text" inputmode="numeric" maxlength="7" value="'+esc(en.codMunicipio)+'">','Curitiba é 4106902. Fica guardado no cadastro do cliente.')+
     ((r.operacoes||[]).length>1?fld('nf-op','Operação fiscal','<select id="nf-op" name="operacaoId">'+r.operacoes.map(function(o){return opt(o.id,o.nome+(o.padrao?' (padrão)':''),r.operacao&&r.operacao.id===o.id)}).join('')+'</select>','Muda a natureza da operação e os CFOP (Configurações → Nota fiscal eletrônica → Operações).'):'')+
+    (r.operacao&&r.operacao.sinal?'<div class="fc-chk s-'+r.operacao.sinal+'"><span class="fc-sinal s-'+r.operacao.sinal+'"></span>Operação <b>'+esc(r.operacao.nome)+'</b>: '+esc(FC_SINAL[r.operacao.sinal]||'')+(r.operacao.sinal==='vermelho'?' (o que falta está em "Antes de emitir")':'')+'.'+(r.operacao.observacao?'<div class="small">'+esc(r.operacao.observacao)+'</div>':'')+((r.operacao.avisos||[]).length?'<ul>'+r.operacao.avisos.map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul>':'')+'</div>':'')+
     '<h3 style="margin:14px 0 6px">Itens</h3><div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Descrição</th><th>NCM</th><th class="r">Qtd.</th><th class="r">Valor unitário (R$)</th><th></th></tr></thead><tbody id="nf-its">'+L2.map(function(x,i){return nfItRow(x,i)}).join('')+'</tbody></table></div>'+
     '<div class="card-actions"><button type="button" class="btn sm" data-action="nf-it-add">+ Item</button></div>'+
     '<p class="hint">9403.40.00 cozinha · 9403.50.00 dormitório · 9403.60.00 demais. Para dividir o projeto (cozinha, dormitório…), acrescente itens: a soma vira o valor da nota.</p>'+
@@ -1965,12 +1978,9 @@ function fiscalCfgHTML(){
     '<div class="two">'+t('fc-serie','Série','inputmode="numeric" maxlength="3"')+t('fc-num','Próximo número','inputmode="numeric"','Só mude se já emitia NF-e em outro sistema.')+'</div>'+
     '<h3>NCM por tipo de móvel</h3><div class="two">'+t('fc-ncm-c','NCM cozinha','inputmode="numeric" maxlength="10"')+t('fc-ncm-d','NCM dormitório','inputmode="numeric" maxlength="10"')+'</div>'+
     '<div class="two">'+t('fc-ncm-o','NCM demais móveis','inputmode="numeric" maxlength="10"','O tipo sai do nome do projeto (cozinha, dormitório, quarto, closet…).')+'<span></span></div>'+
-    '<h3>Operações fiscais</h3><p class="hint">Cada operação tem a natureza que vai na nota e três CFOP. O Klistocch escolhe o CFOP pelo cadastro do cliente: <b>no PR</b> usa o "dentro do PR" (5101); <b>em outro estado com inscrição estadual</b> usa o "contribuinte" (6101); <b>em outro estado sem IE ou isento</b> usa o "não contribuinte" (6107). A operação padrão vale quando a nota não escolhe outra (crie, por exemplo, "Venda com montagem" se o contador pedir).</p>'+
-    '<div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Nome</th><th>Natureza da operação (na nota)</th><th>CFOP no PR</th><th>Outra UF, contribuinte</th><th>Outra UF, não contribuinte</th><th>Padrão</th><th></th></tr></thead><tbody id="fc-ops"></tbody></table></div>'+
-    '<div class="card-actions"><button type="button" class="btn sm" data-action="fc-op-add">+ Operação</button></div>'+
-    '<h3>Impostos (tabela com vigência)</h3><p class="hint">Cada linha diz o CSOSN do ICMS e o CST do PIS/COFINS de um grupo de vendas, de uma data até outra (fim em branco = sem fim). Em cada nota vale a linha <b>mais específica</b> que esteja em vigor no dia: operação, depois UF do cliente, depois tipo de cliente; entre iguais, a de início mais recente. Duas linhas para as mesmas vendas com datas que se cruzam não são aceitas: para mudar uma regra, ponha a data de fim na antiga e comece a nova no dia seguinte.<br>No Simples o ICMS, o PIS e a COFINS não aparecem na nota com valor: estão no DAS. <b>CSOSN 102</b> é o padrão; o <b>101</b> deixa o cliente que revende aproveitar o crédito de ICMS (informe a alíquota que o contador passar; ela sai com o texto obrigatório na nota); 103, 300 e 400 só se o contador pedir. Não há IPI na nota (NCM 9403 tem IPI zero) nem DIFAL (o Simples está dispensado, STF ADI 5464).</p>'+
-    '<div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Nome</th><th>Operação</th><th>UF do cliente</th><th>Cliente</th><th>Início</th><th>Fim</th><th>CSOSN</th><th>Crédito (%)</th><th>PIS/COFINS</th><th></th></tr></thead><tbody id="fc-lin"></tbody></table></div>'+
-    '<div class="card-actions"><button type="button" class="btn sm" data-action="fc-lin-add">+ Linha</button></div><p class="hint" id="fc-lin-st"></p>'+
+    '<h3>Operações fiscais e impostos (ficha por operação)</h3><p class="hint">Cada operação é uma pasta com a natureza que vai na nota, três CFOP e as suas regras de impostos. O Klistocch escolhe o CFOP pelo cadastro do cliente: <b>no PR</b> usa o "dentro do PR" (5101); <b>em outro estado com inscrição estadual</b> usa o "contribuinte" (6101); <b>em outro estado sem IE ou isento</b> usa o "não contribuinte" (6107). A operação padrão vale quando a nota não escolhe outra (crie, por exemplo, "Venda com montagem" se o contador pedir).</p>'+
+    '<p class="hint">Cada regra diz o CSOSN do ICMS e o CST do PIS/COFINS de um grupo de vendas, de uma data até outra (fim em branco = sem fim). Em cada nota vale a regra <b>mais específica</b> que esteja em vigor no dia: a da própria operação, depois a da UF do cliente, depois a do tipo de cliente; entre iguais, a de início mais recente. As <b>herdadas</b> (de antes da ficha por operação) valem para todas as operações. Duas regras para as mesmas vendas com datas que se cruzam não são aceitas: para mudar uma regra, ponha a data de fim na antiga e comece a nova no dia seguinte.<br>No Simples o ICMS, o PIS e a COFINS não aparecem na nota com valor: estão no DAS. <b>CSOSN 102</b> é o padrão; o <b>101</b> deixa o cliente que revende aproveitar o crédito de ICMS (informe a alíquota que o contador passar; ela sai com o texto obrigatório na nota); 103, 300 e 400 só se o contador pedir. Não há IPI na nota (NCM 9403 tem IPI zero) nem DIFAL (o Simples está dispensado, STF ADI 5464). O sinal de cada pasta (verde, amarelo, vermelho) confere o que está salvo: com vermelho a nota daquela operação não sai.</p>'+
+    '<div id="fc-pastas"></div><div class="card-actions"><button type="button" class="btn sm" data-action="fc-op-add">+ Operação</button></div><div id="fc-herd"></div><p class="hint" id="fc-lin-st"></p>'+
     fld('fc-inf','Informações complementares','<textarea id="fc-inf" rows="2" maxlength="2000"></textarea>','Texto do Simples Nacional que vai em toda nota.')+
     '<h3>Responsável técnico (opcional)</h3><div class="two">'+t('fc-rt-cnpj','CNPJ','inputmode="numeric"')+t('fc-rt-cont','Contato','maxlength="60"')+'</div>'+
     '<div class="two">'+t('fc-rt-mail','E-mail','inputmode="email" maxlength="60"')+t('fc-rt-fone','Telefone','inputmode="tel"')+'</div>'+
@@ -1990,7 +2000,7 @@ function fiscalPreenche(r){
   var ap=r.api||{},fo=ap.focus||{},nf=ap.nuvemfiscal||{},g=function(id,tem){var e=$(id);if(e){e.value='';e.placeholder=tem?'•••••• guardado (deixe em branco para manter)':''}};
   g('#fc-fo-h',fo.temHomologacao);g('#fc-fo-p',fo.temProducao);g('#fc-nf-sec',nf.temSegredo);g('#fc-fo-w',fo.temWebhook);if($('#fc-fo-w'))$('#fc-fo-w').type='password';if($('#fc-nf-id'))$('#fc-nf-id').value=nf.clientId||'';
   var wu=$('#fc-wh-url');if(wu)wu.textContent=location.origin+'/webhooks/focus';
-  S.fcListas=r.listas||{};S.fcOps=(r.operacoes||[]).map(function(o){return Object.assign({},o)});S.fcLinhas=(r.linhas||[]).map(function(l){return Object.assign({},l)});fcDesenha();
+  S.fcListas=r.listas||{};S.fcFichas=r.fichas||{};S.fcOps=(r.operacoes||[]).map(function(o){return Object.assign({},o)});S.fcLinhas=(r.linhas||[]).map(function(l){return Object.assign({},l)});fcDesenha();
   fiscalModo();
   var e=r.emitente||{},en=e.endereco||{},pd=r.padroes||{},rt=r.responsavelTecnico||{},v=function(id,x){var el=$('#'+id);if(el)el.value=x==null?'':x};
   v('fc-rs',e.razaoSocial);v('fc-fan',e.fantasia);v('fc-cnpj',e.cnpj?fmtDoc(e.cnpj):'');v('fc-ie',e.ie);v('fc-lgr',en.logradouro);v('fc-nro',en.numero);v('fc-cpl',en.complemento);v('fc-bai',en.bairro);
@@ -2024,32 +2034,95 @@ function fiscalDados(){
     informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:dn('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')},
     provedor:g('fc-prov'),api:{focus:{tokenHomologacao:g('fc-fo-h'),tokenProducao:g('fc-fo-p'),webhookSegredo:g('fc-fo-w')},nuvemfiscal:{clientId:g('fc-nf-id'),clientSecret:g('fc-nf-sec')}}};
 }
-// tabelas de operações e de impostos: o estado fica em S.fcOps / S.fcLinhas; fcLe lê a tela antes de mexer
+// ficha por operação (F5, como no SGPC): cada operação é uma pasta com as suas regras; as herdadas (operacaoId '*', de antes)
+// valem para todas. Estado em S.fcOps / S.fcLinhas; S.fcFichas = sinal e "o que falta" do que está SALVO (servidor,
+// fiscal-regras.checklistOperacao). fcLe lê a tela antes de mexer; fcDesenha redesenha.
+var FC_SINAL={verde:'pronta para emitir',amarelo:'emite, mas confira',vermelho:'não emite'};
+function fcHerdada(l){return !l.operacaoId||l.operacaoId==='*'}
+function fcNovoId(p){return p+Date.now().toString(36)+Math.floor(Math.random()*46656).toString(36)}
+function fcVig(l){return (l.inicio?fmtDate(l.inicio):'?')+(l.fim?' até '+fmtDate(l.fim):' sem fim')}
+function fcResumoRegra(l){var Li=S.fcListas||{},de=Li.destinos||{};return (l.nome||'Regra sem nome')+' · CSOSN '+l.csosn+(l.csosn==='101'&&l.creditoAliq!=null?' (crédito '+String(l.creditoAliq).replace('.',',')+'%)':'')+' · PIS/COFINS '+(l.pisCofinsCst||'49')+' · '+(l.uf==='*'?'qualquer UF':l.uf)+' · '+String(de[l.destino]||l.destino).toLowerCase()+' · '+fcVig(l)}
+function fcSel(c,id,lista,v){return '<select class="'+c+'" id="'+id+'">'+lista.map(function(x){return opt(x[0],x[1],String(v==null?'':v)===String(x[0]))}).join('')+'</select>'}
+function fcPisLista(){var pc=(S.fcListas||{}).pisCofins||{};return [['','Em branco (a nota usa 49)']].concat(Object.keys(pc).map(function(k){return [k,k+' · '+pc[k]]}))}
+function fcRegraHTML(l,comPis){
+  var Li=S.fcListas||{},cs=Li.csosn||{},de=Li.destinos||{},ufs=Li.ufs||[],k=esc(l.id),q='fc-r-'+k;
+  return '<div class="fc-regra" data-lid="'+k+'">'+
+    fld(q+'-n','Nome da regra','<input class="fc-l-nome" id="'+q+'-n" type="text" maxlength="60" value="'+esc(l.nome||'')+'">')+
+    fld(q+'-uf','UF do cliente',fcSel('fc-l-uf',q+'-uf',[['*','Qualquer UF']].concat(ufs.map(function(u){return [u,u]})),l.uf))+
+    fld(q+'-de','Cliente',fcSel('fc-l-dest',q+'-de',Object.keys(de).map(function(x){return [x,de[x]]}),l.destino))+
+    fld(q+'-i','Início','<input class="fc-l-ini" id="'+q+'-i" type="date" value="'+esc(l.inicio||'')+'">')+
+    fld(q+'-f','Fim (em branco = sem fim)','<input class="fc-l-fim" id="'+q+'-f" type="date" value="'+esc(l.fim||'')+'">')+
+    fld(q+'-cs','CSOSN do ICMS',fcSel('fc-l-csosn',q+'-cs',Object.keys(cs).map(function(x){return [x,x+' · '+cs[x]]}),l.csosn))+
+    fld(q+'-cr','Crédito do 101 (%)','<input class="fc-l-cred" id="'+q+'-cr" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="'+esc(l.creditoAliq==null?'':l.creditoAliq)+'"'+(l.csosn==='101'?'':' disabled')+'>','Só no CSOSN 101: a alíquota que o contador passar.')+
+    (comPis?fld(q+'-pc','PIS/COFINS',fcSel('fc-l-pis',q+'-pc',fcPisLista(),l.pisCofinsCst)):'')+
+    '<div class="fc-regra-a"><button type="button" class="btn sm" data-action="fc-lin-del" data-lid="'+k+'">Tirar a regra</button></div></div>';
+}
 function fcDesenha(){
-  var to=$('#fc-ops'),tl=$('#fc-lin');if(!to||!tl)return;
-  var Li=S.fcListas||{},cs=Li.csosn||{},pc=Li.pisCofins||{},de=Li.destinos||{},ufs=Li.ufs||[];
-  var inp=function(c,v,a){return '<input class="'+c+'" type="text" value="'+esc(v==null?'':v)+'" '+(a||'')+'>'};
-  to.innerHTML=S.fcOps.map(function(o,i){return '<tr data-i="'+i+'"><td>'+inp('fc-o-nome',o.nome,'maxlength="60" aria-label="Nome da operação"')+'</td><td>'+inp('fc-o-nat',o.naturezaOperacao,'maxlength="60" aria-label="Natureza da operação"')+'</td>'+
-    '<td>'+inp('fc-o-c5',o.cfopInterna,'inputmode="numeric" maxlength="4" style="width:5em" aria-label="CFOP no PR"')+'</td><td>'+inp('fc-o-c6',o.cfopContribuinte,'inputmode="numeric" maxlength="4" style="width:5em" aria-label="CFOP outra UF contribuinte"')+'</td><td>'+inp('fc-o-c7',o.cfopNaoContribuinte,'inputmode="numeric" maxlength="4" style="width:5em" aria-label="CFOP outra UF não contribuinte"')+'</td>'+
-    '<td><input type="radio" name="fc-o-pad" class="fc-o-pad" aria-label="Operação padrão"'+(o.padrao?' checked':'')+'></td><td>'+(S.fcOps.length>1?'<button type="button" class="btn sm" data-action="fc-op-del" data-i="'+i+'" aria-label="Tirar a operação">×</button>':'')+'</td></tr>'}).join('');
-  var sel=function(c,lista,v,a){return '<select class="'+c+'" '+(a||'')+'>'+lista.map(function(x){return opt(x[0],x[1],String(v)===String(x[0]))}).join('')+'</select>'};
-  var opsL=[['*','Qualquer operação']].concat(S.fcOps.map(function(o){return [o.id,o.nome||o.id]}));
-  tl.innerHTML=S.fcLinhas.map(function(l,i){return '<tr data-i="'+i+'"><td>'+inp('fc-l-nome',l.nome,'maxlength="60" aria-label="Nome da linha"')+'</td>'+
-    '<td>'+sel('fc-l-op',opsL,l.operacaoId,'aria-label="Operação"')+'</td><td>'+sel('fc-l-uf',[['*','Qualquer UF']].concat(ufs.map(function(u){return [u,u]})),l.uf,'aria-label="UF do cliente"')+'</td>'+
-    '<td>'+sel('fc-l-dest',Object.keys(de).map(function(k){return [k,de[k]]}),l.destino,'aria-label="Tipo de cliente"')+'</td>'+
-    '<td><input class="fc-l-ini" type="date" value="'+esc(l.inicio||'')+'" aria-label="Início da vigência"></td><td><input class="fc-l-fim" type="date" value="'+esc(l.fim||'')+'" aria-label="Fim da vigência"></td>'+
-    '<td>'+sel('fc-l-csosn',Object.keys(cs).map(function(k){return [k,k+' · '+cs[k]]}),l.csosn,'aria-label="CSOSN"')+'</td>'+
-    '<td><input class="fc-l-cred" type="number" min="0" max="100" step="0.01" inputmode="decimal" style="width:6em" aria-label="Alíquota do crédito" value="'+esc(l.creditoAliq==null?'':l.creditoAliq)+'"'+(l.csosn==='101'?'':' disabled')+'></td>'+
-    '<td>'+sel('fc-l-pis',Object.keys(pc).map(function(k){return [k,k+' · '+pc[k]]}),l.pisCofinsCst,'aria-label="CST PIS/COFINS"')+'</td>'+
-    '<td><button type="button" class="btn sm" data-action="fc-lin-del" data-i="'+i+'" aria-label="Tirar a linha">×</button></td></tr>'}).join('');
-  var st=$('#fc-lin-st');if(st)st.textContent=S.fcLinhas.length?'':'Sem nenhuma linha a nota não pode ser emitida.';
+  var box=$('#fc-pastas'),hb=$('#fc-herd');if(!box)return;
+  var F=S.fcFichas||{},abas=S.fcAbas||(S.fcAbas={}),herd=S.fcLinhas.filter(fcHerdada);
+  if(!S.fcAbertas){S.fcAbertas={};var pd=S.fcOps.find(function(o){return o.padrao})||S.fcOps[0];if(pd)S.fcAbertas[pd.id]=1}
+  var li=function(arr,cls){return (arr||[]).map(function(x){return '<li class="'+cls+'">'+esc(x)+'</li>'}).join('')};
+  box.innerHTML=S.fcOps.map(function(o,i){
+    var k=esc(o.id),q='fc-o-'+i,pr=S.fcLinhas.filter(function(l){return l.operacaoId===o.id}),fi=F[o.id],aba=abas[o.id]||'icms',sn=fi?fi.sinal:'';
+    var inp=function(c,id,lab,v,a,hint){return fld(id,lab,'<input class="'+c+'" id="'+id+'" type="text" value="'+esc(v==null?'':v)+'" '+(a||'')+'>',hint)};
+    var chk='<div class="fc-chk'+(sn?' s-'+sn:'')+'"><b>O que falta para emitir</b>'+(fi?' <span class="small">('+FC_SINAL[sn]+'; confere o que está salvo)</span><ul>'+(fi.faltas.length||fi.avisos.length?li(fi.faltas,'fc-falta')+li(fi.avisos,'fc-aviso'):'<li>Nada: esta operação tem tudo para emitir.</li>')+li(fi.info,'fc-info')+'</ul>':'<ul><li>Operação nova: salve para conferir.</li></ul>')+'</div>';
+    var tab=function(id,t){return '<button type="button" class="chip" role="tab" data-action="fc-aba" data-op="'+k+'" data-aba="'+id+'" aria-pressed="'+(aba===id)+'">'+t+'</button>'};
+    var icms='<div class="fc-aba" data-aba="icms"'+(aba==='icms'?'':' hidden')+'>'+(pr.length?pr.map(function(l){return fcRegraHTML(l,false)}).join(''):'<p class="hint">Nenhuma regra própria nesta operação'+(herd.length?': valem as herdadas abaixo.':'. Sem regra a nota não sai.')+'</p>')+
+      '<div class="card-actions"><button type="button" class="btn sm" data-action="fc-lin-add" data-op="'+k+'">+ Nova regra</button></div></div>';
+    var pis='<div class="fc-aba" data-aba="pis"'+(aba==='pis'?'':' hidden')+'>'+(pr.length?pr.map(function(l){var id='fc-r-'+esc(l.id)+'-pc';return '<div class="fc-pis" data-lid="'+esc(l.id)+'">'+fld(id,esc(l.nome||'Regra sem nome')+' · '+esc(fcVig(l)),fcSel('fc-l-pis',id,fcPisLista(),l.pisCofinsCst))+'</div>'}).join(''):'<p class="hint">Crie a regra na aba ICMS; o CST do PIS/COFINS fica na mesma regra.</p>')+
+      '<p class="hint">No Simples o PIS e a COFINS estão no DAS: na nota vai só o CST, com base, alíquota e valor zerados. <b>49</b> (outras saídas) é o padrão; 99, 07 e 08 só se o contador pedir. Em branco, a nota usa 49.</p></div>';
+    var ibs='<div class="fc-aba" data-aba="ibs"'+(aba==='ibs'?'':' hidden')+'><p class="hint">IBS e CBS (reforma tributária): a empresa do Simples Nacional <b>não informa</b> IBS e CBS na nota em 2026. A partir de <b>2027</b> cada regra desta pasta vai ganhar o CST e o cClassTrib do IBS/CBS (o contador passa), e o grupo IBS/CBS entra em cada item da nota. Nada a preencher agora.</p></div>';
+    var hd=herd.length?'<div class="fc-herdadas"><b>Regras herdadas</b><div class="hint">Valem para esta e para todas as operações. Copie para deixar a regra dentro desta pasta (a cópia passa a valer aqui, mais específica que a herdada).</div><ul>'+
+      herd.map(function(l){return '<li><span>'+esc(fcResumoRegra(l))+'</span> <button type="button" class="btn sm" data-action="fc-copiar" data-op="'+k+'" data-lid="'+esc(l.id)+'">Copiar para esta operação</button></li>'}).join('')+'</ul>'+
+      '<button type="button" class="btn sm" data-action="fc-copiar-todas" data-op="'+k+'">Copiar todas</button></div>':'';
+    var ac='<div class="actions">'+(o.padrao?'<span class="badge ok">Operação padrão</span>':'<button type="button" class="btn sm" data-action="fc-op-pad" data-op="'+k+'">Marcar como padrão</button>')+
+      '<button type="button" class="btn sm" data-action="fc-op-dup" data-op="'+k+'">Duplicar operação</button>'+(S.fcOps.length>1&&!pr.length?'<button type="button" class="btn sm" data-action="fc-op-del" data-op="'+k+'">Remover operação</button>':'')+'</div>'+
+      (S.fcOps.length>1&&pr.length?'<p class="hint">Para remover esta operação, tire antes as regras dela.</p>':'');
+    return '<details class="fc-pasta" data-op="'+k+'"'+(S.fcAbertas[o.id]?' open':'')+'><summary><span class="fc-sinal'+(sn?' s-'+sn:'')+'" title="'+esc(sn?FC_SINAL[sn]:'não conferida')+'"></span><b>'+esc(o.nome||'Operação sem nome')+'</b> <span class="small muted">CFOP '+esc([o.cfopInterna,o.cfopContribuinte,o.cfopNaoContribuinte].join(' / '))+'</span>'+(o.padrao?' <span class="badge ok">padrão</span>':'')+(sn?' <span class="badge '+(sn==='verde'?'ok':sn==='amarelo'?'warn':'bad')+'">'+FC_SINAL[sn]+'</span>':'')+'</summary><div class="fc-pasta-c">'+
+      '<div class="two">'+inp('fc-o-nome',q+'-n','Nome',o.nome,'maxlength="60"')+inp('fc-o-nat',q+'-nat','Natureza da operação (na nota)',o.naturezaOperacao,'maxlength="60"')+'</div>'+
+      '<div class="fc-cfops">'+inp('fc-o-c5',q+'-c5','CFOP no PR',o.cfopInterna,'inputmode="numeric" maxlength="4"')+inp('fc-o-c6',q+'-c6','Outra UF, contribuinte',o.cfopContribuinte,'inputmode="numeric" maxlength="4"')+inp('fc-o-c7',q+'-c7','Outra UF, não contribuinte',o.cfopNaoContribuinte,'inputmode="numeric" maxlength="4"')+'</div>'+
+      fld(q+'-obs','Observação','<textarea class="fc-o-obs" id="'+q+'-obs" rows="2" maxlength="500">'+esc(o.observacao||'')+'</textarea>','Para o escritório e o contador (até 500 letras); não vai na nota.')+
+      chk+'<div class="chips fc-abas" role="tablist">'+tab('icms','ICMS')+tab('pis','PIS/COFINS')+tab('ibs','IBS/CBS')+'</div>'+icms+pis+ibs+hd+ac+'</div></details>';
+  }).join('');
+  if(hb)hb.innerHTML=herd.length?'<h4 style="margin:14px 0 6px">Regras herdadas (de antes da ficha por operação)</h4><p class="hint">Valem para todas as operações. Dá para mudar a vigência ou tirar; regra nova nasce dentro de uma pasta.</p>'+herd.map(function(l){return fcRegraHTML(l,true)}).join(''):'';
+  var st=$('#fc-lin-st');if(st)st.textContent=S.fcLinhas.length?'':'Sem nenhuma regra a nota não pode ser emitida.';
 }
 function fcLe(){
-  var to=$('#fc-ops'),tl=$('#fc-lin');if(!to||!tl)return {ops:S.fcOps||[]};
-  var v=function(tr,c){var e=tr.querySelector('.'+c);return e?(e.type==='radio'?e.checked:e.value.trim()):''};
-  S.fcOps=Array.prototype.map.call(to.querySelectorAll('tr'),function(tr,i){var o=S.fcOps[i]||{};return {id:o.id||('op'+i),nome:v(tr,'fc-o-nome'),naturezaOperacao:v(tr,'fc-o-nat'),cfopInterna:v(tr,'fc-o-c5').replace(/\D/g,''),cfopContribuinte:v(tr,'fc-o-c6').replace(/\D/g,''),cfopNaoContribuinte:v(tr,'fc-o-c7').replace(/\D/g,''),padrao:v(tr,'fc-o-pad')===true}});
-  S.fcLinhas=Array.prototype.map.call(tl.querySelectorAll('tr'),function(tr,i){var l=S.fcLinhas[i]||{};var cs=v(tr,'fc-l-csosn');return {id:l.id||('l'+i),nome:v(tr,'fc-l-nome'),operacaoId:v(tr,'fc-l-op')||'*',uf:v(tr,'fc-l-uf')||'*',destino:v(tr,'fc-l-dest')||'*',inicio:v(tr,'fc-l-ini'),fim:v(tr,'fc-l-fim'),csosn:cs,creditoAliq:cs==='101'?num(v(tr,'fc-l-cred')):null,pisCofinsCst:v(tr,'fc-l-pis')}});
+  var box=$('#fc-pastas'),raiz=$('#fc-box');if(!box||!raiz)return {ops:S.fcOps||[],linhas:S.fcLinhas||[]};
+  var ab={};Array.prototype.forEach.call(box.querySelectorAll('details.fc-pasta'),function(d){if(d.open)ab[d.dataset.op]=1});S.fcAbertas=ab;
+  var val=function(r,c,old){var e=r.querySelector('.'+c);return e?e.value.trim():old};
+  S.fcOps=S.fcOps.map(function(o){var d=box.querySelector('details.fc-pasta[data-op="'+o.id+'"]');if(!d)return o;
+    return Object.assign({},o,{nome:val(d,'fc-o-nome',o.nome),naturezaOperacao:val(d,'fc-o-nat',o.naturezaOperacao),cfopInterna:val(d,'fc-o-c5',o.cfopInterna).replace(/\D/g,''),cfopContribuinte:val(d,'fc-o-c6',o.cfopContribuinte).replace(/\D/g,''),cfopNaoContribuinte:val(d,'fc-o-c7',o.cfopNaoContribuinte).replace(/\D/g,''),observacao:val(d,'fc-o-obs',o.observacao||'')})});
+  S.fcLinhas=S.fcLinhas.map(function(l){
+    var els=raiz.querySelectorAll('.fc-regra[data-lid="'+l.id+'"],.fc-pis[data-lid="'+l.id+'"]');
+    var g=function(c,old){for(var i=0;i<els.length;i++){var e=els[i].querySelector('.'+c);if(e)return e.value.trim()}return old};
+    var cs=g('fc-l-csosn',l.csosn),cr=g('fc-l-cred',null);
+    return Object.assign({},l,{nome:g('fc-l-nome',l.nome),uf:g('fc-l-uf',l.uf)||'*',destino:g('fc-l-dest',l.destino)||'*',inicio:g('fc-l-ini',l.inicio),fim:g('fc-l-fim',l.fim),csosn:cs,creditoAliq:cs==='101'?(cr==null?l.creditoAliq:num(cr)):null,pisCofinsCst:g('fc-l-pis',l.pisCofinsCst)});
+  });
   return {ops:S.fcOps,linhas:S.fcLinhas};
+}
+// botões da ficha: duplicar copia as regras próprias (ids novos); copiar uma herdada cria a regra própria igual, nesta pasta
+function fcAcao(a,el){
+  fcLe();
+  var op=el.dataset.op,lid=el.dataset.lid,o=S.fcOps.find(function(x){return x.id===op}),proprias=function(id){return S.fcLinhas.filter(function(l){return l.operacaoId===id})};
+  if(a==='fc-op-add'){var nid=fcNovoId('op');S.fcOps.push({id:nid,nome:'',naturezaOperacao:'',cfopInterna:'5101',cfopContribuinte:'6101',cfopNaoContribuinte:'6107',padrao:!S.fcOps.length,observacao:''});S.fcAbertas[nid]=1}
+  else if(a==='fc-op-del'){if(!o)return;if(proprias(op).length){toast('Tire antes as regras desta operação.',true);return}S.fcOps=S.fcOps.filter(function(x){return x!==o});if(S.fcOps.length&&!S.fcOps.some(function(x){return x.padrao}))S.fcOps[0].padrao=true}
+  else if(a==='fc-op-pad'){S.fcOps.forEach(function(x){x.padrao=x.id===op})}
+  else if(a==='fc-op-dup'){if(!o)return;var did=fcNovoId('op');S.fcOps.push(Object.assign({},o,{id:did,nome:((o.nome||'Operação')+' (cópia)').slice(0,60),padrao:false}));
+    proprias(op).forEach(function(l){S.fcLinhas.push(Object.assign({},l,{id:fcNovoId('l'),operacaoId:did}))});S.fcAbertas[did]=1;toast('Operação duplicada com as regras dela. Mude o nome e os CFOP e salve.')}
+  else if(a==='fc-lin-add'){S.fcLinhas.push({id:fcNovoId('l'),nome:'',operacaoId:op,uf:'*',destino:'*',inicio:todayISO(),fim:'',csosn:'102',creditoAliq:null,pisCofinsCst:'49'});S.fcAbas[op]='icms';S.fcAbertas[op]=1}
+  else if(a==='fc-lin-del'){S.fcLinhas=S.fcLinhas.filter(function(l){return l.id!==lid})}
+  else if(a==='fc-copiar'||a==='fc-copiar-todas'){
+    var hs=S.fcLinhas.filter(function(l){return fcHerdada(l)&&(a==='fc-copiar-todas'||l.id===lid)});
+    hs.forEach(function(l){S.fcLinhas.push(Object.assign({},l,{id:fcNovoId('l'),operacaoId:op}))});S.fcAbas[op]='icms';S.fcAbertas[op]=1;
+    toast(hs.length===1?'Regra copiada para esta operação. Salve para valer.':hs.length+' regras copiadas para esta operação. Salve para valer.');
+  }
+  fcDesenha();
+}
+function fcAba(el){
+  var d=el.closest('details.fc-pasta');if(!d)return;var aba=el.dataset.aba;(S.fcAbas||(S.fcAbas={}))[el.dataset.op]=aba;
+  Array.prototype.forEach.call(d.querySelectorAll('.fc-aba'),function(p){p.hidden=p.dataset.aba!==aba});
+  Array.prototype.forEach.call(d.querySelectorAll('.fc-abas .chip'),function(b){b.setAttribute('aria-pressed',String(b.dataset.aba===aba))});
 }
 function fiscalSalvar(el,testar){
   el.disabled=true;

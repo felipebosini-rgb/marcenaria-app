@@ -164,7 +164,9 @@ function operacoesLista(operacoes) {
 }
 function normalizarOperacao(o) {
   const t = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
-  return { id: t(o.id, 32).toLowerCase(), nome: t(o.nome, 60), naturezaOperacao: t(o.naturezaOperacao || o.nome, 60), cfopInterna: dig(o.cfopInterna), cfopContribuinte: dig(o.cfopContribuinte), cfopNaoContribuinte: dig(o.cfopNaoContribuinte), padrao: o.padrao === true };
+  // observação da operação (F5): texto livre do escritório/contador, até 500 letras. Não é cortada aqui: validarTabela recusa a maior.
+  const obs = o.observacao == null ? '' : typeof o.observacao === 'string' ? o.observacao.replace(/\r\n?/g, '\n').trim() : o.observacao;
+  return { id: t(o.id, 32).toLowerCase(), nome: t(o.nome, 60), naturezaOperacao: t(o.naturezaOperacao || o.nome, 60), cfopInterna: dig(o.cfopInterna), cfopContribuinte: dig(o.cfopContribuinte), cfopNaoContribuinte: dig(o.cfopNaoContribuinte), padrao: o.padrao === true, observacao: obs };
 }
 function errosOperacao(o) {
   const e = [], q = 'Operação "' + (o.nome || o.id || '?') + '": ';
@@ -212,7 +214,9 @@ function normalizarLinha(l) {
   const csosn = dig(l.csosn).padStart(3, '0').slice(-3);
   const aliq = l.creditoAliq === '' || l.creditoAliq == null ? null : Number(l.creditoAliq);
   return { id: t(l.id, 32), nome: t(l.nome, 60), operacaoId: t(l.operacaoId || '*', 32), uf: t(l.uf || '*', 2).toUpperCase() || '*', destino: DESTINOS[l.destino] ? l.destino : String(l.destino || '*'),
-    inicio: t(l.inicio, 10), fim: t(l.fim, 10), csosn, creditoAliq: csosn === '101' ? aliq : null, pisCofinsCst: dig(l.pisCofinsCst).padStart(2, '0').slice(-2) };
+    inicio: t(l.inicio, 10), fim: t(l.fim, 10), csosn, creditoAliq: csosn === '101' ? aliq : null,
+    // PIS/COFINS em branco (F5): a nota usa o 49 (padrão do Simples); checklistOperacao avisa
+    pisCofinsCst: dig(l.pisCofinsCst) ? dig(l.pisCofinsCst).padStart(2, '0').slice(-2) : '' };
 }
 // erros de uma linha (alíquota em %); ids das operações para conferir a ligação
 function errosLinha(l, idsOperacoes) {
@@ -222,7 +226,7 @@ function errosLinha(l, idsOperacoes) {
   if (l.fim && (!dataOk(l.fim) || l.fim < l.inicio)) e.push(q + 'o fim da vigência não pode ser antes do início.');
   if (!CSOSN[l.csosn]) e.push(q + 'CSOSN ' + (l.csosn || 'vazio') + ' não é aceito. Use 102 (padrão), 101 (com crédito) ou, se o contador pedir, 103, 300 ou 400.');
   if (l.csosn === '101' && !(Number.isFinite(l.creditoAliq) && l.creditoAliq > 0 && l.creditoAliq < 100)) e.push(q + 'o CSOSN 101 precisa da alíquota do crédito (em %, maior que zero e menor que 100), que o contador informa pela faixa do Simples.');
-  if (!PIS_COFINS[l.pisCofinsCst]) e.push(q + 'CST de PIS/COFINS ' + (l.pisCofinsCst || 'vazio') + ' não é aceito no Simples. Use 49 (padrão), 99, 07 ou 08.');
+  if (l.pisCofinsCst && !PIS_COFINS[l.pisCofinsCst]) e.push(q + 'CST de PIS/COFINS ' + (l.pisCofinsCst || 'vazio') + ' não é aceito no Simples. Use 49 (padrão), 99, 07 ou 08.');
   if (l.uf !== '*' && !UFS.includes(l.uf)) e.push(q + 'UF de destino inválida.');
   if (!DESTINOS[l.destino]) e.push(q + 'tipo de cliente inválido.');
   if (l.operacaoId !== '*' && idsOperacoes && !idsOperacoes.includes(l.operacaoId)) e.push(q + 'a operação "' + l.operacaoId + '" não existe mais. Escolha outra ou "Qualquer operação".');
@@ -234,6 +238,8 @@ function avisosLinha(l) {
   if (l && l.csosn === '101' && Number.isFinite(l.creditoAliq) && l.creditoAliq > 10 && l.creditoAliq < 100) a.push('Linha "' + (l.nome || l.id || '?') + '": alíquota do crédito de ' + fmtPct(l.creditoAliq) + ' é alta para o Simples (passa de 10%). Confira com o contador.');
   return a;
 }
+// CST de PIS/COFINS da linha; em branco = 49 (outras saídas, padrão do Simples)
+const pisCofinsDe = (l) => (l && l.pisCofinsCst) || '49';
 const chaveIgual = (a, b) => a.operacaoId === b.operacaoId && a.uf === b.uf && a.destino === b.destino;
 // duas linhas com a mesma chave e vigências que se cruzam: erro (a empresa fecha uma antes de abrir a outra)
 function conflitos(linhas) {
@@ -341,7 +347,7 @@ function calcularNota(n) {
     if (dC > b.vProdC) erros.push((it.descricao || 'item ' + (i + 1)) + ': o desconto rateado (' + fmtR$(dC) + ') passa do valor do item. Ajuste o desconto ou os valores.');
     const vOperC = b.vProdC - dC + fC;
     const icms = { csosn, creditoAliq: credito ? l.creditoAliq : null, creditoC: credito && Number.isFinite(l.creditoAliq) ? porcentagem(vOperC, l.creditoAliq) : 0 };
-    const pc = l ? l.pisCofinsCst : '';
+    const pc = l ? pisCofinsDe(l) : '';
     return { codigo: it.codigo, descricao: it.descricao, ncm: dig(it.ncm), quantidade: Number(it.quantidade), valorUnitario: Number(it.valorUnitario), tipo: it.tipo,
       vProdC: b.vProdC, descontoC: dC, freteC: fC, vOperC, icms, pis: { cst: pc }, cofins: { cst: pc } };
   });
@@ -391,7 +397,7 @@ function explicar(calc, o) {
   if (l) {
     if (l.csosn === '101') x.push('ICMS: Simples Nacional, CSOSN 101. O ICMS não é destacado (vai no DAS), mas o cliente pode aproveitar o crédito de ' + fmtPct(l.creditoAliq) + ' sobre ' + fmtR$(t.vNFC) + ' = ' + fmtR$(t.creditoC) + ' (texto obrigatório nas informações complementares).');
     else x.push('ICMS: Simples Nacional, CSOSN ' + l.csosn + ' (' + (CSOSN[l.csosn] || 'código não aceito').replace(' (padrão)', '').toLowerCase() + '). O ICMS não é destacado na nota: ele está dentro do DAS.');
-    x.push('PIS/COFINS: CST ' + l.pisCofinsCst + ', sem base nem valor na nota (no Simples eles também estão no DAS). IPI: não vai na nota (NCM 9403 tem IPI zero e, no Simples, ele fica no DAS).');
+    x.push('PIS/COFINS: CST ' + pisCofinsDe(l) + (l.pisCofinsCst ? '' : ' (a regra não escolheu: vale o padrão do Simples)') + ', sem base nem valor na nota (no Simples eles também estão no DAS). IPI: não vai na nota (NCM 9403 tem IPI zero e, no Simples, ele fica no DAS).');
   }
   if (o.idDest === 2 && o.ufDestino) x.push('Venda para outro estado: a alíquota interestadual seria ' + o.aliquotaInterestadual + '% (' + (o.ufEmitente || 'PR') + ' → ' + o.ufDestino + '). No Simples não há DIFAL na nota nem recolhimento do diferencial pelo remetente (STF, ADI 5464).');
   if (o.das && o.das.aliquota != null) x.push('DAS estimado desta nota: ' + fmtR$(t.vNFC) + ' × alíquota efetiva de ' + fmtPct(Math.round(o.das.aliquota * 1e6) / 1e4) + ' (' + o.das.mes.split('-').reverse().join('/') + ') = ' + fmtR$(porcentagem(t.vNFC, o.das.aliquota * 100)) + '. Estimativa: quem apura o DAS é o contador.');
@@ -413,6 +419,101 @@ function impostosGravados(calc, das) {
       dasEstimado: aliq == null ? null : reais(itens.reduce((a, x) => a + centavos(x.dasEstimado), 0)) } };
 }
 
+// ---------- ficha de impostos por operação (F5, portada do SGPC PR #125: FISCAL.checklistOperacao e validarTabela) ----------
+/*
+ * Cada operação fiscal (natureza + os três CFOP) é uma "pasta" com as suas regras (linhas com operacaoId = id da operação).
+ * Linha sem operação (operacaoId '*', as de antes da F5, como a linha padrão migrada 102/49) continua valendo para todas
+ * as operações: é "herdada". A tela mostra as herdadas dentro de cada pasta com "Copiar para esta operação" e "Copiar todas";
+ * regra NOVA só nasce dentro de uma pasta (validarTabela recusa nova sem operação, menos na primeira gravação da tabela).
+ *
+ * Diferenças do SGPC, porque o Klistocch é do Simples Nacional (ver docs/EMISSAO-POR-API.md, "Ficha por operação"):
+ *  - uma linha leva o CSOSN do ICMS e o CST do PIS/COFINS juntos (no SGPC é uma linha por tributo); as abas da tela são
+ *    vistas da mesma linha. PIS/COFINS em branco usa 49 (aviso, não falta).
+ *  - só o ICMS é obrigatório; IBS/CBS é texto informativo (o Simples não informa em 2026; entra em 2027).
+ *  - FORA da F5 (regime normal e bebidas, não portados): CST 51 com diferimento (vICMSOp/vICMSDif), desoneração
+ *    (vICMSDeson/motDesICMS), crédito presumido (gCred/cBenef), ICMS-ST, DIFAL na nota, IS, IPI, GTIN/CEST por embalagem e
+ *    devoluções. Se a empresa sair do Simples (CRT 3), eles entrariam: campos novos da linha em normalizarLinha/errosLinha e
+ *    validarTabela; cálculo por item em calcularNota (grupo do ICMS por CST, IPI, ST); faltas por tributo em
+ *    checklistOperacao (como o ORDEM_TRIB do SGPC); e os grupos do XML em emissor.dadosNfe e provedor-focus.corpoNfe.
+ */
+const herdada = (l) => !l.operacaoId || l.operacaoId === '*';
+const somaDias = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const listaOps = (operacoes) => (Array.isArray(operacoes) ? operacoes : operacoesLista(operacoes)).map(normalizarOperacao);
+const nomeLinha = (l) => '"' + (l.nome || l.id || '?') + '"';
+/*
+ * O que falta para emitir com esta operação, na data `hoje` ('AAAA-MM-DD', vem de quem chama). cfg: { operacoes, linhas };
+ * operacao: o objeto ou o id. Devolve { sinal, faltas, avisos, info, proprias, herdadas }:
+ *   faltas → vermelho: a nota desta operação não sai (o rascunho bloqueia com elas);
+ *   avisos → amarelo: sai, mas confira (vencendo em 30 dias, PIS/COFINS em branco, regra que não cobre toda venda, sem padrão);
+ *   info   → não muda a cor (regra herdada em uso, IBS/CBS a partir de 2027).
+ */
+function checklistOperacao(cfg, operacao, hoje) {
+  const faltas = [], avisos = [], info = [], d = dia(hoje);
+  const ops = listaOps(cfg && cfg.operacoes);
+  const op = typeof operacao === 'string' ? ops.find((o) => o.id === operacao) : operacao ? normalizarOperacao(operacao) : null;
+  if (!op) return { sinal: 'vermelho', faltas: ['A operação fiscal não existe. Escolha outra ou crie a pasta em Configurações → Nota fiscal eletrônica.'], avisos, info, proprias: 0, herdadas: 0 };
+  for (const e of errosOperacao(op)) faltas.push(e + ' Corrija os dados da pasta.');
+  const L = ((cfg && cfg.linhas) || []).map(normalizarLinha), ids = ops.map((o) => o.id);
+  const proprias = L.filter((l) => l.operacaoId === op.id), herd = L.filter(herdada);
+  const valeHoje = (l) => !!l.inicio && vale(l, d);
+  const validas = proprias.concat(herd).filter(valeHoje);
+  if (!validas.length) {
+    faltas.push(proprias.concat(herd).length
+      ? 'Falta a regra de ICMS (CSOSN) valendo hoje: as regras desta operação estão vencidas ou ainda não começaram. Na aba ICMS, feche a antiga e crie a nova com início hoje.'
+      : 'Falta a regra de ICMS (CSOSN) desta operação. Na aba ICMS use "Nova regra" (o padrão do Simples é o CSOSN 102) ou copie uma herdada.');
+  } else if (!validas.some((l) => l.uf === '*' && l.destino === '*')) {
+    avisos.push('As regras desta operação valem só para algumas vendas (UF ou tipo de cliente escolhidos). Venda fora delas fica bloqueada: crie uma regra para "Qualquer UF" e "Qualquer cliente".');
+  }
+  // erros de cada regra que ainda vale ou vai valer (a vencida não pesa): 101 sem alíquota, CSOSN fora da lista, operação sumida…
+  for (const l of proprias.concat(herd)) {
+    if (l.fim && l.fim < d) continue;
+    for (const e of errosLinha(l, ids)) faltas.push(e + ' Corrija na aba ICMS.');
+    for (const a of avisosLinha(l)) avisos.push(a);
+  }
+  for (const c of conflitos(proprias)) faltas.push(c.motivo);
+  // vencendo em até 30 dias sem a regra seguinte (mesmas vendas, começando depois do fim)
+  const ate = somaDias(d, 30);
+  for (const l of proprias.concat(herd)) {
+    if (!l.fim || l.fim < d || l.fim > ate) continue;
+    if (L.some((x) => x !== l && chaveIgual(x, l) && x.inicio > l.fim)) continue;
+    avisos.push('A regra ' + nomeLinha(l) + ' vence em ' + dBR(l.fim) + ' e não tem regra seguinte. Cadastre a próxima começando em ' + dBR(somaDias(l.fim, 1)) + ' para a emissão não parar.');
+  }
+  for (const l of validas) if (!l.pisCofinsCst) avisos.push('A regra ' + nomeLinha(l) + ' está sem CST de PIS/COFINS: a nota usa o 49 (outras saídas, padrão do Simples). Escolha na aba PIS/COFINS se o contador pedir outro.');
+  if (!ops.some((o) => o.padrao)) avisos.push('Nenhuma operação está marcada como padrão: a nota que não escolher a operação não sai. Use "Marcar como padrão" numa pasta.');
+  const herdUsadas = herd.filter(valeHoje);
+  if (herdUsadas.length && !proprias.some(valeHoje)) info.push('Usa regra herdada (vale para todas as operações): ' + herdUsadas.map(nomeLinha).join(', ') + '. Use "Copiar para esta operação" para deixar a regra dentro desta pasta.');
+  info.push('IBS/CBS: no Simples Nacional a nota não informa IBS e CBS em 2026. A partir de 2027 cada regra ganha o CST e o cClassTrib do IBS/CBS, que o contador vai passar.');
+  const uniq = (a) => [...new Set(a)];
+  const F = uniq(faltas), A = uniq(avisos);
+  return { sinal: F.length ? 'vermelho' : A.length ? 'amarelo' : 'verde', faltas: F, avisos: A, info: uniq(info), proprias: proprias.length, herdadas: herd.length };
+}
+/*
+ * Conferência da tabela inteira antes de gravar (o servidor chama em emissor.salvar, que é o único caminho que grava
+ * operações e linhas de config.fiscal; a rota POST /api/fiscal/config devolve 422 com a primeira mensagem).
+ * cfg: { operacoes (lista ou objeto), linhas } que vai ser gravada; antes: config.fiscal gravado (ou null).
+ * Primeira gravação (antes sem linhas gravadas: instalação nova, restauração): a tabela entra como veio, como no SGPC.
+ * Daí em diante, linha NOVA (id que não existia) precisa de operação; linha que já existia pode continuar herdada.
+ */
+function validarTabela(cfg, antes) {
+  const e = [];
+  const brutas = Array.isArray(cfg && cfg.operacoes) ? cfg.operacoes : Object.entries((cfg && cfg.operacoes) || {}).map(([id, o]) => Object.assign({}, typeof o === 'object' ? o : {}, { id }));
+  for (const o of brutas) {
+    if (!o || o.observacao == null || o.observacao === '') continue;
+    if (typeof o.observacao !== 'string') e.push('Observação da operação "' + (o.nome || o.id || '?') + '": precisa ser um texto.');
+    else if (o.observacao.trim().length > 500) e.push('Observação da operação "' + (o.nome || o.id || '?') + '": até 500 letras (hoje tem ' + o.observacao.trim().length + '). Encurte o texto.');
+  }
+  const ops = listaOps(cfg && cfg.operacoes), ids = ops.map((o) => o.id);
+  e.push(...errosOperacoes(ops));
+  const linhas = ((cfg && cfg.linhas) || []).map(normalizarLinha);
+  e.push(...errosTabela(linhas, ids));
+  const primeira = !antes || typeof antes !== 'object' || !Array.isArray(antes.linhas);
+  if (!primeira) {
+    const antigas = new Set(antes.linhas.map((l) => l && l.id).filter(Boolean));
+    for (const l of linhas) if (herdada(l) && !antigas.has(l.id)) e.push('Regra ' + nomeLinha(l) + ': regra nova precisa estar dentro de uma operação. Abra a pasta da operação e use "Nova regra" (ou "Copiar para esta operação" numa herdada).');
+  }
+  return [...new Set(e)];
+}
+
 module.exports = {
   UFS, COD_UF, CSOSN, PIS_COFINS, DESTINOS, IND_IE, OPERACAO_PADRAO,
   docNormal, cnpjValido, cpfValido, erroDocumento, ieDe, indIeDe, indFinalDe, errosCliente,
@@ -421,4 +522,5 @@ module.exports = {
   linhaPadrao, migrar, normalizarLinha, errosLinha, errosTabela, conflitos, linhaVigente, linhaForaDaData,
   aliquotaInterestadual, escolherCfop, erroCfop, CFOP_VENDA, avisosLinha,
   calcularNota, textoCredito, TEXTO_SIMPLES, MAX_INFCPL, montarInfCpl, explicar, impostosGravados, fmtR$, dataOk,
+  checklistOperacao, validarTabela, herdada, pisCofinsDe,
 };
