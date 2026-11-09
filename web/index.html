@@ -1259,6 +1259,7 @@ document.addEventListener('change',function(e){
   if(t.id==='cs-marg'||t.id==='cs-com'){precifSalvar();return}
   if(t.id==='fin-mes'){S.finMes=t.value;S.finRes=null;renderContent();return}
   if(t.dataset&&t.dataset.acPapel){acessoPapel(t);return}
+  if(t.dataset&&t.dataset.acPerfil){acessoPerfil(t);return}
   if(t.dataset&&t.dataset.gcalcal){
     saveCfg({gcal:{calendarId:t.value}},'Agenda escolhida. Use Sincronizar para mover os compromissos.');return;
   }
@@ -1417,17 +1418,22 @@ function acessoCarregar(){
   Promise.all([window.KlNet.api('GET','/api/sessao'),window.KlNet.api('GET','/api/usuarios'),window.KlNet.api('GET','/api/info')]).then(function(rs){
     var b=$('#ac-box');if(!b)return;
     if(rs[0].status!==200){b.innerHTML='<p class="muted small">Não foi possível ler os usuários.</p>';return}
-    var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],inf=rs[2].json||{},adm=!!eu.admin;
+    var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],pfs=(rs[1].json&&rs[1].json.perfis)||[],inf=rs[2].json||{},adm=!!eu.admin;
     if(S.euAdmin!==adm){S.euAdmin=adm;render();return}
     var PAPEL={admin:'Administrador',escritorio:'Escritório'};
+    // perfil: o que cada um vê e faz no financeiro (o servidor aplica; aqui só mostra e, para o administrador, troca)
+    var PF={};pfs.forEach(function(p){PF[p.id]=p});
+    var pfNome=function(u){var p=PF[u.perfil];return p?(p.nome+(p.personalizado?' (personalizado)':'')):(u.perfilNome||'Sem perfil')};
+    var pfPerms=function(u){var p=PF[u.perfil],L=p?p.permsNomes:[];if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão do financeiro.'};
+    var pfOpts=function(u){return pfs.map(function(p){return opt(p.id,p.nome+(p.personalizado?' (personalizado)':''),u.perfil===p.id)}).join('')};
     b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3>'+(adm?'<p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p>':'<p class="small muted">A chave dos celulares fica com o administrador.</p>')+'</div>'+
-      '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · '+esc(PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
-      '<h3>Usuários do escritório</h3><p class="hint">Administrador: configura banco, certificado, nota fiscal, backup e usuários. Escritório: usa o sistema (clientes, projetos, notas, financeiro) sem mexer nas configurações.</p><div class="small">'+us.map(function(u){
+      '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · perfil '+esc(eu.perfilNome||PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
+      '<h3>Usuários do escritório</h3><p class="hint">O perfil diz o que cada pessoa vê e faz. Administrador: tudo, inclusive banco, certificado, nota fiscal, backup e usuários. Financeiro: todo o dinheiro (receber, pagar, saldos, custos), sem as configurações. Escritório: clientes, projetos, agenda e compras, recebe as parcelas dos projetos, mas não vê contas a pagar nem o preço das notas de compra. Só o administrador muda o perfil; quem tem o perfil mudado precisa entrar de novo.</p><div class="small">'+us.map(function(u){
         var eh=u.usuario===eu.usuario;
-        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:4px 0;flex-wrap:wrap"><span style="flex:1"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · '+esc(PAPEL[u.papel]||'')+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'</span>'+
-          (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-papel="'+esc(u.usuario)+'" aria-label="Papel de '+esc(u.usuario)+'">'+opt('escritorio','Escritório',u.papel==='escritorio')+opt('admin','Administrador',u.papel==='admin')+'</select><button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
+        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span></span>'+
+          (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-perfil="'+esc(u.usuario)+'" aria-label="Perfil de '+esc(u.usuario)+'">'+pfOpts(u)+'</select><button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
       (adm?'<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
-      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Papel','<select id="ac-p" name="papel">'+opt('escritorio','Escritório',true)+opt('admin','Administrador')+'</select>')+'</div>'+
+      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Perfil','<select id="ac-p" name="perfil">'+pfOpts({perfil:'escritorio'})+'</select>')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>':'')+
       '<form data-form="ac-senha" style="margin-top:10px"><h3>Trocar minha senha</h3><div class="two">'+fld('ac-atual','Senha atual','<input id="ac-atual" name="atual" type="password" autocomplete="current-password">')+fld('ac-nova','Senha nova','<input id="ac-nova" name="nova" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. Os outros computadores em que você entrou vão pedir a senha de novo.')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Trocar senha</button></div></form>';
@@ -1436,7 +1442,7 @@ function acessoCarregar(){
 function acessoNovo(f){
   var fd=formObj(f);
   // fica na tela (não é janela): devolve false para o botão voltar ao normal
-  return cobrApi('POST','/api/usuarios',{nome:String(fd.get('nome')||'').trim(),usuario:String(fd.get('usuario')||'').trim(),senha:String(fd.get('senha')||''),papel:String(fd.get('papel')||'escritorio')}).then(function(r){if(r){toast('Usuário adicionado.');acessoCarregar()}return false});
+  return cobrApi('POST','/api/usuarios',{nome:String(fd.get('nome')||'').trim(),usuario:String(fd.get('usuario')||'').trim(),senha:String(fd.get('senha')||''),perfil:String(fd.get('perfil')||'escritorio')}).then(function(r){if(r){toast('Usuário adicionado.');acessoCarregar()}return false});
 }
 function acessoSenha(f){
   var fd=formObj(f);
@@ -1444,6 +1450,10 @@ function acessoSenha(f){
 }
 function acessoPapel(el){
   cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPapel),{papel:el.value}).then(function(r){if(r)toast('Papel alterado.');acessoCarregar()});
+}
+function acessoPerfil(el){
+  if(!window.confirm('Mudar o perfil de '+el.dataset.acPerfil+'? A pessoa vai precisar entrar de novo.')){acessoCarregar();return}
+  cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPerfil),{perfil:el.value}).then(function(r){if(r)toast('Perfil alterado. A pessoa entra de novo com as permissões novas.');acessoCarregar()});
 }
 function acessoRedefinir(el){
   var s=window.prompt('Nova senha para '+el.dataset.u+' (pelo menos 10 caracteres). A pessoa vai precisar entrar de novo.');

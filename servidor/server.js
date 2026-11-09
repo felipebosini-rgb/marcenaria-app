@@ -24,6 +24,7 @@ const parcelas = require('./parcelas');
 const amb = require('./ambiente');
 const acessoMod = require('./acesso');
 const backupNuvem = require('./backup-nuvem');
+const diarioMod = require('./diario');
 const { gravarArquivoSeguro, lerJson } = require('./arquivo');
 const NUVEM = amb.NUVEM;
 if (NUVEM && amb.problemasNuvem().length) {
@@ -40,9 +41,12 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
-// coleções que só o servidor grava (a tela lê, mas não escreve por /api/op)
-const SO_SERVIDOR = ['notasFiscais'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp'];
+// coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
+// chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp'];
+const PRAZO_CHAVE = 72 * 3600 * 1000;
+const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
 const MAX_JSON = 2 * 1024 * 1024;
 
@@ -123,7 +127,9 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {} } };
+// diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
+const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
 // o backup mais recente que abre (cópias do dia guardadas neste computador)
 function ultimoBackupBom() {
@@ -158,12 +164,42 @@ if (NUVEM && !fs.existsSync(DB_ARQ) && !ultimoBackupBom() && fs.existsSync(path.
     lido.seq = (Number(lido.seq) || 0) + 1000000;
     avisar('Os dados do servidor estavam ' + problema + ' e foram recuperados do backup ' + bk.nome + '. O que foi feito depois desse backup pode faltar: confira os últimos lançamentos.' + (ruim ? ' O arquivo danificado ficou em ' + ruim + '.' : ''));
   }
-  if (lido) { db = lido; for (const c of COLS) if (!db.cols[c] || typeof db.cols[c] !== 'object') db.cols[c] = {}; }
+  if (lido) { db = lido; db.seq = Number(db.seq) || 0; for (const c of COLS) if (!db.cols[c] || typeof db.cols[c] !== 'object') db.cols[c] = {}; }
+  // diário: o que foi confirmado à tela depois do último db.json (§13.1)
+  let reaplicados = 0;
+  if (diario.existe()) {
+    if (problema) {
+      // banco recuperado do backup (seq com salto): o diário é do banco perdido e não se encaixa; fica guardado
+      const g = diario.guardar(BACKUP);
+      avisar('O diário de gravações do banco danificado não foi aplicado sobre o backup e ficou guardado em ' + g.join(', ') + '.');
+    } else {
+      const r = diario.ler(db.seq);
+      for (const l of r.lotes) { aplicarLote(l, false); reaplicados++; }
+      for (const a of r.avisos) avisar(a);
+      if (r.parou) { const g = diario.guardar(BACKUP); avisar('Os diários de gravação foram guardados para conferência em ' + g.join(', ') + '.'); }
+      if (reaplicados) console.log('Diário: ' + reaplicados + ' gravação(ões) reaplicada(s) depois do último db.json (seq ' + db.seq + ').');
+    }
+  }
+  let mudou = !!problema || reaplicados > 0;
   // parcelas antigas ganham id (o boleto passa a ser achado pelo id, não pela posição)
-  for (const p of Object.values(db.cols.projetos)) if (p && Array.isArray(p.parcelas) && p.parcelas.some((x) => x && !x.id)) { p.parcelas = parcelas.comIds(p.parcelas); problema = problema || 'migrou'; }
-  if (problema === 'migrou') db.seq += 1; // as telas recebem a lista nova inteira
-  // primeira vez: o banco vazio já vai para o disco (assim um banco que some depois é percebido)
-  if (problema || !fs.existsSync(DB_ARQ)) { try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db)); } catch (e) { /* tenta de novo na próxima gravação */ } }
+  let migrou = false;
+  for (const p of Object.values(db.cols.projetos)) if (p && Array.isArray(p.parcelas) && p.parcelas.some((x) => x && !x.id)) { p.parcelas = parcelas.comIds(p.parcelas); migrou = true; }
+  // versão (v) em todo documento (§13.2): os de antes desta versão ganham a de agora
+  const semV = COLS.some((c) => c !== 'chavesOp' && Object.values(db.cols[c]).some((d) => d && typeof d === 'object' && !Number.isInteger(d.v)));
+  if (migrou || semV) {
+    db.seq += 1; // as telas recebem a lista nova inteira
+    for (const c of COLS) if (c !== 'chavesOp') for (const d of Object.values(db.cols[c])) if (d && typeof d === 'object' && !Number.isInteger(d.v)) d.v = db.seq;
+    mudou = true;
+  }
+  // chaves de operação vencidas (72 h)
+  for (const [k, x] of Object.entries(db.cols.chavesOp)) if (!(x && Number(x.em) > Date.now() - PRAZO_CHAVE)) { delete db.cols.chavesOp[k]; mudou = true; }
+  // primeira vez: o banco vazio já vai para o disco (assim um banco que some depois é percebido).
+  // Com tudo no db.json, os diários são apagados; se a gravação falhar, ficam (o próximo corte cuida deles).
+  if (mudou || diario.existe() || !fs.existsSync(DB_ARQ)) {
+    try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db)); diarioMod.fsyncPasta(DADOS); diario.apagar(); }
+    catch (e) { console.error('Erro ao gravar os dados ao ligar (o diário fica até a próxima gravação):', e.message); }
+  }
+  diario.abrir();
 }
 const log = []; // últimas operações para os celulares acompanharem
 let sujo = false, gravando = false;
@@ -191,7 +227,7 @@ function gravarAgora() {
   function renomear(n) {
     if (minha !== geracao) { fs.unlink(tmp, () => {}); return fim(); }
     fs.rename(tmp, DB_ARQ, (e) => {
-      if (!e) return fim();
+      if (!e) { cortarDiario(); return fim(); }
       if (n > 1) return setTimeout(() => renomear(n - 1), 200);
       console.error('Erro ao gravar os dados:', e.message);
       falhou();
@@ -202,25 +238,78 @@ function gravarAgora() {
 }
 let tmrGravar = null;
 function agendarGravacao() { clearTimeout(tmrGravar); tmrGravar = setTimeout(gravarAgora, 300); }
-// gravação imediata ao desligar (não espera o intervalo)
+// o db.json com tudo o que está no diário foi trocado no disco: o diário atual vira o anterior e começa outro
+function cortarDiario() {
+  diarioMod.fsyncPasta(DADOS);
+  try { diario.cortar(); } catch (e) { console.error('Erro ao cortar o diário:', e.message); }
+}
+// gravação imediata (antes de importar, de falar com a Receita, ao desligar): não espera o intervalo
 function gravarSincrono() {
   clearTimeout(tmrGravar);
   geracao++;
   sujo = false;
-  try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db), '.saida.tmp'); }
-  catch (e) { console.error('Erro ao gravar os dados ao sair:', e.message); agendarGravacao(); }
+  try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db), '.saida.tmp'); cortarDiario(); return true; }
+  catch (e) { console.error('Erro ao gravar os dados:', e.message); agendarGravacao(); return false; }
 }
+// ao desligar: com tudo no db.json, os diários são apagados (se a gravação falhar, ficam para a próxima partida)
+function gravarSaida() { if (gravarSincrono()) diario.apagar(); }
 
-function aplicar(op, coll, id, data) {
-  const col = db.cols[coll];
-  if (op === 'delete') delete col[id];
-  else if (op === 'set') col[id] = data;
-  else col[id] = Object.assign({}, col[id] || {}, data);
-  db.seq += 1;
-  log.push({ seq: db.seq, coll, id, doc: op === 'delete' ? null : col[id] });
+// aplica na memória um lote que já está no diário (também ao ligar, na reaplicação). Todo documento gravado ganha
+// v = seq do lote (versão global e sempre crescente, §13.2).
+function aplicarLote(l, registrar) {
+  for (const o of l.ops) {
+    const col = db.cols[o.coll];
+    if (!col) continue;
+    if (o.op === 'delete') delete col[o.id];
+    else {
+      const base = o.op === 'set' ? {} : (col[o.id] && typeof col[o.id] === 'object' ? col[o.id] : {});
+      col[o.id] = Object.assign({}, base, o.data || {}, { v: l.seq });
+    }
+    if (registrar && o.coll !== 'chavesOp') log.push({ seq: l.seq, coll: o.coll, id: o.id, doc: o.op === 'delete' ? null : col[o.id] });
+  }
+  // a chave de operação vai no mesmo lote: gravou a operação = gravou a chave (§13.10 item 1)
+  if (l.chave && l.resposta) db.cols.chavesOp[l.chave] = { em: l.em, status: l.resposta.status || 200, corpo: l.resposta.corpo == null ? null : l.resposta.corpo, alvo: l.resposta.alvo || '' };
+  db.seq = l.seq;
+}
+let avisouDisco = 0;
+// grava um lote de operações: uma linha no diário com fsync e só então a memória. Tudo ou nada. Síncrono de propósito
+// (dezenas de chamadores não esperam promessa). Falha no disco: lança 503 e nada muda.
+// opcoes: { chave: 'op…', alvo: 'coll/id', status, resposta: corpo ou (seq) => corpo } (a resposta repetida da chave)
+function aplicarVarios(ops, opcoes) {
+  opcoes = opcoes || {};
+  const seq = db.seq + 1;
+  const linha = { seq, em: Date.now(), ops: ops.map((o) => {
+    if (!db.cols[o.coll] || !['set', 'update', 'delete'].includes(o.op)) throw new Error('operação inválida: ' + o.op + ' em ' + o.coll);
+    const x = { op: o.op, coll: o.coll, id: String(o.id) };
+    if (o.op !== 'delete') x.data = o.data;
+    return x;
+  }) };
+  if (opcoes.chave) {
+    let corpo = typeof opcoes.resposta === 'function' ? opcoes.resposta(seq) : (opcoes.resposta == null ? null : opcoes.resposta);
+    if (JSON.stringify(corpo).length > 4096) corpo = null; // resposta grande não é guardada (só o "deu certo")
+    linha.chave = opcoes.chave;
+    linha.resposta = { status: opcoes.status || 200, corpo, alvo: opcoes.alvo || '' };
+  }
+  const texto = JSON.stringify(linha);
+  try { diario.escrever(texto); }
+  catch (e) {
+    if (Date.now() - avisouDisco > 10 * 60000) { avisouDisco = Date.now(); avisar('O servidor não conseguiu gravar no disco (' + (e.code || e.message) + '). As alterações estão sendo recusadas até o disco voltar: confira o espaço livre e o disco do servidor.'); }
+    throw Object.assign(new Error('Não consegui gravar no disco do servidor (' + (e.code || e.message) + '). Nada foi alterado: tente de novo.'), { status: e.code === 'ENOSPC' ? 507 : 503, codigo: 'gravacao' });
+  }
+  // a memória recebe exatamente o que está no diário (o mesmo que a reaplicação ao ligar faria)
+  aplicarLote(JSON.parse(texto), true);
   if (log.length > 3000) log.splice(0, log.length - 3000);
   agendarGravacao();
+  return seq;
 }
+function aplicar(op, coll, id, data) { return aplicarVarios([{ op, coll, id, data }]); }
+// chaves de operação com mais de 72 h saem (um lote só); ao ligar já saíram da memória
+function podarChaves() {
+  const lim = Date.now() - PRAZO_CHAVE;
+  const velhas = Object.keys(db.cols.chavesOp).filter((k) => !(Number((db.cols.chavesOp[k] || {}).em) > lim));
+  if (velhas.length) { try { aplicarVarios(velhas.map((k) => ({ op: 'delete', coll: 'chavesOp', id: k }))); } catch (e) { /* tenta na próxima hora */ } }
+}
+setInterval(podarChaves, 3600 * 1000).unref();
 
 // ---------- backup ----------
 function dataLocal(d) {
@@ -417,6 +506,26 @@ function colsCampo(cols) {
   for (const p of Object.values(r.projetos)) { const c = cols.clientes[p.clienteId]; if (c) r.clientes[p.clienteId] = recorte(c, CAMPO_CLIENTE); }
   return r;
 }
+
+// ---------- recorte por perfil (§6, §13.6 e §13.10 item 7) ----------
+// O servidor manda a cada sessão só o que o perfil lê. No computador (sem login) e com a chave do escritório vale tudo;
+// na nuvem, as permissões da sessão (acesso.js). O celular da obra usa o recorte próprio (paraCampo).
+const TODAS_PERMS = new Set(acessoMod.PERMISSOES);
+function permsDe(req, papel) {
+  if (papel === 'campo') return new Set();
+  if (NUVEM) return new Set((req.usuario && req.usuario.perms) || []);
+  return TODAS_PERMS;
+}
+const { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER } = require('./vista').criar(() => db.cols);
+// assinatura do recorte: a tela guarda; quando muda (perfil trocado), pede a lista inteira e larga o que não vê mais
+const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.from(perms).sort().join(',')).digest('hex').slice(0, 8);
+// versão das telas servidas (§13.7): muda quando o programa é atualizado; a tela aberta recarrega sozinha
+const VERSAO_TELA = (() => {
+  const h = crypto.createHash('sha256');
+  for (const f of ['index.html', 'shim.js']) { try { h.update(fs.readFileSync(path.join(WEB, f))); } catch (e) { /* sem a tela */ } }
+  return h.digest('hex').slice(0, 12);
+})();
+
 // pedido de boleto: projeto + parcela (pelo id; a posição fica para telas antigas)
 function pedidoParcela(m) {
   const id = /^[A-Za-z0-9_-]{1,64}$/;
@@ -627,7 +736,7 @@ setTimeout(verificarAuto, 60 * 1000);
 setInterval(verificarAuto, 3 * 3600 * 1000);
 
 // ---------- usuários e backup da nuvem ----------
-const acesso = NUVEM ? acessoMod.criar(DADOS, { adminUsuario: process.env.KLISTOCCH_ADMIN_USUARIO, adminSenha: process.env.KLISTOCCH_ADMIN_SENHA, adminNome: process.env.KLISTOCCH_ADMIN_NOME, avisar }) : null;
+const acesso = NUVEM ? acessoMod.criar(DADOS, { adminUsuario: process.env.KLISTOCCH_ADMIN_USUARIO, adminSenha: process.env.KLISTOCCH_ADMIN_SENHA, adminNome: process.env.KLISTOCCH_ADMIN_NOME, avisar, perfis: () => cfg.perfis }) : null;
 if (NUVEM && !acesso.temUsuarios() && !acesso.problema()) console.error('\nNenhum usuário do escritório ainda. Defina KLISTOCCH_ADMIN_USUARIO e KLISTOCCH_ADMIN_SENHA (10 caracteres ou mais) no .env e ligue de novo.\n');
 const bkNuvem = NUVEM ? backupNuvem.criar({
   dados: DADOS, instancia: amb.INSTANCIA, destino: backupNuvem.destinoDoAmbiente(process.env), chave: segredo.chaveDe('backup'),
@@ -653,7 +762,7 @@ const server = http.createServer(async (req, res) => {
   try { url = new URL(req.url, 'http://x'); } catch (e) { return json(res, 400, { erro: 'url' }); }
   const p = url.pathname;
   try {
-    if (p === '/api/ping') return json(res, 200, { ok: true, nome: 'Klistocch', v: 1, nuvem: NUVEM });
+    if (p === '/api/ping') return json(res, 200, { ok: true, nome: 'Klistocch', v: 1, nuvem: NUVEM, versao: VERSAO_TELA });
     // verificação de saúde (Docker, Caddy): sem login, sem dados
     if (p === '/api/saude' && req.method === 'GET') return json(res, drenando ? 503 : 200, { ok: !drenando });
 
@@ -703,11 +812,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 401, { erro: NUVEM && !tentou ? 'login' : 'chave', mensagem: NUVEM && !tentou ? 'Entre com seu usuário e senha.' : undefined });
       }
       const campo = papelDe === 'campo';
+      const perms = permsDe(req, papelDe);
+      const semPermissao = (mensagem) => json(res, 403, { erro: 'sem_permissao', mensagem: mensagem || 'Seu perfil de acesso não permite isso. Fale com o administrador.' });
       // ---------- usuários do escritório (nuvem) ----------
       if (NUVEM && !campo && (p === '/api/sessao' || p === '/api/usuarios' || p.startsWith('/api/usuarios/') || p === '/api/senha')) {
         try {
-          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin });
-          if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: acesso.lista() });
+          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin, perfil: req.usuario.perfil, perfilNome: req.usuario.perfilNome, perms: req.usuario.perms });
+          if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: acesso.lista(), perfis: acesso.listaPerfis() });
           if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'DELETE') return json(res, 200, { usuarios: acesso.remover(decodeURIComponent(p.slice('/api/usuarios/'.length)), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'PATCH') return json(res, 200, { usuarios: acesso.alterar(decodeURIComponent(p.slice('/api/usuarios/'.length)), JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
@@ -724,7 +835,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/desligar' && req.method === 'POST') {
         if (NUVEM) return json(res, 409, msgNaNuvem({ mensagem: 'Na nuvem o servidor não é desligado pela tela.' }));
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
-        gravarSincrono();
+        gravarSaida();
         json(res, 200, { ok: true });
         setTimeout(() => process.exit(0), 100);
         return;
@@ -763,11 +874,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, Object.assign({ pasta: cfg.backupPasta, local: BACKUP }, await backupExterno()));
       }
       // a chave dos celulares é dado de administrador
-      if (NUVEM && p === '/api/info' && req.method === 'GET') return json(res, podeConfigurar(req, papelDe) ? 200 : 403, podeConfigurar(req, papelDe) ? { nuvem: true, endereco: 'https://' + amb.DOMINIOS[0], chaveCampo: cfg.chaveCampo } : { erro: 'so_admin', mensagem: 'Só um administrador vê a chave dos celulares.' });
+      if (NUVEM && p === '/api/info' && req.method === 'GET') return json(res, podeConfigurar(req, papelDe) ? 200 : 403, podeConfigurar(req, papelDe) ? { nuvem: true, endereco: 'https://' + amb.DOMINIOS[0], chaveCampo: cfg.chaveCampo, diario: diario.estatistica() } : { erro: 'so_admin', mensagem: 'Só um administrador vê a chave dos celulares.' });
       if (p === '/api/info' && req.method === 'GET') {
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador' });
-        return json(res, 200, { porta: cfg.porta, chave: cfg.chave, chaveCampo: cfg.chaveCampo, ips: ips() });
+        return json(res, 200, { porta: cfg.porta, chave: cfg.chave, chaveCampo: cfg.chaveCampo, ips: ips(), diario: diario.estatistica() });
       }
+      // boletos das parcelas: quem cuida do plano de pagamento e de receber (fin.receber)
+      if ((p === '/api/cobranca/emitir' || p === '/api/cobranca/verificar' || p === '/api/cobranca/liberar') && !perms.has('fin.receber')) return semPermissao('Seu perfil não cuida das parcelas e boletos dos projetos.');
       if (p === '/api/cobranca/emitir' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         if (!pedidoParcela(m)) return json(res, 400, { erro: 'pedido' });
@@ -1008,27 +1121,66 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (p === '/api/avisos' && req.method === 'GET') return json(res, 200, { avisos: campo ? [] : avisos });
-      if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, cols: campo ? colsCampo(db.cols) : db.cols });
+      // cada sessão recebe só o que o perfil lê (vista); o celular, o recorte da obra
+      if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte: campo ? undefined : assinaturaRecorte(perms), cols: campo ? colsCampo(db.cols) : vistaCols(perms, db.cols) });
       if (p === '/api/changes' && req.method === 'GET') {
+        const recorte = campo ? undefined : assinaturaRecorte(perms);
         const desde = Number(url.searchParams.get('since')) || 0;
-        if (desde === db.seq) return json(res, 200, { seq: db.seq, full: false, ops: [] });
+        if (desde === db.seq) return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte, full: false, ops: [] });
         const primeiro = log.length ? log[0].seq : db.seq + 1;
-        if (desde > db.seq || desde < primeiro - 1) return json(res, 200, { seq: db.seq, full: true, cols: campo ? colsCampo(db.cols) : db.cols });
-        const ops = log.filter((o) => o.seq > desde);
+        if (desde > db.seq || desde < primeiro - 1) return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte, full: true, cols: campo ? colsCampo(db.cols) : vistaCols(perms, db.cols) });
+        const novas = log.filter((o) => o.seq > desde);
         // celular: quando muda cliente ou projeto, recebe a lista recortada inteira (é pequena).
         // Assim o cliente aparece junto com o serviço e some quando o serviço termina.
         if (campo) {
-          if (ops.some((o) => o.coll === 'clientes' || o.coll === 'projetos')) return json(res, 200, { seq: db.seq, full: true, cols: colsCampo(db.cols) });
-          return json(res, 200, { seq: db.seq, full: false, ops: [] });
+          if (novas.some((o) => o.coll === 'clientes' || o.coll === 'projetos')) return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, full: true, cols: colsCampo(db.cols) });
+          return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, full: false, ops: [] });
         }
-        return json(res, 200, { seq: db.seq, full: false, ops });
+        // operação por operação (§13.10 item 7): a que o perfil não vê é omitida; o documento que deixa de ser visível vai como null
+        const ops = [];
+        for (const o of novas) { const x = opVista(perms, o); if (x) ops.push(x); }
+        return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte, full: false, ops });
       }
       if (p === '/api/op' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));
         if (!COLS.includes(m.coll) || !/^[A-Za-z0-9_-]{1,64}$/.test(String(m.id)) || !['set', 'update', 'delete'].includes(m.op)) return json(res, 400, { erro: 'op' });
         if (m.op !== 'delete' && (typeof m.data !== 'object' || m.data === null || Array.isArray(m.data))) return json(res, 400, { erro: 'dados' });
         const id = String(m.id);
-        if (SO_SERVIDOR.includes(m.coll)) return json(res, 403, { erro: 'so_servidor', mensagem: 'As notas fiscais só mudam pelos botões da nota.' });
+        // chave de operação (§13.2): a mesma chave de novo devolve a resposta da primeira vez, sem gravar outra vez.
+        // Daqui até a gravação não há nenhum await: duas cópias do mesmo pedido chegando juntas não gravam as duas.
+        // O app Android não manda cabeçalhos próprios: lá a chave vem em ?xop=
+        const xop = String(req.headers['x-op'] || url.searchParams.get('xop') || '');
+        const chave = CHAVE_OP.test(xop) ? xop : '';
+        const alvo = m.coll + '/' + id;
+        if (chave && db.cols.chavesOp[chave]) {
+          const ja = db.cols.chavesOp[chave];
+          if (ja.alvo && ja.alvo !== alvo) return json(res, 409, { erro: 'chave_repetida', mensagem: 'Esta chave de operação já foi usada em outro registro. Nada foi gravado.' });
+          res.setHeader('X-Op-Repetida', '1');
+          return json(res, ja.status || 200, ja.corpo == null ? { ok: true } : ja.corpo);
+        }
+        if (SO_SERVIDOR.includes(m.coll)) return json(res, 403, { erro: 'so_servidor', mensagem: m.coll === 'notasFiscais' ? 'As notas fiscais só mudam pelos botões da nota.' : 'Este registro é gravado só pelo servidor.' });
+        // permissões do perfil (o celular da obra tem regra própria logo abaixo)
+        if (!campo) {
+          if (m.coll === 'contasPagar' && !perms.has('fin.pagar')) return semPermissao('Seu perfil não lança nem paga contas.');
+          if (m.coll === 'notas' && regraVista(perms, 'notas') !== true) return semPermissao('Seu perfil não altera as notas de compra.');
+          // quem não vê o plano de pagamento não mexe nele: o que vier é ignorado e o que está gravado fica
+          if (m.coll === 'projetos' && m.op !== 'delete' && !perms.has('fin.receber')) {
+            const atual = db.cols.projetos[id];
+            m.data = sem(m.data, CAMPOS_RECEBER);
+            if (m.op === 'set' && atual) for (const k of CAMPOS_RECEBER) if (atual[k] !== undefined) m.data[k] = atual[k];
+          }
+        }
+        // versão (§13.2): quem manda X-Versao só grava se o documento ainda está nela (0 = não existe)
+        const xv = req.headers['x-versao'];
+        if (xv !== undefined && String(xv) !== '') {
+          if (!/^\d{1,16}$/.test(String(xv))) return json(res, 400, { erro: 'versao_invalida' });
+          const atual = db.cols[m.coll][id];
+          const v = atual ? Number(atual.v) || 0 : 0;
+          if (Number(xv) !== v) {
+            const visto = !atual ? null : campo ? (paraCampo(m.coll, atual) || null) : vista(perms, m.coll, atual);
+            return json(res, 409, { erro: 'versao', atual: visto, v, mensagem: v === 0 ? 'Este registro foi apagado enquanto você editava. Nada foi gravado.' : 'Este registro mudou enquanto você editava (outra pessoa gravou antes). Confira e lance de novo.' });
+          }
+        }
         if (campo) {
           // o celular da obra só mexe no andamento do projeto e acrescenta fotos
           if (m.coll !== 'projetos' || m.op !== 'update' || !db.cols.projetos[id]) return json(res, 403, { erro: 'so_escritorio' });
@@ -1058,8 +1210,9 @@ const server = http.createServer(async (req, res) => {
             }
           }
         }
-        aplicar(m.op, m.coll, id, m.data);
-        return json(res, 200, { seq: db.seq });
+        const resposta = (seq) => ({ seq, v: m.op === 'delete' ? 0 : seq });
+        const seq = aplicarVarios([{ op: m.op, coll: m.coll, id, data: m.data }], chave ? { chave, alvo, resposta } : null);
+        return json(res, 200, resposta(seq));
       }
       if (p === '/api/foto' && req.method === 'POST') {
         const tipo = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -1086,19 +1239,31 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': TIPOS['.' + m2[1].split('.').pop()] || 'application/octet-stream', 'Cache-Control': cacheArquivo('private, max-age=31536000, immutable'), ETag: '"' + m2[1] + '"' });
         return fs.createReadStream(arq).pipe(res);
       }
+      // cada um exporta o que pode ver (a cópia completa é do administrador); chaves de operação nunca saem
       if (p === '/api/export' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="klistocch-dados.json"' });
-        return res.end(JSON.stringify({ cols: db.cols }));
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="klistocch-dados.json"', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ cols: vistaCols(perms, db.cols) }));
       }
       if (p === '/api/import' && req.method === 'POST') {
         if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         const m = JSON.parse((await lerCorpo(req, 50 * 1024 * 1024)).toString('utf8'));
+        // o que só o servidor grava (notas fiscais, chaves de operação…) nunca entra por importação (§6, §13.6).
+        // Recusa com a lista; com ?ignorar=1 importa o resto e diz o que ficou de fora.
+        const cols = (m && m.cols && typeof m.cols === 'object') ? m.cols : {};
+        const ignoradas = SO_SERVIDOR.filter((c) => cols[c] && typeof cols[c] === 'object' && Object.keys(cols[c]).length).map((c) => ({ colecao: c, documentos: Object.keys(cols[c]).length }));
+        if (ignoradas.length && url.searchParams.get('ignorar') !== '1') {
+          return json(res, 400, { erro: 'so_servidor', ignoradas, mensagem: 'O arquivo tem partes que só o servidor grava e não entram por importação: ' + ignoradas.map((x) => x.colecao + ' (' + x.documentos + ')').join(', ') + '. Nada foi importado. Para importar o resto, repita com ?ignorar=1.' });
+        }
         // cópia do banco antes de importar (a importação substitui os registros com o mesmo id)
         gravarSincrono();
         try { fs.copyFileSync(DB_ARQ, path.join(BACKUP, 'antes-de-importar-' + Date.now() + '.json')); } catch (e) { return json(res, 503, { erro: 'backup', mensagem: 'Não consegui guardar uma cópia antes de importar: ' + e.message }); }
+        const ops = [];
+        for (const c of COLS) if (!SO_SERVIDOR.includes(c)) for (const [id, doc] of Object.entries(cols[c] || {})) if (/^[A-Za-z0-9_-]{1,64}$/.test(id) && doc && typeof doc === 'object' && !Array.isArray(doc)) ops.push({ op: 'set', coll: c, id, data: doc });
+        // em lotes de 200 (um fsync por lote): cada lote entra inteiro ou não entra
         let n = 0;
-        for (const c of COLS) for (const [id, doc] of Object.entries((m.cols && m.cols[c]) || {})) if (/^[A-Za-z0-9_-]{1,64}$/.test(id) && doc && typeof doc === 'object') { aplicar('set', c, id, doc); n++; }
-        return json(res, 200, { importados: n });
+        try { for (let i = 0; i < ops.length; i += 200) { const lote = ops.slice(i, i + 200); aplicarVarios(lote); n += lote.length; } }
+        catch (e) { if (e.codigo) return json(res, e.status, { erro: e.codigo, mensagem: e.message + (n ? ' Já tinham entrado ' + n + ' registro(s).' : ''), importados: n }); throw e; }
+        return json(res, 200, { importados: n, ignoradas });
       }
       return json(res, 404, { erro: 'rota' });
     }
@@ -1118,7 +1283,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     if (e instanceof SyntaxError) e.status = 400; // JSON inválido no corpo
     if (!e.status) console.error('Erro em ' + p + ':', e && e.stack ? e.stack.split('\n').slice(0, 4).join(' / ') : e);
-    if (!res.headersSent) json(res, e.status || 500, { erro: e.status === 413 ? 'grande' : e.status === 408 ? 'parado' : e.status === 400 ? 'json' : 'erro' });
+    if (!res.headersSent) json(res, e.status || 500, e.codigo ? { erro: e.codigo, mensagem: e.message } : { erro: e.status === 413 ? 'grande' : e.status === 408 ? 'parado' : e.status === 400 ? 'json' : 'erro' });
     else res.end();
   }
 });
@@ -1180,7 +1345,7 @@ function sair(codigo) {
   if (saindo) return;
   saindo = true;
   const fim = () => {
-    try { gravarSincrono(); } catch (e) { console.error('Erro ao gravar ao sair:', e.message); }
+    try { gravarSaida(); } catch (e) { console.error('Erro ao gravar ao sair:', e.message); }
     try { if (acesso) acesso.encerrar(); } catch (e) { /* segue */ }
     if (NUVEM) soltarTrava();
     process.exit(codigo || 0);
