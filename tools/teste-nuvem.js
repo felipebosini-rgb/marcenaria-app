@@ -213,8 +213,12 @@ function s3Falso() {
   r = await pedido(P, 'PATCH', '/api/usuarios/felipe', { papel: 'escritorio' }, { cookie: ck });
   confere('não rebaixa o último administrador', r.s === 409, r.t);
   r = await pedido(P, 'PATCH', '/api/usuarios/ana', { papel: 'admin' }, { cookie: ck });
+  // mudar o perfil derruba as sessões (§6): entra de novo e já vem como administradora
+  const a0x = await pedido(P, 'GET', '/api/backup', undefined, { cookie: ckAna });
+  r = Object.assign(r, { s2: (await pedido(P, 'POST', '/api/login', { usuario: 'ana', senha: 'ana-senha-boa-1' }, { ip: '192.0.2.50' })) });
+  ckAna = cookieDe(r.s2);
   const a0 = await pedido(P, 'GET', '/api/backup', undefined, { cookie: ckAna });
-  confere('promovida a administradora, Ana passa a ver o backup', r.s === 200 && a0.s === 200, r.s + ' ' + a0.s);
+  confere('promovida a administradora, a sessão antiga cai e, entrando de novo, Ana vê o backup', r.s === 200 && a0x.s === 401 && a0.s === 200, r.s + ' ' + a0x.s + ' ' + a0.s);
   r = await pedido(P, 'PATCH', '/api/usuarios/ana', { papel: 'escritorio' }, { cookie: ck });
   const a1b = await pedido(P, 'GET', '/api/all', undefined, { cookie: ckAna });
   confere('rebaixada, a sessão dela cai (entra de novo com o papel novo)', r.s === 200 && a1b.s === 401, r.s + ' ' + a1b.s);
