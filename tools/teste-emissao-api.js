@@ -24,7 +24,7 @@ const xmlAutorizado = (chave, n) => '<?xml version="1.0" encoding="UTF-8"?><nfeP
 const PDF = Buffer.from('%PDF-1.4\n% DANFE simulado\n' + 'x'.repeat(300));
 
 // ---------- Focus NFe simulada ----------
-const focus = { modo: 'normal', notas: {}, posts: {}, consultasAteAutorizar: 1, ultimoCorpo: null, eventos: [], noDisco: {} };
+const focus = { modo: 'normal', notas: {}, posts: {}, consultasAteAutorizar: 1, ultimoCorpo: null, eventos: [], noDisco: {}, importacoes: [] };
 const REQ_FOCUS = ['natureza_operacao', 'data_emissao', 'tipo_documento', 'finalidade_emissao', 'local_destino', 'consumidor_final', 'presenca_comprador', 'cnpj_emitente', 'inscricao_estadual_emitente',
   'nome_destinatario', 'logradouro_destinatario', 'numero_destinatario', 'bairro_destinatario', 'municipio_destinatario', 'uf_destinatario', 'indicador_inscricao_estadual_destinatario', 'items'];
 const REQ_ITEM = ['numero_item', 'codigo_produto', 'descricao', 'cfop', 'codigo_ncm', 'quantidade_comercial', 'valor_unitario_comercial', 'valor_bruto', 'unidade_comercial', 'icms_origem', 'icms_situacao_tributaria', 'pis_situacao_tributaria', 'cofins_situacao_tributaria'];
@@ -34,7 +34,19 @@ const srvFocus = http.createServer(async (req, res) => {
   const auth = String(req.headers.authorization || '');
   if (auth !== 'Basic ' + Buffer.from('tok-homolog-123:').toString('base64')) return responde(res, 401, 'HTTP Basic: Access denied.\n', 'text/html');
   const u = new URL(req.url, 'http://x');
-  const j = corpo ? JSON.parse(corpo) : {};
+  const j = corpo && !/xml/.test(String(req.headers['content-type'] || '')) ? JSON.parse(corpo) : {};
+  // token válido, mas o CNPJ do emitente não está na conta (403 com corpo)
+  if (focus.modo === 'proibido' && req.method === 'POST') return responde(res, 403, { codigo: 'permissao_negada', mensagem: 'CNPJ do emitente não autorizado' });
+  // importação de XML de nota emitida em outro sistema: corpo = o XML autorizado
+  if (req.method === 'POST' && u.pathname === '/v2/nfe/importacao') {
+    const ref = u.searchParams.get('ref');
+    focus.importacoes.push({ ref, tipo: String(req.headers['content-type'] || ''), xml: corpo });
+    if (!/^application\/xml/.test(String(req.headers['content-type'] || '')) || !/<protNFe/.test(corpo)) return responde(res, 400, { codigo: 'requisicao_invalida', mensagem: 'XML inválido' });
+    if (focus.notas[ref]) return responde(res, 400, { codigo: 'nota_ja_importada', mensagem: 'Nota já importada' });
+    const n = Number((/<nNF>(\d+)<\/nNF>/.exec(corpo) || [])[1]);
+    focus.notas[ref] = { status: 'autorizado', numero: n, serie: 1, consultas: 0, importada: true };
+    return responde(res, 201, { cnpj_emitente: CNPJ, ref, status: 'autorizado', status_sefaz: '100', mensagem_sefaz: 'Autorizado o uso da NF-e', chave_nfe: 'NFe' + chaveFalsa(n), numero: String(n), serie: '1', protocolo: '141260000000' + n, caminho_xml_nota_fiscal: '/arquivos/' + ref + '-nfe.xml', caminho_danfe: '/arquivos/' + ref + '.pdf' });
+  }
   if (req.method === 'POST' && u.pathname === '/v2/nfe') {
     const ref = u.searchParams.get('ref');
     focus.posts[ref] = (focus.posts[ref] || 0) + 1;
@@ -43,6 +55,9 @@ const srvFocus = http.createServer(async (req, res) => {
     if (ja && (ja.status === 'autorizado' || ja.status === 'cancelado')) return responde(res, 422, { codigo: 'already_processed', mensagem: 'A nota fiscal já foi autorizada.' });
     const faltam = REQ_FOCUS.filter((k) => j[k] == null).concat(!j.cpf_destinatario && !j.cnpj_destinatario ? ['cpf_destinatario'] : []);
     for (const it of j.items || []) for (const k of REQ_ITEM) if (it[k] == null) faltam.push('items.' + k);
+    // CSOSN 101: alíquota e valor do crédito do Simples, numéricos
+    for (const it of j.items || []) if (it.icms_situacao_tributaria === '101' && (typeof it.icms_aliquota_credito_simples !== 'number' || typeof it.icms_valor_credito_simples !== 'number')) faltam.push('items.icms_aliquota_credito_simples');
+    if (j.indicador_inscricao_estadual_destinatario === 1 && !j.inscricao_estadual_destinatario) faltam.push('inscricao_estadual_destinatario');
     if (focus.modo === 'recusa') faltam.push('codigo_ncm (simulado)');
     if (faltam.length) return responde(res, 422, { codigo: 'erro_validacao_schema', mensagem: 'Erro de validação', erros: faltam.map((c) => ({ campo: c, mensagem: 'obrigatório' })) });
     focus.ultimoCorpo = j;
@@ -94,7 +109,7 @@ const srvFocus = http.createServer(async (req, res) => {
 });
 
 // ---------- Nuvem Fiscal simulada ----------
-const nuvem = { tokens: 0, notas: {}, erros: [], eventos: [], modo: 'normal' };
+const nuvem = { tokens: 0, notas: {}, erros: [], eventos: [], modo: 'normal', ultimo: null };
 const tipo = (v, t) => (t === 'int' ? Number.isInteger(v) : t === 'num' ? typeof v === 'number' : typeof v === 'string');
 function confereInfNFe(b) {
   const e = [], inf = b.infNFe || {};
@@ -111,7 +126,10 @@ function confereInfNFe(b) {
     for (const k of ['cProd', 'cEAN', 'xProd', 'NCM', 'CFOP', 'uCom', 'cEANTrib', 'uTrib']) t('det.prod.' + k, p[k], 'str');
     for (const k of ['qCom', 'vUnCom', 'vProd', 'qTrib', 'vUnTrib']) t('det.prod.' + k, p[k], 'num');
     t('det.prod.indTot', p.indTot, 'int');
-    const sn = ((d.imposto || {}).ICMS || {}).ICMSSN102 || {}; t('ICMSSN102.orig', sn.orig, 'int'); t('ICMSSN102.CSOSN', sn.CSOSN, 'str');
+    const ic = (d.imposto || {}).ICMS || {}, sn = ic.ICMSSN101 || ic.ICMSSN102 || {}, g = ic.ICMSSN101 ? 'ICMSSN101' : 'ICMSSN102';
+    t(g + '.orig', sn.orig, 'int'); t(g + '.CSOSN', sn.CSOSN, 'str');
+    if (ic.ICMSSN101) { t('ICMSSN101.pCredSN', sn.pCredSN, 'num'); t('ICMSSN101.vCredICMSSN', sn.vCredICMSSN, 'num'); }
+    for (const k of ['vDesc', 'vFrete']) if (p[k] != null) t('det.prod.' + k, p[k], 'num');
   }
   t('total.ICMSTot.vNF', ((inf.total || {}).ICMSTot || {}).vNF, 'num');
   t('transp.modFrete', (inf.transp || {}).modFrete, 'int');
@@ -136,6 +154,7 @@ const srvNuvem = http.createServer(async (req, res) => {
     const e = confereInfNFe(j);
     if (e.length) { nuvem.erros.push(...e); return responde(res, 400, { error: { code: 'ValidationFailed', message: 'Dados inválidos', errors: e.map((x) => ({ field: x, message: 'tipo' })) } }); }
     const id = 'nfe_' + (++idN);
+    nuvem.ultimo = j;
     const n = j.infNFe.ide.nNF;
     if (nuvem.modo === 'erro') { nuvem.notas[id] = { id, ambiente: 'homologacao', status: 'erro', referencia: j.referencia, numero: n, serie: j.infNFe.ide.serie, autorizacao: { status: 'erro', mensagem: 'Timeout na comunicação com a SEFAZ antes do envio' } }; return responde(res, 200, nuvem.notas[id]); }
     nuvem.notas[id] = { id, ambiente: 'homologacao', status: 'autorizado', referencia: j.referencia, numero: n, serie: j.infNFe.ide.serie, chave: chaveFalsa(n), valor_total: j.infNFe.total.ICMSTot.vNF,
@@ -354,10 +373,95 @@ function fim(codigo) {
   r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p11' });
   ok('a próxima emissão usa o mesmo número', r.s === 200 && r.j.status === 'autorizada' && r.j.numero === n11.numero, r.t);
 
+  // ---------- impostos: 6107, 6101 e CSOSN 101 nos dois provedores ----------
+  r = await pedido('GET', '/api/fiscal/config');
+  const linhaPad = r.j.linhas[0];
+  r = await pedido('POST', '/api/fiscal/config', { linhas: [linhaPad, { id: 'cred', nome: 'Revenda no PR com crédito', operacaoId: '*', uf: 'PR', destino: 'contribuinte', inicio: '2026-01-01', csosn: '101', creditoAliq: 2.56, pisCofinsCst: '49' }] });
+  ok('tabela de impostos com a linha 101 (crédito 2,56%) para contribuinte do PR', r.s === 200 && r.j.linhas.length === 2, r.t);
+  await op('clientes', 'c20', { nome: 'Rodrigo SC', cpfCnpj: '111.444.777-35', tipoPessoa: 'PF', endereco: 'Rua C, 3', bairro: 'Centro', cidade: 'Joinville', uf: 'SC', cep: '89201000', codIbge: '4209102' });
+  await op('clientes', 'c21', { nome: 'Moveis Revenda SC Ltda', cpfCnpj: '12.ABC.345/01DE-35', tipoPessoa: 'PJ', indIe: 1, ie: '254123456', revenda: true, endereco: 'Rua D, 40', bairro: 'Centro', cidade: 'Joinville', uf: 'SC', cep: '89201000', codIbge: '4209102' });
+  await op('clientes', 'c22', { nome: 'Loja Revenda PR Ltda', cpfCnpj: CNPJ, tipoPessoa: 'PJ', indIe: 1, ie: '9044016688', revenda: true, endereco: 'Rua E, 50', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR', cep: '80020000' });
+  const proj = [['p20', 'c20'], ['p21', 'c21'], ['p22', 'c22'], ['p23', 'c20'], ['p24', 'c21'], ['p25', 'c22'], ['p26', 'c1'], ['p27', 'c1'], ['p28', 'c1']];
+  for (const [pid, cid] of proj) await op('projetos', pid, { clienteId: cid, nome: 'Armário ' + pid, valor: 1000, status: 'producao' });
+  // Nuvem Fiscal (o infNFe vem do mesmo gerador de XML)
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p20' });
+  let inf = (nuvem.ultimo || {}).infNFe || {};
+  ok('Nuvem Fiscal 6107: idDest 2, CFOP 6107, indIEDest 9', r.s === 200 && r.j.status === 'autorizada' && inf.ide.idDest === 2 && inf.det[0].prod.CFOP === '6107' && inf.dest.indIEDest === 9 && nuvem.erros.length === 0, r.t + ' ' + nuvem.erros.join('; '));
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p21' });
+  inf = (nuvem.ultimo || {}).infNFe || {};
+  ok('Nuvem Fiscal 6101: CNPJ alfanumérico, indIEDest 1 com a IE, indFinal 0', r.s === 200 && r.j.status === 'autorizada' && inf.det[0].prod.CFOP === '6101' && inf.dest.CNPJ === '12ABC34501DE35' && inf.dest.indIEDest === 1 && inf.dest.IE === '254123456' && inf.ide.indFinal === 0, r.t);
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p22' });
+  inf = (nuvem.ultimo || {}).infNFe || {};
+  const sn101 = (((inf.det || [])[0] || {}).imposto || {}).ICMS || {};
+  ok('Nuvem Fiscal 101: ICMSSN101 com pCredSN 2,56 e vCredICMSSN 25,60 (números) e o texto do crédito', r.s === 200 && r.j.status === 'autorizada' && sn101.ICMSSN101 && sn101.ICMSSN101.pCredSN === 2.56 && sn101.ICMSSN101.vCredICMSSN === 25.6 && /credito de ICMS no valor de R\$ 25,60/.test(inf.infAdic.infCpl) && nuvem.erros.length === 0, JSON.stringify(sn101) + ' ' + nuvem.erros.join('; '));
+  ok('impostos por item gravados (Nuvem Fiscal, 101): crédito 25,60, ICMS 0 e DAS estimado', r.j.impostos && r.j.impostos.itens[0].creditoIcms === 25.6 && r.j.impostos.itens[0].icms === 0 && r.j.impostos.totais.dasEstimado > 0, JSON.stringify(r.j.impostos));
+  r = await pedido('POST', '/api/fiscal/importar', { projetoId: 'p28', xml: '<nfeProc/>' });
+  ok('importação de XML só existe na Focus NFe', r.s === 409 && /só existe na Focus/.test(r.j.mensagem), r.t);
+  // Focus NFe
+  r = await pedido('POST', '/api/fiscal/config', { provedor: 'focus', api: { focus: { webhookSegredo: 'curto' } } });
+  ok('segredo do aviso da Focus curto demais: recusado', r.s === 422 && /32/.test(r.j.mensagem), r.t);
+  const SEG = 'aviso-focus-0123456789-abcdefghijklmnop';
+  r = await pedido('POST', '/api/fiscal/config', { provedor: 'focus', api: { focus: { webhookSegredo: SEG } } });
+  ok('volta para a Focus com o segredo do aviso guardado (sem aparecer na tela)', r.s === 200 && r.j.provedor === 'focus' && r.j.api.focus.temWebhook === true && !r.t.includes(SEG), r.t);
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p23' });
+  let fb = focus.ultimoCorpo || {};
+  ok('Focus 6107: local_destino 2, CFOP 6107, não contribuinte', r.s === 200 && r.j.status === 'autorizada' && fb.local_destino === 2 && fb.items[0].cfop === '6107' && fb.indicador_inscricao_estadual_destinatario === 9 && fb.consumidor_final === 1, JSON.stringify(fb).slice(0, 300));
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p24' });
+  fb = focus.ultimoCorpo || {};
+  ok('Focus 6101: CNPJ alfanumérico, IE do cliente, consumidor_final 0', r.s === 200 && r.j.status === 'autorizada' && fb.items[0].cfop === '6101' && fb.cnpj_destinatario === '12ABC34501DE35' && fb.inscricao_estadual_destinatario === '254123456' && fb.consumidor_final === 0, JSON.stringify(fb).slice(0, 300));
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p25' });
+  fb = focus.ultimoCorpo || {};
+  ok('Focus 101: icms_aliquota_credito_simples 2,56 e icms_valor_credito_simples 25,60, texto do crédito', r.s === 200 && r.j.status === 'autorizada' && fb.items[0].icms_situacao_tributaria === '101' && fb.items[0].icms_aliquota_credito_simples === 2.56 && fb.items[0].icms_valor_credito_simples === 25.6 && /credito de ICMS no valor de R\$ 25,60/.test(fb.informacoes_adicionais_contribuinte), JSON.stringify(fb.items && fb.items[0]));
+  // 403 do emitente: mensagem clara, nota em envio com o mesmo número
+  focus.modo = 'proibido';
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p26' });
+  const n26 = r.j;
+  ok('403 "CNPJ do emitente não autorizado": explica o que conferir e não gasta número', r.s === 200 && n26.status === 'enviando' && n26.naoConsta && /CNPJ do emitente/.test(n26.xMotivo) && /Configurações/.test(n26.xMotivo), r.t);
+  focus.modo = 'normal';
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p26' });
+  ok('CNPJ liberado na Focus: a mesma nota sai (mesmo número)', r.s === 200 && r.j.status === 'autorizada' && r.j.numero === n26.numero && r.j.id === n26.id, r.t);
+  // aviso (webhook): autenticado, só consulta, nunca reemite
+  focus.modo = 'lento';
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'p27' });
+  const n27 = r.j;
+  ok('nota em processamento na Focus (para o aviso)', r.s === 200 && n27.status === 'enviando' && focus.posts[n27.id] === 1, r.t);
+  focus.modo = 'normal';
+  const aviso = (seg, corpo) => new Promise((ok2) => {
+    const b = JSON.stringify(corpo), h = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(b) };
+    if (seg) h['x-focus-webhook'] = seg;
+    const rq = http.request({ host: '127.0.0.1', port: PORTA, path: '/webhooks/focus', method: 'POST', headers: h }, (rs) => { let t = ''; rs.on('data', (c) => { t += c; }); rs.on('end', () => ok2({ s: rs.statusCode, t })); });
+    rq.on('error', (e) => ok2({ s: 0, t: e.message })); rq.end(b);
+  });
+  r = await aviso('segredo-errado-0123456789-abcdefghijklmnop', { ref: n27.id, cnpj_emitente: CNPJ, status: 'autorizado' });
+  const r2 = await aviso(null, { ref: n27.id, cnpj_emitente: CNPJ });
+  ok('aviso com segredo errado ou sem segredo: 401', r.s === 401 && r2.s === 401, r.s + ' ' + r2.s);
+  focus.notas[n27.id].lento = false;
+  const consultasAntes = focus.notas[n27.id].consultas;
+  r = await aviso(SEG, { ref: n27.id, cnpj_emitente: CNPJ, status: 'autorizado' });
+  let st = '';
+  for (let i = 0; i < 30 && st !== 'autorizada'; i++) { await esp(100); const a = await pedido('GET', '/api/all'); st = a.j.cols.notasFiscais[n27.id].status; }
+  ok('aviso autenticado: 200, consulta a nota e ela fica autorizada, sem segundo envio', r.s === 200 && /"consulta":true/.test(r.t) && st === 'autorizada' && focus.posts[n27.id] === 1 && focus.notas[n27.id].consultas > consultasAntes, r.t + ' st=' + st + ' posts=' + focus.posts[n27.id]);
+  const postsAntes = Object.values(focus.posts).reduce((a, x) => a + x, 0);
+  r = await aviso(SEG, { ref: 'nf0123456789abcdef', cnpj_emitente: CNPJ, status: 'autorizado' });
+  ok('aviso de referência desconhecida: 200 e nada é enviado', r.s === 200 && /ignorado/.test(r.t) && Object.values(focus.posts).reduce((a, x) => a + x, 0) === postsAntes, r.t);
+  // importação de XML emitido em outro sistema
+  const xmlFora = (cnpj, n) => '<?xml version="1.0" encoding="UTF-8"?><nfeProc versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe' + chaveFalsa(n) + '" versao="4.00"><ide><cUF>41</cUF><mod>55</mod><serie>1</serie><nNF>' + n + '</nNF><dhEmi>2026-11-05T10:00:00-03:00</dhEmi><tpAmb>2</tpAmb></ide><emit><CNPJ>' + cnpj + '</CNPJ><xNome>Klistocch</xNome></emit><dest><CPF>52998224725</CPF><xNome>Cliente de Fora</xNome></dest><total><ICMSTot><vNF>1234.56</vNF></ICMSTot></total></infNFe></NFe><protNFe versao="4.00"><infProt><chNFe>' + chaveFalsa(n) + '</chNFe><nProt>141260000000900</nProt><cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe></nfeProc>';
+  r = await pedido('POST', '/api/fiscal/importar', { projetoId: 'p28', xmlB64: Buffer.from(xmlFora('99888777000161', 900)).toString('base64') });
+  ok('importação: XML de outro emitente é recusado', r.s === 422 && /outro emitente/.test(r.j.mensagem), r.t);
+  r = await pedido('POST', '/api/fiscal/importar', { projetoId: 'p28', xmlB64: Buffer.from(xmlFora(CNPJ, 900)).toString('base64') });
+  const n28 = r.j;
+  ok('importação pela Focus (/v2/nfe/importacao, corpo XML): nota autorizada no projeto, com o XML guardado', r.s === 200 && n28.importada === true && n28.status === 'autorizada' && n28.numero === 900 && n28.valor === 1234.56 && focus.importacoes.length === 1 && /^application\/xml/.test(focus.importacoes[0].tipo) && fs.existsSync(path.join(DADOS, 'arquivos', 'nfe', n28.id + '.xml')), r.t);
+  r = await pedido('POST', '/api/fiscal/importar', { projetoId: 'p28', xmlB64: Buffer.from(xmlFora(CNPJ, 900)).toString('base64') });
+  ok('a mesma nota não é importada duas vezes', r.s === 409, r.t);
+  r = await pedido('POST', '/api/fiscal/cancelar', { chave: n28.id, justificativa: 'Venda desfeita depois da emissao' });
+  ok('nota importada pode ser cancelada pela Focus', r.s === 200 && r.j.status === 'cancelada' && focus.eventos.includes('cancelamento:' + n28.id), r.t);
+  r = await pedido('GET', '/api/fiscal/config');
+  ok('número importado (900) fica como usado: o próximo passa dele', r.j.proximoSeguro === 901, r.j && r.j.proximoSeguro);
+
   // ---------- numeração nunca volta para trás ----------
   r = await pedido('POST', '/api/fiscal/config', { proximoNumero: 3 });
   ok('próximo número menor que um já usado é recusado', r.s === 422, r.t);
 
-  console.log(falhas ? '\n' + falhas + ' falha(s).' : '\nEmissão por API OK: Focus NFe e Nuvem Fiscal (emissão, consulta, rejeição, recusa, queda, fora do ar, token, CC-e, cancelamento e inutilização).');
+  console.log(falhas ? '\n' + falhas + ' falha(s).' : '\nEmissão por API OK: Focus NFe e Nuvem Fiscal (emissão, consulta, rejeição, recusa, queda, fora do ar, token, CC-e, cancelamento, inutilização, 6101/6107/101, 403 do emitente, aviso e importação).');
   fim(falhas ? 1 : 0);
 })().catch((e) => { console.error(e); console.error(log.slice(-2000)); fim(1); });
