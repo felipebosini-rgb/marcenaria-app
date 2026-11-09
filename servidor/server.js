@@ -186,8 +186,9 @@ if (NUVEM && !fs.existsSync(DB_ARQ) && !ultimoBackupBom() && fs.existsSync(path.
   for (const p of Object.values(db.cols.projetos)) if (p && Array.isArray(p.parcelas) && p.parcelas.some((x) => x && !x.id)) { p.parcelas = parcelas.comIds(p.parcelas); migrou = true; }
   // versão (v) em todo documento (§13.2): os de antes desta versão ganham a de agora
   const semV = COLS.some((c) => c !== 'chavesOp' && Object.values(db.cols[c]).some((d) => d && typeof d === 'object' && !Number.isInteger(d.v)));
+  let subiuSeq = false;
   if (migrou || semV) {
-    db.seq += 1; // as telas recebem a lista nova inteira
+    db.seq += 1; subiuSeq = true; // as telas recebem a lista nova inteira
     for (const c of COLS) if (c !== 'chavesOp') for (const d of Object.values(db.cols[c])) if (d && typeof d === 'object' && !Number.isInteger(d.v)) d.v = db.seq;
     mudou = true;
   }
@@ -197,7 +198,12 @@ if (NUVEM && !fs.existsSync(DB_ARQ) && !ultimoBackupBom() && fs.existsSync(path.
   // Com tudo no db.json, os diários são apagados; se a gravação falhar, ficam (o próximo corte cuida deles).
   if (mudou || diario.existe() || !fs.existsSync(DB_ARQ)) {
     try { gravarArquivoSeguro(DB_ARQ, JSON.stringify(db)); diarioMod.fsyncPasta(DADOS); diario.apagar(); }
-    catch (e) { console.error('Erro ao gravar os dados ao ligar (o diário fica até a próxima gravação):', e.message); }
+    catch (e) {
+      console.error('Erro ao gravar os dados ao ligar (o diário fica até a próxima gravação):', e.message);
+      // o +1 da migração não passou pelo diário: sem desfazê-lo, as próximas linhas do diário pulariam um número em
+      // relação ao db.json do disco e a partida seguinte pararia ("pulou"). A migração refaz-se na próxima partida.
+      if (subiuSeq) db.seq -= 1;
+    }
   }
   diario.abrir();
 }
@@ -224,14 +230,19 @@ function gravarAgora() {
     });
   }
   // no Windows o antivírus ou o backup podem segurar o arquivo por um instante: tenta de novo
+  // A conferência da geração e a troca do arquivo acontecem juntas (rename síncrono): uma gravação imediata
+  // (gravarSincrono) não consegue entrar no meio e ser coberta depois por este db.json mais velho, nem o diário
+  // ser cortado duas vezes.
   function renomear(n) {
     if (minha !== geracao) { fs.unlink(tmp, () => {}); return fim(); }
-    fs.rename(tmp, DB_ARQ, (e) => {
-      if (!e) { cortarDiario(); return fim(); }
+    try { fs.renameSync(tmp, DB_ARQ); }
+    catch (e) {
       if (n > 1) return setTimeout(() => renomear(n - 1), 200);
       console.error('Erro ao gravar os dados:', e.message);
-      falhou();
-    });
+      return falhou();
+    }
+    cortarDiario();
+    fim();
   }
   function falhou() { gravando = false; clearTimeout(tmrGravar); tmrGravar = setTimeout(gravarAgora, 5000); }
   function fim() { gravando = false; if (sujo) agendarGravacao(); }

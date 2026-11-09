@@ -92,6 +92,58 @@ async function testesLocal() {
   const a1 = await tudo(s);
   confere('todo documento gravado tem versão v (número da gravação)', Object.values(a1.cols.clientes).every((d) => Number.isInteger(d.v) && d.v > 0 && d.v <= a1.seq), JSON.stringify(Object.values(a1.cols.clientes).slice(0, 2)));
 
+  // ---------- 1b. gravação imediata (importação) no meio da gravação de 300 ms, e queda logo depois ----------
+  // A gravação em segundo plano não pode trocar o db.json por um mais velho depois da gravação imediata, nem cortar o
+  // diário duas vezes (revisão da PR #7, achado 1). 12 rodadas, com a importação caindo antes, durante e depois.
+  {
+    const esp1b = {}; const prob1b = [];
+    const MEIO = [280, 290, 295, 298, 300, 302, 305, 310, 315, 320, 330, 350];
+    for (let i = 0; i < MEIO.length; i++) {
+      const rs = [];
+      for (let j = 0; j < 5; j++) rs.push(op(s, { op: 'set', coll: 'clientes', id: 'g' + i + '-' + j, data: { nome: 'G' + i + '.' + j } }).then((r) => ({ r, id: 'g' + i + '-' + j, nome: 'G' + i + '.' + j })));
+      for (const x of await Promise.all(rs)) if (x.r.s === 200) esp1b[x.id] = x.nome; else prob1b.push(x.id + ': ' + x.r.s);
+      await esp(MEIO[i]);
+      const imp = pedido(s, 'POST', '/api/import', { cols: { clientes: { ['imp' + i]: { nome: 'Imp ' + i } } } });
+      const dep = op(s, { op: 'set', coll: 'clientes', id: 'depois' + i, data: { nome: 'Depois ' + i } });
+      const [ri, rd] = await Promise.all([imp, dep]);
+      if (ri.s === 200) esp1b['imp' + i] = 'Imp ' + i; else prob1b.push('imp' + i + ': ' + ri.s + ' ' + ri.t);
+      if (rd.s === 200) esp1b['depois' + i] = 'Depois ' + i;
+      const rf = await op(s, { op: 'set', coll: 'clientes', id: 'fim' + i, data: { nome: 'Fim ' + i } });
+      if (rf.s === 200) esp1b['fim' + i] = 'Fim ' + i;
+      await esp(i % 3 === 0 ? 0 : 40 * (i % 4));
+      s.proc.kill('SIGKILL'); await desliga(s);
+      s = await liga(dados);
+      if (/pulou/i.test(s.log())) prob1b.push('rodada ' + i + ': o diário parou ("pulou")');
+      const a = await tudo(s);
+      for (const [k, v] of Object.entries(esp1b)) if (!a.cols.clientes[k] || a.cols.clientes[k].nome !== v) prob1b.push('rodada ' + i + ': ' + k + ' sumiu');
+    }
+    confere('importação (gravação imediata) no meio da gravação em segundo plano + queda: nada confirmado se perde (' + Object.keys(esp1b).length + ' clientes, 12 rodadas)', !prob1b.length, prob1b.slice(0, 5).join(' | '));
+  }
+
+  // ---------- 1c. falha de disco na primeira partida depois da atualização (achado 2) ----------
+  // db.json no formato antigo (sem v) força a migração (seq + 1); com o db.json.tmp ocupado a gravação ao ligar falha.
+  // A gravação seguinte entra no diário e, depois de uma queda e com o disco de volta, precisa estar lá.
+  {
+    const d2 = novaPasta();
+    let s2 = await liga(d2);
+    await op(s2, { op: 'set', coll: 'clientes', id: 'velho', data: { nome: 'Velho' } });
+    await desliga(s2);
+    const arq = path.join(d2, 'db.json');
+    const db0 = JSON.parse(fs.readFileSync(arq, 'utf8'));
+    for (const c of Object.keys(db0.cols)) for (const d of Object.values(db0.cols[c])) if (d && typeof d === 'object') delete d.v;
+    fs.writeFileSync(arq, JSON.stringify(db0));
+    fs.mkdirSync(arq + '.tmp');
+    s2 = await liga(d2);
+    const falhouAoLigar = /Erro ao gravar os dados ao ligar/.test(s2.log());
+    const rn = await op(s2, { op: 'set', coll: 'clientes', id: 'novo', data: { nome: 'Novo' } });
+    s2.proc.kill('SIGKILL'); await desliga(s2);
+    fs.rmdirSync(arq + '.tmp');
+    s2 = await liga(d2);
+    const a2 = await tudo(s2);
+    confere('falha de disco na primeira partida (migração da versão): a gravação seguinte não se perde e o diário não para', falhouAoLigar && rn.s === 200 && a2.cols.clientes.novo && a2.cols.clientes.novo.nome === 'Novo' && a2.cols.clientes.velho && !/pulou/i.test(s2.log()), 'falhou ao ligar=' + falhouAoLigar + ' resp=' + rn.s + ' log=' + s2.log().slice(-300));
+    await desliga(s2);
+  }
+
   // ---------- 2. linha quebrada no fim do diário (queda no meio da escrita) ----------
   let r = await op(s, { op: 'set', coll: 'clientes', id: 'antes-da-quebra', data: { nome: 'Antes' } });
   s.proc.kill('SIGKILL'); await desliga(s);
