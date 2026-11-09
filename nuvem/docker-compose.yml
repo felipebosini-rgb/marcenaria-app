@@ -2,17 +2,20 @@
 #   klistocch  o servidor (porta 8080 só dentro da rede do Docker)
 #   caddy      HTTPS automático (Let's Encrypt) e a ponte da internet para o servidor
 # Uma empresa por instalação: para outra marcenaria, copie a pasta nuvem/ com outro .env e outro nome (name:).
+# Plataforma: ARM64 (Oracle Cloud Ampere) por padrão; num servidor Intel/AMD ponha KLISTOCCH_PLATAFORMA=linux/amd64 no .env.
 name: klistocch
 
 services:
   klistocch:
     image: klistocch:${KLISTOCCH_VERSAO:-local}
+    platform: ${KLISTOCCH_PLATAFORMA:-linux/arm64}
     build:
       context: ..
       dockerfile: nuvem/Dockerfile
     env_file: .env
     environment:
       KLISTOCCH_CONFIAR_PROXY: "1"  # o Caddy escreve o X-Real-IP; a porta 8080 não é publicada (só a rede do Docker)
+      TZ: America/Sao_Paulo         # o servidor fica em UTC; datas do dia, backup e agenda seguem Brasília
     restart: unless-stopped
     init: true                      # repassa o SIGTERM do "docker stop" ao Node (ele termina os pedidos e grava)
     stop_grace_period: 40s          # o servidor espera até 25 s os pedidos em andamento
@@ -22,6 +25,7 @@ services:
 
   caddy:
     image: caddy:2
+    platform: ${KLISTOCCH_PLATAFORMA:-linux/arm64}
     restart: unless-stopped
     environment:                    # só o que o Caddy usa (a chave mestra e as do S3 não vão para ele)
       KLISTOCCH_DOMINIO: ${KLISTOCCH_DOMINIO:?defina KLISTOCCH_DOMINIO no .env}
