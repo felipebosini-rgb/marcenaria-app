@@ -516,63 +516,9 @@ function permsDe(req, papel) {
   if (NUVEM) return new Set((req.usuario && req.usuario.perms) || []);
   return TODAS_PERMS;
 }
-const sem = (d, campos) => { const o = Object.assign({}, d); for (const k of campos) delete o[k]; return o; };
-const CAMPOS_RECEBER = ['parcelas', 'cobranca']; // do projeto: plano de pagamento e boletos (fin.receber)
-// nota de compra sem preço nem custo (quem não vê o financeiro nem o custo do projeto)
-function notaSemPreco(d) {
-  const o = sem(d, ['valor', 'duplicatas']);
-  if (Array.isArray(d.itens)) o.itens = d.itens.map((it) => (it && typeof it === 'object' ? sem(it, ['vUnCom', 'vProd', 'custo', 'valor', 'preco']) : it));
-  return o;
-}
-// Para cada coleção: (perms) → true (vê tudo como está), false (não vê a coleção) ou função doc → doc recortado | null.
-// As coleções da fase 2 (titulos, movimentos, contasFin, extratos, fechamentos, fornecedores, recorrencias) já têm a regra.
-const REGRAS_VISTA = {
-  chavesOp: () => false,
-  contasPagar: (p) => p.has('fin.ver'),
-  notas: (p) => p.has('fin.ver') || p.has('proj.custo') || notaSemPreco,
-  projetos: (p) => p.has('fin.receber') || ((d) => sem(d, CAMPOS_RECEBER)),
-  titulos: (p) => p.has('fin.ver') || (p.has('fin.receber') && ((d) => (d.tipo === 'receber' ? sem(d, ['obs', 'observacao']) : null))),
-  movimentos: (p) => p.has('fin.ver') || (p.has('fin.receber') && ((d) => {
-    if (d.tipo === 'pagamento' || d.tipo === 'transferencia') return null;
-    const t = d.tituloId ? (db.cols.titulos || {})[d.tituloId] : null;
-    return !d.tituloId || (t && t.tipo === 'receber') ? sem(d, ['obs', 'observacao']) : null;
-  })),
-  contasFin: (p) => p.has('fin.ver') || (p.has('fin.receber') && ((d) => { const o = { nome: d.nome, tipo: d.tipo }; if (d.id != null) o.id = d.id; if (d.v != null) o.v = d.v; return o; })),
-  extratos: (p) => p.has('fin.ver'),
-  fechamentos: (p) => p.has('fin.ver'),
-  fornecedores: (p) => p.has('fin.ver'),
-  recorrencias: (p) => p.has('fin.ver'),
-};
-const regraVista = (perms, coll) => { const r = REGRAS_VISTA[coll]; return r ? r(perms) : true; };
-const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;
-// o documento como este perfil o vê, ou null (não vê)
-function vista(perms, coll, doc) {
-  const r = regraVista(perms, coll);
-  if (r === false) return null;
-  if (r === true || doc == null || typeof doc !== 'object') return doc;
-  return r(doc);
-}
-// todas as coleções recortadas (as que o perfil vê inteiras vão como estão, sem cópia)
-function vistaCols(perms, cols) {
-  const r = {};
-  for (const c of Object.keys(cols)) {
-    const regra = regraVista(perms, c);
-    if (regra === false) continue;
-    if (regra === true) { r[c] = cols[c]; continue; }
-    const o = {};
-    for (const id of Object.keys(cols[c])) { const d = regra(cols[c][id]); if (d != null) o[id] = d; }
-    r[c] = o;
-  }
-  return r;
-}
-// uma operação do log como este perfil a vê: omitida (coleção que não vê) ou com o documento recortado; documento que
-// deixou de ser visível vai como null (a tela apaga)
-function opVista(perms, o) {
-  if (!colVisivel(perms, o.coll)) return null;
-  if (o.doc == null) return o;
-  const d = vista(perms, o.coll, o.doc);
-  return d === o.doc ? o : { seq: o.seq, coll: o.coll, id: o.id, doc: d == null ? null : d };
-}
+const { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER } = require('./vista').criar(() => db.cols);
+// assinatura do recorte: a tela guarda; quando muda (perfil trocado), pede a lista inteira e larga o que não vê mais
+const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.from(perms).sort().join(',')).digest('hex').slice(0, 8);
 // versão das telas servidas (§13.7): muda quando o programa é atualizado; a tela aberta recarrega sozinha
 const VERSAO_TELA = (() => {
   const h = crypto.createHash('sha256');
@@ -1176,12 +1122,13 @@ const server = http.createServer(async (req, res) => {
 
       if (p === '/api/avisos' && req.method === 'GET') return json(res, 200, { avisos: campo ? [] : avisos });
       // cada sessão recebe só o que o perfil lê (vista); o celular, o recorte da obra
-      if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, cols: campo ? colsCampo(db.cols) : vistaCols(perms, db.cols) });
+      if (p === '/api/all' && req.method === 'GET') return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte: campo ? undefined : assinaturaRecorte(perms), cols: campo ? colsCampo(db.cols) : vistaCols(perms, db.cols) });
       if (p === '/api/changes' && req.method === 'GET') {
+        const recorte = campo ? undefined : assinaturaRecorte(perms);
         const desde = Number(url.searchParams.get('since')) || 0;
-        if (desde === db.seq) return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, full: false, ops: [] });
+        if (desde === db.seq) return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte, full: false, ops: [] });
         const primeiro = log.length ? log[0].seq : db.seq + 1;
-        if (desde > db.seq || desde < primeiro - 1) return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, full: true, cols: campo ? colsCampo(db.cols) : vistaCols(perms, db.cols) });
+        if (desde > db.seq || desde < primeiro - 1) return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte, full: true, cols: campo ? colsCampo(db.cols) : vistaCols(perms, db.cols) });
         const novas = log.filter((o) => o.seq > desde);
         // celular: quando muda cliente ou projeto, recebe a lista recortada inteira (é pequena).
         // Assim o cliente aparece junto com o serviço e some quando o serviço termina.
@@ -1192,7 +1139,7 @@ const server = http.createServer(async (req, res) => {
         // operação por operação (§13.10 item 7): a que o perfil não vê é omitida; o documento que deixa de ser visível vai como null
         const ops = [];
         for (const o of novas) { const x = opVista(perms, o); if (x) ops.push(x); }
-        return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, full: false, ops });
+        return json(res, 200, { seq: db.seq, versao: VERSAO_TELA, recorte, full: false, ops });
       }
       if (p === '/api/op' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8'));

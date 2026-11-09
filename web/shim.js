@@ -50,7 +50,7 @@
     });
   }
   var tmrSalva = null;
-  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq }; }
+  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq, recorte: st.recorte || '' }; }
   // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
   function salvar(agora) {
     clearTimeout(tmrSalva);
@@ -315,6 +315,13 @@
     st.auth = false;
     var j = r.json, tocadas = [];
     if (j.versao) versaoServidor(j.versao);
+    // o perfil mudou (o servidor recorta de outro jeito): pega a lista inteira e larga o que não pode mais ver
+    if (j.recorte && st.recorte && j.recorte !== st.recorte && !j.full) {
+      var ra = await net('GET', '/api/all');
+      if (ra.status !== 200 || !ra.json) throw new Error('resposta');
+      j = { seq: ra.json.seq, full: true, cols: ra.json.cols, recorte: ra.json.recorte, versao: ra.json.versao };
+    }
+    if (j.recorte) st.recorte = j.recorte;
     if (j.full) {
       COLS.forEach(function (c) {
         var novo = (j.cols && j.cols[c]) || {};
@@ -335,6 +342,7 @@
   function versaoServidor(v) {
     if (!st.versao) { st.versao = v; return; }
     if (v === st.versao || APP || st.recarregar) return;
+    st.versao = v; // uma recarga por versão nova (se o navegador não recarregar, não insiste a cada volta)
     st.recarregar = true;
     if (st.queue.length) avisoTela('O Klistocch foi atualizado no servidor. A tela vai recarregar assim que as alterações pendentes forem enviadas.', 5000);
     recarregarSePuder();
@@ -540,7 +548,7 @@
     var e = await idbGet('kv', 'estado');
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
-      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = e.seq || 0; st.temCache = true;
+      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = e.seq || 0; st.recorte = e.recorte || ''; st.temCache = true;
       for (var i = 0; i < st.queue.length; i++) {
         var q = st.queue[i];
         if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
