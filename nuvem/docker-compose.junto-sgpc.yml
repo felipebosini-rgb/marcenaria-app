@@ -1,0 +1,27 @@
+# Klistocch no MESMO servidor do SGPC, com um Caddy só (o do SGPC). Passo a passo em LEIA-ME.md
+# ("No mesmo servidor do SGPC"). Uso, sempre com os dois arquivos, nesta pasta nuvem/:
+#   docker compose -f docker-compose.yml -f docker-compose.junto-sgpc.yml up -d --build
+# O que este arquivo muda no docker-compose.yml:
+#   - tira o serviço caddy (as portas 80/443 já são do Caddy do SGPC); "!reset null" é a forma do Docker Compose
+#     (2.24 ou mais novo) de apagar numa sobreposição o que o arquivo de base declarou;
+#   - liga o klistocch também à rede do SGPC (sgpc_default), com o nome "klistocch", para o Caddy do SGPC
+#     encontrar "klistocch:8080". A porta 8080 continua sem publicar: só os contêineres das duas redes chegam nela.
+# O bloco HTTPS fica em sites/klistocch.caddy, copiado para a pasta sites/ do SGPC (nuvem/implantar/sites/).
+name: klistocch
+
+services:
+  caddy: !reset null
+
+  klistocch:
+    networks:
+      default: {}
+      sgpc:
+        aliases: [klistocch]
+
+networks:
+  sgpc:
+    external: true
+    name: sgpc_default              # rede criada pelo projeto "sgpc" (nuvem/implantar/docker-compose.yml do SGPC)
+
+volumes:
+  caddy: !reset null                # sem o Caddy próprio, o volume dos certificados não é criado
