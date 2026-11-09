@@ -416,7 +416,13 @@
   var fiscalCfg = { disponivel: true, ambiente: 1, serie: 1, proximoNumero: 42, certificado: 'sicoob-klistocch', certificadoInfo: { nome: 'sicoob-klistocch', validade: dia(240), cnpj: '11222333000181' },
     emitente: { razaoSocial: 'KLISTOCCH MOVEIS PLANEJADOS LTDA', fantasia: 'Klistocch', cnpj: '11222333000181', ie: '9044016688', crt: 1, endereco: { logradouro: 'Rua Exemplo', numero: '100', complemento: '', bairro: 'Centro', codMunicipio: '4106902', municipio: 'Curitiba', uf: 'PR', cep: '80010010', fone: '' } },
     responsavelTecnico: { cnpj: '', contato: 'Felipe Bosini', email: '', fone: '' }, padroes: { cfop: '5101', csosn: '102', pisCofinsCst: '49', presenca: 1, naturezaOperacao: 'Venda de moveis de fabricacao propria', ncm: { cozinha: '94034000', dormitorio: '94035000', outros: '94036000' } },
-    informacoesComplementares: 'Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI.', inutilizadas: [], pulados: [], rbt12: null, anexo: 'II', aliquotaManual: null, precificacao: { margem: 0.25, comissao: 0.03, frete: 0 } };
+    informacoesComplementares: 'Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI.', inutilizadas: [], pulados: [], rbt12: null, anexo: 'II', aliquotaManual: null, precificacao: { margem: 0.25, comissao: 0.03, frete: 0 },
+    // tabela de impostos e operações (no sistema instalado: servidor/fiscal-regras.js)
+    linhas: [{ id: 'padrao', nome: 'Venda de móveis', operacaoId: '*', uf: '*', destino: '*', inicio: '2000-01-01', fim: '', csosn: '102', creditoAliq: null, pisCofinsCst: '49' }],
+    operacoes: [{ id: 'venda', nome: 'Venda de móveis', naturezaOperacao: 'Venda de moveis de fabricacao propria', cfopInterna: '5101', cfopContribuinte: '6101', cfopNaoContribuinte: '6107', padrao: true }],
+    listas: { csosn: { '101': 'Com permissão de crédito de ICMS (cliente que revende ou industrializa)', '102': 'Sem permissão de crédito (padrão)', '103': 'Isenção do ICMS para a faixa de receita bruta', '300': 'Imune', '400': 'Não tributada pelo Simples Nacional' },
+      pisCofins: { '49': 'Outras operações de saída (padrão do Simples)', '99': 'Outras operações', '07': 'Operação isenta', '08': 'Sem incidência' }, destinos: { '*': 'Qualquer cliente', consumidor: 'Consumidor final', contribuinte: 'Contribuinte que revende ou industrializa' },
+      ufs: ['AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA', 'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO'] } };
   var ANEXO2 = [[180000, 0.045, 0], [360000, 0.078, 5940], [720000, 0.1, 13860], [1800000, 0.112, 22500], [3600000, 0.147, 85500], [4800000, 0.3, 720000]];
   function mesDe(d) { return String(d || '').slice(0, 7); }
   function resumoFin(mes) {
@@ -435,7 +441,7 @@
     var mes = new Date().toISOString().slice(0, 7);
     if (caminho.indexOf('/api/financeiro/resumo') === 0) return resp(200, resumoFin((/mes=(\d{4}-\d{2})/.exec(caminho) || [])[1] || mes));
     if (caminho === '/api/financeiro/config') { ['rbt12', 'anexo', 'aliquotaManual', 'precificacao'].forEach(function (k) { if (obj[k] !== undefined) fiscalCfg[k] = obj[k]; }); return resp(200, resumoFin(obj.mes || mes)); }
-    if (caminho === '/api/fiscal/config') { if (m === 'POST') ['emitente', 'serie', 'proximoNumero', 'ambiente', 'certificado', 'padroes', 'informacoesComplementares', 'responsavelTecnico'].forEach(function (k) { if (obj[k] !== undefined) fiscalCfg[k] = obj[k]; }); return resp(200, Object.assign({ certificados: clone(certs) }, clone(fiscalCfg))); }
+    if (caminho === '/api/fiscal/config') { if (m === 'POST') ['emitente', 'serie', 'proximoNumero', 'ambiente', 'certificado', 'padroes', 'informacoesComplementares', 'responsavelTecnico', 'linhas', 'operacoes'].forEach(function (k) { if (obj[k] !== undefined) fiscalCfg[k] = obj[k]; }); return resp(200, Object.assign({ certificados: clone(certs) }, clone(fiscalCfg))); }
     if (caminho === '/api/fiscal/status') return resp(200, { cStat: '107', xMotivo: 'Servico em Operacao', emOperacao: true, ambiente: fiscalCfg.ambiente });
     if (caminho === '/api/fiscal/rascunho' || caminho === '/api/fiscal/emitir') {
       var p = cache.projetos[obj.projetoId]; if (!p) return resp(404, { erro: 'nao_encontrado', mensagem: 'Projeto não encontrado.' });
@@ -443,12 +449,20 @@
       if (!doc) prob.push('Cadastre o CPF do cliente.');
       if (!c.cep || !c.bairro) prob.push('Complete o endereço do cliente (rua e número, bairro, cidade, UF e CEP).');
       var nm = String(p.nome || '').toLowerCase(), ncm = /cozinha/.test(nm) ? '94034000' : /dormit|quarto|closet|guarda/.test(nm) ? '94035000' : '94036000';
-      var aj = (obj.ajustes && obj.ajustes.item) || {}, valor = aj.valor ? Number(aj.valor) : Number(p.valor || 0);
+      var aj = (obj.ajustes && obj.ajustes.item) || {}, aa = obj.ajustes || {}, its = Array.isArray(aa.itens) && aa.itens.length ? aa.itens : null;
+      var bruto = its ? its.reduce(function (t, x) { return t + Math.round((Number(x.quantidade) || 1) * (Number(x.valorUnitario) || 0) * 100); }, 0) / 100 : (aj.valor ? Number(aj.valor) : Number(p.valor || 0));
+      var desc = Number(aa.desconto) || 0, fre = Number(aa.frete) || 0, valor = Math.round((bruto - desc + fre) * 100) / 100;
+      var uf = c.uf || 'PR', ie = c.indIe != null && c.indIe !== '' ? Number(c.indIe) : (c.tipoPessoa === 'PJ' && c.rgIe && !/isent/i.test(c.rgIe) ? 1 : 9);
+      var cfop = uf === 'PR' ? '5101' : ie === 1 ? '6101' : '6107', mot = uf === 'PR' ? 'Cliente no PR, mesma UF da empresa: venda dentro do estado (CFOP 5101).' : ie === 1 ? 'Cliente em ' + uf + ' com inscrição estadual: venda para outro estado a contribuinte (CFOP 6101).' : 'Cliente em ' + uf + ' sem inscrição estadual (não contribuinte): venda para outro estado a não contribuinte (CFOP 6107).';
       var parc = (p.parcelas || []).map(function (x, i) { return { numero: i + 1, vencimento: x.vence < dia(0) ? dia(0) : x.vence, valor: x.valor, tipo: x.tipo, paga: !!x.pagoEm }; });
       if (Math.round(parc.reduce(function (t, x) { return t + x.valor; }, 0) * 100) !== Math.round(valor * 100)) parc = [];
       if (caminho === '/api/fiscal/rascunho') return resp(200, { projetoId: p.id, ambiente: fiscalCfg.ambiente, serie: 1, proximoNumero: fiscalCfg.proximoNumero, emitente: { razaoSocial: fiscalCfg.emitente.razaoSocial, cnpj: fiscalCfg.emitente.cnpj, ie: fiscalCfg.emitente.ie },
         destinatario: { nome: c.nome || '', tipo: c.tipoPessoa === 'PJ' ? 'PJ' : 'PF', documento: doc, endereco: { logradouro: c.endereco || '', numero: '', bairro: c.bairro || '', municipio: c.cidade || 'Curitiba', uf: c.uf || 'PR', codMunicipio: '4106902', cep: c.cep || '' } },
-        item: { descricao: (aj.descricao || [p.nome, p.material].filter(Boolean).join(' - ')), ncm: aj.ncm || ncm, cfop: '5101', csosn: '102', valor: valor }, parcelas: parc, meioPagamento: parc.length ? '15' : '01',
+        item: { descricao: (aj.descricao || [p.nome, p.material].filter(Boolean).join(' - ')), ncm: aj.ncm || ncm, cfop: cfop, csosn: '102', valor: its ? valor : bruto }, parcelas: parc, meioPagamento: parc.length ? '15' : '01',
+        itens: its ? its.map(function (x) { return { descricao: x.descricao, ncm: x.ncm || ncm, quantidade: x.quantidade || 1, valorUnitario: x.valorUnitario }; }) : null,
+        desconto: desc, frete: fre, totais: { produtos: bruto, desconto: desc, frete: fre, valorNota: valor }, cfop: { cfop: cfop, automatico: cfop, motivo: mot }, idDest: uf === 'PR' ? 1 : 2,
+        linha: { id: 'padrao', nome: 'Venda de móveis', csosn: '102', pisCofinsCst: '49', inicio: '2000-01-01', fim: '' }, operacoes: [{ id: 'venda', nome: 'Venda de móveis', padrao: true }], operacao: { id: 'venda', nome: 'Venda de móveis' },
+        explicacao: ['Regra de impostos usada: "Venda de móveis" (vale de 01/01/2000 sem data de fim).', 'CFOP ' + cfop + ': ' + mot, 'ICMS: Simples Nacional, CSOSN 102 (sem permissão de crédito). O ICMS não é destacado na nota: ele está dentro do DAS.', 'PIS/COFINS: CST 49, sem base nem valor na nota (no Simples eles também estão no DAS).'],
         meios: { '01': 'Dinheiro', '03': 'Cartão de crédito', '04': 'Cartão de débito', '15': 'Boleto', '17': 'PIX', '99': 'Outros' }, informacoesComplementares: fiscalCfg.informacoesComplementares, problemas: prob,
         avisos: ['Demonstração: a nota não é enviada à SEFAZ. No sistema instalado ela vai para a SEFAZ do Paraná com o certificado digital.'], pisCofinsCst: '49' });
       if (prob.length) return resp(422, { erro: 'dados', mensagem: prob[0] });

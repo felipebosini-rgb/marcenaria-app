@@ -175,8 +175,8 @@ function salvar(ctx, m, segredo) {
   const e = m.emitente || {}, en = e.endereco || {};
   const novo = Object.assign({}, ctx.cfg.fiscal || {});
   if (m.emitente) {
-    const cnpj = dig(e.cnpj);
-    if (cnpj && !cnpjValido(ctx.fiscal, cnpj)) return 'CNPJ do emitente inválido. Confira os números.';
+    const cnpj = regras.docNormal(e.cnpj); // numérico ou alfanumérico (07/2026)
+    if (cnpj && !cnpjValido(ctx.fiscal, cnpj)) return 'CNPJ do emitente inválido. Confira os números (o CNPJ novo pode ter letras nas 12 primeiras posições).';
     const cep = dig(en.cep);
     if (cep && cep.length !== 8) return 'O CEP do emitente tem 8 números.';
     const cMun = dig(en.codMunicipio);
@@ -203,7 +203,7 @@ function salvar(ctx, m, segredo) {
     novo.certificado = String(m.certificado || '');
   }
   if (m.responsavelTecnico) {
-    const r = m.responsavelTecnico, cnpj = dig(r.cnpj);
+    const r = m.responsavelTecnico, cnpj = regras.docNormal(r.cnpj);
     if (cnpj && !cnpjValido(ctx.fiscal, cnpj)) return 'CNPJ do responsável técnico inválido.';
     const ant = (ctx.cfg.fiscal && ctx.cfg.fiscal.responsavelTecnico) || {};
     novo.responsavelTecnico = { cnpj, contato: String(r.contato || '').trim().slice(0, 60), email: String(r.email || '').trim().slice(0, 60), fone: dig(r.fone).slice(0, 14),

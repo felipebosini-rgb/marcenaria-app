@@ -82,7 +82,7 @@ function criar(o) {
   const cred = o.cred || {};
   const teste = o.teste || null; // nos testes: { api, auth }
   const fiscal = o.fiscal;
-  const cnpj = String((o.emitente && o.emitente.cnpj) || '').replace(/\D/g, '');
+  const cnpj = String((o.emitente && o.emitente.cnpj) || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); // CNPJ alfanumérico mantém as letras
   const apiBase = (amb) => (teste ? teste.api.replace(/\/$/, '') : API[amb === 1 ? 1 : 2]);
   const amb = (a) => (a === 1 ? 'producao' : 'homologacao');
 
