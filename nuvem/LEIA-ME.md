@@ -20,6 +20,8 @@ A NF-e é emitida pelo provedor escolhido em Configurações → Nota fiscal (Fo
 
 ## Colocar no ar (um servidor, uma empresa)
 
+Servidor que **já roda o SGPC** (é o caso do servidor de produção na Oracle): o passo 6 (ligar) é outro, porque o Caddy é o do SGPC; siga [No mesmo servidor do SGPC](#no-mesmo-servidor-do-sgpc-um-caddy-só).
+
 1. **Servidor**: na Oracle Cloud, siga a seção [Oracle Cloud (Ampere ARM64)](#oracle-cloud-ampere-arm64) abaixo. Em outra VPS Linux (1 GB de memória e 20 GB de disco bastam para começar), instale o Docker (`curl -fsSL https://get.docker.com | sh`) e, se ela for Intel/AMD, ponha `KLISTOCCH_PLATAFORMA=linux/amd64` no `.env`.
 2. **Endereço**: no DNS do domínio, crie um registro **A** (ex.: `gestao.suaempresa.com.br`) apontando para o IP do servidor. Libere as portas 80 e 443.
 3. **Backup**: na Cloudflare, crie um balde R2 (ex.: `klistocch-backup`) e um token de API do R2 com permissão *Object Read & Write* só nesse balde. Anote o endpoint (`https://<conta>.r2.cloudflarestorage.com`), a chave e o segredo.
@@ -56,7 +58,7 @@ O servidor de produção é uma instância **VM.Standard.A1.Flex** (Ampere, ARM6
 7. **Docker**: `curl -fsSL https://get.docker.com | sh` e `sudo usermod -aG docker $USER` (saia e entre de novo no SSH).
 8. **DNS**: no painel do domínio `marceneiro.app`, crie um registro **A** `klistocch` → IP público da instância (se usar a Cloudflare, comece com a nuvem **cinza**, "DNS only", até o certificado sair). Confira de fora: `dig +short klistocch.marceneiro.app` mostra o IP.
 9. **HTTPS é obrigatório**: todo domínio `.app` está na lista HSTS dos navegadores, que **só abrem com https** (não existe "entrar por http para testar"). Por isso as portas 80 e 443 têm de estar abertas antes do primeiro `docker compose up`: o Caddy tira o certificado sozinho nos primeiros minutos. O link do marceneiro e o "adicionar à tela inicial" também só funcionam com https.
-10. **Ligar**: siga os passos 3 a 7 de "Colocar no ar" acima (backup R2, `git clone`, `.env`, `docker compose up -d --build`, primeiro acesso).
+10. **Ligar**: siga os passos 3 a 7 de "Colocar no ar" acima (backup R2, `git clone`, `.env`, `docker compose up -d --build`, primeiro acesso). Se o servidor já roda o SGPC, ligue pela seção [No mesmo servidor do SGPC](#no-mesmo-servidor-do-sgpc-um-caddy-só).
 11. **Conferir de fora** (do seu computador, não do servidor):
     ```sh
     curl -sI https://klistocch.marceneiro.app/ | head -5                       # HTTP/2 200 e strict-transport-security
@@ -68,6 +70,131 @@ O servidor de produção é uma instância **VM.Standard.A1.Flex** (Ampere, ARM6
     E, para conferir que a porta interna está fechada: `curl -m 5 http://IP_DA_INSTANCIA:8080/` precisa **falhar**.
 12. **Backup e restauração antes dos dados reais**: com o Klistocch ainda vazio (ou com dados de teste), clique em Configurações → Backup → "Fazer backup agora" e confira "provado". Depois **restaure num volume separado** (seção [Restaurar um backup](#restaurar-um-backup), só até o `restaurar.js` terminar com a mensagem final; não troque o volume) e apague o volume de teste: `docker volume rm klistocch_restaurado`. Só depois disso leve os dados de verdade.
 13. **Asaas**: no painel do Asaas, cadastre o webhook `https://klistocch.marceneiro.app/webhooks/asaas`, com o mesmo token salvo no Klistocch. Faça um pagamento de teste no ambiente de homologação e confira que a parcela baixou.
+
+## No mesmo servidor do SGPC (um Caddy só)
+
+Use este modo quando o servidor **já roda o SGPC** (`~/sgpc/nuvem/implantar`, projeto `sgpc`). O SGPC tem o seu
+Caddy nas portas 80 e 443; um segundo Caddy (o do `docker-compose.yml` daqui) não consegue ligar nas mesmas portas.
+Então o Klistocch sobe **sem** Caddy próprio e o Caddy do SGPC passa a atender também `klistocch.marceneiro.app`:
+
+- `docker-compose.junto-sgpc.yml` (usado junto com o `docker-compose.yml`) tira o serviço `caddy` e liga o
+  contêiner do Klistocch à rede do SGPC (`sgpc_default`) com o nome `klistocch`. A porta 8080 continua sem publicar.
+- `sites/klistocch.caddy` é o bloco HTTPS do Klistocch (as mesmas regras do `Caddyfile` daqui: envios até 410 MB,
+  HSTS, `/api/saude` fechado, `X-Real-IP`). Ele é copiado para a pasta `sites/` do SGPC, que o inclui.
+- O certificado sai pelo Let's Encrypt com o e-mail do SGPC (`SGPC_EMAIL_TLS`); `KLISTOCCH_EMAIL_TLS` não é usado.
+- Precisa do SGPC com a pasta `sites/` (versão do SGPC com "Outros sistemas no mesmo servidor" no
+  `nuvem/implantar/LEIA-ME.md`) e do Docker Compose 2.24 ou mais novo (`docker compose version`).
+
+Passo a passo, no servidor (SSH como `ubuntu@sgpc`). Cada comando tem, embaixo, o que ele faz e o que deve aparecer.
+
+1. **DNS**: no painel do domínio `marceneiro.app`, registro **A** `klistocch` → o mesmo IP público do servidor do
+   SGPC (nuvem **cinza** na Cloudflare até o certificado sair). Confira:
+   ```sh
+   dig +short klistocch.marceneiro.app
+   ```
+   Mostra o IP do servidor. Se não mostrar nada, espere alguns minutos e repita antes de seguir (sem DNS certo o
+   certificado não sai, e o Let's Encrypt bloqueia o endereço por uma hora depois de 5 tentativas erradas).
+
+2. **Atualizar o SGPC** (traz a pasta `sites/` e o `import` no Caddyfile):
+   ```sh
+   cd ~/sgpc && git pull
+   ```
+   Baixa a versão nova do repositório do SGPC. Deve listar `nuvem/implantar/Caddyfile` e `sites/LEIA-ME.md` entre os
+   arquivos mudados (ou "Already up to date" se já estava).
+   ```sh
+   cd ~/sgpc/nuvem/implantar && docker compose up -d caddy
+   ```
+   Recria **só o Caddy** do SGPC para ele enxergar a pasta `sites/`. Aparece `Container sgpc-caddy-1 Started`
+   (ou `Recreated`). O SGPC fica alguns segundos sem responder (o HTTPS para enquanto o Caddy reinicia); azul,
+   verde e banco não param. Faça fora do horário de uso. Confira:
+   ```sh
+   docker compose exec caddy ls /etc/caddy/sites
+   ```
+   Lista `LEIA-ME.md` (a pasta chegou ao Caddy).
+
+3. **Baixar o Klistocch**:
+   ```sh
+   cd ~ && git clone https://github.com/felipebosini-rgb/klistocch.git && cd ~/klistocch/nuvem
+   ```
+   Cria a pasta `~/klistocch` e entra em `nuvem/`.
+
+4. **Backup em balde separado**: na Cloudflare, R2 → criar balde `klistocch-backup` (não use o `sgpc-backups`) e um
+   token *Object Read & Write* **só nesse balde**. Assim um sistema nunca enxerga nem apaga os backups do outro.
+
+5. **Configuração**:
+   ```sh
+   cp .env.exemplo .env && nano .env
+   ```
+   Abre o arquivo para preencher. Deixe `KLISTOCCH_DOMINIO=klistocch.marceneiro.app`; apague a linha
+   `KLISTOCCH_EMAIL_TLS` (não é usada aqui); gere a chave mestra com `openssl rand -base64 33`; preencha
+   `KLISTOCCH_ADMIN_SENHA` e as `KLISTOCCH_S3_*` do balde do passo 4; e **tire o `#`** da linha
+   `COMPOSE_FILE=docker-compose.yml:docker-compose.junto-sgpc.yml`. Essa linha faz todo `docker compose` desta
+   pasta (inclusive os de "Dia a dia" e "Restaurar um backup") usar os dois arquivos, sem o Caddy próprio.
+   Grave com Ctrl+O, Enter, e saia com Ctrl+X. **Guarde o `.env` num cofre de senhas.**
+   ```sh
+   docker compose config --services
+   ```
+   Confere a configuração: deve aparecer só `klistocch` (sem `caddy`). Se aparecer `caddy`, a linha `COMPOSE_FILE`
+   ainda está com `#`.
+
+6. **Ligar o Klistocch**:
+   ```sh
+   docker compose up -d --build --remove-orphans
+   ```
+   Constrói a imagem (alguns minutos na primeira vez) e liga o contêiner. No fim aparece
+   `Container klistocch-klistocch-1 Started`. O `--remove-orphans` apaga um `klistocch-caddy-1` que tenha sobrado de
+   uma tentativa anterior com o Caddy próprio. Se aparecer `network sgpc_default declared as external, but could not
+   be found`, o SGPC não está no ar: `cd ~/sgpc/nuvem/implantar && docker compose ps`.
+   ```sh
+   docker compose ps
+   ```
+   Depois de um minuto, `klistocch` aparece `Up ... (healthy)`.
+
+7. **Entregar o bloco HTTPS ao Caddy do SGPC**:
+   ```sh
+   cp ~/klistocch/nuvem/sites/klistocch.caddy ~/sgpc/nuvem/implantar/sites/
+   ```
+   Copia o bloco do Klistocch para a pasta que o Caddy do SGPC lê. Não aparece nada (sem erro = copiou).
+   ```sh
+   cd ~/sgpc/nuvem/implantar && docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
+   ```
+   Confere a configuração inteira do Caddy sem aplicar. A última linha deve ser `Valid configuration`.
+   ```sh
+   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+   ```
+   Aplica sem parar o SGPC (nada cai). Aparecem só linhas `"level":"info"` (ou nada); nenhuma com `"level":"error"`.
+
+8. **Certificado**: em um ou dois minutos o Caddy tira o certificado de `klistocch.marceneiro.app`:
+   ```sh
+   docker compose logs caddy --since 10m | grep -i 'klistocch.marceneiro.app' | tail -5
+   ```
+   Mostra o pedido do certificado; a linha boa tem `certificate obtained successfully`.
+
+9. **Conferir de fora** (do seu computador): os mesmos comandos do passo 11 da seção
+   [Oracle Cloud](#oracle-cloud-ampere-arm64), a começar por
+   ```sh
+   curl -sI https://klistocch.marceneiro.app/ | head -5
+   ```
+   Deve mostrar `HTTP/2 200` e `strict-transport-security`. Confira também que o SGPC continua abrindo (o painel
+   e um cliente dele) e que `curl -m 5 http://IP_DO_SERVIDOR:8080/` **falha** (porta interna fechada).
+
+10. **Primeiro acesso, backup provado e Asaas**: passos 7 a 9 de "Colocar no ar" e 12 e 13 da seção Oracle Cloud.
+
+**Se não abrir:**
+- `docker compose logs caddy --since 15m | grep -i klistocch` (na pasta do SGPC): `no such host` = o Klistocch não
+  está na rede `sgpc_default` (refaça o passo 6, com a linha `COMPOSE_FILE` sem `#`); `NXDOMAIN`, `unauthorized` ou
+  `timeout` no pedido do certificado = DNS errado ou porta 80 fechada (passo 1 e o firewall da Oracle, passo 3 da
+  seção Oracle Cloud). Corrigido o DNS, `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`.
+- `validate` com erro: o recado diz a linha de `klistocch.caddy`. Enquanto isso o Caddy continua com a configuração
+  anterior (o SGPC não é afetado). Para desfazer: `rm ~/sgpc/nuvem/implantar/sites/klistocch.caddy` e `reload`.
+- `502` no navegador: o Klistocch está fora do ar ou ainda não `healthy` (`cd ~/klistocch/nuvem && docker compose ps`
+  e `docker compose logs --tail 50 klistocch`).
+
+**Dia a dia neste modo**: atualizar é `cd ~/klistocch/nuvem && git pull && docker compose up -d --build` (com a
+linha `COMPOSE_FILE` no `.env`, os dois arquivos entram sozinhos). Se uma versão nova mudar `sites/klistocch.caddy`,
+copie de novo (passo 7: `cp`, `validate`, `reload`). O teste `tools/fumaca-nuvem.sh` confere o modo com Caddy
+próprio; ele não se aplica a este modo (aqui quem confere é o passo 7 e o 9). Com a Cloudflare na frente (nuvem
+laranja), o `trusted_proxies` vai no bloco global do `Caddyfile` do **SGPC** (vale para os dois sistemas).
 
 ## Notas de compra pela Receita (cadeia ICP-Brasil)
 
@@ -141,4 +268,4 @@ Com o Docker Desktop: `cd nuvem/teste-local && docker compose up --build` e abra
 
 ## Mais de uma empresa
 
-Uma instalação por empresa: copie a pasta `nuvem/` (ou use outro `name:` no compose) com outro `.env`, outro domínio (ex.: `outra.marceneiro.app`, com o seu registro A) e outra `KLISTOCCH_INSTANCIA`. Cada empresa tem o seu link de marceneiro (`https://<domínio dela>/?campo`) e a sua chave de 12 números; não há APK nem instalador por empresa. Num servidor só, o Caddy de uma instalação ocupa as portas 80/443: para a segunda empresa no mesmo servidor, acrescente o domínio dela ao Caddyfile da primeira apontando para o contêiner da segunda, ou espere o porteiro (vários processos, um por empresa, desenhado em `docs/PROJETO-FINANCEIRO-MULTIEMPRESA.md` §8), que fica para quando houver mais clientes.
+Uma instalação por empresa: copie a pasta `nuvem/` (ou use outro `name:` no compose) com outro `.env`, outro domínio (ex.: `outra.marceneiro.app`, com o seu registro A) e outra `KLISTOCCH_INSTANCIA`. Cada empresa tem o seu link de marceneiro (`https://<domínio dela>/?campo`) e a sua chave de 12 números; não há APK nem instalador por empresa. Num servidor que já roda o SGPC, cada empresa entra como em [No mesmo servidor do SGPC](#no-mesmo-servidor-do-sgpc-um-caddy-só): outro nome de projeto (`name:`), outro alias na rede `sgpc_default` e outro arquivo em `sites/` com o domínio dela. Sem SGPC, num servidor só, o Caddy de uma instalação ocupa as portas 80/443: para a segunda empresa no mesmo servidor, acrescente o domínio dela ao Caddyfile da primeira apontando para o contêiner da segunda, ou espere o porteiro (vários processos, um por empresa, desenhado em `docs/PROJETO-FINANCEIRO-MULTIEMPRESA.md` §8), que fica para quando houver mais clientes.
