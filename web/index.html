@@ -785,6 +785,11 @@ function renderSide(){
 }
 
 /* ---------- render geral ---------- */
+// permissões do perfil (nuvem, /api/sessao). No computador do servidor vale tudo. Só esconde o que o perfil não usa:
+// quem decide é o servidor (403), a tela não mostra erro por isso.
+S.perms=null;
+function temPerm(x){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return false}return S.perms.indexOf(x)>=0}
+function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.finRes=null;S.precif=null;render()}else S.permsPedido=false},function(){S.permsPedido=false})}
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
@@ -1198,7 +1203,7 @@ async function act(a,el,e){
     case 'material':if(id)modalMaterial(id);break;
     case 'del-material':if(window.confirm('Excluir esta matéria-prima?')){await save(function(){return db.doc('materiais/'+id).delete()},'Matéria-prima excluída.');closeModal()}break;
     case 'ligar-item':modalLigar(el.dataset.ch,Number(el.dataset.n));break;
-    case 'custo':modalCusto(id);break;
+    case 'custo':if(temPerm('proj.custo'))modalCusto(id);break;
     case 'custo-add':if(S.custo){custoLe();S.custo.c.itens.push({desc:'',origem:'manual',materialId:null,qtd:1});custoDesenha()}break;
     case 'custo-del':if(S.custo){custoLe();S.custo.c.itens.splice(Number(el.dataset.i),1);custoDesenha()}break;
     case 'custo-auto':if(S.custo){custoLe();var ia=S.custo.c.itens[Number(el.dataset.i)];if(ia)delete ia.qtdManual;custoDesenha()}break;
@@ -1779,7 +1784,7 @@ function modBtns(p){
   if(S.canWrite&&modOn('agenda')&&(p.status==='producao'||p.status==='instalacao'))h+='<button class="btn sm" data-action="agendar" data-id="'+esc(p.id)+'">Agendar</button>';
   if(!window.KL_CAMPO){
     h+='<button class="btn sm" data-action="arquivos" data-id="'+esc(p.id)+'">Arquivos'+((p.arquivos||[]).length?' ('+p.arquivos.length+')':'')+'</button>';
-    if(S.canWrite)h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+(p.custo&&p.custo.total?'Custo '+money(p.custo.total):'Custo')+'</button>';
+    if(S.canWrite&&temPerm('proj.custo'))h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+(p.custo&&p.custo.total?'Custo '+money(p.custo.total):'Custo')+'</button>';
     if(S.canWrite&&modOn('fiscal')&&p.status!=='orcamento')h+='<button class="btn sm" data-action="nota" data-id="'+esc(p.id)+'">Nota fiscal '+notaBadge(p)+'</button>';
   }
   return h;
@@ -2130,7 +2135,7 @@ function dasHTML(){
     '<div><span class="small muted">DAS estimado do mês</span><b class="num">'+(d.das==null?'—':'≈ '+money(d.das))+'</b></div></div>';
   if(d.aviso)h+='<div class="banner warn">'+esc(d.aviso)+'</div>';
   h+='<div class="banner">Estimativa para planejar o caixa: quem apura o DAS é o contador. Marcenaria sob encomenda costuma ser indústria (Anexo II); confirme o anexo com ele.</div>';
-  if(S.canWrite)h+='<div class="two">'+fld('das-rbt','RBT12 (R$, deixe vazio para o sistema somar)','<input id="das-rbt" type="number" min="0" step="0.01" inputmode="decimal" value="'+(d.rbt12Informado?d.rbt12:'')+'" placeholder="'+d.sugestaoRbt12+'">','Soma dos 12 meses anteriores: '+money(d.sugestaoRbt12)+'.')+
+  if(S.canWrite&&temPerm('fin.config'))h+='<div class="two">'+fld('das-rbt','RBT12 (R$, deixe vazio para o sistema somar)','<input id="das-rbt" type="number" min="0" step="0.01" inputmode="decimal" value="'+(d.rbt12Informado?d.rbt12:'')+'" placeholder="'+d.sugestaoRbt12+'">','Soma dos 12 meses anteriores: '+money(d.sugestaoRbt12)+'.')+
     fld('das-anx','Anexo','<select id="das-anx">'+opt('II','II · Indústria (padrão)',d.anexo==='II')+opt('I','I · Comércio',d.anexo==='I')+opt('III','III · Serviços',d.anexo==='III')+'</select>')+'</div>'+
     (d.anexo!=='II'?fld('das-man','Alíquota efetiva informada pelo contador (%)','<input id="das-man" type="number" min="0" max="60" step="0.01" value="'+(d.aliquota!=null?n2(d.aliquota*100,2).replace(',','.'):'')+'">'):'')+
     '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="das-salvar">Salvar e recalcular</button></div>';
@@ -2138,6 +2143,7 @@ function dasHTML(){
 }
 function finCarregar(){
   if(!window.KlNet||!window.KlNet.api){S.finRes=false;return}
+  if(!temPerm('fin.ver')&&!temPerm('proj.custo')){S.finRes=false;return}
   window.KlNet.api('GET','/api/financeiro/resumo?mes='+(S.finMes||mesISO(new Date()))).then(function(r){S.finRes=r.status===200?r.json:false;if(S.tab==='financeiro')renderContent()},function(){S.finRes=false});
 }
 function viewFinanceiro(){
@@ -2849,7 +2855,8 @@ function precoSugeridoHTML(c){
   if(q&&q.disponivel){
     var pc=function(x){return n2(x*100,1).replace(',','.')};
     return '<div><span class="small muted">Preço sugerido (Simples)</span><b class="num">'+money(c.total*q.fator)+'</b>'+
-      '<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · margem <input id="cs-marg" type="number" min="0" max="80" step="0.5" value="'+pc(q.margem)+'" aria-label="Margem (%)" style="width:58px">% · comissão <input id="cs-com" type="number" min="0" max="50" step="0.5" value="'+pc(q.comissao)+'" aria-label="Comissão (%)" style="width:52px">%</span>'+
+      (temPerm('fin.config')?'<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · margem <input id="cs-marg" type="number" min="0" max="80" step="0.5" value="'+pc(q.margem)+'" aria-label="Margem (%)" style="width:58px">% · comissão <input id="cs-com" type="number" min="0" max="50" step="0.5" value="'+pc(q.comissao)+'" aria-label="Comissão (%)" style="width:52px">%</span>':
+        '<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · margem '+n2(q.margem*100,1)+'% · comissão '+n2(q.comissao*100,1)+'% (quem cuida do financeiro muda)</span>')+
       '<span class="small muted">Mínimo para não ter prejuízo: '+money(c.total*q.fatorMinimo)+'. Confirme o DAS com o contador.</span></div>';
   }
   return '<div><span class="small muted">Preço sugerido</span><b class="num">'+money(c.total*c.mult)+'</b><label class="small muted">× <input id="cs-mult" type="number" min="1" step="0.1" value="'+c.mult+'" aria-label="Multiplicador do custo" style="width:64px"></label></div>';

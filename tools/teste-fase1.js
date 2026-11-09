@@ -257,12 +257,14 @@ async function entra(s, usuario, senha) {
 async function testesNuvem() {
   const dados = novaPasta();
   // um perfil da empresa: só agenda (sem nenhuma permissão do financeiro)
-  fs.writeFileSync(path.join(dados, 'config.json'), JSON.stringify({ perfis: [{ id: 'agenda', nome: 'Só agenda', perms: [] }] }));
+  fs.writeFileSync(path.join(dados, 'config.json'), JSON.stringify({ perfis: [{ id: 'agenda', nome: 'Só agenda', perms: [] }, { id: 'orcamento', nome: 'Orçamentista', perms: ['proj.custo'] }, { id: 'leitor', nome: 'Só lê o financeiro', perms: ['fin.ver'] }] }));
   let s = await ligaNuvem(dados);
   const adm = await entra(s, 'felipe', 'senha-forte-123');
   let r = await nv(s, 'POST', '/api/usuarios', { nome: 'Ana', usuario: 'ana', senha: 'ana-senha-boa-1' }, adm);
   r = await nv(s, 'POST', '/api/usuarios', { nome: 'Bia', usuario: 'bia', senha: 'bia-senha-boa-1', perfil: 'financeiro' }, adm);
   r = await nv(s, 'POST', '/api/usuarios', { nome: 'Caio', usuario: 'caio', senha: 'caio-senha-boa-1', perfil: 'agenda' }, adm);
+  r = await nv(s, 'POST', '/api/usuarios', { nome: 'Duda', usuario: 'duda', senha: 'duda-senha-boa-1', perfil: 'orcamento' }, adm);
+  r = await nv(s, 'POST', '/api/usuarios', { nome: 'Edu', usuario: 'edu', senha: 'edu-senha-boa-12', perfil: 'leitor' }, adm);
   const us = await nv(s, 'GET', '/api/usuarios', undefined, adm);
   const pf = (u) => (us.j.usuarios.find((x) => x.usuario === u) || {}).perfil;
   confere('usuários com perfil: administrador, escritório (padrão), financeiro e personalizado; a lista traz os perfis com as permissões em português',
@@ -270,7 +272,7 @@ async function testesNuvem() {
 
   // dados do administrador (com chave de operação: chavesOp fica com algo)
   const X = () => ({ 'x-op': chaveOp() });
-  await nv(s, 'POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p1', data: { nome: 'Cozinha', status: 'orcamento', parcelas: [{ id: 'pc1', tipo: 'Entrada', valor: 1000 }] } }, adm, X());
+  await nv(s, 'POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p1', data: { nome: 'Cozinha', status: 'orcamento', parcelas: [{ id: 'pc1', tipo: 'Entrada', valor: 1000 }], custo: { itens: [{ desc: 'MDF Branco TX', origem: 'ocl', qtd: 2, nomeSk: 'MDF Branco' }], perda: 15, folga: 10, mult: 2.2, total: 777 } } }, adm, X());
   await nv(s, 'POST', '/api/op', { op: 'set', coll: 'contasPagar', id: 'c1', data: { descricao: 'MDF', valor: 500 } }, adm, X());
   await nv(s, 'POST', '/api/op', { op: 'set', coll: 'notas', id: 'nt1', data: { chave: 'nt1', valor: 300, duplicatas: [{ nDup: '1', vDup: 300 }], emitente: { nome: 'Madeireira' }, itens: [{ n: 1, xProd: 'MDF 18', qCom: 2, vUnCom: 150, vProd: 300, custo: 300 }] } }, adm, X());
   const ana = await entra(s, 'ana', 'ana-senha-boa-1');
@@ -290,6 +292,33 @@ async function testesNuvem() {
   const aAdm = (await nv(s, 'GET', '/api/all', undefined, adm)).j;
   confere('/api/all, financeiro e administrador: tudo (menos as chaves de operação)', aBia.cols.contasPagar.c1 && aBia.cols.notas.nt1.valor === 300 && aAdm.cols.contasPagar.c1 && !aAdm.cols.chavesOp && !aBia.cols.chavesOp, Object.keys(aAdm.cols).join(','));
 
+  // ---------- D28: custo do projeto e custo dos itens das notas só para proj.custo ----------
+  const duda = await entra(s, 'duda', 'duda-senha-boa-1');
+  const edu = await entra(s, 'edu', 'edu-senha-boa-12');
+  const aDuda = (await nv(s, 'GET', '/api/all', undefined, duda)).j;
+  const aEdu = (await nv(s, 'GET', '/api/all', undefined, edu)).j;
+  confere('D28 /api/all: escritório e perfil sem proj.custo não recebem o custo do projeto; financeiro, administrador e orçamentista recebem',
+    aAna.cols.projetos.p1.custo === undefined && aCaio.cols.projetos.p1.custo === undefined && aEdu.cols.projetos.p1.custo === undefined &&
+    aBia.cols.projetos.p1.custo.total === 777 && aAdm.cols.projetos.p1.custo.total === 777 && aDuda.cols.projetos.p1.custo.total === 777 && aDuda.cols.projetos.p1.parcelas === undefined,
+    JSON.stringify([aAna.cols.projetos.p1, aEdu.cols.projetos.p1, aDuda.cols.projetos.p1]));
+  confere('D28 /api/all: nota de compra com fin.ver e sem proj.custo vem com valor e duplicatas, sem o custo de cada item; com proj.custo, com o custo',
+    aEdu.cols.notas.nt1.valor === 300 && aEdu.cols.notas.nt1.duplicatas.length === 1 && aEdu.cols.notas.nt1.itens[0].custo === undefined && aEdu.cols.notas.nt1.itens[0].xProd === 'MDF 18' &&
+    aDuda.cols.notas.nt1.itens[0].custo === 300 && aBia.cols.notas.nt1.itens[0].custo === 300,
+    JSON.stringify([aEdu.cols.notas.nt1, aDuda.cols.notas.nt1]));
+  // ---------- D27: resumo do financeiro (DAS, preço sugerido) e parâmetros ----------
+  const fr = async (ck) => (await nv(s, 'GET', '/api/financeiro/resumo', undefined, ck)).s;
+  const fc = async (ck) => (await nv(s, 'POST', '/api/financeiro/config', { precificacao: { margem: 0.2, comissao: 0, frete: 0 } }, ck));
+  const rsm = { ana: await fr(ana), caio: await fr(caio), duda: await fr(duda), edu: await fr(edu), bia: await fr(bia), adm: await fr(adm) };
+  confere('D27 /api/financeiro/resumo: escritório e perfil sem fin.ver nem proj.custo recebem 403; fin.ver ou proj.custo leem',
+    rsm.ana === 403 && rsm.caio === 403 && rsm.duda === 200 && rsm.edu === 200 && rsm.bia === 200 && rsm.adm === 200, JSON.stringify(rsm));
+  const cfgR = { ana: await fc(ana), duda: await fc(duda), edu: await fc(edu), bia: await fc(bia) };
+  confere('D27 /api/financeiro/config: só fin.config grava (escritório, orçamentista e "só lê o financeiro": 403; financeiro: 200)',
+    cfgR.ana.s === 403 && cfgR.duda.s === 403 && cfgR.edu.s === 403 && cfgR.edu.j.erro === 'sem_permissao' && cfgR.bia.s === 200,
+    JSON.stringify(Object.fromEntries(Object.entries(cfgR).map(([k, v]) => [k, v.s + ' ' + v.t.slice(0, 80)]))));
+  r = await nv(s, 'GET', '/api/financeiro/outra', undefined, ana);
+  const r0 = await nv(s, 'GET', '/api/financeiro/outra', undefined, bia);
+  confere('D27 outra rota /api/financeiro/*: sem permissão 403 (não revela), com permissão 404', r.s === 403 && r0.s === 404, r.s + ' ' + r0.s);
+
   // /api/changes operação por operação
   const s0 = aAna.seq;
   await nv(s, 'POST', '/api/op', { op: 'set', coll: 'contasPagar', id: 'c2', data: { descricao: 'Fita', valor: 80 } }, adm, X());
@@ -303,6 +332,8 @@ async function testesNuvem() {
   confere('/api/changes, escritório: op a op, sem as de contas a pagar (nem a exclusão), nota sem preço, sem lista inteira',
     chAna.full === false && chAna.ops.length === 2 && !chAna.ops.some((o) => o.coll === 'contasPagar' || o.coll === 'chavesOp') && opN.doc.conferida === true && opN.doc.valor === undefined && opP.doc.parcelas.length === 1 && chAna.seq === chAdm.seq,
     JSON.stringify(chAna));
+  confere('D28 /api/changes: escritório recebe a operação do projeto sem o custo; administrador com o custo',
+    opP.doc.custo === undefined && opPc.doc.custo === undefined && chAdm.ops.find((o) => o.coll === 'projetos').doc.custo.total === 777 && opN.doc.itens[0].custo === undefined, JSON.stringify([opP.doc, opN.doc]));
   confere('/api/changes, perfil sem receber: projeto sem parcelas; administrador recebe as 4 operações', opPc && opPc.doc.parcelas === undefined && opPc.doc.nome === 'Cozinha planejada' && chAdm.ops.length === 4 && chAdm.ops.some((o) => o.coll === 'contasPagar' && o.doc === null), JSON.stringify(chCaio.ops) + ' / ' + chAdm.ops.length);
 
   // /api/export pelo mesmo recorte
@@ -310,6 +341,10 @@ async function testesNuvem() {
   const eAdm = (await nv(s, 'GET', '/api/export', undefined, adm)).j;
   confere('/api/export: escritório exporta só o que vê; o administrador, tudo (sem as chaves de operação)',
     eAna && !eAna.cols.contasPagar && eAna.cols.notas.nt1.valor === undefined && !eAna.cols.chavesOp && eAdm.cols.contasPagar.c2 && eAdm.cols.notas.nt1.valor === 300 && !eAdm.cols.chavesOp, JSON.stringify(Object.keys((eAna || {}).cols || {})));
+  const eEdu = (await nv(s, 'GET', '/api/export', undefined, edu)).j;
+  confere('D28 /api/export: sem proj.custo, sem o custo do projeto nem o custo dos itens das notas; o administrador exporta com eles',
+    eAna.cols.projetos.p1.custo === undefined && eEdu.cols.projetos.p1.custo === undefined && eEdu.cols.notas.nt1.itens[0].custo === undefined && eEdu.cols.notas.nt1.valor === 300 && eAdm.cols.projetos.p1.custo.total === 777 && eAdm.cols.notas.nt1.itens[0].custo === 300,
+    JSON.stringify([eAna.cols.projetos.p1, eEdu.cols.notas.nt1]));
 
   // gravação: o que o perfil não vê, não grava
   r = await nv(s, 'POST', '/api/op', { op: 'set', coll: 'contasPagar', id: 'c3', data: { descricao: 'x', valor: 1 } }, ana);
@@ -318,6 +353,14 @@ async function testesNuvem() {
   r = await nv(s, 'POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p1', data: { nome: 'Cozinha da agenda', status: 'orcamento', parcelas: [] } }, caio);
   const pAdm = (await nv(s, 'GET', '/api/all', undefined, adm)).j.cols.projetos.p1;
   confere('perfil sem receber grava o projeto inteiro (set) sem apagar nem mudar as parcelas', r.s === 200 && pAdm.nome === 'Cozinha da agenda' && pAdm.parcelas.length === 1 && pAdm.parcelas[0].valor === 1000, JSON.stringify(pAdm));
+  confere('D28 gravação (set) de quem não tem proj.custo preserva o custo gravado', pAdm.custo && pAdm.custo.total === 777 && pAdm.custo.itens.length === 1, JSON.stringify(pAdm));
+  r = await nv(s, 'POST', '/api/op', { op: 'update', coll: 'projetos', id: 'p1', data: { obs: 'do escritório', custo: { total: 1, itens: [] } } }, ana);
+  const rSet = await nv(s, 'POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p1', data: { nome: 'Cozinha da agenda', status: 'orcamento', obs: 'do escritório', parcelas: [{ id: 'pc1', tipo: 'Entrada', valor: 1000 }] } }, ana);
+  const pAdm2 = (await nv(s, 'GET', '/api/all', undefined, adm)).j.cols.projetos.p1;
+  confere('D28 escritório (update com custo, e set sem custo) não muda nem apaga o custo; o resto grava', r.s === 200 && rSet.s === 200 && pAdm2.obs === 'do escritório' && pAdm2.custo.total === 777 && pAdm2.custo.itens.length === 1, JSON.stringify(pAdm2));
+  r = await nv(s, 'POST', '/api/op', { op: 'update', coll: 'projetos', id: 'p1', data: { custo: Object.assign({}, pAdm2.custo, { total: 800 }) } }, duda);
+  const pAdm3 = (await nv(s, 'GET', '/api/all', undefined, adm)).j.cols.projetos.p1;
+  confere('D28 quem tem proj.custo grava o custo (e não mexe nas parcelas, que não vê)', r.s === 200 && pAdm3.custo.total === 800 && pAdm3.parcelas.length === 1, JSON.stringify(pAdm3));
   r = await nv(s, 'POST', '/api/cobranca/verificar', {}, caio);
   confere('perfil sem receber não mexe em boletos (403)', r.s === 403 && r.j.erro === 'sem_permissao', r.t);
   r = await nv(s, 'POST', '/api/op', { op: 'update', coll: 'projetos', id: 'p1', data: { nome: 'Velha' } }, ana, { 'x-versao': '1' });

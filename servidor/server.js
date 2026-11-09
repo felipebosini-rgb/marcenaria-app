@@ -516,7 +516,7 @@ function permsDe(req, papel) {
   if (NUVEM) return new Set((req.usuario && req.usuario.perms) || []);
   return TODAS_PERMS;
 }
-const { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER } = require('./vista').criar(() => db.cols);
+const { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER, CAMPOS_CUSTO } = require('./vista').criar(() => db.cols);
 // assinatura do recorte: a tela guarda; quando muda (perfil trocado), pede a lista inteira e larga o que não vê mais
 const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.from(perms).sort().join(',')).digest('hex').slice(0, 8);
 // versão das telas servidas (§13.7): muda quando o programa é atualizado; a tela aberta recarrega sozinha
@@ -1028,6 +1028,14 @@ const server = http.createServer(async (req, res) => {
       }
 
       // ---------- financeiro: DAS estimado e preço sugerido (escritório, de qualquer computador) ----------
+      // D27: o resumo (DAS estimado, preço sugerido, faturamento) é de quem vê o financeiro ou o custo do projeto;
+      // gravar os parâmetros (RBT12, anexo, alíquota, margem e comissão) é de fin.config
+      if (p.startsWith('/api/financeiro/') && !campo) {
+        const ler = perms.has('fin.ver') || perms.has('proj.custo');
+        if (!ler) return semPermissao('Seu perfil não vê o resumo do financeiro.');
+        if (p === '/api/financeiro/config' && !(ler && perms.has('fin.config'))) return semPermissao('Seu perfil não muda os parâmetros do financeiro (DAS e preço).');
+        if (p !== '/api/financeiro/resumo' && p !== '/api/financeiro/config') return json(res, 404, { erro: 'nao_encontrado' });
+      }
       if (p === '/api/financeiro/resumo' && req.method === 'GET') {
         const mes = /^\d{4}-\d{2}$/.test(url.searchParams.get('mes') || '') ? url.searchParams.get('mes') : dataLocal().slice(0, 7);
         const c = ctxFiscal();
@@ -1165,11 +1173,15 @@ const server = http.createServer(async (req, res) => {
         if (!campo) {
           if (m.coll === 'contasPagar' && !perms.has('fin.pagar')) return semPermissao('Seu perfil não lança nem paga contas.');
           if (m.coll === 'notas' && regraVista(perms, 'notas') !== true) return semPermissao('Seu perfil não altera as notas de compra.');
-          // quem não vê o plano de pagamento não mexe nele: o que vier é ignorado e o que está gravado fica
-          if (m.coll === 'projetos' && m.op !== 'delete' && !perms.has('fin.receber')) {
-            const atual = db.cols.projetos[id];
-            m.data = sem(m.data, CAMPOS_RECEBER);
-            if (m.op === 'set' && atual) for (const k of CAMPOS_RECEBER) if (atual[k] !== undefined) m.data[k] = atual[k];
+          // quem não vê o plano de pagamento (fin.receber) ou o custo do projeto (proj.custo, D28) não mexe neles: o que vier
+          // é ignorado e o que está gravado fica (num set, os campos escondidos voltam do documento gravado)
+          if (m.coll === 'projetos' && m.op !== 'delete') {
+            const escondidos = [].concat(perms.has('fin.receber') ? [] : CAMPOS_RECEBER, perms.has('proj.custo') ? [] : CAMPOS_CUSTO);
+            if (escondidos.length) {
+              const atual = db.cols.projetos[id];
+              m.data = sem(m.data, escondidos);
+              if (m.op === 'set' && atual) for (const k of escondidos) if (atual[k] !== undefined) m.data[k] = atual[k];
+            }
           }
         }
         // versão (§13.2): quem manda X-Versao só grava se o documento ainda está nela (0 = não existe)

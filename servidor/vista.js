@@ -10,6 +10,16 @@
  */
 const sem = (d, campos) => { const o = Object.assign({}, d); for (const k of campos) delete o[k]; return o; };
 const CAMPOS_RECEBER = ['parcelas', 'cobranca']; // do projeto: plano de pagamento e boletos (fin.receber)
+// do projeto: custo e margem (proj.custo, D28). `custo` guarda os itens do SketchUp/OpenCutList, preços, multiplicador
+// (margem) e total; os outros nomes ficam reservados para não vazarem se uma tela futura gravá-los à parte.
+const CAMPOS_CUSTO = ['custo', 'custoTotal', 'margem', 'precoSugerido'];
+// nota de compra sem o custo de cada item (quem vê o financeiro, mas não o custo do projeto)
+function notaSemCusto(d) {
+  if (!Array.isArray(d.itens)) return d;
+  const o = Object.assign({}, d);
+  o.itens = d.itens.map((it) => (it && typeof it === 'object' ? sem(it, ['custo']) : it));
+  return o;
+}
 // nota de compra sem preço nem custo (quem não vê o financeiro nem o custo do projeto)
 function notaSemPreco(d) {
   const o = sem(d, ['valor', 'duplicatas']);
@@ -22,8 +32,13 @@ function criar(cols) {
     // chave de operação → resposta guardada: nunca sai do servidor
     chavesOp: () => false,
     contasPagar: (p) => p.has('fin.ver'),
-    notas: (p) => p.has('fin.ver') || p.has('proj.custo') || notaSemPreco,
-    projetos: (p) => p.has('fin.receber') || ((d) => sem(d, CAMPOS_RECEBER)),
+    // D28: o custo de cada item só para proj.custo; fin.ver sem ele vê valor e duplicatas, sem o custo
+    notas: (p) => p.has('proj.custo') || (p.has('fin.ver') ? notaSemCusto : notaSemPreco),
+    // sem fin.receber: sem plano de pagamento e boletos; sem proj.custo (D28): sem custo e margem
+    projetos: (p) => {
+      const tira = [].concat(p.has('fin.receber') ? [] : CAMPOS_RECEBER, p.has('proj.custo') ? [] : CAMPOS_CUSTO);
+      return !tira.length || ((d) => sem(d, tira));
+    },
     // fase 2: sem fin.ver, títulos só a receber e sem observação; contas só para escolher onde entrou o dinheiro
     titulos: (p) => p.has('fin.ver') || (p.has('fin.receber') && ((d) => (d.tipo === 'receber' ? sem(d, ['obs', 'observacao']) : null))),
     movimentos: (p) => p.has('fin.ver') || (p.has('fin.receber') && ((d) => {
@@ -67,7 +82,7 @@ function criar(cols) {
     const d = vista(perms, o.coll, o.doc);
     return d === o.doc ? o : { seq: o.seq, coll: o.coll, id: o.id, doc: d == null ? null : d };
   }
-  return { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER, notaSemPreco, REGRAS };
+  return { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER, CAMPOS_CUSTO, notaSemPreco, notaSemCusto, REGRAS };
 }
 
-module.exports = { criar, sem, notaSemPreco, CAMPOS_RECEBER };
+module.exports = { criar, sem, notaSemPreco, notaSemCusto, CAMPOS_RECEBER, CAMPOS_CUSTO };
