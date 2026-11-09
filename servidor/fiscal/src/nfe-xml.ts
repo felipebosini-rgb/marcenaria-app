@@ -45,7 +45,10 @@ export type IcmsNfe =
   | { cst: '00'; origem: number; base: number; aliquota: number; valor: number }
   | { cst: '10'; origem: number; base: number; aliquota: number; valor: number; modBcSt: 4 | 5; mva?: number; baseSt: number; aliquotaSt: number; valorSt: number }
   | { cst: '40' | '41' | '50'; origem: number }
-  | { csosn: '102'; origem: number }
+  /** Simples sem destaque: 102 (sem permissão de crédito), 103 (isenção por faixa de receita), 300 (imune), 400 (não tributada). Mesmo grupo ICMSSN102. */
+  | { csosn: '102' | '103' | '300' | '400'; origem: number }
+  /** Simples com permissão de crédito (LC 123/2006, art. 23): alíquota em fração (0.0256 = 2,56%) e valor do crédito. */
+  | { csosn: '101'; origem: number; aliquotaCredito: number; valorCredito: number }
   | { csosn: '201'; origem: number; modBcSt: 4 | 5; mva?: number; baseSt: number; aliquotaSt: number; valorSt: number };
 
 export type PisCofinsNfe =
@@ -267,7 +270,11 @@ function endereco(tag: string, e: EnderecoNfe): string {
 
 function icms(i: IcmsNfe): string {
   if ('csosn' in i) {
-    if (i.csosn === '102') return `<ICMS><ICMSSN102>${t('orig', i.origem)}${t('CSOSN', '102')}</ICMSSN102></ICMS>`;
+    if (i.csosn === '102' || i.csosn === '103' || i.csosn === '300' || i.csosn === '400') return `<ICMS><ICMSSN102>${t('orig', i.origem)}${t('CSOSN', i.csosn)}</ICMSSN102></ICMS>`;
+    if (i.csosn === '101') {
+      if (!(i.aliquotaCredito > 0 && i.aliquotaCredito < 1) || !(i.valorCredito >= 0)) throw new RangeError('CSOSN 101 exige a alíquota (entre 0 e 100%) e o valor do crédito do Simples');
+      return `<ICMS><ICMSSN101>${t('orig', i.origem)}${t('CSOSN', '101')}${t('pCredSN', d4(i.aliquotaCredito * 100))}${t('vCredICMSSN', d2(i.valorCredito))}</ICMSSN101></ICMS>`;
+    }
     return `<ICMS><ICMSSN201>${t('orig', i.origem)}${t('CSOSN', '201')}${t('modBCST', i.modBcSt)}${i.modBcSt === 4 ? opt('pMVAST', i.mva === undefined ? undefined : d4(i.mva * 100)) : ''}${t('vBCST', d2(i.baseSt))}${t('pICMSST', d4(i.aliquotaSt * 100))}${t('vICMSST', d2(i.valorSt))}</ICMSSN201></ICMS>`;
   }
   if (i.cst === '00') return `<ICMS><ICMS00>${t('orig', i.origem)}${t('CST', '00')}${t('modBC', 3)}${t('vBC', d2(i.base))}${t('pICMS', d4(i.aliquota * 100))}${t('vICMS', d2(i.valor))}</ICMS00></ICMS>`;
