@@ -276,7 +276,8 @@
     var r = await net('GET', '/api/changes?since=' + st.seq);
     if (r.status === 401) {
       // na nuvem a tela do escritório entra com usuário e senha; no computador, com a chave
-      st.auth = true; st.online = false; st.login = !APP && !!(r.json && r.json.erro === 'login');
+      // o marceneiro pelo link (?campo) entra com a chave de 12 números, nunca com usuário e senha
+      st.auth = true; st.online = false; st.login = !APP && !window.KL_CAMPO && !!(r.json && r.json.erro === 'login');
       // na nuvem, sem sessão a tela não mostra a cópia guardada neste navegador (se não há nada esperando envio, apaga)
       if (st.login && !st.queue.length && COLS.some(function (c) { return Object.keys(st.cache[c]).length; })) {
         COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false;
@@ -348,6 +349,39 @@
         var c = st.cache[x.coll] && st.cache[x.coll][x.id], nome = c && (c.nome || c.descricao) ? ' "' + esc(c.nome || c.descricao) + '"' : '';
         return '<div>' + esc(new Date(x.em).toLocaleString('pt-BR')) + ' · ' + (x.op === 'foto' ? 'foto' : (NOMES[x.coll] || x.coll || '') + nome) + ' · ' + esc(x.motivo || ('erro ' + x.status)) + '</div>';
       }).join('') + '</div>';
+  }
+  // ---------- marceneiro pelo link (?campo no navegador): instalar na tela inicial ----------
+  var pedidoInstalar = null;
+  function instalado() { try { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; } catch (e) { return false; } }
+  function campoPwa() {
+    if (APP || !window.KL_CAMPO) return;
+    try {
+      var cab = document.head || document.getElementsByTagName('head')[0];
+      [['link', { rel: 'manifest', href: '/manifest.webmanifest' }], ['link', { rel: 'apple-touch-icon', href: '/icone-192.png' }],
+        ['meta', { name: 'theme-color', content: '#7A6449' }], ['meta', { name: 'apple-mobile-web-app-capable', content: 'yes' }],
+        ['meta', { name: 'apple-mobile-web-app-title', content: 'Klistocch' }]].forEach(function (x) {
+        var el = document.createElement(x[0]); Object.keys(x[1]).forEach(function (k) { el.setAttribute(k, x[1][k]); }); cab.appendChild(el);
+      });
+    } catch (e) { }
+    window.addEventListener('beforeinstallprompt', function (e) { pedidoInstalar = e; });
+    // o navegador só aceita service worker com https (ou no próprio computador, para testar)
+    var seguro = location.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+    if (seguro && 'serviceWorker' in navigator) {
+      try { navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { }); } catch (e) { }
+    }
+  }
+  function dicaTelaInicial() {
+    if (APP || !window.KL_CAMPO || instalado()) return '';
+    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
+    return '<div style="font-size:13px;border-top:1px solid var(--line,#ddd);padding-top:8px"><b>Deixe na tela inicial do celular</b>' +
+      '<div style="color:var(--ink-2,#666)">' + (ios ? 'No Safari, toque em Compartilhar e depois em "Adicionar à Tela de Início".'
+        : 'No Chrome, toque no menu (⋮) e depois em "Adicionar à tela inicial" ou "Instalar app".') +
+      ' Assim o Klistocch abre como um aplicativo e funciona mesmo sem internet na obra.</div>' +
+      (pedidoInstalar ? '<button type="button" id="kl-instalar" style="margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line,#ccc);background:var(--surface,#fff);color:inherit;font:600 14px var(--font-body,system-ui);min-height:44px;cursor:pointer">Adicionar à tela inicial</button>' : '') + '</div>';
+  }
+  function ligaInstalar(caixa) {
+    var b = caixa.querySelector('#kl-instalar');
+    if (b && pedidoInstalar) b.onclick = function () { var p = pedidoInstalar; pedidoInstalar = null; b.remove(); try { p.prompt(); } catch (e) { } };
   }
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   async function conexao() {
@@ -426,11 +460,13 @@
       caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
         (info ? '<p style="margin:0">Neste computador o acesso é automático. Nos celulares (app Klistocch Campo), use:</p><div style="font-size:17px;font-weight:700">' +
           (info.ips || []).map(function (ip) { return esc(ip + ':' + info.porta); }).join('<br>') + '</div><div>Chave: <b style="font-size:17px">' + esc(info.chave) + '</b></div>'
-          : '<p style="margin:0">Informe a chave de acesso mostrada na janela do servidor.</p><input id="kl-key" style="' + inp + '" inputmode="numeric" placeholder="Chave" value="' + esc(chavePc()) + '">') +
+          : (window.KL_CAMPO ? '<p style="margin:0">Digite a chave dos celulares que o escritório passou (na nuvem são 12 números).</p>' : '<p style="margin:0">Informe a chave de acesso mostrada na janela do servidor.</p>') +
+            '<input id="kl-key" style="' + inp + '" inputmode="numeric" autocomplete="off" placeholder="Chave" value="' + esc(chavePc()) + '">') +
         '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
-        recusadosHtml() +
+        recusadosHtml() + dicaTelaInicial() +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="kl-x" style="' + bt + '">Fechar</button>' + (info ? '' : '<button type="button" id="kl-ok" style="' + btp + '">Conectar</button>') + '</div>';
       document.body.appendChild(fundo);
+      ligaInstalar(caixa);
       caixa.querySelector('#kl-x').onclick = fechar;
       var ok = caixa.querySelector('#kl-ok');
       if (ok) ok.onclick = function () { try { localStorage.setItem('kl_chave', caixa.querySelector('#kl-key').value.trim()); } catch (e) { } st.auth = false; fechar(); tick(true); setTimeout(function () { location.reload(); }, 600); };
@@ -455,6 +491,7 @@
 
   // ---------- partida ----------
   (async function () {
+    campoPwa();
     await abrirIdb();
     var e = await idbGet('kv', 'estado');
     if (e && e.cache) {

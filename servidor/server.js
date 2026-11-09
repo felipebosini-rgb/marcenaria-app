@@ -312,7 +312,8 @@ function pastaGravavel(pasta) {
 
 // ---------- utilidades ----------
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8', '.woff2': 'font/woff2' };
 const EXT_TIPO = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 // pedido feito no próprio computador do servidor. Na nuvem nunca: lá tudo chega pelo Caddy, de "127.0.0.1" ou da rede interna.
 function local(req) {
@@ -1090,7 +1091,10 @@ const server = http.createServer(async (req, res) => {
       let rel = p === '/' ? '/index.html' : p;
       const arq = path.normalize(path.join(WEB, rel));
       if (!arq.startsWith(WEB) || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Não encontrado'); }
-      res.writeHead(200, { 'Content-Type': TIPOS[path.extname(arq).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      const cab = { 'Content-Type': TIPOS[path.extname(arq).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
+      // service worker do Klistocch Campo (marceneiro pelo link): vale para o site todo e é conferido a cada abertura
+      if (rel === '/sw.js') cab['Service-Worker-Allowed'] = '/';
+      res.writeHead(200, cab);
       return fs.createReadStream(arq).pipe(res);
     }
     res.writeHead(405); res.end();
