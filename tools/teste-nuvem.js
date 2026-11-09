@@ -206,7 +206,8 @@ function s3Falso() {
   const e5 = await pedido(P, 'GET', '/api/info', undefined, { cookie: ckAna });
   const e6 = await pedido(P, 'POST', '/api/import', { cols: {} }, { cookie: ckAna });
   const e7 = await pedido(P, 'POST', '/api/fiscal/config', { serie: 2 }, { cookie: ckAna });
-  confere('escritório não vê banco, certificado, backup, chave dos celulares, importação nem configuração fiscal', [e2, e3, e4, e5, e6, e7].every((x) => x.s === 403), [e2, e3, e4, e5, e6, e7].map((x) => x.s).join(' '));
+  const e7b = await pedido(P, 'POST', '/api/fiscal/importar', { projetoId: 'p1', xml: '<nfeProc/>' }, { cookie: ckAna });
+  confere('escritório não vê banco, certificado, backup, chave dos celulares, importação nem configuração fiscal (nem importa XML de nota)', [e2, e3, e4, e5, e6, e7, e7b].every((x) => x.s === 403), [e2, e3, e4, e5, e6, e7, e7b].map((x) => x.s).join(' '));
   const e8 = await pedido(P, 'POST', '/api/usuarios', { nome: 'Zé', usuario: 'ze', senha: 'ze-senha-boa-12' }, { cookie: ckAna });
   const e9 = await pedido(P, 'PATCH', '/api/usuarios/felipe', { papel: 'escritorio' }, { cookie: ckAna });
   confere('escritório não cria usuário nem muda papel de ninguém', e8.s === 403 && e9.s === 403, e8.s + ' ' + e9.s);

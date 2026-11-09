@@ -1070,6 +1070,8 @@ const server = http.createServer(async (req, res) => {
           }
           // XML autorizado de nota emitida em outro sistema (só Focus NFe): passa a ser cancelado ou corrigido por aqui
           if (p === '/api/fiscal/importar' && req.method === 'POST') {
+            // grava nota autorizada e mexe na numeração: só o administrador (como /api/fiscal/config)
+            if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador', mensagem: NUVEM ? 'Só um administrador importa XML de nota.' : 'Importar XML de nota só no computador do servidor.' });
             const m = await corpo();
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId))) return json(res, 400, { erro: 'pedido' });
             const xml = m.xmlB64 ? Buffer.from(String(m.xmlB64), 'base64').toString('utf8') : String(m.xml || '');
