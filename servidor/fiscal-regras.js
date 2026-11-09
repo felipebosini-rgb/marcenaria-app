@@ -1,0 +1,364 @@
+'use strict';
+/*
+ * Impostos da NF-e do Klistocch (marcenaria optante pelo Simples Nacional). PURO: sem disco, sem rede e sem relógio
+ * (a data da venda vem de quem chama). Testado em tools/teste-fiscal-regras.js.
+ *
+ * Adaptado do SGPC (prod/fiscal_calc.js e prod/local/fiscal_srv.js), só com o que vale para o Simples:
+ *  - Tabela de LINHAS de impostos, cada uma com vigência (início e fim). Uma linha pode valer para qualquer venda ('*') ou
+ *    só para uma operação, uma UF de destino ou um tipo de cliente; a mais específica vence e, entre iguais, a de início mais
+ *    recente. Duas linhas com a mesma chave e vigências que se cruzam são ERRO (a empresa fecha uma antes de abrir outra).
+ *  - Cada linha diz o CSOSN do ICMS (101 com crédito; 102 sem crédito; 103, 300 e 400 se o contador pedir) e o CST de PIS e
+ *    COFINS (49 outras saídas; 99, 07 e 08 como antes). No Simples não há IPI destacado: o NCM 9403 tem IPI 0 e o imposto
+ *    vai dentro do DAS. PIS e COFINS também ficam no DAS: na nota só o CST, com base, alíquota e valor zerados.
+ *  - OPERAÇÕES fiscais com id próprio (estrutura do SGPC) e uma padrão: natureza da operação e os três CFOP (dentro do PR,
+ *    outra UF a contribuinte, outra UF a não contribuinte). O escritório pode criar, por exemplo, "Venda com montagem".
+ *  - DIFAL: NÃO entra. O Simples Nacional está dispensado do diferencial de alíquota na venda a consumidor de outra UF
+ *    (STF, ADI 5464, que suspendeu a cláusula nona do Convênio ICMS 93/2015 para o Simples). A alíquota interestadual
+ *    (4/7/12%) é só conferida para a explicação da tela; a nota do Simples (CSOSN) não tem campo para ela.
+ *  - IBS/CBS: o Simples não informa em 2026. Em 2027 o grupo IBSCBS de cada item entraria em calcularNota (CST e
+ *    cClassTrib por linha) e em emissor.dadosNfe (campo ibsCbs do item, que o pacote fiscal já sabe escrever).
+ * Valores do cálculo em CENTAVOS inteiros; alíquotas em % (2,56 = 2,56%).
+ */
+
+const UFS = ['AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA', 'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO'];
+// código IBGE da UF: os 2 primeiros números do código do município (Curitiba 4106902 → 41 = PR)
+const COD_UF = { RO: '11', AC: '12', AM: '13', RR: '14', PA: '15', AP: '16', TO: '17', MA: '21', PI: '22', CE: '23', RN: '24', PB: '25', PE: '26', AL: '27', SE: '28', BA: '29',
+  MG: '31', ES: '32', RJ: '33', SP: '35', PR: '41', SC: '42', RS: '43', MS: '50', MT: '51', GO: '52', DF: '53' };
+const CSOSN = {
+  '101': 'Com permissão de crédito de ICMS (cliente que revende ou industrializa)',
+  '102': 'Sem permissão de crédito (padrão)',
+  '103': 'Isenção do ICMS para a faixa de receita bruta',
+  '300': 'Imune',
+  '400': 'Não tributada pelo Simples Nacional',
+};
+const PIS_COFINS = { '49': 'Outras operações de saída (padrão do Simples)', '99': 'Outras operações', '07': 'Operação isenta', '08': 'Sem incidência' };
+const DESTINOS = { '*': 'Qualquer cliente', consumidor: 'Consumidor final', contribuinte: 'Contribuinte que revende ou industrializa' };
+const IND_IE = { 1: 'Contribuinte do ICMS (tem inscrição estadual)', 2: 'Isento de inscrição estadual', 9: 'Não contribuinte (pessoa física ou empresa sem IE)' };
+
+const dig = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+const dia = (d) => String(d || '').slice(0, 10);
+const dataOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
+const dBR = (s) => s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4);
+
+// ---------- documentos ----------
+// CNPJ alfanumérico (a partir de 07/2026): 12 posições [0-9A-Z] e 2 dígitos verificadores; cada caractere vale o código ASCII − 48
+const docNormal = (s) => String(s == null ? '' : s).toUpperCase().replace(/[^0-9A-Z]/g, '');
+function cnpjValido(s) {
+  const c = docNormal(s);
+  if (!/^[0-9A-Z]{12}\d{2}$/.test(c) || /^(\d)\1{13}$/.test(c)) return false;
+  const v = [...c].map((ch) => ch.charCodeAt(0) - 48);
+  const dv = (n) => { let soma = 0, p = n - 7; for (let i = 0; i < n; i++) { soma += v[i] * p--; if (p < 2) p = 9; } const r = soma % 11; return r < 2 ? 0 : 11 - r; };
+  return dv(12) === v[12] && dv(13) === v[13];
+}
+function cpfValido(s) {
+  const c = dig(s);
+  if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
+  const dv = (n) => { let soma = 0; for (let i = 0; i < n; i++) soma += Number(c[i]) * (n + 1 - i); const r = (soma * 10) % 11; return r === 10 ? 0 : r; };
+  return dv(9) === Number(c[9]) && dv(10) === Number(c[10]);
+}
+// '' quando o documento vale; senão a mensagem para o cadastro do cliente
+function erroDocumento(tipoPessoa, doc) {
+  const pj = tipoPessoa === 'PJ', d = pj ? docNormal(doc) : dig(doc);
+  if (!d) return 'Cadastre o ' + (pj ? 'CNPJ' : 'CPF') + ' do cliente (Clientes → editar).';
+  if (pj) {
+    if (d.length !== 14) return 'O CNPJ do cliente tem 14 caracteres (números, ou letras e números no CNPJ novo). Confira em Clientes → editar.';
+    return cnpjValido(d) ? '' : 'CNPJ do cliente inválido (os dígitos verificadores não batem). Confira em Clientes → editar.';
+  }
+  if (d.length !== 11) return 'O CPF do cliente tem 11 números. Confira em Clientes → editar.';
+  return cpfValido(d) ? '' : 'CPF do cliente inválido (os dígitos verificadores não batem). Confira em Clientes → editar.';
+}
+
+// indicador de IE do cliente: o escolhido no cadastro; sem ele, deduzido como antes (empresa com IE = contribuinte)
+function ieDe(c) {
+  const bruto = String((c && (c.ie != null && c.ie !== '' ? c.ie : c.tipoPessoa === 'PJ' ? c.rgIe : '')) || '').trim();
+  return /^isent/i.test(bruto) ? 'ISENTO' : dig(bruto);
+}
+function indIeDe(c) {
+  const n = Number(c && c.indIe);
+  if ([1, 2, 9].includes(n)) return n;
+  const ie = ieDe(c);
+  if (c && c.tipoPessoa === 'PJ' && ie === 'ISENTO') return 2;
+  if (c && c.tipoPessoa === 'PJ' && ie) return 1;
+  return 9;
+}
+// consumidor final (indFinal 1): todo não contribuinte; o contribuinte só deixa de ser quando compra para revender ou industrializar
+const indFinalDe = (c, indIe) => (indIe === 9 || !(c && c.revenda === true) ? 1 : 0);
+// erros do cadastro fiscal do cliente (T5), com a tela onde se corrige
+function errosCliente(c) {
+  const e = [];
+  const doc = erroDocumento(c && c.tipoPessoa, c && c.cpfCnpj);
+  if (doc) e.push(doc);
+  const ind = indIeDe(c), ie = ieDe(c);
+  if (c && c.indIe != null && c.indIe !== '' && ![1, 2, 9].includes(Number(c.indIe))) e.push('Indicador de inscrição estadual inválido no cadastro do cliente (use contribuinte, isento ou não contribuinte).');
+  if (ind === 1 && (!ie || ie === 'ISENTO')) e.push('O cliente está marcado como contribuinte do ICMS, mas sem a inscrição estadual. Informe a IE em Clientes → editar (ou marque "isento" ou "não contribuinte").');
+  if (ind === 1 && ie && ie !== 'ISENTO' && (ie.length < 2 || ie.length > 14)) e.push('A inscrição estadual do cliente tem de 2 a 14 números. Confira em Clientes → editar.');
+  if (c && c.codIbge && !/^\d{7}$/.test(dig(c.codIbge))) e.push('O código IBGE da cidade do cliente tem 7 números. Use "Buscar CEP" em Clientes → editar.');
+  return e;
+}
+
+// ---------- centavos e porcentagens (conta exata) ----------
+// reais → centavos arredondando meio para cima, sem o erro de ponto flutuante (1,005 → 101)
+function centavos(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return NaN;
+  const s = String(Math.abs(n));
+  const c = s.includes('e') ? Math.round(Math.abs(n) * 100) : Math.round(Number(s + 'e2'));
+  return n < 0 ? -c : c;
+}
+const reais = (c) => c / 100;
+// número decimal → [inteiro, casas] para conta em BigInt
+function dec(x) {
+  let s = String(Number.isFinite(Number(x)) ? Number(x) : 0);
+  const neg = s[0] === '-'; if (neg) s = s.slice(1);
+  if (s.includes('e')) s = Number(s).toFixed(12);
+  const [i, f = ''] = s.split('.');
+  const b = BigInt((i || '0') + f);
+  return [neg ? -b : b, f.length];
+}
+// centavos × alíquota% arredondado meio para cima (2,56% de R$ 1.000,00 = 2560 centavos)
+function porcentagem(baseC, aliqPct) {
+  const [a, casas] = dec(aliqPct), b = BigInt(Math.round(baseC));
+  const div = 100n * 10n ** BigInt(casas), P = b * a;
+  let q = P / div, r = P % div; if (r < 0n) r = -r;
+  if (r * 2n >= div) q += P < 0n ? -1n : 1n;
+  return Number(q);
+}
+// quantidade × preço unitário (reais, até 10 casas) → centavos, exato
+function produtoC(qtd, unit) {
+  const [qa, qs] = dec(qtd), [ua, us] = dec(unit);
+  const s = qs + us, P = qa * ua;
+  if (s <= 2) return Number(P * 10n ** BigInt(2 - s));
+  const div = 10n ** BigInt(s - 2);
+  let q = P / div; if ((P % div) * 2n >= div) q += 1n;
+  return Number(q);
+}
+/*
+ * Rateio de totalC (centavos) entre os itens, proporcional aos pesos (centavos de cada item): cada parte é truncada e o
+ * ÚLTIMO item recebe a diferença, para a soma bater exatamente com o total. Sem peso nenhum, tudo vai para o último.
+ */
+function rateia(totalC, pesos) {
+  if (!pesos.length) return [];
+  const W = pesos.reduce((a, p) => a + BigInt(Math.max(0, Math.round(p))), 0n);
+  if (W <= 0n) return pesos.map((p, i) => (i === pesos.length - 1 ? totalC : 0));
+  const L = pesos.map((p) => Number((BigInt(totalC) * BigInt(Math.max(0, Math.round(p)))) / W));
+  L[L.length - 1] += totalC - L.reduce((a, x) => a + x, 0);
+  return L;
+}
+
+// ---------- operações fiscais ----------
+const OPERACAO_PADRAO = 'venda';
+function operacaoPadrao(padroes) {
+  const p = padroes || {};
+  return { id: OPERACAO_PADRAO, nome: 'Venda de móveis', naturezaOperacao: String(p.naturezaOperacao || 'Venda de moveis de fabricacao propria').slice(0, 60),
+    cfopInterna: /^5\d{3}$/.test(String(p.cfop || '')) ? String(p.cfop) : '5101', cfopContribuinte: '6101', cfopNaoContribuinte: '6107', padrao: true };
+}
+// lista a partir do objeto guardado ({id: operação}); registro antigo só com o nome vira operação de CFOP próprio (como no SGPC)
+function operacoesLista(operacoes) {
+  return Object.entries(operacoes || {}).map(([id, o]) => (typeof o === 'string' ? { id, nome: o, naturezaOperacao: o, cfopInterna: id, cfopContribuinte: '6101', cfopNaoContribuinte: '6107', padrao: false } : Object.assign({}, o, { id })));
+}
+function normalizarOperacao(o) {
+  const t = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+  return { id: t(o.id, 32).toLowerCase(), nome: t(o.nome, 60), naturezaOperacao: t(o.naturezaOperacao || o.nome, 60), cfopInterna: dig(o.cfopInterna), cfopContribuinte: dig(o.cfopContribuinte), cfopNaoContribuinte: dig(o.cfopNaoContribuinte), padrao: o.padrao === true };
+}
+function errosOperacao(o) {
+  const e = [], q = 'Operação "' + (o.nome || o.id || '?') + '": ';
+  if (!/^[a-z0-9_-]{1,32}$/.test(o.id || '')) e.push(q + 'identificador inválido (letras minúsculas, números, - e _).');
+  if (!o.nome) e.push(q + 'dê um nome.');
+  if (!o.naturezaOperacao) e.push(q + 'informe a natureza da operação (vai na nota).');
+  if (!/^5\d{3}$/.test(o.cfopInterna || '')) e.push(q + 'o CFOP dentro do PR começa com 5 (ex.: 5101).');
+  if (!/^6\d{3}$/.test(o.cfopContribuinte || '')) e.push(q + 'o CFOP para contribuinte de outra UF começa com 6 (ex.: 6101).');
+  if (!/^6\d{3}$/.test(o.cfopNaoContribuinte || '')) e.push(q + 'o CFOP para não contribuinte de outra UF começa com 6 (ex.: 6107).');
+  return e;
+}
+function errosOperacoes(lista) {
+  const e = [];
+  if (!lista.length) e.push('Cadastre ao menos uma operação fiscal.');
+  const ids = new Set();
+  for (const o of lista) { e.push(...errosOperacao(o)); if (ids.has(o.id)) e.push('Duas operações com o mesmo identificador "' + o.id + '".'); ids.add(o.id); }
+  const padroes = lista.filter((o) => o.padrao).length;
+  if (lista.length && padroes !== 1) e.push('Marque exatamente uma operação como padrão (hoje: ' + padroes + ').');
+  return e;
+}
+// a operação pedida, ou a padrão
+function operacaoEscolhida(lista, id) {
+  if (id) return lista.find((o) => o.id === id) || null;
+  return lista.find((o) => o.padrao) || null;
+}
+
+// ---------- linhas de impostos ----------
+function linhaPadrao(padroes) {
+  const p = padroes || {};
+  return { id: 'padrao', nome: 'Venda de móveis', operacaoId: '*', uf: '*', destino: '*', inicio: '2000-01-01', fim: '',
+    csosn: CSOSN[p.csosn] && p.csosn !== '101' ? String(p.csosn) : '102', creditoAliq: null, pisCofinsCst: PIS_COFINS[p.pisCofinsCst] ? String(p.pisCofinsCst) : '49' };
+}
+// instalação existente sem tabela: ganha a linha e a operação padrão, com os padrões que já usava (a nota de hoje sai igual)
+function migrar(fiscal) {
+  const f = fiscal || {};
+  const linhas = Array.isArray(f.linhas) ? f.linhas : [linhaPadrao(f.padroes)];
+  const operacoes = f.operacoes && typeof f.operacoes === 'object' && Object.keys(f.operacoes).length ? f.operacoes : { [OPERACAO_PADRAO]: operacaoPadrao(f.padroes) };
+  return { linhas, operacoes, mudou: linhas !== f.linhas || operacoes !== f.operacoes };
+}
+function normalizarLinha(l) {
+  const t = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+  const csosn = dig(l.csosn).padStart(3, '0').slice(-3);
+  const aliq = l.creditoAliq === '' || l.creditoAliq == null ? null : Number(l.creditoAliq);
+  return { id: t(l.id, 32), nome: t(l.nome, 60), operacaoId: t(l.operacaoId || '*', 32), uf: t(l.uf || '*', 2).toUpperCase() || '*', destino: DESTINOS[l.destino] ? l.destino : String(l.destino || '*'),
+    inicio: t(l.inicio, 10), fim: t(l.fim, 10), csosn, creditoAliq: csosn === '101' ? aliq : null, pisCofinsCst: dig(l.pisCofinsCst).padStart(2, '0').slice(-2) };
+}
+// erros de uma linha (alíquota em %); ids das operações para conferir a ligação
+function errosLinha(l, idsOperacoes) {
+  const e = [], q = 'Linha "' + (l.nome || l.id || '?') + '": ';
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(l.id || '')) e.push(q + 'identificador inválido.');
+  if (!dataOk(l.inicio)) e.push(q + 'informe o início da vigência (dia/mês/ano).');
+  if (l.fim && (!dataOk(l.fim) || l.fim < l.inicio)) e.push(q + 'o fim da vigência não pode ser antes do início.');
+  if (!CSOSN[l.csosn]) e.push(q + 'CSOSN ' + (l.csosn || 'vazio') + ' não é aceito. Use 102 (padrão), 101 (com crédito) ou, se o contador pedir, 103, 300 ou 400.');
+  if (l.csosn === '101' && !(Number.isFinite(l.creditoAliq) && l.creditoAliq > 0 && l.creditoAliq <= 100)) e.push(q + 'o CSOSN 101 precisa da alíquota do crédito (em %, maior que zero), que o contador informa pela faixa do Simples.');
+  if (!PIS_COFINS[l.pisCofinsCst]) e.push(q + 'CST de PIS/COFINS ' + (l.pisCofinsCst || 'vazio') + ' não é aceito no Simples. Use 49 (padrão), 99, 07 ou 08.');
+  if (l.uf !== '*' && !UFS.includes(l.uf)) e.push(q + 'UF de destino inválida.');
+  if (!DESTINOS[l.destino]) e.push(q + 'tipo de cliente inválido.');
+  if (l.operacaoId !== '*' && idsOperacoes && !idsOperacoes.includes(l.operacaoId)) e.push(q + 'a operação "' + l.operacaoId + '" não existe mais. Escolha outra ou "Qualquer operação".');
+  return e;
+}
+const chaveIgual = (a, b) => a.operacaoId === b.operacaoId && a.uf === b.uf && a.destino === b.destino;
+// duas linhas com a mesma chave e vigências que se cruzam: erro (a empresa fecha uma antes de abrir a outra)
+function conflitos(linhas) {
+  const L = linhas || [], out = [];
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const a = L[i], b = L[j];
+    if (!chaveIgual(a, b)) continue;
+    if ((!a.fim || b.inicio <= a.fim) && (!b.fim || a.inicio <= b.fim)) out.push({ a: a.id, b: b.id, motivo: 'As linhas "' + (a.nome || a.id) + '" e "' + (b.nome || b.id) + '" valem para as mesmas vendas em datas que se cruzam. Feche a vigência de uma (data de fim) antes do início da outra.' });
+  }
+  return out;
+}
+function errosTabela(linhas, idsOperacoes) {
+  const e = [];
+  if (!(linhas || []).length) e.push('A tabela de impostos está vazia: cadastre ao menos uma linha.');
+  const ids = new Set();
+  for (const l of linhas || []) { e.push(...errosLinha(l, idsOperacoes)); if (ids.has(l.id)) e.push('Duas linhas com o mesmo identificador "' + l.id + '".'); ids.add(l.id); }
+  for (const c of conflitos(linhas)) e.push(c.motivo);
+  return e;
+}
+const casaChave = (l, q) => (l.operacaoId === '*' || l.operacaoId === q.operacaoId) && (l.uf === '*' || l.uf === q.uf) && (l.destino === '*' || l.destino === q.destino);
+const vale = (l, d) => l.inicio <= d && (!l.fim || d <= l.fim);
+const peso = (l) => (l.operacaoId !== '*' ? 4 : 0) + (l.uf !== '*' ? 2 : 0) + (l.destino !== '*' ? 1 : 0);
+// a linha que vale para a venda (q: {operacaoId, uf, destino, data}): a mais específica; empate, a de início mais recente
+function linhaVigente(linhas, q) {
+  const d = dia(q.data);
+  const c = (linhas || []).filter((l) => casaChave(l, q) && vale(l, d)).sort((a, b) => peso(b) - peso(a) || (b.inicio > a.inicio ? 1 : b.inicio < a.inicio ? -1 : 0));
+  return c[0] || null;
+}
+// há linha para esta venda, mas nenhuma vale na data (vencida ou ainda não começou)
+const linhaForaDaData = (linhas, q) => !linhaVigente(linhas, q) && (linhas || []).some((l) => casaChave(l, q));
+
+// ---------- CFOP e destino ----------
+// alíquota interestadual do ICMS (Res. SF 22/1989 e 13/2012): importado 4% (origem 1, 2, 3 e 8); do Sul/Sudeste (menos ES)
+// para N/NE/CO/ES 7%; nos outros casos 12%. No Simples (CSOSN) não vai na nota: serve só para a explicação.
+const SUL_SUDESTE = ['SP', 'RJ', 'MG', 'PR', 'SC', 'RS'];
+const aliquotaInterestadual = (ufO, ufD, origem) => ([1, 2, 3, 8].includes(Number(origem)) ? 4 : SUL_SUDESTE.includes(ufO) && !SUL_SUDESTE.includes(ufD) ? 7 : 12);
+// CFOP pela operação e pelo destino: no PR → interna; outra UF com IE (indIEDest 1) → contribuinte; outra UF isento (2) ou não contribuinte (9) → não contribuinte
+function escolherCfop(op, o) {
+  const interna = o.ufDestino === o.ufEmitente;
+  if (interna) return { cfop: op.cfopInterna, idDest: 1, motivo: 'Cliente no ' + o.ufDestino + ', mesma UF da empresa: venda dentro do estado (CFOP ' + op.cfopInterna + ').' };
+  if (o.indIe === 1) return { cfop: op.cfopContribuinte, idDest: 2, motivo: 'Cliente em ' + o.ufDestino + ' com inscrição estadual (contribuinte do ICMS): venda para outro estado a contribuinte (CFOP ' + op.cfopContribuinte + ').' };
+  return { cfop: op.cfopNaoContribuinte, idDest: 2, motivo: 'Cliente em ' + o.ufDestino + (o.indIe === 2 ? ' isento de inscrição estadual' : ' sem inscrição estadual (não contribuinte)') + ': venda para outro estado a não contribuinte (CFOP ' + op.cfopNaoContribuinte + ').' };
+}
+// CFOP digitado à mão precisa combinar com o destino: 5xxx dentro do estado, 6xxx para outra UF
+function erroCfop(cfop, idDest) {
+  if (!/^\d{4}$/.test(cfop || '')) return 'O CFOP tem 4 números.';
+  if (idDest === 1 && cfop[0] !== '5') return 'Venda dentro do PR usa CFOP que começa com 5 (o ' + cfop + ' é de outra UF). Corrija na nota ou na operação em Configurações → Nota fiscal eletrônica.';
+  if (idDest === 2 && cfop[0] !== '6') return 'Venda para outra UF usa CFOP que começa com 6 (o ' + cfop + ' é de dentro do estado). Corrija na nota ou na operação em Configurações → Nota fiscal eletrônica.';
+  return '';
+}
+
+// ---------- cálculo da nota ----------
+/*
+ * n: { itens: [{ codigo, descricao, ncm, quantidade, valorUnitario (reais) }], descontoC, freteC, linha, indFinal }
+ * Devolve { itens (com tributos), totais (centavos), erros }. Desconto e frete da nota são rateados pelos itens (rateia).
+ */
+function calcularNota(n) {
+  const erros = [], itensE = n.itens || [], l = n.linha;
+  if (!itensE.length) erros.push('A nota precisa de ao menos um item.');
+  if (itensE.length > 990) erros.push('A NF-e aceita no máximo 990 itens.');
+  const base = itensE.map((it, i) => {
+    const q = Number(it.quantidade), u = Number(it.valorUnitario);
+    const ok = Number.isFinite(q) && q > 0 && q <= 1e9 && Number.isFinite(u) && u > 0 && u <= 1e10;
+    const nome = it.descricao || 'item ' + (i + 1);
+    if (!ok) erros.push(nome + ': quantidade e valor precisam ser maiores que zero.');
+    if (!/^\d{8}$/.test(dig(it.ncm))) erros.push(nome + ': o NCM tem 8 números (ex.: 9403.40.00). Corrija na nota ou em Configurações → Nota fiscal eletrônica → NCM por tipo de móvel.');
+    if (!String(it.descricao || '').trim()) erros.push('Item ' + (i + 1) + ': escreva a descrição.');
+    return { it, vProdC: ok ? produtoC(q, u) : 0 };
+  });
+  const descC = Math.round(Number(n.descontoC) || 0), freteC = Math.round(Number(n.freteC) || 0);
+  if (!Number.isInteger(descC) || descC < 0) erros.push('Desconto inválido.');
+  if (!Number.isInteger(freteC) || freteC < 0) erros.push('Frete inválido.');
+  const vProdC = base.reduce((a, b) => a + b.vProdC, 0);
+  if (descC >= vProdC && vProdC > 0) erros.push('O desconto não pode ser igual ou maior que o valor dos produtos.');
+  const pesos = base.map((b) => b.vProdC);
+  const rd = rateia(Math.max(0, descC), pesos), rf = rateia(Math.max(0, freteC), pesos);
+  const csosn = l ? l.csosn : '', credito = l && l.csosn === '101';
+  if (credito && n.indFinal === 1) erros.push('O CSOSN 101 (crédito do Simples) só vale para cliente contribuinte que revende ou industrializa. Para consumidor final use uma linha com CSOSN 102 em Configurações → Nota fiscal eletrônica → Impostos, ou marque no cadastro do cliente que a compra é para revenda.');
+  const itens = base.map((b, i) => {
+    const it = b.it, dC = rd[i] || 0, fC = rf[i] || 0;
+    if (dC > b.vProdC) erros.push((it.descricao || 'item ' + (i + 1)) + ': o desconto rateado (' + fmtR$(dC) + ') passa do valor do item. Ajuste o desconto ou os valores.');
+    const vOperC = b.vProdC - dC + fC;
+    const icms = { csosn, creditoAliq: credito ? l.creditoAliq : null, creditoC: credito && Number.isFinite(l.creditoAliq) ? porcentagem(vOperC, l.creditoAliq) : 0 };
+    const pc = l ? l.pisCofinsCst : '';
+    return { codigo: it.codigo, descricao: it.descricao, ncm: dig(it.ncm), quantidade: Number(it.quantidade), valorUnitario: Number(it.valorUnitario), tipo: it.tipo,
+      vProdC: b.vProdC, descontoC: dC, freteC: fC, vOperC, icms, pis: { cst: pc }, cofins: { cst: pc } };
+  });
+  const somaD = itens.reduce((a, x) => a + x.descontoC, 0), somaF = itens.reduce((a, x) => a + x.freteC, 0);
+  const totais = { vProdC, descontoC: somaD, freteC: somaF, vNFC: itens.reduce((a, x) => a + x.vOperC, 0), creditoC: itens.reduce((a, x) => a + x.icms.creditoC, 0) };
+  // conferência do rateio: a soma das partes é o total digitado e o valor da nota fecha
+  if (somaD !== Math.max(0, descC) || somaF !== Math.max(0, freteC) || totais.vNFC !== vProdC - somaD + somaF) erros.push('O rateio do desconto ou do frete não fechou com o total da nota. Avise o suporte.');
+  return { itens, totais, erros };
+}
+
+// ---------- textos ----------
+const fmtR$ = (c) => 'R$ ' + (c / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const fmtPct = (v) => String(Number(v)).replace('.', ',') + '%';
+// texto obrigatório no infCpl do CSOSN 101 (Resolução CGSN 140/2018, art. 59), sem acento como o resto das informações
+const textoCredito = (creditoC, aliq) => 'Permite o aproveitamento do credito de ICMS no valor de ' + fmtR$(creditoC) + '; correspondente a aliquota de ' + fmtPct(aliq) + ', nos termos do art. 23 da LC 123/2006.';
+// explicação do cálculo para a tela, em português
+function explicar(calc, o) {
+  const x = [];
+  o = o || {};
+  if (o.linha) x.push('Regra de impostos usada: "' + (o.linha.nome || o.linha.id) + '" (vale de ' + dBR(o.linha.inicio) + (o.linha.fim ? ' até ' + dBR(o.linha.fim) : ' sem data de fim') + ').');
+  if (o.cfop) x.push('CFOP ' + o.cfop.cfop + ': ' + o.cfop.motivo);
+  const t = calc.totais;
+  x.push('Produtos ' + fmtR$(t.vProdC) + (t.descontoC ? ' − desconto ' + fmtR$(t.descontoC) : '') + (t.freteC ? ' + frete ' + fmtR$(t.freteC) : '') + ' = valor da nota ' + fmtR$(t.vNFC) + '.' +
+    (calc.itens.length > 1 && (t.descontoC || t.freteC) ? ' Desconto e frete são divididos entre os itens pelo valor de cada um; o último item fica com os centavos que sobram.' : ''));
+  const l = o.linha;
+  if (l) {
+    if (l.csosn === '101') x.push('ICMS: Simples Nacional, CSOSN 101. O ICMS não é destacado (vai no DAS), mas o cliente pode aproveitar o crédito de ' + fmtPct(l.creditoAliq) + ' sobre ' + fmtR$(t.vNFC) + ' = ' + fmtR$(t.creditoC) + ' (texto obrigatório nas informações complementares).');
+    else x.push('ICMS: Simples Nacional, CSOSN ' + l.csosn + ' (' + (CSOSN[l.csosn] || 'código não aceito').replace(' (padrão)', '').toLowerCase() + '). O ICMS não é destacado na nota: ele está dentro do DAS.');
+    x.push('PIS/COFINS: CST ' + l.pisCofinsCst + ', sem base nem valor na nota (no Simples eles também estão no DAS). IPI: não vai na nota (NCM 9403 tem IPI zero e, no Simples, ele fica no DAS).');
+  }
+  if (o.idDest === 2 && o.ufDestino) x.push('Venda para outro estado: a alíquota interestadual seria ' + o.aliquotaInterestadual + '% (' + (o.ufEmitente || 'PR') + ' → ' + o.ufDestino + '). No Simples não há DIFAL na nota nem recolhimento do diferencial pelo remetente (STF, ADI 5464).');
+  if (o.das && o.das.aliquota != null) x.push('DAS estimado desta nota: ' + fmtR$(t.vNFC) + ' × alíquota efetiva de ' + fmtPct(Math.round(o.das.aliquota * 1e6) / 1e4) + ' (' + o.das.mes.split('-').reverse().join('/') + ') = ' + fmtR$(porcentagem(t.vNFC, o.das.aliquota * 100)) + '. Estimativa: quem apura o DAS é o contador.');
+  return x;
+}
+
+// ---------- impostos gravados com a nota (T7) ----------
+/*
+ * Por item, em reais: ICMS destacado (zero no Simples), crédito do 101, PIS e COFINS (zero: estão no DAS) e o DAS estimado
+ * = valor do item × alíquota efetiva do mês (financeiro.das). Base para o resultado por projeto.
+ */
+function impostosGravados(calc, das) {
+  const aliq = das && das.aliquota != null ? Number(das.aliquota) : null;
+  const itens = calc.itens.map((it) => ({ descricao: it.descricao, cfop: it.cfop, csosn: it.icms.csosn, valor: reais(it.vOperC), desconto: reais(it.descontoC), frete: reais(it.freteC),
+    icms: 0, creditoIcms: reais(it.icms.creditoC), creditoAliq: it.icms.creditoAliq, pis: 0, cofins: 0, pisCofinsCst: it.pis.cst, ipi: 0,
+    dasEstimado: aliq == null ? null : reais(porcentagem(it.vOperC, aliq * 100)) }));
+  return { regime: 'simples', mesDas: das ? das.mes : '', aliquotaDas: aliq, avisoDas: aliq == null ? (das && das.aviso) || 'Sem a alíquota do Simples do mês.' : '',
+    itens, totais: { valor: reais(calc.totais.vNFC), icms: 0, creditoIcms: reais(calc.totais.creditoC), pis: 0, cofins: 0, ipi: 0,
+      dasEstimado: aliq == null ? null : reais(itens.reduce((a, x) => a + centavos(x.dasEstimado), 0)) } };
+}
+
+module.exports = {
+  UFS, COD_UF, CSOSN, PIS_COFINS, DESTINOS, IND_IE, OPERACAO_PADRAO,
+  docNormal, cnpjValido, cpfValido, erroDocumento, ieDe, indIeDe, indFinalDe, errosCliente,
+  centavos, reais, porcentagem, produtoC, rateia,
+  operacaoPadrao, operacoesLista, normalizarOperacao, errosOperacao, errosOperacoes, operacaoEscolhida,
+  linhaPadrao, migrar, normalizarLinha, errosLinha, errosTabela, conflitos, linhaVigente, linhaForaDaData,
+  aliquotaInterestadual, escolherCfop, erroCfop,
+  calcularNota, textoCredito, explicar, impostosGravados, fmtR$, dataOk,
+};

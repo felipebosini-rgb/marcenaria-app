@@ -7,9 +7,11 @@
  *  - 'sefaz': o próprio Klistocch assina com o certificado A1 e fala direto com a SEFAZ do Paraná (este arquivo).
  * Nos dois, o rascunho, os padrões, as conferências e a numeração são os daqui.
  *
- * Primeira versão: marcenaria no Simples Nacional, venda de produção própria dentro do Paraná, para consumidor final
- * não contribuinte (pessoa física, ou empresa sem inscrição estadual). Padrões (editáveis no cadastro fiscal e na nota):
- * CFOP 5101, CSOSN 102, PIS/COFINS CST 49, sem grupo de IPI, NCM 9403 por tipo de móvel. Tudo isso o contador confirma.
+ * Marcenaria no Simples Nacional (emitente no Paraná), venda de produção própria. Os impostos vêm da tabela com vigência
+ * (cfg.fiscal.linhas) e o CFOP da operação fiscal pelo destino (cfg.fiscal.operacoes): regras em fiscal-regras.js.
+ * Padrão de quem já emitia (migração): uma linha "Venda de móveis" CSOSN 102 e PIS/COFINS 49 sem fim e a operação
+ * "Venda de móveis" com 5101 (PR), 6101 (outra UF, contribuinte) e 6107 (outra UF, não contribuinte). Sem grupo de IPI,
+ * NCM 9403 por tipo de móvel. Tudo isso o contador confirma.
  *
  * O XML, a assinatura, o protocolo SOAP e o DANFE vêm do pacote fiscal (servidor/fiscal). Aqui fica a regra do Klistocch:
  * numeração (reservada e gravada antes de chamar a SEFAZ), coleção notasFiscais, arquivos XML e o tratamento de cada retorno.
@@ -22,6 +24,7 @@ const crypto = require('crypto');
 const { ErroCobranca } = require('./cobranca-erro');
 const sefaz = require('./sefaz');
 const api = require('./emissao-api');
+const regras = require('./fiscal-regras');
 
 const erro = (codigo, mensagem, status) => new ErroCobranca(codigo, mensagem, status || 422);
 const r2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
@@ -66,7 +69,10 @@ function padrao() {
 }
 function config(cfg) {
   const p = padrao(), f = cfg.fiscal || {};
+  const padroes = Object.assign({}, p.padroes, f.padroes);
+  const mig = regras.migrar(Object.assign({}, f, { padroes }));
   return Object.assign({}, p, f, {
+    linhas: mig.linhas, operacoes: mig.operacoes,
     emitente: Object.assign({}, p.emitente, f.emitente, { endereco: Object.assign({}, p.emitente.endereco, f.emitente && f.emitente.endereco) }),
     responsavelTecnico: Object.assign({}, p.responsavelTecnico, f.responsavelTecnico),
     padroes: Object.assign({}, p.padroes, f.padroes, { ncm: Object.assign({}, p.padroes.ncm, f.padroes && f.padroes.ncm) }),
@@ -75,6 +81,17 @@ function config(cfg) {
     // instalação antiga que já emitia direto (certificado escolhido e nenhum provedor) continua direto na SEFAZ
     provedor: f.provedor != null ? f.provedor : (f.certificado ? 'sefaz' : ''),
   });
+}
+// instalação existente sem a tabela de impostos: grava a linha e a operação padrão (com os padrões que já usava).
+// Devolve true quando mudou (quem chama grava o config.json).
+function migrarFiscal(cfg) {
+  if (!cfg.fiscal) return false;
+  const padroes = Object.assign({}, padrao().padroes, cfg.fiscal.padroes);
+  const m = regras.migrar(Object.assign({}, cfg.fiscal, { padroes }));
+  if (!m.mudou) return false;
+  cfg.fiscal.linhas = m.linhas;
+  cfg.fiscal.operacoes = m.operacoes;
+  return true;
 }
 const MODOS = {
   focus: { nome: 'Focus NFe (API)', descricao: 'O provedor guarda o certificado, assina e fala com a SEFAZ (e com a contingência). Plano pago por nota ou mensal.' },
@@ -121,7 +138,8 @@ function cpfValido(c) {
   }
   return true;
 }
-function cnpjValido(fiscal, c) { try { return fiscal.cnpjValido(dig(c)); } catch (e) { return false; } }
+// CNPJ numérico ou alfanumérico (regra de 07/2026)
+function cnpjValido(fiscal, c) { return regras.cnpjValido(c); }
 
 // o que a tela vê (sem segredos)
 function resumo(ctx) {
@@ -132,18 +150,25 @@ function resumo(ctx) {
   return {
     disponivel: !!ctx.fiscal, emitente: f.emitente, serie: f.serie, proximoNumero: f.proximoNumero, ambiente: f.ambiente, certificado: f.certificado,
     certificadoInfo: cert ? { nome: cert.nome, validade: cert.validade || '', cnpj: cert.cnpj || '' } : null,
-    responsavelTecnico: rt, padroes: f.padroes, informacoesComplementares: f.informacoesComplementares, inutilizadas: f.inutilizadas.slice(-20),
+    responsavelTecnico: rt, padroes: padroesTela(f), informacoesComplementares: f.informacoesComplementares, inutilizadas: f.inutilizadas.slice(-20),
+    linhas: f.linhas, operacoes: regras.operacoesLista(f.operacoes), conflitos: regras.conflitos(f.linhas),
+    listas: { csosn: regras.CSOSN, pisCofins: regras.PIS_COFINS, destinos: regras.DESTINOS, ufs: regras.UFS, indIe: regras.IND_IE },
     rbt12: f.rbt12 == null ? null : f.rbt12, anexo: f.anexo || 'II', aliquotaManual: f.aliquotaManual == null ? null : f.aliquotaManual,
     precificacao: f.precificacao || null,
     certificados: Object.keys(ctx.cfg.certificados || {}).map((id) => ({ id, nome: ctx.cfg.certificados[id].nome, validade: ctx.cfg.certificados[id].validade || '' })),
     provedor: f.provedor, modos: MODOS, proximoSeguro: proximoSeguro(ctx),
     api: {
-      focus: { temHomologacao: !!(f.api.focus && f.api.focus.tokenHomologacao), temProducao: !!(f.api.focus && f.api.focus.tokenProducao) },
+      focus: { temHomologacao: !!(f.api.focus && f.api.focus.tokenHomologacao), temProducao: !!(f.api.focus && f.api.focus.tokenProducao), temWebhook: !!(f.api.focus && f.api.focus.webhookSegredo) },
       nuvemfiscal: { clientId: (f.api.nuvemfiscal && f.api.nuvemfiscal.clientId) || '', temSegredo: !!(f.api.nuvemfiscal && f.api.nuvemfiscal.clientSecret) },
     },
   };
 }
 
+// padrões que a tela mostra: o CFOP e a natureza vêm da operação padrão
+function padroesTela(f) {
+  const op = regras.operacaoEscolhida(regras.operacoesLista(f.operacoes)) || {};
+  return { cfop: op.cfopInterna || f.padroes.cfop, presenca: f.padroes.presenca, naturezaOperacao: op.naturezaOperacao || f.padroes.naturezaOperacao, ncm: f.padroes.ncm };
+}
 // grava o que veio da tela; devolve a mensagem de erro ou ''
 function salvar(ctx, m, segredo) {
   const atual = config(ctx.cfg);
@@ -184,17 +209,40 @@ function salvar(ctx, m, segredo) {
     novo.responsavelTecnico = { cnpj, contato: String(r.contato || '').trim().slice(0, 60), email: String(r.email || '').trim().slice(0, 60), fone: dig(r.fone).slice(0, 14),
       csrtId: dig(r.csrtId).slice(0, 2), csrtCodigo: r.csrtCodigo ? segredo.proteger(String(r.csrtCodigo).trim()) : (ant.csrtCodigo || '') };
   }
+  // tabela de impostos e operações: começa da atual (ou da migrada) e recebe o que veio
+  let ops = regras.operacoesLista(atual.operacoes), linhas = atual.linhas;
+  if (m.operacoes != null) {
+    if (!Array.isArray(m.operacoes)) return 'Lista de operações inválida.';
+    ops = m.operacoes.map(regras.normalizarOperacao);
+    const e = regras.errosOperacoes(ops);
+    if (e.length) return e[0];
+  }
   if (m.padroes) {
     const p = m.padroes, ncm = p.ncm || {};
-    if (p.cfop != null && !/^5\d{3}$/.test(String(p.cfop))) return 'Nesta versão o CFOP precisa ser de venda dentro do estado (começa com 5, padrão 5101).';
-    if (p.csosn != null && String(p.csosn) !== '102') return 'Nesta versão só o CSOSN 102 (Simples sem permissão de crédito) está disponível.';
+    // CFOP e natureza "padrão" (telas antigas) mudam a operação padrão; CSOSN e PIS/COFINS agora ficam na tabela de impostos
+    if (p.cfop != null && !/^5\d{3}$/.test(String(p.cfop))) return 'O CFOP de venda dentro do estado começa com 5 (padrão 5101).';
     for (const k of ['cozinha', 'dormitorio', 'outros']) if (ncm[k] != null && dig(ncm[k]).length !== 8) return 'O NCM tem 8 números (ex.: 9403.40.00).';
-    novo.padroes = {
-      cfop: String(p.cfop || atual.padroes.cfop), csosn: '102', pisCofinsCst: ['49', '99', '07', '08'].includes(String(p.pisCofinsCst)) ? String(p.pisCofinsCst) : atual.padroes.pisCofinsCst,
+    const pad = ops.find((o) => o.padrao);
+    if (pad && (p.cfop != null || p.naturezaOperacao)) {
+      ops = ops.map((o) => (o === pad ? Object.assign({}, o, p.cfop != null ? { cfopInterna: String(p.cfop) } : {}, p.naturezaOperacao ? { naturezaOperacao: String(p.naturezaOperacao).replace(/\s+/g, ' ').trim().slice(0, 60) } : {}) : o));
+    }
+    novo.padroes = Object.assign({}, atual.padroes, {
+      cfop: p.cfop != null ? String(p.cfop) : atual.padroes.cfop,
       presenca: [0, 1, 2, 3, 4, 5, 9].includes(Number(p.presenca)) ? Number(p.presenca) : atual.padroes.presenca,
       naturezaOperacao: String(p.naturezaOperacao || atual.padroes.naturezaOperacao).trim().slice(0, 60),
       ncm: { cozinha: dig(ncm.cozinha) || atual.padroes.ncm.cozinha, dormitorio: dig(ncm.dormitorio) || atual.padroes.ncm.dormitorio, outros: dig(ncm.outros) || atual.padroes.ncm.outros },
-    };
+    });
+  }
+  if (m.linhas != null) {
+    if (!Array.isArray(m.linhas)) return 'Tabela de impostos inválida.';
+    if (m.linhas.length > 200) return 'A tabela de impostos aceita no máximo 200 linhas.';
+    linhas = m.linhas.map((l, i) => regras.normalizarLinha(Object.assign({}, l, { id: l.id || 'l' + Date.now().toString(36) + i })));
+  }
+  if (m.linhas != null || m.operacoes != null || m.padroes) {
+    const e = regras.errosTabela(linhas, ops.map((o) => o.id));
+    if (e.length) return e[0];
+    novo.linhas = linhas;
+    novo.operacoes = Object.fromEntries(ops.map((o) => [o.id, o]));
   }
   if (m.informacoesComplementares != null) novo.informacoesComplementares = String(m.informacoesComplementares).trim().slice(0, 2000);
   if (m.provedor != null) {
@@ -213,6 +261,13 @@ function salvar(ctx, m, segredo) {
         const v = limpa(a.focus[k]);
         if (v && !/^[A-Za-z0-9_-]{10,200}$/.test(v)) return 'O token da Focus NFe tem só letras e números (copie do painel da Focus).';
         if (v) fo[k] = segredo.proteger(v);
+      }
+      // segredo do aviso (webhook): o mesmo valor é cadastrado no gatilho da Focus; '-' apaga
+      const w = limpa(a.focus.webhookSegredo);
+      if (w === '-') delete fo.webhookSegredo;
+      else if (w) {
+        if (!/^[A-Za-z0-9_-]{32,200}$/.test(w)) return 'O segredo do aviso da Focus precisa de pelo menos 32 letras e números (use "Gerar segredo").';
+        fo.webhookSegredo = segredo.proteger(w);
       }
     }
     if (a.nuvemfiscal) {
@@ -275,81 +330,152 @@ function rascunho(ctx, projetoId, ajustes) {
     else if (cert.validade && cert.validade < new Date().toISOString().slice(0, 10)) problemas.push('O certificado digital venceu em ' + cert.validade.split('-').reverse().join('/') + '. Renove com a certificadora.');
     else if (cert.cnpj && em.cnpj && cert.cnpj.slice(0, 8) !== em.cnpj.slice(0, 8)) problemas.push('O certificado digital é de outro CNPJ (' + cert.cnpj + '). Use o certificado da empresa emitente.');
   }
-  // destinatário
+  // destinatário: documento (CPF ou CNPJ, inclusive alfanumérico), IE e indicador, consumidor final ou não
   const pj = c.tipoPessoa === 'PJ';
-  const doc = dig(c.cpfCnpj);
-  if (!doc) problemas.push('Cadastre o ' + (pj ? 'CNPJ' : 'CPF') + ' do cliente.');
-  else if (pj ? !cnpjValido(ctx.fiscal, doc) : !cpfValido(doc)) problemas.push((pj ? 'CNPJ' : 'CPF') + ' do cliente inválido. Confira o cadastro.');
-  const ie = String(c.rgIe || '').trim();
-  if (pj && ie && !/^isent/i.test(ie)) problemas.push('O cliente é empresa com inscrição estadual (contribuinte do ICMS). Esta versão emite só para consumidor final não contribuinte: fale com o contador.');
+  const doc = pj ? regras.docNormal(c.cpfCnpj) : dig(c.cpfCnpj);
+  for (const e of regras.errosCliente(c)) problemas.push(e);
+  const indIe = regras.indIeDe(c), ie = regras.ieDe(c), indFinal = regras.indFinalDe(c, indIe);
   const ad = ajustes.destinatario || {};
   const sep = separarNumero(c.endereco);
   const uf = String(c.uf || '').trim().toUpperCase();
-  const cMun = dig(ad.codMunicipio) || dig(c.codIbge) || MUNICIPIOS_PR[semAcento(c.cidade)] || '';
+  const cMun = dig(ad.codMunicipio) || dig(c.codIbge) || (uf === 'PR' || !uf ? MUNICIPIOS_PR[semAcento(c.cidade)] : '') || '';
   const destEnd = {
     logradouro: String(ad.logradouro || sep.logradouro || '').trim().slice(0, 60), numero: String(ad.numero || sep.numero).trim().slice(0, 60), complemento: String(c.complemento || '').trim().slice(0, 60) || undefined,
     bairro: String(ad.bairro || c.bairro || '').trim().slice(0, 60), codMunicipio: cMun, municipio: String(c.cidade || '').trim().slice(0, 60), uf, cep: dig(c.cep),
     fone: dig(c.telefone).length >= 10 ? dig(c.telefone).slice(-11) : undefined,
   };
-  if (!destEnd.logradouro || !destEnd.bairro || !destEnd.municipio || destEnd.cep.length !== 8 || !uf) problemas.push('Complete o endereço do cliente (rua e número, bairro, cidade, UF e CEP).');
-  if (uf && uf !== 'PR') problemas.push('O cliente é de fora do Paraná (' + uf + '). Venda interestadual fica para uma próxima versão: fale com o contador.');
-  if (uf === 'PR' && destEnd.municipio && cMun.length !== 7) problemas.push('Informe o código IBGE da cidade do cliente (' + destEnd.municipio + '), 7 números. Consulte em ibge.gov.br.');
-  // item
+  if (!destEnd.logradouro || !destEnd.bairro || !destEnd.municipio || destEnd.cep.length !== 8 || !uf) problemas.push('Complete o endereço do cliente (rua e número, bairro, cidade, UF e CEP) em Clientes → editar.');
+  if (uf && !regras.UFS.includes(uf)) problemas.push('UF do cliente inválida (' + uf + '). Confira em Clientes → editar.');
+  if (uf && destEnd.municipio && cMun.length !== 7) problemas.push('Informe o código IBGE da cidade do cliente (' + destEnd.municipio + '/' + uf + '), 7 números. Em Clientes → editar, "Buscar CEP" preenche sozinho; ou consulte em ibge.gov.br.');
+  else if (uf && regras.COD_UF[uf] && cMun.length === 7 && cMun.slice(0, 2) !== regras.COD_UF[uf]) problemas.push('O código IBGE ' + cMun + ' não é de uma cidade de ' + uf + ' (lá começa com ' + regras.COD_UF[uf] + '). Confira em Clientes → editar.');
+  // operação fiscal e CFOP pelo destino
+  const ufE = 'PR', hoje = sefaz.agoraBrasilia().slice(0, 10);
+  const ops = regras.operacoesLista(f.operacoes);
+  const errOps = regras.errosOperacoes(ops);
+  if (errOps.length) problemas.push(errOps[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Operações.');
+  const op = regras.operacaoEscolhida(ops, ajustes.operacaoId);
+  if (!op) problemas.push(ajustes.operacaoId ? 'A operação fiscal escolhida não existe mais. Escolha outra na nota.' : 'Marque uma operação fiscal como padrão em Configurações → Nota fiscal eletrônica → Operações.');
+  const auto = op && uf ? regras.escolherCfop(op, { ufEmitente: ufE, ufDestino: uf, indIe }) : { cfop: '', idDest: uf && uf !== ufE ? 2 : 1, motivo: '' };
   const ai = ajustes.item || {};
+  const manual = dig(ai.cfop);
+  const cfop = { cfop: manual || auto.cfop, automatico: auto.cfop, idDest: auto.idDest, manual: !!manual && manual !== auto.cfop,
+    motivo: manual && manual !== auto.cfop ? 'CFOP ' + manual + ' digitado na nota. O automático seria ' + auto.cfop + ': ' + auto.motivo : auto.motivo };
+  if (cfop.cfop) { const e = regras.erroCfop(cfop.cfop, cfop.idDest); if (e) problemas.push(e); }
+  // regra de impostos vigente na data (a mais específica para operação, UF e tipo de cliente)
+  const destino = indFinal === 1 ? 'consumidor' : 'contribuinte';
+  const errTab = regras.errosTabela(f.linhas, ops.map((o) => o.id));
+  if (errTab.length) problemas.push(errTab[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Impostos.');
+  const q = { operacaoId: op ? op.id : '', uf, destino, data: hoje };
+  const linha = regras.linhaVigente(f.linhas, q);
+  if (!linha) {
+    problemas.push(regras.linhaForaDaData(f.linhas, q)
+      ? 'Há regra de impostos para esta venda, mas nenhuma vale em ' + hoje.split('-').reverse().join('/') + ' (vigência vencida ou ainda não começou). Confira as datas em Configurações → Nota fiscal eletrônica → Impostos.'
+      : 'Nenhuma regra de impostos vale para esta venda (' + (uf || 'UF?') + ', ' + regras.DESTINOS[destino].toLowerCase() + '). Cadastre uma linha em Configurações → Nota fiscal eletrônica → Impostos.');
+  }
+  // itens: o projeto inteiro em um item (padrão) ou a lista ajustada na nota
   const tipo = tipoMovel(p.nome);
-  const valor = ai.valor != null && ai.valor !== '' ? r2(ai.valor) : r2(p.valor || 0);
-  if (!(valor > 0)) problemas.push('Informe o valor do projeto.');
-  const descricao = String(ai.descricao || [p.nome, p.material].filter(Boolean).join(' - ')).replace(/\s+/g, ' ').trim().slice(0, 120);
-  const item = { codigo: String(projetoId).slice(0, 60), descricao, ncm: dig(ai.ncm) || f.padroes.ncm[tipo], cfop: dig(ai.cfop) || f.padroes.cfop, csosn: f.padroes.csosn, unidade: 'UN', quantidade: 1, valor, tipo };
-  if (item.ncm.length !== 8) problemas.push('O NCM do móvel tem 8 números.');
-  if (!/^5\d{3}$/.test(item.cfop)) problemas.push('Nesta versão o CFOP precisa ser de venda dentro do estado (começa com 5).');
+  const limpaDesc = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  let itensE;
+  if (Array.isArray(ajustes.itens) && ajustes.itens.length) {
+    itensE = ajustes.itens.slice(0, 990).map((x, i) => {
+      const d = limpaDesc(x.descricao), t = tipoMovel(d) !== 'outros' ? tipoMovel(d) : tipo;
+      return { codigo: (String(projetoId).slice(0, 55) + (i ? '-' + (i + 1) : '')), descricao: d, ncm: dig(x.ncm) || f.padroes.ncm[t], quantidade: x.quantidade == null || x.quantidade === '' ? 1 : Number(x.quantidade),
+        valorUnitario: r2(x.valorUnitario != null && x.valorUnitario !== '' ? x.valorUnitario : x.valor), tipo: t };
+    });
+  } else {
+    const valor = ai.valor != null && ai.valor !== '' ? r2(ai.valor) : r2(p.valor || 0);
+    if (!(valor > 0)) problemas.push('Informe o valor do projeto.');
+    itensE = [{ codigo: String(projetoId).slice(0, 60), descricao: limpaDesc(ai.descricao || [p.nome, p.material].filter(Boolean).join(' - ')), ncm: dig(ai.ncm) || f.padroes.ncm[tipo], quantidade: 1, valorUnitario: valor, tipo }];
+  }
+  const numOk = (v) => v == null || v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0);
+  if (!numOk(ajustes.desconto)) problemas.push('Desconto inválido: use um valor em reais, zero ou maior.');
+  if (!numOk(ajustes.frete)) problemas.push('Frete inválido: use um valor em reais, zero ou maior.');
+  const descontoC = numOk(ajustes.desconto) ? regras.centavos(ajustes.desconto || 0) : 0, freteC = numOk(ajustes.frete) ? regras.centavos(ajustes.frete || 0) : 0;
+  const calc = regras.calcularNota({ itens: itensE, descontoC, freteC, linha, indFinal });
+  for (const e of calc.erros) if (!problemas.includes(e)) problemas.push(e);
+  for (const it of calc.itens) it.cfop = cfop.cfop;
+  const vNF = regras.reais(calc.totais.vNFC);
   // parcelas (viram cobr/dup)
-  const hoje = sefaz.agoraBrasilia().slice(0, 10);
   const lista = (p.parcelas || []).filter((x) => x && Number(x.valor) > 0);
   let parcelas = lista.map((x, i) => ({ numero: i + 1, vencimento: !x.vence || x.vence < hoje ? hoje : x.vence, valor: r2(x.valor), tipo: x.tipo || 'Parcela', paga: !!x.pagoEm }));
   const somaParc = r2(parcelas.reduce((s, x) => s + x.valor, 0));
-  if (parcelas.length && somaParc !== valor) {
-    avisos.push('As parcelas somam ' + somaParc.toFixed(2).replace('.', ',') + ' e o valor da nota é ' + valor.toFixed(2).replace('.', ',') + '. A nota sai à vista, sem as parcelas. Para levar as parcelas, ajuste em Pagamentos ou o valor da nota.');
+  if (parcelas.length && somaParc !== vNF) {
+    avisos.push('As parcelas somam ' + somaParc.toFixed(2).replace('.', ',') + ' e o valor da nota é ' + vNF.toFixed(2).replace('.', ',') + '. A nota sai à vista, sem as parcelas. Para levar as parcelas, ajuste em Pagamentos ou o valor da nota.');
     parcelas = [];
   }
   if (lista.some((x) => !x.vence || x.vence < hoje)) avisos.push('Parcelas já vencidas ou pagas entram na nota com vencimento na data de hoje.');
   const meio = MEIOS[ajustes.meioPagamento] ? ajustes.meioPagamento : (lista.length ? tPagDe(lista.find((x) => !x.pagoEm) || lista[0]) : '01');
   if (f.ambiente === 2) avisos.push('Ambiente de homologação (teste): a nota não tem valor fiscal. Mude para produção em Configurações quando o contador liberar.');
+  if (cfop.idDest === 2) avisos.push('Venda para outro estado: confirme com o contador o CFOP ' + cfop.cfop + ' e a inscrição estadual do cliente antes de emitir em produção.');
   const info = String(ajustes.informacoesComplementares != null ? ajustes.informacoesComplementares : f.informacoesComplementares).replace(/\s+/g, ' ').trim().slice(0, 2000);
+  // CSOSN 101: o texto do crédito é obrigatório e vai junto das informações complementares
+  const textoCredito = linha && linha.csosn === '101' && calc.totais.creditoC > 0 ? regras.textoCredito(calc.totais.creditoC, linha.creditoAliq) : '';
+  // DAS estimado do mês (financeiro.das): só para a explicação e para gravar com a nota
+  let das = null;
+  try { das = require('./financeiro').das(ctx, hoje.slice(0, 7)); } catch (e) { das = null; }
+  const aliqInter = cfop.idDest === 2 && uf ? regras.aliquotaInterestadual(ufE, uf, 0) : null;
+  const explicacao = regras.explicar(calc, { linha, cfop, idDest: cfop.idDest, ufEmitente: ufE, ufDestino: uf, aliquotaInterestadual: aliqInter, das });
   const ja = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.projetoId === projetoId);
   const aberta = ja.find((n) => n.status === 'autorizada' || n.status === 'enviando');
+  const i0 = calc.itens[0] || {};
   return {
-    projetoId, clienteId: p.clienteId, ambiente: f.ambiente, serie: f.serie, proximoNumero: proximoSeguro(ctx), naturezaOperacao: f.padroes.naturezaOperacao, provedor: f.provedor,
+    projetoId, clienteId: p.clienteId, ambiente: f.ambiente, serie: f.serie, proximoNumero: proximoSeguro(ctx), naturezaOperacao: op ? op.naturezaOperacao : f.padroes.naturezaOperacao, provedor: f.provedor,
     emitente: { razaoSocial: em.razaoSocial, cnpj: em.cnpj, ie: em.ie, municipio: em.endereco.municipio, uf: 'PR' },
-    destinatario: { nome: c.nome || '', tipo: pj ? 'PJ' : 'PF', documento: doc, email: c.email || '', endereco: destEnd },
-    item, parcelas, meioPagamento: meio, meios: MEIOS, informacoesComplementares: info,
+    destinatario: { nome: c.nome || '', tipo: pj ? 'PJ' : 'PF', documento: doc, email: c.email || '', endereco: destEnd, indIe, ie: indIe === 1 ? ie : '', indFinal, consumidorFinal: indFinal === 1 },
+    // item: o primeiro (telas e testes antigos); itens: todos, com desconto, frete e impostos em centavos
+    item: { codigo: i0.codigo, descricao: i0.descricao, ncm: i0.ncm, cfop: cfop.cfop, csosn: linha ? linha.csosn : '', unidade: 'UN', quantidade: i0.quantidade, valor: i0.valorUnitario, tipo: i0.tipo },
+    itens: calc.itens, totais: { produtos: regras.reais(calc.totais.vProdC), desconto: regras.reais(calc.totais.descontoC), frete: regras.reais(calc.totais.freteC), valorNota: vNF, creditoIcms: regras.reais(calc.totais.creditoC) },
+    totaisC: calc.totais, desconto: regras.reais(calc.totais.descontoC), frete: regras.reais(calc.totais.freteC),
+    operacao: op ? { id: op.id, nome: op.nome } : null, operacoes: ops.map((o) => ({ id: o.id, nome: o.nome, padrao: o.padrao })), cfop,
+    linha: linha ? { id: linha.id, nome: linha.nome, csosn: linha.csosn, creditoAliq: linha.creditoAliq, pisCofinsCst: linha.pisCofinsCst, inicio: linha.inicio, fim: linha.fim } : null,
+    idDest: cfop.idDest, indFinal, aliquotaInterestadual: aliqInter, das: das && das.aliquota != null ? { mes: das.mes, aliquota: das.aliquota } : null,
+    parcelas, meioPagamento: meio, meios: MEIOS, informacoesComplementares: info, textoCredito, explicacao,
     problemas, avisos, notaAberta: aberta ? { id: aberta.id, status: aberta.status, numero: aberta.numero } : null,
-    pisCofinsCst: f.padroes.pisCofinsCst, presenca: f.padroes.presenca,
+    pisCofinsCst: linha ? linha.pisCofinsCst : '', presenca: f.padroes.presenca,
   };
 }
 
 function dadosNfe(ctx, r, numero, codigoNumerico, emissao) {
   const f = config(ctx.cfg), em = f.emitente;
   const d = r.destinatario;
-  const pc = r.pisCofinsCst === '49' || r.pisCofinsCst === '99' ? { cst: r.pisCofinsCst, base: 0, aliquota: 0, valor: 0 } : { cst: r.pisCofinsCst };
+  // PIS/COFINS no Simples: só o CST; 49/99 com o grupo de base, alíquota e valor zerados; 07/08 sem grupo de valores
+  const pcDe = (cst) => (cst === '49' || cst === '99' ? { cst, base: 0, aliquota: 0, valor: 0 } : { cst });
+  // ICMS do Simples: 101 com o crédito (alíquota em fração para o pacote fiscal); 102/103/300/400 só o código
+  const icmsDe = (ic) => (ic.csosn === '101' ? { csosn: '101', origem: 0, aliquotaCredito: Number(ic.creditoAliq) / 100, valorCredito: regras.reais(ic.creditoC) } : { csosn: ic.csosn, origem: 0 });
   const rt = f.responsavelTecnico;
+  const info = [r.informacoesComplementares, r.textoCredito].filter(Boolean).join(' ').slice(0, 2000);
   const dados = {
     modelo: 55, ambiente: r.ambiente, cUF: '41', serie: r.serie, numero, codigoNumerico, emissao,
-    naturezaOperacao: r.naturezaOperacao, tipoOperacao: 1, destinoOperacao: 1, consumidorFinal: 1, presenca: r.presenca,
+    naturezaOperacao: r.naturezaOperacao, tipoOperacao: 1, destinoOperacao: r.idDest || 1, consumidorFinal: r.indFinal === 0 ? 0 : 1, presenca: r.presenca,
     codMunicipioFatoGerador: em.endereco.codMunicipio, versaoAplicativo: VERSAO,
     emitente: { cnpj: em.cnpj, razaoSocial: em.razaoSocial, fantasia: em.fantasia || undefined, ie: em.ie, crt: em.crt || 1,
       endereco: { logradouro: em.endereco.logradouro, numero: em.endereco.numero || 'S/N', complemento: em.endereco.complemento || undefined, bairro: em.endereco.bairro, codMunicipio: em.endereco.codMunicipio, municipio: em.endereco.municipio, uf: 'PR', cep: em.endereco.cep, fone: em.endereco.fone || undefined } },
-    destinatario: Object.assign(d.tipo === 'PJ' ? { cnpj: d.documento } : { cpf: d.documento }, { razaoSocial: d.nome.slice(0, 60), endereco: d.endereco, indIe: 9, email: d.email && /@/.test(d.email) ? d.email.slice(0, 60) : undefined }),
-    itens: [{ codigo: r.item.codigo, descricao: r.item.descricao, ncm: r.item.ncm, cfop: r.item.cfop, unidade: 'UN', quantidade: 1, valorUnitario: r.item.valor,
-      icms: { csosn: '102', origem: 0 }, pis: pc, cofins: pc }],
+    destinatario: Object.assign(d.tipo === 'PJ' ? { cnpj: d.documento } : { cpf: d.documento }, { razaoSocial: d.nome.slice(0, 60), endereco: d.endereco, indIe: d.indIe || 9, ie: d.indIe === 1 ? d.ie : undefined, email: d.email && /@/.test(d.email) ? d.email.slice(0, 60) : undefined }),
+    itens: r.itens.map((it) => {
+      const o = { codigo: it.codigo, descricao: it.descricao, ncm: it.ncm, cfop: it.cfop, unidade: 'UN', quantidade: it.quantidade, valorUnitario: it.valorUnitario, icms: icmsDe(it.icms), pis: pcDe(it.pis.cst), cofins: pcDe(it.cofins.cst) };
+      if (it.descontoC) o.desconto = regras.reais(it.descontoC);
+      if (it.freteC) o.frete = regras.reais(it.freteC);
+      return o;
+    }),
     parcelas: r.parcelas.map((x) => ({ numero: x.numero, vencimento: x.vencimento, valor: x.valor })),
-    meioPagamento: r.meioPagamento, modalidadeFrete: 9, informacoesComplementares: r.informacoesComplementares || undefined,
+    // frete cobrado na nota: contratado pela marcenaria (modFrete 0); sem frete, "sem transporte" (9) como antes
+    meioPagamento: r.meioPagamento, modalidadeFrete: r.totaisC && r.totaisC.freteC > 0 ? 0 : 9, informacoesComplementares: info || undefined,
+    // IBS/CBS (reforma): o Simples não informa em 2026. Em 2027 o campo ibsCbs de cada item entra aqui (fiscal-regras.js).
   };
   if (rt.cnpj && rt.contato && rt.email && rt.fone) {
     dados.responsavelTecnico = { cnpj: rt.cnpj, contato: rt.contato, email: rt.email, fone: rt.fone };
     if (rt.csrtId && rt.csrtCodigo) dados.responsavelTecnico.csrt = { id: rt.csrtId, codigo: ctx.segredoAberto(rt.csrtCodigo) };
   }
   return dados;
+}
+// o que fica gravado na nota emitida: itens com os valores e os impostos por item (T7: base do resultado por projeto)
+function registroNota(ctx, r) {
+  return {
+    valor: r.totais.valorNota,
+    itens: r.itens.map((it) => ({ descricao: it.descricao, ncm: it.ncm, cfop: it.cfop, csosn: it.icms.csosn, quantidade: it.quantidade, valor: regras.reais(it.vOperC), desconto: regras.reais(it.descontoC), frete: regras.reais(it.freteC) })),
+    impostos: regras.impostosGravados({ itens: r.itens, totais: r.totaisC }, r.das ? Object.assign({}, r.das) : (() => { try { return require('./financeiro').das(ctx, sefaz.agoraBrasilia().slice(0, 7)); } catch (e) { return null; } })()),
+    operacao: r.operacao ? r.operacao.id : '', idDest: r.idDest, indFinal: r.indFinal,
+  };
 }
 
 // ---------- arquivos ----------
@@ -462,7 +588,7 @@ async function enviar(ctx, s, nota, assinada) {
   return concluir(ctx, nota, { status: 'rejeitada', cStat: r.cStat, xMotivo: r.xMotivo }, assinada);
 }
 
-const ajudaApi = { rascunho: (c, p, a) => rascunho(c, p, a), dadosNfe: (...x) => dadosNfe(...x), reservarNumero: (c) => reservarNumero(c), devolverNumero: (c, n) => devolverNumero(c, n), agora: () => sefaz.agoraBrasilia(), dica };
+const ajudaApi = { rascunho: (c, p, a) => rascunho(c, p, a), dadosNfe: (...x) => dadosNfe(...x), registro: (c, r) => registroNota(c, r), reservarNumero: (c) => reservarNumero(c), devolverNumero: (c, n) => devolverNumero(c, n), agora: () => sefaz.agoraBrasilia(), dica };
 // um projeto por vez: dois cliques em "Enviar de novo" (ou duas abas) não mandam a mesma nota duas vezes
 const emitindo = new Set();
 async function emitir(ctx, projetoId, ajustes) {
@@ -502,10 +628,11 @@ async function emitirSefaz(ctx, projetoId, ajustes) {
   }
   const assinada = F.assinarNfe(gerado.xml, s.cred);
   gravar(ctx, gerado.chave + '-assinada.xml', assinada);
+  const reg = registroNota(ctx, r);
   const nota = {
     id: gerado.chave, projetoId, clienteId: r.clienteId, numero, serie: r.serie, ambiente: r.ambiente, status: 'enviando', cStat: '', xMotivo: '',
     protocolo: '', emitidaEm: emissao, valor: gerado.vNF, destinatario: r.destinatario.nome,
-    itens: [{ descricao: r.item.descricao, ncm: r.item.ncm, cfop: r.item.cfop, csosn: r.item.csosn, valor: r.item.valor }],
+    itens: reg.itens, impostos: reg.impostos, operacao: reg.operacao, idDest: reg.idDest, indFinal: reg.indFinal,
     parcelas: r.parcelas, meioPagamento: r.meioPagamento, xmlArquivo: '', eventos: [],
   };
   ctx.aplicar('set', 'notasFiscais', nota.id, nota);
@@ -649,7 +776,77 @@ function xmlDe(ctx, chave) {
   return nota && nota.xmlArquivo ? ler(ctx, nota.xmlArquivo) : '';
 }
 
+// ---------- aviso (webhook) da Focus NFe ----------
+/*
+ * A Focus chama POST /webhooks/focus quando uma nota muda. O aviso é só um sinal: autenticado pelo segredo próprio
+ * (cabeçalho X-Focus-Webhook, ou Authorization com o mesmo valor), comparado em tempo constante; com nota conhecida em
+ * envio (ou autorizada, para pegar um cancelamento feito no painel), dispara UMA consulta na API autenticada e nunca
+ * reemite. Responde 200 a todo aviso autenticado (a Focus não precisa repetir); segredo errado 401; sem segredo 404.
+ * cab: cabeçalhos do pedido; texto: corpo. Devolve { status, json }.
+ */
+function webhookFocus(ctx, cab, texto) {
+  const a = (ctx.aberto && ctx.aberto.fiscal && ctx.aberto.fiscal.api && ctx.aberto.fiscal.api.focus) || {};
+  const segredoCfg = String(a.webhookSegredo || '');
+  if (segredoCfg.length < 32) return { status: 404, json: { erro: 'webhook_desligado' } };
+  const recebido = String((cab && (cab['x-focus-webhook'] || cab.authorization)) || '').replace(/^Bearer\s+/i, '').trim();
+  const h = (x) => crypto.createHash('sha256').update(String(x)).digest();
+  if (!crypto.timingSafeEqual(h(recebido), h(segredoCfg))) return { status: 401, json: { erro: 'nao_autenticado' } };
+  let b = null;
+  try { b = JSON.parse(String(texto || '')); } catch (e) { return { status: 200, json: { ok: true, ignorado: 'corpo' } }; }
+  const ref = b && typeof b.ref === 'string' ? b.ref : '';
+  const f = config(ctx.cfg);
+  if (!/^nf[0-9a-f]{16}$/.test(ref)) return { status: 200, json: { ok: true, ignorado: 'ref' } };
+  if (regras.docNormal(b.cnpj_emitente) !== regras.docNormal(f.emitente.cnpj)) return { status: 200, json: { ok: true, ignorado: 'emitente' } };
+  const n = ctx.db.cols.notasFiscais && Object.prototype.hasOwnProperty.call(ctx.db.cols.notasFiscais, ref) ? ctx.db.cols.notasFiscais[ref] : null;
+  if (!n || n.provedor !== 'focus' || !['enviando', 'autorizada'].includes(n.status) || emitindo.has(n.projetoId)) return { status: 200, json: { ok: true, ignorado: 'nota' } };
+  ctx.aplicar('update', 'notasFiscais', n.id, { consultadaEm: new Date().toISOString(), avisoFocusEm: new Date().toISOString() });
+  // só consulta (api.consultar nunca envia a nota); o resultado chega pela sincronização
+  api.consultar(ctx, ctx.db.cols.notasFiscais[n.id], dica).catch(() => { /* o acompanhamento tenta de novo */ });
+  return { status: 200, json: { ok: true, consulta: true } };
+}
+
+// ---------- importação de XML de nota emitida em outro sistema (só Focus NFe) ----------
+const tagXml = (xml, nome) => { const m = new RegExp('<' + nome + '(?:\\s[^>]*)?>([^<]*)</' + nome + '>').exec(xml); return m ? m[1].trim() : ''; };
+async function importarXml(ctx, projetoId, xml) {
+  const f = config(ctx.cfg);
+  if (f.provedor !== 'focus') throw erro('so_focus', 'A importação de XML de nota emitida em outro sistema só existe na Focus NFe. Escolha a Focus em Configurações → Nota fiscal eletrônica.', 409);
+  const p = ctx.db.cols.projetos[projetoId];
+  if (!p) throw erro('nao_encontrado', 'Projeto não encontrado.', 404);
+  xml = String(xml || '').replace(/^﻿/, '');
+  if (xml.length > 2 * 1024 * 1024 || /<!DOCTYPE|<!ENTITY/i.test(xml)) throw erro('xml', 'Arquivo recusado: não parece o XML de uma NF-e.');
+  const limpo = xml.replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1');
+  const idM = /<infNFe[^>]*\sId="NFe([0-9A-Z]{44})"/.exec(limpo);
+  if (!idM || !/<protNFe\b/.test(limpo)) throw erro('xml', 'Use o XML autorizado (com o protocolo da SEFAZ, arquivo "procNFe"), não o rascunho da nota.');
+  const chave = idM[1];
+  const prot = (/<protNFe[\s\S]*<\/protNFe>/.exec(limpo) || [''])[0];
+  if (!['100', '150'].includes(tagXml(prot, 'cStat'))) throw erro('xml', 'Esta NF-e não está autorizada no XML (situação ' + (tagXml(prot, 'cStat') || '?') + ').');
+  if (tagXml(limpo, 'mod') !== '55') throw erro('xml', 'Só NF-e (modelo 55) pode ser importada aqui.');
+  const emit = (/<emit>[\s\S]*?<\/emit>/.exec(limpo) || [''])[0];
+  if (regras.docNormal(tagXml(emit, 'CNPJ')) !== regras.docNormal(f.emitente.cnpj)) throw erro('xml', 'Esta NF-e é de outro emitente (CNPJ ' + tagXml(emit, 'CNPJ') + '). Só notas da própria empresa podem ser importadas.');
+  const amb = Number(tagXml(limpo, 'tpAmb'));
+  if (amb !== f.ambiente) throw erro('xml', 'A nota é de ' + (amb === 1 ? 'produção' : 'homologação') + ' e o Klistocch está em ' + (f.ambiente === 1 ? 'produção' : 'homologação') + '. Confira o ambiente em Configurações.', 409);
+  const todas = Object.values(ctx.db.cols.notasFiscais || {});
+  if (todas.some((n) => n.id === chave || n.chave === chave)) throw erro('ja_importada', 'Esta NF-e já está no Klistocch.', 409);
+  const doProjeto = todas.filter((n) => n.projetoId === projetoId);
+  if (doProjeto.some((n) => n.status === 'autorizada' || n.status === 'enviando')) throw erro('ja_emitida', 'Este projeto já tem nota autorizada ou em envio.', 409);
+  const ref = 'nf' + crypto.randomBytes(8).toString('hex');
+  const prov = api.provedor(ctx, 'focus');
+  const r = await prov.importar({ ref, xml, ambiente: f.ambiente });
+  if (r.estado !== 'autorizada' && r.estado !== 'cancelada') throw erro('provedor', 'A Focus NFe não confirmou a importação (' + (r.xMotivo || r.estado) + '). Tente de novo em instantes.', 422);
+  const dest = (/<dest>[\s\S]*?<\/dest>/.exec(limpo) || [''])[0];
+  const numero = Number(tagXml(limpo, 'nNF')), serie = Number(tagXml(limpo, 'serie'));
+  const nota = {
+    id: ref, provedor: 'focus', importada: true, projetoId, clienteId: p.clienteId, numero, serie, ambiente: amb, status: r.estado === 'cancelada' ? 'cancelada' : 'autorizada',
+    cStat: r.cStat || tagXml(prot, 'cStat'), xMotivo: r.xMotivo || tagXml(prot, 'xMotivo'), protocolo: r.protocolo || tagXml(prot, 'nProt'), chave,
+    emitidaEm: tagXml(limpo, 'dhEmi'), autorizadaEm: new Date().toISOString(), valor: Number(tagXml(limpo, 'vNF')) || 0, destinatario: tagXml(dest, 'xNome'),
+    itens: [], parcelas: [], meioPagamento: '', xmlArquivo: gravar(ctx, ref + '.xml', xml), pdfArquivo: '', eventos: [],
+  };
+  ctx.aplicar('set', 'notasFiscais', ref, nota);
+  try { const pdf = await prov.baixarPdf(nota); if (pdf && pdf.length > 100 && pdf.subarray(0, 4).toString('latin1') === '%PDF') ctx.aplicar('update', 'notasFiscais', ref, { pdfArquivo: gravar(ctx, ref + '.pdf', pdf) }); } catch (e) { /* o DANFE sai do XML */ }
+  return Object.assign({}, ctx.db.cols.notasFiscais[ref]);
+}
+
 // notas do provedor em processamento: consulta sozinha (chamado a cada minuto pelo servidor)
 function acompanhar(ctx) { return api.acompanhar(ctx, dica); }
 
-module.exports = { padrao, config, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, danfePdf, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, tipoMovel, acompanhar, proximoSeguro, MODOS };
+module.exports = { padrao, config, migrarFiscal, dadosNfe, registroNota, webhookFocus, importarXml, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, danfePdf, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, tipoMovel, acompanhar, proximoSeguro, MODOS };

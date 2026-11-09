@@ -97,6 +97,8 @@ function caminhos(cfg) {
   r.push(['fiscal', 'responsavelTecnico', 'csrtCodigo']);
   // credenciais do provedor de emissão (Focus NFe, Nuvem Fiscal)
   r.push(['fiscal', 'api', 'focus', 'tokenHomologacao'], ['fiscal', 'api', 'focus', 'tokenProducao'], ['fiscal', 'api', 'nuvemfiscal', 'clientSecret']);
+  // segredo do aviso (webhook) da Focus NFe
+  r.push(['fiscal', 'api', 'focus', 'webhookSegredo']);
   return r;
 }
 function ler(o, cam) { for (const k of cam) { if (o == null) return undefined; o = o[k]; } return o; }

@@ -116,6 +116,8 @@ function salvarConfig() {
   } catch (e) { console.error('Erro ao gravar a configuração:', e.message); }
 }
 segredo.protegerTudo(cfg); // no Windows, cifra senhas que ainda estejam em texto
+// nota fiscal: instalação que já emitia ganha a tabela de impostos e a operação padrão (a nota de hoje sai igual)
+emissor.migrarFiscal(cfg);
 salvarConfig();
 // configuração da cobrança com as senhas abertas (só em memória)
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
@@ -664,6 +666,14 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, cobranca.tratarWebhook({ db, aplicar }, corpo));
     }
 
+    // aviso da Focus NFe (a nota mudou): autenticado pelo segredo próprio do cabeçalho; só dispara uma consulta
+    if (p === '/webhooks/focus' && req.method === 'POST') {
+      let texto;
+      try { texto = (await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8'); } catch (e) { return json(res, e.status === 413 ? 413 : 400, { erro: 'corpo' }); }
+      const w = emissor.webhookFocus(ctxFiscal(), req.headers, texto);
+      return json(res, w.status, w.json);
+    }
+
     if (p.startsWith('/api/') || p.startsWith('/blob/') || p.startsWith('/arquivo/')) {
       if (!hostOk(req) || !origemOk(req)) return json(res, 403, { erro: 'origem' });
       const ip = ipDe(req);
@@ -944,6 +954,13 @@ const server = http.createServer(async (req, res) => {
             const m = await corpo();
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId))) return json(res, 400, { erro: 'pedido' });
             return json(res, 200, await emissor.emitir(ctxFiscal(), String(m.projetoId), m.ajustes));
+          }
+          // XML autorizado de nota emitida em outro sistema (só Focus NFe): passa a ser cancelado ou corrigido por aqui
+          if (p === '/api/fiscal/importar' && req.method === 'POST') {
+            const m = await corpo();
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(m.projetoId))) return json(res, 400, { erro: 'pedido' });
+            const xml = m.xmlB64 ? Buffer.from(String(m.xmlB64), 'base64').toString('utf8') : String(m.xml || '');
+            return json(res, 200, await emissor.importarXml(ctxFiscal(), String(m.projetoId), xml));
           }
           // id da nota: a chave (emissão direta) ou a referência "nf…" (emissão pelo provedor)
           const chaveOk = (c) => /^(\d{44}|nf[0-9a-f]{16})$/.test(String(c || ''));

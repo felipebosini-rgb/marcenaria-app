@@ -10,7 +10,11 @@
  *  - cancelar:    DELETE /v2/nfe/REF {justificativa}            (síncrono)
  *  - CC-e:        POST /v2/nfe/REF/carta_correcao {correcao}    (síncrono)
  *  - inutilizar:  POST /v2/nfe/inutilizacao {cnpj, serie, numero_inicial, numero_final, justificativa}
+ *  - importar:    POST /v2/nfe/importacao?ref=REF, corpo = XML autorizado de nota emitida em outro sistema (depois dá para
+ *                 cancelar ou corrigir por aqui); a Focus confere só se o emitente é a empresa da conta
  *  - arquivos:    caminho_xml_nota_fiscal, caminho_danfe… vêm como "/arquivos/…" (somados ao endereço da API)
+ *  - aviso:       a Focus chama o Klistocch (gatilho "nfe") quando a nota muda; o aviso só dispara uma consulta
+ *                 (emissor.webhookFocus), autenticado por um segredo próprio no cabeçalho
  * O Klistocch manda número e série (a numeração é dele, como na emissão direta). A empresa e o certificado A1 são
  * cadastrados no painel da Focus.
  *
@@ -27,7 +31,8 @@ const r2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
 // dados da nota (emissor.dadosNfe) → corpo da Focus
 function corpoNfe(d) {
   const em = d.emitente, ee = em.endereco, de = d.destinatario, ed = de.endereco || {};
-  const total = r2(d.itens.reduce((s, it) => s + r2(it.quantidade * it.valorUnitario), 0));
+  // valor da nota: produtos − desconto + frete (rateados por item pelo emissor)
+  const total = r2(d.itens.reduce((s, it) => s + r2(it.quantidade * it.valorUnitario) - (it.desconto || 0) + (it.frete || 0), 0));
   const c = {
     natureza_operacao: d.naturezaOperacao,
     data_emissao: d.emissao, data_entrada_saida: d.emissao,
@@ -42,7 +47,7 @@ function corpoNfe(d) {
     logradouro_destinatario: ed.logradouro, numero_destinatario: ed.numero || 'S/N', complemento_destinatario: ed.complemento || undefined, bairro_destinatario: ed.bairro,
     municipio_destinatario: ed.municipio, codigo_municipio_destinatario: ed.codMunicipio || undefined, uf_destinatario: ed.uf, cep_destinatario: ed.cep || undefined,
     telefone_destinatario: ed.fone || undefined, email_destinatario: de.email || undefined,
-    indicador_inscricao_estadual_destinatario: de.indIe || 9,
+    indicador_inscricao_estadual_destinatario: de.indIe || 9, inscricao_estadual_destinatario: de.indIe === 1 && de.ie ? String(de.ie).replace(/\D/g, '') : undefined,
     modalidade_frete: d.modalidadeFrete == null ? 9 : d.modalidadeFrete,
     informacoes_adicionais_contribuinte: d.informacoesComplementares || undefined,
     items: d.itens.map((it, i) => {
@@ -54,6 +59,10 @@ function corpoNfe(d) {
         icms_origem: (it.icms && it.icms.origem) || 0, icms_situacao_tributaria: (it.icms && it.icms.csosn) || '102',
         pis_situacao_tributaria: pis.cst, cofins_situacao_tributaria: cof.cst,
       };
+      if (it.desconto) item.valor_desconto = r2(it.desconto);
+      if (it.frete) item.valor_frete = r2(it.frete);
+      // CSOSN 101: alíquota (%) e valor do crédito do Simples (pCredSN / vCredICMSSN)
+      if (it.icms && it.icms.csosn === '101') { item.icms_aliquota_credito_simples = Math.round(it.icms.aliquotaCredito * 1e6) / 1e4; item.icms_valor_credito_simples = r2(it.icms.valorCredito); }
       // CST 49/99 (outras operações): grupo com base, alíquota e valor zerados, como na emissão direta
       if (pis.base != null) Object.assign(item, { pis_base_calculo: pis.base, pis_aliquota_porcentual: pis.aliquota, pis_valor: pis.valor });
       if (cof.base != null) Object.assign(item, { cofins_base_calculo: cof.base, cofins_aliquota_porcentual: cof.aliquota, cofins_valor: cof.valor });
@@ -83,10 +92,17 @@ function criar(o) {
   const base = (amb) => (teste ? String(teste).replace(/\/$/, '') : BASE[amb === 1 ? 1 : 2]);
   const token = (amb) => (amb === 1 ? cred.tokenProducao : cred.tokenHomologacao) || '';
   const auth = (amb) => ({ authorization: 'Basic ' + Buffer.from(token(amb) + ':').toString('base64') });
-  async function api(amb, metodo, caminho, corpo, tempoMs) {
+  async function api(amb, metodo, caminho, corpo, tempoMs, tipo) {
     if (!token(amb)) throw new ErroCobranca('credencial', 'Falta o token de ' + (amb === 1 ? 'produção' : 'homologação') + ' da Focus NFe em Configurações → Nota fiscal eletrônica.', 422);
-    const r = await pedir({ url: base(amb) + caminho, metodo, cabecalhos: auth(amb), corpo, tempoMs: tempoMs || 60000, nome: NOME });
+    const r = await pedir({ url: base(amb) + caminho, metodo, cabecalhos: auth(amb), corpo, tipo, tempoMs: tempoMs || 60000, nome: NOME });
     if (r.status === 401 || r.status === 403 && !r.json) throw new ErroCobranca('credencial', 'A Focus NFe recusou o token de ' + (amb === 1 ? 'produção' : 'homologação') + '. Confira no painel da Focus (Tokens) e cole de novo.', 422);
+    // 403 com corpo: o token vale, mas não para este pedido. O caso comum é o CNPJ do emitente não estar na conta do token.
+    if (r.status === 403) {
+      const m = mensagemErros(r.json);
+      throw new ErroCobranca('credencial', /emitente|cnpj/i.test(m)
+        ? 'A Focus NFe não autorizou o CNPJ do emitente com este token: o CNPJ em Configurações → Nota fiscal eletrônica precisa ser o da empresa cadastrada na conta da Focus (ou o token é de outra empresa). Resposta da Focus: ' + m
+        : 'A Focus NFe recusou o acesso: ' + (m || 'permissão negada') + '.', 422);
+    }
     if (r.status === 429) throw new ErroCobranca('limite', 'A Focus NFe pediu para esperar (muitos pedidos). Tente de novo em um minuto.', 503);
     if (r.status >= 500) throw indisponivel('A Focus NFe', r);
     return r;
@@ -137,6 +153,18 @@ function criar(o) {
         if (c && c.estado !== 'processando' && c.estado !== 'nao_encontrada') { ultimo[ref] = c.arquivos; return c; }
       }
       return { estado: 'processando' };
+    },
+    // nota autorizada emitida em outro sistema: a Focus passa a conhecê-la pela referência (400/422 "já importada": vale o que ela tem)
+    async importar({ ref, xml, ambiente }) {
+      const r = await api(ambiente, 'POST', '/v2/nfe/importacao?ref=' + encodeURIComponent(ref), Buffer.from(String(xml), 'utf8'), 60000, 'application/xml');
+      if (r.status >= 400) {
+        const c = await consultarRef(ref, ambiente).catch(() => null);
+        if (c && c.estado !== 'nao_encontrada' && c.estado !== 'processando') { ultimo[ref] = c.arquivos; return c; }
+        throw new ErroCobranca('provedor', 'A Focus NFe recusou a importação: ' + (mensagemErros(r.json) || r.texto.slice(0, 200) || r.status), 422);
+      }
+      const c = r.json && r.json.status ? interpretar(r.json) : await consultarRef(ref, ambiente);
+      if (c.arquivos) ultimo[ref] = c.arquivos;
+      return c;
     },
     async consultar({ ref, ambiente }) { const c = await consultarRef(ref, ambiente); if (c.arquivos) ultimo[ref] = c.arquivos; return c; },
     async baixarXml(nota) {
