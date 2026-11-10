@@ -458,6 +458,90 @@ function fim(codigo) {
   r = await pedido('GET', '/api/fiscal/config');
   ok('número importado (900) fica como usado: o próximo passa dele', r.j.proximoSeguro === 901, r.j && r.j.proximoSeguro);
 
+  // ---------- empresa de outra UF (SP) e o modo direto na SEFAZ retirado ----------
+  r = await pedido('POST', '/api/fiscal/config', { provedor: 'sefaz' });
+  ok('modo "Direto na SEFAZ" foi retirado: gravar o modo sefaz é recusado', r.s === 422 && /retirada/.test(r.j.mensagem || r.t), r.t);
+  r = await pedido('POST', '/api/fiscal/config', { emitente: Object.assign({}, emitente, { endereco: Object.assign({}, emitente.endereco, { uf: 'SP' }) }) });
+  ok('empresa em SP com o código IBGE de Curitiba é recusada (o IBGE precisa ser da UF)', r.s === 422 && /não é de uma cidade de SP/.test(r.j.mensagem || r.t), r.t);
+  r = await pedido('POST', '/api/fiscal/config', { emitente: Object.assign({}, emitente, { endereco: Object.assign({}, emitente.endereco, { uf: 'XX' }) }) });
+  ok('UF da empresa inválida é recusada', r.s === 422 && /UF da empresa inválida/.test(r.j.mensagem || r.t), r.t);
+  const emitenteSP = Object.assign({}, emitente, { ie: '110042490114', endereco: { logradouro: 'Avenida Paulista', numero: '1000', bairro: 'Bela Vista', codMunicipio: '3550308', municipio: 'Sao Paulo', uf: 'SP', cep: '01310100', fone: '1133334444' } });
+  r = await pedido('POST', '/api/fiscal/config', { emitente: emitenteSP });
+  ok('empresa de SP (São Paulo, 3550308) é aceita', r.s === 200 && r.j.emitente.endereco.uf === 'SP' && r.j.emitente.endereco.codMunicipio === '3550308', r.t);
+  await op('clientes', 'csp', { nome: 'Joao Paulista', cpfCnpj: '529.982.247-25', tipoPessoa: 'PF', endereco: 'Rua Augusta, 50', bairro: 'Consolacao', cidade: 'Sao Paulo', uf: 'SP', cep: '01305-000', codIbge: '3550308', telefone: '11 99999-1111' });
+  await op('projetos', 'psp', { clienteId: 'csp', nome: 'Cozinha paulista', valor: 8000, status: 'producao', parcelas: [] });
+  await op('projetos', 'ppr', { clienteId: 'c1', nome: 'Cozinha para Curitiba', valor: 9000, status: 'producao', parcelas: [] });
+  r = await pedido('POST', '/api/fiscal/rascunho', { projetoId: 'psp' });
+  ok('rascunho da empresa de SP para cliente de SP: sem problemas, CFOP 5101, idDest 1', r.s === 200 && r.j.problemas.length === 0 && r.j.cfop.cfop === '5101' && r.j.idDest === 1 && r.j.emitente.uf === 'SP', r.t);
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'psp' });
+  const fsp = focus.ultimoCorpo || {};
+  ok('empresa de SP: Focus recebe uf_emitente SP, município 3550308 e CFOP 5101, e a nota é autorizada', r.s === 200 && r.j.status === 'autorizada' && fsp.uf_emitente === 'SP' && fsp.municipio_emitente === 'Sao Paulo' && fsp.items[0].cfop === '5101' && fsp.local_destino === 1, JSON.stringify({ s: r.s, st: r.j && r.j.status, uf: fsp.uf_emitente, cfop: fsp.items && fsp.items[0].cfop }));
+  r = await pedido('POST', '/api/fiscal/rascunho', { projetoId: 'ppr' });
+  ok('empresa de SP vendendo para cliente do PR: CFOP de outra UF (6107, não contribuinte) e idDest 2', r.s === 200 && r.j.problemas.length === 0 && r.j.cfop.cfop === '6107' && r.j.idDest === 2, r.t);
+  // Nuvem Fiscal (o corpo é o XML do Klistocch): cUF 35, UF e município de SP no emitente e chave começando com 35
+  await op('projetos', 'psp2', { clienteId: 'csp', nome: 'Dormitorio paulista', valor: 7000, status: 'producao', parcelas: [] });
+  r = await pedido('POST', '/api/fiscal/config', { provedor: 'nuvemfiscal' });
+  r = await pedido('POST', '/api/fiscal/emitir', { projetoId: 'psp2' });
+  const infSp = (nuvem.ultimo || {}).infNFe || {}, ideSp = infSp.ide || {}, endSp = (infSp.emit || {}).enderEmit || {};
+  ok('empresa de SP pela Nuvem Fiscal: cUF 35, cMunFG 3550308, e enderEmit UF SP', r.s === 200 && ideSp.cUF === 35 && ideSp.cMunFG === '3550308' && endSp.UF === 'SP' && endSp.cMun === '3550308',
+    JSON.stringify({ s: r.s, cUF: ideSp.cUF, cMunFG: ideSp.cMunFG, UF: endSp.UF, Id: infSp.Id, t: r.t && r.t.slice(0, 200) }));
+  r = await pedido('POST', '/api/fiscal/config', { provedor: 'focus' });
+  {
+    const emissor = require(path.join(PASTA, 'emissor.js'));
+    const cfg = { fiscal: { emitente: emitenteSP } };
+    const em = emissor.config(cfg).emitente;
+    ok('a UF da empresa vem do cadastro (SP) e instalação antiga sem UF continua PR', emissor.ufEmitente(em) === 'SP' && emissor.ufEmitente({ endereco: {} }) === 'PR', emissor.ufEmitente(em));
+    ok('configuração antiga com o modo sefaz vira "escolha o provedor"', emissor.config({ fiscal: { provedor: 'sefaz', certificado: 'c1' } }).provedor === '' && emissor.config({ fiscal: { certificado: 'c1' } }).provedor === '', '');
+  }
+  r = await pedido('POST', '/api/fiscal/config', { emitente });
+  ok('empresa volta para o PR', r.s === 200 && r.j.emitente.endereco.uf === 'PR', r.t);
+
+  // ---------- nota antiga, autorizada direto na SEFAZ: vai para a Focus pela importação ao cancelar ----------
+  {
+    const emissor = require(path.join(PASTA, 'emissor.js'));
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-antiga-'));
+    const chave = chaveFalsa(950);
+    fs.mkdirSync(path.join(d, 'arquivos', 'nfe'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'arquivos', 'nfe', chave + '.xml'), xmlAutorizado(chave, 950));
+    const notaAntiga = () => ({ id: chave, projetoId: 'px', numero: 950, serie: 1, ambiente: 2, status: 'autorizada', protocolo: '141260000000950', autorizadaEm: new Date().toISOString(), xmlArquivo: chave + '.xml', eventos: [] });
+    const ctxAntigo = (provedor) => {
+      const db = { cols: { notasFiscais: { [chave]: notaAntiga() } } };
+      return { db, dados: d, cfg: { fiscal: { provedor, ambiente: 2, emitente, api: { focus: { tokenHomologacao: 'x' } } } }, aberto: { fiscal: { api: { focus: { tokenHomologacao: 'tok-homolog-123' } } } },
+        testeProvedor: { focus: ENDF }, aplicar(o, coll, id, patch) { db.cols[coll][id] = Object.assign({}, db.cols[coll][id], patch); }, gravarConfig() {} };
+    };
+    let e = null;
+    try { await emissor.cancelar(ctxAntigo('nuvemfiscal'), chave, 'Cliente desistiu da compra antiga'); } catch (x) { e = x; }
+    ok('nota antiga (direto na SEFAZ) com a Nuvem Fiscal: cancelar explica que precisa da Focus', e && e.codigo === 'modo_antigo' && /Focus NFe/.test(e.message), e && e.message);
+    const c = ctxAntigo('focus');
+    let n = null;
+    try { n = await emissor.cancelar(c, chave, 'Cliente desistiu da compra antiga'); } catch (x) { e = x; }
+    ok('nota antiga com a Focus: o XML autorizado é importado (ref = chave) e o cancelamento sai pela Focus', n && n.status === 'cancelada' && n.provedor === 'focus' && n.importada === true &&
+      focus.importacoes.some((i) => i.ref === chave && /<protNFe/.test(i.xml)) && focus.eventos.includes('cancelamento:' + chave), n ? JSON.stringify(n) : e && e.message);
+    const c2 = ctxAntigo('focus');
+    c2.db.cols.notasFiscais[chave].status = 'enviando';
+    e = null;
+    try { await emissor.consultarNota(c2, chave); } catch (x) { e = x; }
+    ok('nota antiga que ficou "enviando" no modo direto: consultar explica o que fazer (portal da NF-e, importar ou inutilizar)', e && e.codigo === 'modo_antigo' && /portal da NF-e/.test(e.message), e && e.message);
+    // saída 1: estava autorizada na SEFAZ → "Importar XML autorizado" completa o mesmo registro pela Focus
+    const xmlA = xmlFora(CNPJ, 951), chaveA = chaveFalsa(951);
+    const c3 = ctxAntigo('focus');
+    c3.db.cols.projetos = { px: { clienteId: 'c1' } };
+    c3.db.cols.notasFiscais = { [chaveA]: Object.assign(notaAntiga(), { id: chaveA, numero: 951, status: 'enviando', xmlArquivo: '' }) };
+    n = null; e = null;
+    try { n = await emissor.importarXml(c3, 'px', xmlA); } catch (x) { e = x; }
+    ok('nota antiga "enviando" que estava autorizada: importar o XML completa a mesma nota (autorizada, pela Focus, sem nota nova)', n && n.id === chaveA && n.status === 'autorizada' && n.provedor === 'focus' && Object.keys(c3.db.cols.notasFiscais).length === 1 &&
+      focus.importacoes.some((i) => i.ref === chaveA), n ? JSON.stringify(n) : e && e.message);
+    // saída 2: não chegou à SEFAZ → inutilizar o número libera o projeto
+    const c4 = ctxAntigo('focus');
+    c4.cfg.fiscal.serie = 1; c4.cfg.fiscal.proximoNumero = 1000;
+    c4.db.cols.notasFiscais[chave].status = 'enviando';
+    e = null; let inu = null;
+    try { inu = await emissor.inutilizar(c4, 950, 950, 'Nota do modo antigo nao chegou a SEFAZ'); } catch (x) { e = x; }
+    const na = c4.db.cols.notasFiscais[chave];
+    ok('nota antiga "enviando" que não chegou: o número pode ser inutilizado e a nota vira rejeitada (o projeto emite de novo)', inu && inu.de === 950 && na.status === 'rejeitada' && na.inutilizada === true, inu ? JSON.stringify(na) : e && e.message);
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+
   // ---------- numeração nunca volta para trás ----------
   r = await pedido('POST', '/api/fiscal/config', { proximoNumero: 3 });
   ok('próximo número menor que um já usado é recusado', r.s === 422, r.t);

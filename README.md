@@ -11,6 +11,6 @@ Nasceu do Klistocch (github.com/felipebosini-rgb/klistocch), o sistema da Klisto
 - `docs/` — planos herdados do Klistocch: fiscal e financeiro, emissão por API e o desenho multiempresa (`PROJETO-FINANCEIRO-MULTIEMPRESA.md`).
 - `.claude/` — agentes e regras do modelo de trabalho (plano e aprovação antes de cada alteração, revisão independente).
 
-**Nota fiscal**: a NF-e sai por um provedor (Focus NFe ou Nuvem Fiscal) ou, por enquanto, direto na SEFAZ (esse modo sai na etapa da NF-e nacional). Impostos do Simples, como funciona e o que confirmar na homologação: [`docs/EMISSAO-POR-API.md`](docs/EMISSAO-POR-API.md).
+**Nota fiscal**: a NF-e sai sempre por um provedor (Focus NFe ou Nuvem Fiscal), para empresa de qualquer UF. Impostos do Simples, como funciona e o que confirmar na homologação: [`docs/EMISSAO-POR-API.md`](docs/EMISSAO-POR-API.md).
 
 Testes (rodam no CI em ARM64, `ubuntu-24.04-arm`): a lista completa está em [`.github/workflows/testes.yml`](.github/workflows/testes.yml); a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.

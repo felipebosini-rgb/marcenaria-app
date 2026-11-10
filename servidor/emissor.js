@@ -4,13 +4,14 @@
  *
  * Dois modos (cfg.fiscal.provedor):
  *  - 'focus' ou 'nuvemfiscal' (recomendado): um provedor (API) assina e fala com a SEFAZ; ver emissao-api.js.
- *  - 'sefaz': o próprio Klistocch assina com o certificado A1 e fala direto com a SEFAZ do Paraná (este arquivo).
+ * O modo antigo 'sefaz' (o Klistocch falando direto com a SEFAZ) foi retirado: tudo passa pelo provedor. Instalação que
+ * estava nele volta para "escolha o modo" e as notas antigas são levadas para a Focus (importação do XML) ao cancelar ou corrigir.
  * Nos dois, o rascunho, os padrões, as conferências e a numeração são os daqui.
  *
- * Marcenaria no Simples Nacional (emitente no Paraná), venda de produção própria. Os impostos vêm da tabela com vigência
+ * Marcenaria no Simples Nacional (emitente em qualquer UF pelo provedor), venda de produção própria. Os impostos vêm da tabela com vigência
  * (cfg.fiscal.linhas) e o CFOP da operação fiscal pelo destino (cfg.fiscal.operacoes): regras em fiscal-regras.js.
  * Padrão de quem já emitia (migração): uma linha "Venda de móveis" CSOSN 102 e PIS/COFINS 49 sem fim e a operação
- * "Venda de móveis" com 5101 (PR), 6101 (outra UF, contribuinte) e 6107 (outra UF, não contribuinte). Sem grupo de IPI,
+ * "Venda de móveis" com 5101 (dentro do estado), 6101 (outra UF, contribuinte) e 6107 (outra UF, não contribuinte). Sem grupo de IPI,
  * NCM 9403 por tipo de móvel. Tudo isso o contador confirma.
  *
  * O XML, a assinatura, o protocolo SOAP e o DANFE vêm do pacote fiscal (servidor/fiscal). Aqui fica a regra do Klistocch:
@@ -31,7 +32,8 @@ const r2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
 const dig = (v) => String(v == null ? '' : v).replace(/\D/g, '');
 const VERSAO = 'Klistocch 1.0';
 
-// Municípios da região de Curitiba (código IBGE). Para os demais, o código é digitado na nota uma vez e fica no cliente.
+// Municípios da região de Curitiba (código IBGE), só para cliente no PR sem o código no cadastro. Para os demais, o código
+// vem do "Buscar CEP" do cadastro do cliente ou é digitado na nota uma vez e fica no cliente.
 const MUNICIPIOS_PR = {
   'curitiba': '4106902', 'sao jose dos pinhais': '4125506', 'pinhais': '4119152', 'colombo': '4105805', 'araucaria': '4101804',
   'campo largo': '4104204', 'almirante tamandare': '4100400', 'fazenda rio grande': '4107652', 'piraquara': '4119509',
@@ -78,8 +80,8 @@ function config(cfg) {
     padroes: Object.assign({}, p.padroes, f.padroes, { ncm: Object.assign({}, p.padroes.ncm, f.padroes && f.padroes.ncm) }),
     inutilizadas: f.inutilizadas || [],
     api: Object.assign({}, f.api),
-    // instalação antiga que já emitia direto (certificado escolhido e nenhum provedor) continua direto na SEFAZ
-    provedor: f.provedor != null ? f.provedor : (f.certificado ? 'sefaz' : ''),
+    // o modo direto na SEFAZ foi retirado: quem estava nele (ou numa instalação antiga sem modo) escolhe o provedor
+    provedor: f.provedor === 'focus' || f.provedor === 'nuvemfiscal' ? f.provedor : '',
   });
 }
 // instalação existente sem a tabela de impostos: grava a linha e a operação padrão (com os padrões que já usava).
@@ -93,10 +95,14 @@ function migrarFiscal(cfg) {
   cfg.fiscal.operacoes = m.operacoes;
   return true;
 }
+// UF do emitente: a do endereço da empresa (cadastro). Instalação antiga sem UF gravada era do PR.
+function ufEmitente(em) {
+  const uf = String((em && em.endereco && em.endereco.uf) || '').trim().toUpperCase();
+  return uf || 'PR';
+}
 const MODOS = {
   focus: { nome: 'Focus NFe (API)', descricao: 'O provedor guarda o certificado, assina e fala com a SEFAZ (e com a contingência). Plano pago por nota ou mensal.' },
   nuvemfiscal: { nome: 'Nuvem Fiscal (API)', descricao: 'Mesmo papel da Focus, com outra tabela de preço. Credenciais OAuth (Client ID e Client Secret).' },
-  sefaz: { nome: 'Direto na SEFAZ (sem provedor)', descricao: 'O Klistocch assina com o certificado A1 e fala direto com a SEFAZ do Paraná. Sem mensalidade, mas sem contingência automática: use só se o contador pedir.' },
 };
 // maior número já usado (nota ou inutilização) na série e no ambiente
 function maiorUsado(ctx, serie, ambiente) {
@@ -185,12 +191,14 @@ function salvar(ctx, m, segredo) {
     const cep = dig(en.cep);
     if (cep && cep.length !== 8) return 'O CEP do emitente tem 8 números.';
     const cMun = dig(en.codMunicipio);
-    if (cMun && cMun.length !== 7) return 'O código IBGE da cidade tem 7 números (Curitiba: 4106902).';
-    if (en.uf && String(en.uf).toUpperCase() !== 'PR') return 'Nesta versão a emissão é só para empresa do Paraná (UF PR).';
+    const uf = String(en.uf || '').trim().toUpperCase() || ufEmitente(atual.emitente);
+    if (!regras.UFS.includes(uf)) return 'UF da empresa inválida (' + uf + ').';
+    if (cMun && cMun.length !== 7) return 'O código IBGE da cidade tem 7 números ("Buscar CEP" preenche; ou consulte em ibge.gov.br).';
+    if (cMun && cMun.slice(0, 2) !== regras.COD_UF[uf]) return 'O código IBGE ' + cMun + ' não é de uma cidade de ' + uf + ' (lá começa com ' + regras.COD_UF[uf] + ').';
     const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
     novo.emitente = {
       razaoSocial: t(e.razaoSocial, 60), fantasia: t(e.fantasia, 60), cnpj, ie: /^isento$/i.test(String(e.ie || '').trim()) ? 'ISENTO' : dig(e.ie), crt: [1, 2, 3].includes(Number(e.crt)) ? Number(e.crt) : 1,
-      endereco: { logradouro: t(en.logradouro, 60), numero: t(en.numero, 60) || 'S/N', complemento: t(en.complemento, 60), bairro: t(en.bairro, 60), codMunicipio: cMun || '4106902', municipio: t(en.municipio, 60) || 'Curitiba', uf: 'PR', cep, fone: dig(en.fone).slice(0, 14) },
+      endereco: { logradouro: t(en.logradouro, 60), numero: t(en.numero, 60) || 'S/N', complemento: t(en.complemento, 60), bairro: t(en.bairro, 60), codMunicipio: cMun, municipio: t(en.municipio, 60), uf, cep, fone: dig(en.fone).slice(0, 14) },
     };
   }
   if (m.serie != null) { const s = Number(m.serie); if (!Number.isInteger(s) || s < 0 || s > 889) return 'A série vai de 0 a 889 (normalmente 1).'; novo.serie = s; }
@@ -255,8 +263,9 @@ function salvar(ctx, m, segredo) {
   }
   if (m.informacoesComplementares != null) novo.informacoesComplementares = String(m.informacoesComplementares).trim().slice(0, 2000);
   if (m.provedor != null) {
-    if (!['', 'focus', 'nuvemfiscal', 'sefaz'].includes(String(m.provedor))) return 'Modo de emissão inválido.';
-    const emEnvio = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.status === 'enviando' && (n.provedor || 'sefaz') !== String(m.provedor));
+    if (String(m.provedor) === 'sefaz') return 'A emissão direta na SEFAZ foi retirada. Escolha a Focus NFe ou a Nuvem Fiscal.';
+    if (!['', 'focus', 'nuvemfiscal'].includes(String(m.provedor))) return 'Modo de emissão inválido.';
+    const emEnvio = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.status === 'enviando' && n.provedor && n.provedor !== String(m.provedor));
     if (emEnvio && String(m.provedor) !== atual.provedor) return 'A NF-e nº ' + emEnvio.numero + ' ainda está em envio pelo modo atual. Consulte até ela terminar antes de trocar o modo de emissão.';
     novo.provedor = String(m.provedor);
   }
@@ -331,16 +340,13 @@ function rascunho(ctx, projetoId, ajustes) {
   const problemas = [], avisos = [];
   // emitente
   const em = f.emitente;
-  if (!em.razaoSocial || !em.cnpj || !em.ie || !em.endereco.logradouro || !em.endereco.bairro || dig(em.endereco.cep).length !== 8) problemas.push('Complete os dados da empresa em Configurações → Nota fiscal eletrônica (razão social, CNPJ, inscrição estadual e endereço com CEP).');
-  // como a nota sai: provedor (o certificado fica com ele) ou direto na SEFAZ (certificado aqui)
-  if (!f.provedor) problemas.push('Escolha como a nota é emitida (Focus NFe, Nuvem Fiscal ou direto na SEFAZ) em Configurações → Nota fiscal eletrônica.');
-  else if (f.provedor !== 'sefaz') { const falta = api.faltaCredencial(ctx, f.provedor, f.ambiente); if (falta) problemas.push(falta); }
-  else {
-    const cert = f.certificado && ctx.cfg.certificados && ctx.cfg.certificados[f.certificado];
-    if (!cert) problemas.push('Escolha o certificado digital A1 da empresa em Configurações → Nota fiscal eletrônica.');
-    else if (cert.validade && cert.validade < new Date().toISOString().slice(0, 10)) problemas.push('O certificado digital venceu em ' + cert.validade.split('-').reverse().join('/') + '. Renove com a certificadora.');
-    else if (cert.cnpj && em.cnpj && cert.cnpj.slice(0, 8) !== em.cnpj.slice(0, 8)) problemas.push('O certificado digital é de outro CNPJ (' + cert.cnpj + '). Use o certificado da empresa emitente.');
-  }
+  const ufE = ufEmitente(em), cMunE = dig(em.endereco.codMunicipio);
+  if (!em.razaoSocial || !em.cnpj || !em.ie || !em.endereco.logradouro || !em.endereco.bairro || !em.endereco.municipio || dig(em.endereco.cep).length !== 8) problemas.push('Complete os dados da empresa em Configurações (razão social, CNPJ, inscrição estadual e endereço com cidade e CEP).');
+  if (!regras.UFS.includes(ufE)) problemas.push('UF da empresa inválida (' + ufE + '). Confira os dados da empresa em Configurações.');
+  else if (cMunE.length !== 7 || cMunE.slice(0, 2) !== regras.COD_UF[ufE]) problemas.push('Informe o código IBGE da cidade da empresa (' + (em.endereco.municipio || 'cidade') + '/' + ufE + '), 7 números começando com ' + regras.COD_UF[ufE] + '. Confira os dados da empresa em Configurações.');
+  // a nota sai pelo provedor (ele guarda o certificado A1, assina e fala com a SEFAZ da UF da empresa)
+  if (!f.provedor) problemas.push('Escolha o provedor da nota (Focus NFe ou Nuvem Fiscal) em Configurações → Nota fiscal eletrônica.');
+  else { const falta = api.faltaCredencial(ctx, f.provedor, f.ambiente); if (falta) problemas.push(falta); }
   // destinatário: documento (CPF ou CNPJ, inclusive alfanumérico), IE e indicador, consumidor final ou não
   const pj = c.tipoPessoa === 'PJ';
   const doc = pj ? regras.docNormal(c.cpfCnpj) : dig(c.cpfCnpj);
@@ -349,7 +355,7 @@ function rascunho(ctx, projetoId, ajustes) {
   const ad = ajustes.destinatario || {};
   const sep = separarNumero(c.endereco);
   const uf = String(c.uf || '').trim().toUpperCase();
-  const cMun = dig(ad.codMunicipio) || dig(c.codIbge) || (uf === 'PR' || !uf ? MUNICIPIOS_PR[semAcento(c.cidade)] : '') || '';
+  const cMun = dig(ad.codMunicipio) || dig(c.codIbge) || ((uf || ufE) === 'PR' ? MUNICIPIOS_PR[semAcento(c.cidade)] : '') || '';
   const destEnd = {
     logradouro: String(ad.logradouro || sep.logradouro || '').trim().slice(0, 60), numero: String(ad.numero || sep.numero).trim().slice(0, 60), complemento: String(c.complemento || '').trim().slice(0, 60) || undefined,
     bairro: String(ad.bairro || c.bairro || '').trim().slice(0, 60), codMunicipio: cMun, municipio: String(c.cidade || '').trim().slice(0, 60), uf, cep: dig(c.cep),
@@ -360,7 +366,7 @@ function rascunho(ctx, projetoId, ajustes) {
   if (uf && destEnd.municipio && cMun.length !== 7) problemas.push('Informe o código IBGE da cidade do cliente (' + destEnd.municipio + '/' + uf + '), 7 números. Em Clientes → editar, "Buscar CEP" preenche sozinho; ou consulte em ibge.gov.br.');
   else if (uf && regras.COD_UF[uf] && cMun.length === 7 && cMun.slice(0, 2) !== regras.COD_UF[uf]) problemas.push('O código IBGE ' + cMun + ' não é de uma cidade de ' + uf + ' (lá começa com ' + regras.COD_UF[uf] + '). Confira em Clientes → editar.');
   // operação fiscal e CFOP pelo destino
-  const ufE = 'PR', hoje = sefaz.agoraBrasilia().slice(0, 10);
+  const hoje = sefaz.agoraBrasilia().slice(0, 10);
   const ops = regras.operacoesLista(f.operacoes);
   const errOps = regras.errosOperacoes(ops);
   if (errOps.length) problemas.push(errOps[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.');
@@ -449,7 +455,7 @@ function rascunho(ctx, projetoId, ajustes) {
   const i0 = calc.itens[0] || {};
   const res = {
     projetoId, clienteId: p.clienteId, ambiente: f.ambiente, serie: f.serie, proximoNumero: proximoSeguro(ctx), naturezaOperacao: op ? op.naturezaOperacao : f.padroes.naturezaOperacao, provedor: f.provedor,
-    emitente: { razaoSocial: em.razaoSocial, cnpj: em.cnpj, ie: em.ie, municipio: em.endereco.municipio, uf: 'PR' },
+    emitente: { razaoSocial: em.razaoSocial, cnpj: em.cnpj, ie: em.ie, municipio: em.endereco.municipio, uf: ufE },
     destinatario: { nome: c.nome || '', tipo: pj ? 'PJ' : 'PF', documento: doc, email: c.email || '', endereco: destEnd, indIe, ie: indIe === 1 ? ie : '', indFinal, consumidorFinal: indFinal === 1 },
     // item: o primeiro (telas e testes antigos); itens: todos, com desconto, frete e impostos em centavos
     item: { codigo: i0.codigo, descricao: i0.descricao, ncm: i0.ncm, cfop: cfop.cfop, csosn: linha ? linha.csosn : '', unidade: 'UN', quantidade: i0.quantidade, valor: i0.valorUnitario, tipo: i0.tipo },
@@ -464,9 +470,9 @@ function rascunho(ctx, projetoId, ajustes) {
     problemas, avisos, notaAberta: aberta ? { id: aberta.id, status: aberta.status, numero: aberta.numero } : null,
     pisCofinsCst: linha ? regras.pisCofinsDe(linha) : '', presenca: f.padroes.presenca,
   };
-  // emissão direta: o XML é montado DEPOIS de reservar o número. Monta-se aqui um de ensaio (mesmo cálculo, número de
-  // ensaio) para que qualquer recusa do gerador apareça como problema do rascunho, nunca com um número já gasto.
-  if (!problemas.length && f.provedor === 'sefaz' && ctx.fiscal && typeof ctx.fiscal.gerarXmlNfe === 'function') {
+  // Nuvem Fiscal: o corpo é o XML do Klistocch, montado DEPOIS de reservar o número. Monta-se aqui um de ensaio (mesmo
+  // cálculo, número de ensaio) para que qualquer recusa do gerador apareça como problema do rascunho, nunca com um número já gasto.
+  if (!problemas.length && f.provedor === 'nuvemfiscal' && ctx.fiscal && typeof ctx.fiscal.gerarXmlNfe === 'function') {
     const n = res.proximoNumero || 1;
     try { ctx.fiscal.gerarXmlNfe(dadosNfe(ctx, res, n, n === 12345678 ? '87654321' : '12345678', sefaz.agoraBrasilia())); } catch (e) {
       problemas.push('A nota não passou na conferência do leiaute da NF-e: ' + String(e && e.message || e) + '. Corrija antes de emitir (nenhum número foi usado).');
@@ -490,11 +496,11 @@ function dadosNfe(ctx, r, numero, codigoNumerico, emissao) {
   if (inf.falta) throw erro('dados', 'Encurte as informações complementares em ' + inf.falta + ' caracteres (o texto obrigatório não pode ficar de fora).', 422);
   const info = inf.texto;
   const dados = {
-    modelo: 55, ambiente: r.ambiente, cUF: '41', serie: r.serie, numero, codigoNumerico, emissao,
+    modelo: 55, ambiente: r.ambiente, cUF: regras.COD_UF[ufEmitente(em)], serie: r.serie, numero, codigoNumerico, emissao,
     naturezaOperacao: r.naturezaOperacao, tipoOperacao: 1, destinoOperacao: r.idDest || 1, consumidorFinal: r.indFinal === 0 ? 0 : 1, presenca: r.presenca,
     codMunicipioFatoGerador: em.endereco.codMunicipio, versaoAplicativo: VERSAO,
     emitente: { cnpj: em.cnpj, razaoSocial: em.razaoSocial, fantasia: em.fantasia || undefined, ie: em.ie, crt: em.crt || 1,
-      endereco: { logradouro: em.endereco.logradouro, numero: em.endereco.numero || 'S/N', complemento: em.endereco.complemento || undefined, bairro: em.endereco.bairro, codMunicipio: em.endereco.codMunicipio, municipio: em.endereco.municipio, uf: 'PR', cep: em.endereco.cep, fone: em.endereco.fone || undefined } },
+      endereco: { logradouro: em.endereco.logradouro, numero: em.endereco.numero || 'S/N', complemento: em.endereco.complemento || undefined, bairro: em.endereco.bairro, codMunicipio: em.endereco.codMunicipio, municipio: em.endereco.municipio, uf: ufEmitente(em), cep: em.endereco.cep, fone: em.endereco.fone || undefined } },
     destinatario: Object.assign(d.tipo === 'PJ' ? { cnpj: d.documento } : { cpf: d.documento }, { razaoSocial: d.nome.slice(0, 60), endereco: d.endereco, indIe: d.indIe || 9, ie: d.indIe === 1 ? d.ie : undefined, email: d.email && /@/.test(d.email) ? d.email.slice(0, 60) : undefined }),
     itens: r.itens.map((it) => {
       const o = { codigo: it.codigo, descricao: it.descricao, ncm: it.ncm, cfop: it.cfop, unidade: 'UN', quantidade: it.quantidade, valorUnitario: it.valorUnitario, icms: icmsDe(it.icms), pis: pcDe(it.pis.cst), cofins: pcDe(it.cofins.cst) };
@@ -530,107 +536,11 @@ function gravar(ctx, nome, xml) { const a = arq(ctx, nome); fs.writeFileSync(a +
 function ler(ctx, nome) { try { return fs.readFileSync(arq(ctx, nome), 'utf8'); } catch (e) { return ''; } }
 
 // ---------- SEFAZ ----------
-function sefazCtx(ctx) {
-  if (!ctx.fiscal) throw erro('sem_fiscal', 'Esta instalação precisa do Node 22.18 ou mais novo para emitir notas. Atualize o Klistocch.', 503);
-  const f = config(ctx.cfg);
-  if (!f.certificado) throw erro('sem_certificado', 'Escolha o certificado digital em Configurações → Nota fiscal eletrônica.');
-  const certificado = require('./certificado');
-  const cert = certificado.tlsDe(ctx.aberto, f.certificado, ctx.fiscal);
-  if (cert.validoAte && cert.validoAte < new Date()) throw erro('certificado_vencido', 'O certificado digital venceu. Renove com a certificadora.');
-  const t = ctx.teste;
-  const ir = (servico, xmlMsg) => {
-    const e = ctx.fiscal.enderecoServico('PR', f.ambiente, servico);
-    if (t && t.base) e.url = t.base.replace(/\/$/, '') + new URL(e.url).pathname;
-    return sefaz.chamarSefaz(ctx.fiscal, e, xmlMsg, cert, t ? { inseguroSoParaTeste: true } : null);
-  };
-  return { f, cert, cred: sefaz.credenciais(cert), ir, amb: f.ambiente };
-}
-
 async function status(ctx) {
-  const modo = config(ctx.cfg).provedor;
-  if (modo && modo !== 'sefaz') {
-    const t = await api.testar(ctx, config(ctx.cfg).ambiente);
-    return { cStat: t.ok ? '107' : '', xMotivo: t.mensagem, emOperacao: !!t.ok, ambiente: config(ctx.cfg).ambiente, provedor: modo };
-  }
-  const s = sefazCtx(ctx);
-  const r = ctx.fiscal.lerRetornoStatus(await s.ir('statusServico', ctx.fiscal.consStatServ('PR', s.amb)));
-  return { cStat: r.cStat, xMotivo: r.xMotivo, emOperacao: r.cStat === '107', ambiente: s.amb };
-}
-
-function interpretar(ctx, nota, prot) {
-  const F = ctx.fiscal;
-  if (!prot) return null;
-  if (F.autorizada(prot.cStat)) return { status: 'autorizada', cStat: prot.cStat, xMotivo: prot.xMotivo, protocolo: prot.nProt, protXml: prot.xml };
-  if (['110', '205', '301', '302', '303'].includes(prot.cStat)) return { status: 'denegada', cStat: prot.cStat, xMotivo: prot.xMotivo, protocolo: prot.nProt, protXml: prot.xml };
-  if (prot.cStat === '204' || prot.cStat === '539') return { duplicidade: true, cStat: prot.cStat, xMotivo: prot.xMotivo };
-  return { status: 'rejeitada', cStat: prot.cStat, xMotivo: prot.xMotivo };
-}
-
-function concluir(ctx, nota, res, assinada) {
-  const patch = { status: res.status, cStat: res.cStat, xMotivo: res.xMotivo, dica: dica(res.cStat), atualizadaEm: new Date().toISOString() };
-  if (res.protocolo) patch.protocolo = res.protocolo;
-  if ((res.status === 'autorizada' || res.status === 'denegada') && res.protXml && assinada) {
-    patch.xmlArquivo = gravar(ctx, nota.id + '.xml', ctx.fiscal.montarProcNfe(assinada, res.protXml));
-    patch.autorizadaEm = new Date().toISOString();
-    try { fs.unlinkSync(arq(ctx, nota.id + '-assinada.xml')); } catch (e) { /* já não existe */ }
-  }
-  ctx.aplicar('update', 'notasFiscais', nota.id, patch);
-  return Object.assign({}, ctx.db.cols.notasFiscais[nota.id]);
-}
-
-// consulta pela chave (depois de falha de rede ou duplicidade): nunca gera número novo
-async function consultar(ctx, s, nota) {
-  const F = ctx.fiscal;
-  const assinada = ler(ctx, nota.id + '-assinada.xml');
-  if (nota.recibo) {
-    const rr = F.lerRetornoConsulta(await s.ir('retAutorizacao', F.consReciNFe(s.amb, nota.recibo)));
-    const res = interpretar(ctx, nota, rr.protocolo);
-    if (res && !res.duplicidade) return concluir(ctx, nota, res, assinada);
-    if (rr.cStat === '105') return Object.assign({}, nota, { mensagem: 'A SEFAZ ainda está processando. Consulte de novo em instantes.' });
-  }
-  const rc = F.lerRetornoConsulta(await s.ir('consultaProtocolo', F.consSitNFe(s.amb, nota.id)));
-  const res = interpretar(ctx, nota, rc.protocolo) || (F.autorizada(rc.cStat) ? null : null);
-  if (res && !res.duplicidade) return concluir(ctx, nota, res, assinada);
-  if (rc.cStat === '217') {
-    ctx.aplicar('update', 'notasFiscais', nota.id, { cStat: '217', xMotivo: rc.xMotivo, dica: dica('217'), atualizadaEm: new Date().toISOString() });
-    return Object.assign({}, ctx.db.cols.notasFiscais[nota.id], { naoConsta: true });
-  }
-  ctx.aplicar('update', 'notasFiscais', nota.id, { cStat: rc.cStat, xMotivo: rc.xMotivo, dica: dica(rc.cStat), atualizadaEm: new Date().toISOString() });
-  return Object.assign({}, ctx.db.cols.notasFiscais[nota.id]);
-}
-
-// envia o XML assinado (novo ou o mesmo de uma tentativa anterior) e trata o retorno
-async function enviar(ctx, s, nota, assinada) {
-  const F = ctx.fiscal;
-  let t;
-  try {
-    t = await s.ir('autorizacao', F.enviNFe(Number(String(Date.now()).slice(-15)), assinada, true));
-  } catch (e) {
-    if (e && e.talvezEnviado) {
-      // a nota pode ter chegado: consulta pela chave antes de qualquer nova tentativa
-      ctx.aplicar('update', 'notasFiscais', nota.id, { status: 'enviando', xMotivo: 'Falha de conexão durante o envio. Consultando a SEFAZ.', atualizadaEm: new Date().toISOString() });
-      try { return await consultar(ctx, s, ctx.db.cols.notasFiscais[nota.id]); } catch (e2) {
-        ctx.aplicar('update', 'notasFiscais', nota.id, { xMotivo: 'Sem resposta da SEFAZ. A nota pode ter sido recebida: use "Consultar" ou "Enviar de novo" quando a internet voltar (o número é o mesmo).' });
-        return Object.assign({}, ctx.db.cols.notasFiscais[nota.id]);
-      }
-    }
-    throw e;
-  }
-  const r = F.lerRetornoEnvio(t);
-  if (!r.protocolo && (r.cStat === '103' || r.cStat === '105') && r.recibo) {
-    ctx.aplicar('update', 'notasFiscais', nota.id, { status: 'enviando', recibo: r.recibo, cStat: r.cStat, xMotivo: r.xMotivo });
-    return await consultar(ctx, s, ctx.db.cols.notasFiscais[nota.id]);
-  }
-  const res = interpretar(ctx, nota, r.protocolo);
-  if (res && res.duplicidade) {
-    ctx.aplicar('update', 'notasFiscais', nota.id, { cStat: res.cStat, xMotivo: res.xMotivo });
-    const c = await consultar(ctx, s, ctx.db.cols.notasFiscais[nota.id]);
-    if (c.status === 'enviando') { ctx.aplicar('update', 'notasFiscais', nota.id, { status: 'rejeitada', cStat: res.cStat, xMotivo: res.xMotivo, dica: dica(res.cStat) }); return Object.assign({}, ctx.db.cols.notasFiscais[nota.id]); }
-    return c;
-  }
-  if (res) return concluir(ctx, nota, res, assinada);
-  // rejeição do lote inteiro (schema, assinatura do lote...): a nota não foi processada
-  return concluir(ctx, nota, { status: 'rejeitada', cStat: r.cStat, xMotivo: r.xMotivo }, assinada);
+  const f = config(ctx.cfg);
+  if (!f.provedor) throw erro('sem_provedor', 'Escolha o provedor da nota (Focus NFe ou Nuvem Fiscal) em Configurações → Nota fiscal eletrônica.', 409);
+  const t = await api.testar(ctx, f.ambiente);
+  return { cStat: t.ok ? '107' : '', xMotivo: t.mensagem, emOperacao: !!t.ok, ambiente: f.ambiente, provedor: f.provedor };
 }
 
 const ajudaApi = { rascunho: (c, p, a) => rascunho(c, p, a), dadosNfe: (...x) => dadosNfe(...x), registro: (c, r) => registroNota(c, r), reservarNumero: (c) => reservarNumero(c), devolverNumero: (c, n) => devolverNumero(c, n), agora: () => sefaz.agoraBrasilia(), dica };
@@ -641,74 +551,39 @@ async function emitir(ctx, projetoId, ajustes) {
   emitindo.add(projetoId);
   try {
     const modo = config(ctx.cfg).provedor;
-    if (modo && modo !== 'sefaz') return await api.emitir(ctx, projetoId, ajustes, ajudaApi);
-    return await emitirSefaz(ctx, projetoId, ajustes);
+    const pendente = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.projetoId === projetoId && n.status === 'enviando' && !n.provedor);
+    if (pendente) throw erro('modo_antigo', semModoAntigo(pendente), 409);
+    if (!modo) { const r = rascunho(ctx, projetoId, ajustes); throw erro('dados', r.problemas[0], 422); } // sem provedor, o rascunho sempre tem problema
+    return await api.emitir(ctx, projetoId, ajustes, ajudaApi);
   } finally { emitindo.delete(projetoId); }
 }
-async function emitirSefaz(ctx, projetoId, ajustes) {
-  const F = ctx.fiscal;
-  const s = sefazCtx(ctx);
-  // nota em aberto deste projeto: autorizada (não emite outra) ou enviando (manda a mesma de novo, mesmo número)
-  const doProjeto = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.projetoId === projetoId);
-  if (doProjeto.some((n) => n.status === 'autorizada')) throw erro('ja_emitida', 'Este projeto já tem nota autorizada. Para trocar, cancele a nota antes.', 409);
-  const pendente = doProjeto.find((n) => n.status === 'enviando');
-  if (pendente && pendente.provedor) throw erro('outro_modo', 'Esta nota está em envio pelo provedor ' + (api.PROVEDORES[pendente.provedor] || {}).nome + '. Volte o modo de emissão para ele para terminar.', 409);
-  if (pendente) {
-    const assinada = ler(ctx, pendente.id + '-assinada.xml');
-    if (!assinada) throw erro('sem_xml', 'Não achei o arquivo da nota em envio. Consulte a situação na SEFAZ.', 409);
-    const c = await consultar(ctx, s, pendente).catch(() => null);
-    if (c && c.status !== 'enviando') return c;
-    return enviar(ctx, s, pendente, assinada);
-  }
-  const r = rascunho(ctx, projetoId, ajustes);
-  if (r.problemas.length) throw erro('dados', r.problemas[0], 422);
-  // reserva o número e grava a configuração ANTES de chamar a SEFAZ
-  const numero = reservarNumero(ctx);
-  let codigo;
-  do { codigo = String(crypto.randomInt(10000000, 100000000)); } while (Number(codigo) === numero);
-  const emissao = sefaz.agoraBrasilia();
-  let gerado;
-  try { gerado = F.gerarXmlNfe(dadosNfe(ctx, r, numero, codigo, emissao)); } catch (e) {
-    throw erro('dados', 'Não consegui montar a nota: ' + e.message + '. O número ' + numero + ' ficou reservado: inutilize-o se não for usar.', 422);
-  }
-  const assinada = F.assinarNfe(gerado.xml, s.cred);
-  gravar(ctx, gerado.chave + '-assinada.xml', assinada);
-  const reg = registroNota(ctx, r);
-  const nota = {
-    id: gerado.chave, projetoId, clienteId: r.clienteId, numero, serie: r.serie, ambiente: r.ambiente, status: 'enviando', cStat: '', xMotivo: '',
-    protocolo: '', emitidaEm: emissao, valor: gerado.vNF, destinatario: r.destinatario.nome,
-    itens: reg.itens, impostos: reg.impostos, operacao: reg.operacao, idDest: reg.idDest, indFinal: reg.indFinal,
-    parcelas: r.parcelas, meioPagamento: r.meioPagamento, xmlArquivo: '', eventos: [],
-  };
-  ctx.aplicar('set', 'notasFiscais', nota.id, nota);
-  // o código IBGE digitado fica no cliente para a próxima nota
-  const cMun = r.destinatario.endereco.codMunicipio;
-  const cli = ctx.db.cols.clientes[r.clienteId];
-  if (cli && cMun && cli.codIbge !== cMun) ctx.aplicar('update', 'clientes', r.clienteId, { codIbge: cMun });
-  // a nota "enviando" vai para o disco antes de falar com a SEFAZ (queda do servidor no meio não deixa o projeto sem nota)
-  if (ctx.gravarSincrono) ctx.gravarSincrono();
-  return enviar(ctx, s, nota, assinada);
-}
-
+// nota enviada pelo modo antigo (direto na SEFAZ) que ficou sem resposta: não há mais como consultá-la daqui
+const semModoAntigo = (n) => 'A NF-e nº ' + n.numero + ' foi enviada direto na SEFAZ (modo retirado) e ficou sem resposta. Consulte a chave ' + n.id + ' no portal da NF-e: se estiver autorizada, baixe o XML dela e use "Importar XML autorizado" no projeto (com a Focus NFe); se não constar, inutilize o número ' + n.numero + ' em Configurações → Nota fiscal eletrônica e emita de novo.';
+// nota do modo antigo que ficou em envio: não conta como número usado nem como nota aberta do projeto
+const antigaEmEnvio = (n) => n.status === 'enviando' && !n.provedor;
 async function consultarNota(ctx, chave) {
   const nota = ctx.db.cols.notasFiscais && ctx.db.cols.notasFiscais[chave];
   if (!nota) throw erro('nao_encontrado', 'Nota não encontrada.', 404);
-  if (nota.provedor) return api.consultar(ctx, nota, dica);
-  return consultar(ctx, sefazCtx(ctx), nota);
+  if (!nota.provedor) {
+    if (nota.status === 'enviando') throw erro('modo_antigo', semModoAntigo(nota), 409);
+    return Object.assign({}, nota);
+  }
+  return api.consultar(ctx, nota, dica);
 }
 
-// ---------- eventos ----------
-async function registrarEvento(ctx, s, nota, ev, tipo, extra) {
-  const F = ctx.fiscal;
-  const assinado = F.assinarEvento(ev.xml, s.cred);
-  const r = F.lerRetornoEvento(await s.ir('recepcaoEvento', F.envEvento(Number(String(Date.now()).slice(-15)), [assinado])));
-  const re = r.eventos[0];
-  if (!re) throw erro('sefaz', 'SEFAZ: ' + r.cStat + ' ' + r.xMotivo, 422);
-  if (!F.eventoRegistrado(re.cStat)) throw Object.assign(erro('sefaz', 'A SEFAZ recusou: ' + re.cStat + ' ' + re.xMotivo + (dica(re.cStat) ? ' ' + dica(re.cStat) : ''), 422), { cStat: re.cStat });
-  const nome = nota.id + '-' + tipo + '-' + (extra.sequencia || 1) + '.xml';
-  gravar(ctx, nome, F.montarProcEvento(assinado, re.xml));
-  const evento = Object.assign({ tipo, em: new Date().toISOString(), protocolo: re.nProt || '', cStat: re.cStat, arquivo: nome }, extra);
-  return evento;
+// nota autorizada pelo modo antigo (direto na SEFAZ): para cancelar ou corrigir, vai para a Focus pela importação do XML
+// autorizado guardado aqui (mesmo número, mesma chave; a referência na Focus é a própria chave)
+async function levarParaProvedor(ctx, nota) {
+  if (nota.provedor) return nota;
+  const f = config(ctx.cfg);
+  if (f.provedor !== 'focus') throw erro('modo_antigo', 'Esta nota foi emitida direto na SEFAZ (modo retirado). Para cancelar ou corrigir por aqui, escolha a Focus NFe em Configurações → Nota fiscal eletrônica: o Klistocch leva o XML autorizado para ela. Na Nuvem Fiscal isso não existe; faça pelo portal da SEFAZ.', 409);
+  const xml = nota.xmlArquivo ? ler(ctx, nota.xmlArquivo) : '';
+  if (!xml || !/<protNFe\b/.test(xml)) throw erro('sem_xml', 'Não achei o XML autorizado desta nota para levá-la à Focus NFe.', 409);
+  if (nota.ambiente !== f.ambiente) throw erro('xml', 'A nota é de ' + (nota.ambiente === 1 ? 'produção' : 'homologação') + ' e o Klistocch está em ' + (f.ambiente === 1 ? 'produção' : 'homologação') + '. Confira o ambiente em Configurações.', 409);
+  const r = await api.provedor(ctx, 'focus').importar({ ref: nota.id, xml, ambiente: f.ambiente });
+  if (r.estado !== 'autorizada' && r.estado !== 'cancelada') throw erro('provedor', 'A Focus NFe não confirmou a importação da nota antiga (' + (r.xMotivo || r.estado) + '). Tente de novo em instantes.', 422);
+  ctx.aplicar('update', 'notasFiscais', nota.id, { provedor: 'focus', importada: true, chave: nota.chave || nota.id, levadaParaProvedorEm: new Date().toISOString() });
+  return Object.assign({}, ctx.db.cols.notasFiscais[nota.id]);
 }
 
 function prazoCancelamentoOk(nota) {
@@ -722,13 +597,8 @@ async function cancelar(ctx, chave, justificativa) {
   if (nota.status !== 'autorizada') throw erro('status', 'Só nota autorizada pode ser cancelada.', 409);
   const just = String(justificativa || '').replace(/\s+/g, ' ').trim();
   if (just.length < 15) throw erro('justificativa', 'Escreva o motivo do cancelamento com pelo menos 15 letras.');
-  if (!prazoCancelamentoOk(nota)) throw erro('prazo', 'Passou o prazo de 24 horas para cancelar esta nota. Fale com o contador (confirme o prazo do Paraná com ele).', 409);
-  if (nota.provedor) return api.cancelar(ctx, nota, semAcentoTexto(just));
-  const s = sefazCtx(ctx);
-  const ev = ctx.fiscal.gerarEventoCancelamento({ ambiente: s.amb, chave, cnpj: s.f.emitente.cnpj, dhEvento: sefaz.agoraBrasilia(), protocolo: nota.protocolo, justificativa: semAcentoTexto(just) });
-  const e = await registrarEvento(ctx, s, nota, ev, 'cancelamento', { justificativa: just });
-  ctx.aplicar('update', 'notasFiscais', chave, { status: 'cancelada', canceladaEm: e.em, eventos: (nota.eventos || []).concat([e]) });
-  return Object.assign({}, ctx.db.cols.notasFiscais[chave]);
+  if (!prazoCancelamentoOk(nota)) throw erro('prazo', 'Passou o prazo de 24 horas para cancelar esta nota. Fale com o contador (confirme com ele o prazo do seu estado).', 409);
+  return api.cancelar(ctx, await levarParaProvedor(ctx, nota), semAcentoTexto(just));
 }
 
 async function cartaCorrecao(ctx, chave, correcao) {
@@ -739,12 +609,7 @@ async function cartaCorrecao(ctx, chave, correcao) {
   if (txt.length < 15) throw erro('correcao', 'Descreva a correção com pelo menos 15 letras.');
   const seq = (nota.eventos || []).filter((x) => x.tipo === 'cce').length + 1;
   if (seq > 20) throw erro('limite', 'Esta nota já tem 20 cartas de correção.', 409);
-  if (nota.provedor) return api.cartaCorrecao(ctx, nota, semAcentoTexto(txt), seq);
-  const s = sefazCtx(ctx);
-  const ev = ctx.fiscal.gerarEventoCce({ ambiente: s.amb, chave, cnpj: s.f.emitente.cnpj, dhEvento: sefaz.agoraBrasilia(), sequencia: seq, correcao: semAcentoTexto(txt) });
-  const e = await registrarEvento(ctx, s, nota, ev, 'cce', { sequencia: seq, correcao: txt });
-  ctx.aplicar('update', 'notasFiscais', chave, { eventos: (nota.eventos || []).concat([e]) });
-  return Object.assign({}, ctx.db.cols.notasFiscais[chave]);
+  return api.cartaCorrecao(ctx, await levarParaProvedor(ctx, nota), semAcentoTexto(txt), seq);
 }
 
 // eventos e inutilização aceitam só Latin-1; tira o que não couber (emojis, aspas curvas)
@@ -758,22 +623,11 @@ async function inutilizar(ctx, de, ate, justificativa) {
   if (just.length < 15) throw erro('justificativa', 'Escreva o motivo com pelo menos 15 letras.');
   const fc = config(ctx.cfg);
   if (ate >= proximoSeguro(ctx)) throw erro('faixa', 'Só dá para inutilizar números que já passaram (o próximo é ' + proximoSeguro(ctx) + ').');
-  const usada = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.serie === fc.serie && n.ambiente === fc.ambiente && n.numero >= de && n.numero <= ate && ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status));
+  const usada = Object.values(ctx.db.cols.notasFiscais || {}).find((n) => n.serie === fc.serie && n.ambiente === fc.ambiente && n.numero >= de && n.numero <= ate && ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status) && !antigaEmEnvio(n));
   if (usada) throw erro('faixa', 'O número ' + usada.numero + ' tem nota ' + usada.status + ' e não pode ser inutilizado.', 409);
-  if (fc.provedor && fc.provedor !== 'sefaz') {
-    const e = await api.inutilizar(ctx, { cnpj: fc.emitente.cnpj, serie: fc.serie, de, ate, justificativa: semAcentoTexto(just), ambiente: fc.ambiente });
-    return registrarInutilizacao(ctx, { serie: fc.serie, de, ate, ambiente: fc.ambiente, protocolo: e.protocolo || '', justificativa: just, arquivo: e.xml ? gravar(ctx, 'inut-' + fc.serie + '-' + de + '-' + ate + '.xml', e.xml) : '' });
-  }
-  const s = sefazCtx(ctx);
-  const F = ctx.fiscal;
-  const ano = Number(sefaz.agoraBrasilia().slice(2, 4));
-  const inut = F.gerarInutilizacao({ ambiente: s.amb, cUF: '41', ano, cnpj: s.f.emitente.cnpj, modelo: 55, serie: s.f.serie, numeroInicial: de, numeroFinal: ate, justificativa: semAcentoTexto(just) });
-  const assinada = F.assinarInutilizacao(inut.xml, s.cred);
-  const r = F.lerRetornoInutilizacao(await s.ir('inutilizacao', assinada));
-  if (!F.inutilizada(r.cStat)) throw erro('sefaz', 'A SEFAZ recusou a inutilização: ' + r.cStat + ' ' + r.xMotivo, 422);
-  const nome = 'inut-' + s.f.serie + '-' + de + '-' + ate + '.xml';
-  gravar(ctx, nome, F.montarProcInutilizacao(assinada, r.xml));
-  return registrarInutilizacao(ctx, { serie: s.f.serie, de, ate, ambiente: s.amb, protocolo: r.nProt || '', justificativa: just, arquivo: nome });
+  if (!fc.provedor) throw erro('sem_provedor', 'Escolha o provedor da nota (Focus NFe ou Nuvem Fiscal) em Configurações → Nota fiscal eletrônica.', 409);
+  const e = await api.inutilizar(ctx, { cnpj: fc.emitente.cnpj, serie: fc.serie, de, ate, justificativa: semAcentoTexto(just), ambiente: fc.ambiente });
+  return registrarInutilizacao(ctx, { serie: fc.serie, de, ate, ambiente: fc.ambiente, protocolo: e.protocolo || '', justificativa: just, arquivo: e.xml ? gravar(ctx, 'inut-' + fc.serie + '-' + de + '-' + ate + '.xml', e.xml) : '' });
 }
 function registrarInutilizacao(ctx, o) {
   const reg = Object.assign({ em: new Date().toISOString() }, o);
@@ -781,7 +635,9 @@ function registrarInutilizacao(ctx, o) {
   ctx.cfg.fiscal.inutilizadas = (ctx.cfg.fiscal.inutilizadas || []).concat([Object.assign({}, reg)]);
   ctx.gravarConfig();
   for (const n of Object.values(ctx.db.cols.notasFiscais || {})) {
-    if (n.status === 'rejeitada' && n.serie === o.serie && n.ambiente === o.ambiente && n.numero >= o.de && n.numero <= o.ate) ctx.aplicar('update', 'notasFiscais', n.id, { inutilizada: true });
+    // a nota do modo antigo que ficou em envio e teve o número inutilizado não chegou à SEFAZ: vira rejeitada (o projeto pode emitir de novo)
+    if (antigaEmEnvio(n) && n.serie === o.serie && n.ambiente === o.ambiente && n.numero >= o.de && n.numero <= o.ate) ctx.aplicar('update', 'notasFiscais', n.id, { status: 'rejeitada', inutilizada: true, xMotivo: 'Número inutilizado (a nota do modo antigo não chegou à SEFAZ).' });
+    else if (n.status === 'rejeitada' && n.serie === o.serie && n.ambiente === o.ambiente && n.numero >= o.de && n.numero <= o.ate) ctx.aplicar('update', 'notasFiscais', n.id, { inutilizada: true });
   }
   return reg;
 }
@@ -790,7 +646,7 @@ function registrarInutilizacao(ctx, o) {
 function numerosPulados(ctx) {
   const f = config(ctx.cfg);
   const notas = Object.values(ctx.db.cols.notasFiscais || {}).filter((n) => n.serie === f.serie && n.ambiente === f.ambiente);
-  const ok = new Set(notas.filter((n) => ['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status) || n.numeroUsadoFora).map((n) => n.numero));
+  const ok = new Set(notas.filter((n) => (['autorizada', 'cancelada', 'denegada', 'enviando'].includes(n.status) && !antigaEmEnvio(n)) || n.numeroUsadoFora).map((n) => n.numero));
   const inut = f.inutilizadas.filter((x) => x.serie === f.serie && x.ambiente === f.ambiente);
   const r = [];
   const menor = notas.reduce((a, n) => Math.min(a, n.numero), Infinity);
@@ -873,9 +729,18 @@ async function importarXml(ctx, projetoId, xml) {
   const amb = Number(tagXml(limpo, 'tpAmb'));
   if (amb !== f.ambiente) throw erro('xml', 'A nota é de ' + (amb === 1 ? 'produção' : 'homologação') + ' e o Klistocch está em ' + (f.ambiente === 1 ? 'produção' : 'homologação') + '. Confira o ambiente em Configurações.', 409);
   const todas = Object.values(ctx.db.cols.notasFiscais || {});
-  if (todas.some((n) => n.id === chave || n.chave === chave)) throw erro('ja_importada', 'Esta NF-e já está no Klistocch.', 409);
-  const doProjeto = todas.filter((n) => n.projetoId === projetoId);
+  // nota do modo antigo (direto na SEFAZ) que ficou em envio com esta chave: a importação a completa (mesmo registro, ref = chave)
+  const antiga = todas.find((n) => n.id === chave && antigaEmEnvio(n) && n.projetoId === projetoId);
+  if (!antiga && todas.some((n) => n.id === chave || n.chave === chave)) throw erro('ja_importada', 'Esta NF-e já está no Klistocch.', 409);
+  const doProjeto = todas.filter((n) => n.projetoId === projetoId && n !== antiga);
   if (doProjeto.some((n) => n.status === 'autorizada' || n.status === 'enviando')) throw erro('ja_emitida', 'Este projeto já tem nota autorizada ou em envio.', 409);
+  if (antiga) {
+    const ra = await api.provedor(ctx, 'focus').importar({ ref: chave, xml, ambiente: f.ambiente });
+    if (ra.estado !== 'autorizada' && ra.estado !== 'cancelada') throw erro('provedor', 'A Focus NFe não confirmou a importação (' + (ra.xMotivo || ra.estado) + '). Tente de novo em instantes.', 422);
+    ctx.aplicar('update', 'notasFiscais', chave, { provedor: 'focus', importada: true, chave, status: ra.estado === 'cancelada' ? 'cancelada' : 'autorizada', cStat: ra.cStat || tagXml(prot, 'cStat'), xMotivo: ra.xMotivo || tagXml(prot, 'xMotivo'),
+      protocolo: ra.protocolo || tagXml(prot, 'nProt'), autorizadaEm: new Date().toISOString(), xmlArquivo: gravar(ctx, chave + '.xml', xml) });
+    return Object.assign({}, ctx.db.cols.notasFiscais[chave]);
+  }
   const ref = 'nf' + crypto.randomBytes(8).toString('hex');
   const prov = api.provedor(ctx, 'focus');
   const r = await prov.importar({ ref, xml, ambiente: f.ambiente });
@@ -896,4 +761,4 @@ async function importarXml(ctx, projetoId, xml) {
 // notas do provedor em processamento: consulta sozinha (chamado a cada minuto pelo servidor)
 function acompanhar(ctx) { return api.acompanhar(ctx, dica); }
 
-module.exports = { padrao, config, migrarFiscal, dadosNfe, registroNota, webhookFocus, importarXml, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, danfePdf, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, tipoMovel, acompanhar, proximoSeguro, MODOS };
+module.exports = { padrao, config, migrarFiscal, dadosNfe, registroNota, webhookFocus, importarXml, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, danfePdf, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, ufEmitente, tipoMovel, acompanhar, proximoSeguro, MODOS };

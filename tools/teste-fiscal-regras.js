@@ -618,8 +618,8 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
       assert.deepStrictEqual(r.problemas, []);
       assert.ok(r.avisos.some((a) => /Confira com o contador/.test(a)));
     });
-    ok('D26 · emissão direta: recusa do gerador do XML aparece no rascunho (ensaio), nunca depois de reservar o número', () => {
-      const sefazCfg = (f, x) => { f.provedor = 'sefaz'; f.certificado = 'c1'; x.cfg.certificados = { c1: { validade: '2099-12-31', cnpj: f.emitente.cnpj } }; };
+    ok('D26 · Nuvem Fiscal (corpo é o XML): recusa do gerador do XML aparece no rascunho (ensaio), nunca depois de reservar o número', () => {
+      const sefazCfg = (f) => { f.provedor = 'nuvemfiscal'; f.api = { nuvemfiscal: { clientId: 'id-de-teste', clientSecret: 'segredo-de-teste' } }; };
       const ctx = ctxDe(base, (x) => { emissor.migrarFiscal(x.cfg); sefazCfg(x.cfg.fiscal, x); });
       assert.deepStrictEqual(emissor.rascunho(ctx, 'p2', {}).problemas, []);
       // cartão sem os dados do cartão: só o gerador do XML recusa

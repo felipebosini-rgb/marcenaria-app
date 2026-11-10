@@ -37,7 +37,6 @@ jobs:
           node tools/teste-emissao-api.js servidor
           (cd servidor/fiscal && npm test)
           node tools/teste-assinatura.js
-          node tools/teste-nfe.js
           node tools/teste-financeiro.js
           node tools/teste-fiscal-regras.js
           node tools/teste-ficha-operacao.js
