@@ -43,6 +43,7 @@ jobs:
           node tools/teste-dinheiro.js
           node tools/teste-fase1.js servidor
           node tools/teste-agenda.js servidor
+          node tools/teste-empresa.js servidor
 
   nuvem:
     runs-on: ubuntu-24.04-arm

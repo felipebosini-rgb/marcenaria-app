@@ -414,8 +414,24 @@
     }
     if (/^\/api\/arquivo\/[^/]+\/abrir$/.test(caminho)) return resp(403, { erro: 'demo', mensagem: 'Na demonstração não há SketchUp para abrir. No sistema instalado, o arquivo abre direto no SketchUp do computador.' });
     if (/^\/api\/arquivo\//.test(caminho)) return resp(200, { ok: true });
+    if (caminho === '/api/marca' || caminho.indexOf('/api/empresa') === 0) return empresaDemo(m, caminho, obj);
     if (caminho.indexOf('/api/fiscal/') === 0 || caminho.indexOf('/api/financeiro/') === 0) return fiscalDemo(m, caminho, obj);
     return resp(404, { erro: 'rota' });
+  }
+  // ---------- cadastro da empresa simulado (no sistema instalado: servidor/empresa.js) ----------
+  var empresaCfg = { nome: '', email: 'contato@exemplo.com.br', site: 'https://www.exemplo.com.br/', rodape: '', logo: '' };
+  function empresaPublico() {
+    var em = fiscalCfg.emitente, en = em.endereco || {}, nome = empresaCfg.nome || em.fantasia || em.razaoSocial || '';
+    return { nome: nome, site: empresaCfg.site, rodape: empresaCfg.rodape || [nome, en.municipio ? en.municipio + '/' + en.uf : ''].filter(Boolean).join(' · '), logo: empresaCfg.logo };
+  }
+  function empresaDemo(m, caminho, obj) {
+    if (caminho === '/api/marca') return resp(200, empresaPublico());
+    if (caminho === '/api/empresa' && m === 'POST') {
+      ['nome', 'email', 'site', 'rodape'].forEach(function (k) { empresaCfg[k] = String(obj[k] || '').trim(); });
+      if (obj.emitente) fiscalCfg.emitente = clone(obj.emitente);
+    }
+    if (caminho === '/api/empresa/logo') empresaCfg.logo = m === 'POST' && obj.arquivoB64 ? 'data:image/png;base64,' + obj.arquivoB64 : '';
+    return resp(200, Object.assign(clone(empresaCfg), { logo: undefined, emitente: clone(fiscalCfg.emitente), publico: empresaPublico() }));
   }
   // ---------- nota fiscal e financeiro simulados (o sistema instalado emite pelo provedor: Focus NFe ou Nuvem Fiscal) ----------
   var fiscalCfg = { disponivel: true, ambiente: 1, serie: 1, proximoNumero: 42, certificado: 'sicoob-klistocch', certificadoInfo: { nome: 'sicoob-klistocch', validade: dia(240), cnpj: '11222333000181' },

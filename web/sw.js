@@ -12,7 +12,8 @@ var TELA = ['/index.html', '/shim.js', '/manifest.webmanifest', '/icone-192.png'
 // caminhos que o service worker nunca toca (dados, fotos, arquivos, avisos de pagamento)
 function proibido(p) { return /^\/(api|blob|arquivo|webhooks)(\/|$)/.test(p); }
 // o que pode ser guardado: a tela e os arquivos dela
-function guardavel(p) { return p === '/' || TELA.indexOf(p) >= 0 || /^\/fonts\/[\w.-]+$/.test(p); }
+// /marca é a logo da empresa (pública, sem dados): guardada para o menu não ficar sem ela na obra sem internet
+function guardavel(p) { return p === '/' || p === '/marca' || TELA.indexOf(p) >= 0 || /^\/fonts\/[\w.-]+$/.test(p); }
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
