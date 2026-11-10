@@ -42,8 +42,10 @@ async function fim(codigo) {
   // segunda operação já gravada (primeira gravação da tabela), sem regra própria
   const cfg = (await pedido('GET', '/api/fiscal/config')).j;
   const mont = { id: 'montagem', nome: 'Venda com montagem', naturezaOperacao: 'Venda de moveis com montagem', cfopInterna: '5101', cfopContribuinte: '6101', cfopNaoContribuinte: '6107', padrao: false };
-  r = await pedido('POST', '/api/fiscal/config', { operacoes: [cfg.operacoes[0], mont], linhas: cfg.linhas });
-  ok('preparo: duas operações gravadas', r.s === 200, r.t);
+  // mais duas herdadas (SC e RS), para "Copiar todas" copiar três de uma vez
+  const hSc = Object.assign({}, cfg.linhas[0], { id: 'hsc', nome: 'Geral SC', uf: 'SC' }), hRs = Object.assign({}, cfg.linhas[0], { id: 'hrs', nome: 'Geral RS', uf: 'RS' });
+  r = await pedido('POST', '/api/fiscal/config', { operacoes: [cfg.operacoes[0], mont], linhas: cfg.linhas.concat([hSc, hRs]) });
+  ok('preparo: duas operações gravadas (três herdadas)', r.s === 200, r.t);
 
   try { browser = await playwright.chromium.launch(); } catch (e) { console.log('NÃO EXECUTADO: Chromium do Playwright não abriu (' + String(e.message).slice(0, 120) + ').'); return fim(0); }
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -57,7 +59,18 @@ async function fim(codigo) {
   ok('390 px: sem rolagem horizontal com a pasta padrão aberta', w.doc <= w.vw && w.body <= w.vw, JSON.stringify(w));
   ok('duas pastas, a padrão aberta com o sinal verde', await page.evaluate(() => {
     const p = document.querySelectorAll('details.fc-pasta');
-    return p.length === 2 && p[0].open && !!p[0].querySelector('.fc-sinal.s-verde') && !!p[1].querySelector('.fc-sinal.s-verde');
+    return p.length === 2 && p[0].open && !!p[0].querySelector('.fc-sinal.s-verde');
+  }));
+  // F6 · 3 (D32): a pasta não padrão só com as herdadas fica amarela e diz para conferir e copiar
+  ok('F6 · D32: pasta não padrão só com herdadas → sinal amarelo, aviso e texto "usa as regras gerais" na aba ICMS', await page.evaluate(() => {
+    const d = document.querySelector('details.fc-pasta[data-op="montagem"]'), v = document.querySelector('details.fc-pasta[data-op="venda"]');
+    const t = 'Esta operação usa as regras gerais; confira se valem para ela e copie para a pasta.';
+    return !!d.querySelector('.fc-sinal.s-amarelo') && [...d.querySelectorAll('.fc-chk .fc-aviso')].some((li) => li.textContent === t) &&
+      d.querySelector('.fc-aba[data-aba="icms"]').textContent.includes(t) && !v.textContent.includes(t) && !!v.querySelector('.fc-chk .fc-info');
+  }));
+  ok('F6 · regra geral (herdada): UF e cliente travados na tela', await page.evaluate(() => {
+    const h = document.querySelector('#fc-herd .fc-regra[data-lid="hsc"]');
+    return !!h && h.querySelector('.fc-l-uf').disabled && h.querySelector('.fc-l-dest').disabled && !h.querySelector('.fc-l-fim').disabled;
   }));
   // pasta da montagem: herdada listada com os dois botões; abas
   await page.click('details.fc-pasta[data-op="montagem"] > summary');
@@ -82,10 +95,24 @@ async function fim(codigo) {
   const prop = (id) => j.linhas.filter((l) => l.operacaoId === id);
   ok('salvo: montagem padrão, com observação e a regra própria copiada da herdada', mo && mo.padrao && /Montagem inclusa/.test(mo.observacao) && prop('montagem').length === 1 && prop('montagem')[0].csosn === '102' && j.operacoes.filter((o) => o.padrao).length === 1, JSON.stringify(j.operacoes));
   ok('salvo: a duplicada tem a mesma regra (id novo) e a herdada continua', dup && prop(dup.id).length === 1 && prop(dup.id)[0].id !== prop('montagem')[0].id && j.linhas.some((l) => l.operacaoId === '*'), JSON.stringify(j.linhas));
-  ok('fichas depois de salvar: as três verdes', ['venda', 'montagem', dup && dup.id].every((id) => j.fichas[id] && j.fichas[id].sinal === 'verde'), JSON.stringify(j.fichas));
+  ok('fichas depois de salvar: montagem (agora a padrão) e a duplicada verdes; a venda, que deixou de ser padrão e só tem herdadas, amarela (D32)',
+    ['montagem', dup && dup.id].every((id) => j.fichas[id] && j.fichas[id].sinal === 'verde') && j.fichas.venda.sinal === 'amarelo' && j.fichas.venda.avisos.some((x) => /usa as regras gerais/.test(x)), JSON.stringify(j.fichas));
   await page.waitForSelector('details.fc-pasta');
   w = await largura();
   ok('390 px: sem rolagem horizontal depois de salvar (três pastas)', w.doc <= w.vw && w.body <= w.vw, JSON.stringify(w));
+  // F6 · 4: "Copiar todas" no mesmo milissegundo (relógio e sorteio parados de propósito) → ids diferentes, e salva
+  await page.evaluate(() => { window.__now = Date.now; window.__rnd = Math.random; const t = Date.now(); Date.now = () => t; Math.random = () => 0.5; });
+  await page.click('details.fc-pasta[data-op="venda"] > summary').catch(() => {});
+  await page.evaluate(() => { const d = document.querySelector('details.fc-pasta[data-op="venda"]'); d.open = true; });
+  await page.click('details.fc-pasta[data-op="venda"] [data-action="fc-copiar-todas"]');
+  await page.click('details.fc-pasta[data-op="montagem"] [data-action="fc-op-dup"]');
+  const ids = await page.evaluate(() => [...document.querySelectorAll('.fc-regra[data-lid]')].map((e) => e.dataset.lid).concat([...document.querySelectorAll('details.fc-pasta')].map((e) => 'op:' + e.dataset.op)));
+  await page.evaluate(() => { Date.now = window.__now; Math.random = window.__rnd; });
+  ok('F6 · Copiar todas (3 herdadas) e Duplicar no mesmo milissegundo: nenhum id repetido', ids.length === new Set(ids).size && ids.length >= 10, JSON.stringify(ids));
+  await page.click('[data-action="fiscal-salvar"]');
+  await page.waitForTimeout(800);
+  r = await pedido('GET', '/api/fiscal/config');
+  ok('F6 · … e a tabela salva: três regras próprias novas na venda e quatro pastas', r.j.linhas.filter((l) => l.operacaoId === 'venda').length === 3 && r.j.operacoes.length === 4, JSON.stringify(r.j.linhas.map((l) => l.id + ':' + l.operacaoId)));
   ok('sem erro de script na página', !erros.length, erros.join(' | '));
   if (falhas) console.log(log.slice(-1200));
   console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Tela da ficha por operação: tudo certo (' + passou + ' testes).');

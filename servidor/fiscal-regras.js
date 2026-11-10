@@ -341,7 +341,7 @@ function calcularNota(n) {
   const pesos = base.map((b) => b.vProdC);
   const rd = rateia(Math.max(0, descC), pesos), rf = rateia(Math.max(0, freteC), pesos);
   const csosn = l ? l.csosn : '', credito = l && l.csosn === '101';
-  if (credito && n.indFinal === 1) erros.push('O CSOSN 101 (crédito do Simples) só vale para cliente contribuinte que revende ou industrializa. Para consumidor final use uma linha com CSOSN 102 em Configurações → Nota fiscal eletrônica → Impostos, ou marque no cadastro do cliente que a compra é para revenda.');
+  if (credito && n.indFinal === 1) erros.push('O CSOSN 101 (crédito do Simples) só vale para cliente contribuinte que revende ou industrializa. Para consumidor final use uma linha com CSOSN 102 em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos, ou marque no cadastro do cliente que a compra é para revenda.');
   const itens = base.map((b, i) => {
     const it = b.it, dC = rd[i] || 0, fC = rf[i] || 0;
     if (dC > b.vProdC) erros.push((it.descricao || 'item ' + (i + 1)) + ': o desconto rateado (' + fmtR$(dC) + ') passa do valor do item. Ajuste o desconto ou os valores.');
@@ -440,20 +440,33 @@ const herdada = (l) => !l.operacaoId || l.operacaoId === '*';
 const somaDias = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const listaOps = (operacoes) => (Array.isArray(operacoes) ? operacoes : operacoesLista(operacoes)).map(normalizarOperacao);
 const nomeLinha = (l) => '"' + (l.nome || l.id || '?') + '"';
+const ehObjeto = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+// a data de hoje em Brasília (UTC−3, sem horário de verão desde 2019), para quem chamar sem `hoje` válido
+const hojeBrasilia = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+// a regra x cobre (para a pasta opId) todas as vendas da regra l: da mesma pasta ou herdada, UF e cliente iguais ou "qualquer"
+const cobre = (x, l, opId) => (herdada(x) || x.operacaoId === opId) && (x.uf === '*' || x.uf === l.uf) && (x.destino === '*' || x.destino === l.destino);
+// regras que juntas valem para qualquer venda: uma "qualquer UF e qualquer cliente", ou uma de qualquer UF para cada tipo de cliente
+const cobreTudo = (ls) => ls.some((l) => l.uf === '*' && l.destino === '*') || ['consumidor', 'contribuinte'].every((t) => ls.some((l) => l.uf === '*' && l.destino === t));
+const AVISO_GERAIS = 'Esta operação usa as regras gerais; confira se valem para ela e copie para a pasta.';
 /*
  * O que falta para emitir com esta operação, na data `hoje` ('AAAA-MM-DD', vem de quem chama). cfg: { operacoes, linhas };
  * operacao: o objeto ou o id. Devolve { sinal, faltas, avisos, info, proprias, herdadas }:
  *   faltas → vermelho: a nota desta operação não sai (o rascunho bloqueia com elas);
- *   avisos → amarelo: sai, mas confira (vencendo em 30 dias, PIS/COFINS em branco, regra que não cobre toda venda, sem padrão);
- *   info   → não muda a cor (regra herdada em uso, IBS/CBS a partir de 2027).
+ *   avisos → amarelo: sai, mas confira (vencendo em 30 dias, PIS/COFINS em branco, regra que não cobre toda venda, sem padrão,
+ *            pasta que não é a padrão apoiada só nas herdadas: D32);
+ *   info   → não muda a cor (a operação padrão usando regra herdada, IBS/CBS a partir de 2027).
+ * `hoje` inválido ou ausente: usa a data de agora em Brasília. Linha ou operação que não é registro é ignorada aqui.
  */
 function checklistOperacao(cfg, operacao, hoje) {
-  const faltas = [], avisos = [], info = [], d = dia(hoje);
-  const ops = listaOps(cfg && cfg.operacoes);
-  const op = typeof operacao === 'string' ? ops.find((o) => o.id === operacao) : operacao ? normalizarOperacao(operacao) : null;
+  const faltas = [], avisos = [], info = [];
+  // `hoje` inválido ou ausente: vale a data de agora em Brasília (não lança)
+  const d = typeof hoje === 'string' && dataOk(dia(hoje)) ? dia(hoje) : hojeBrasilia();
+  const ops = listaOps(((cfg && cfg.operacoes) && (Array.isArray(cfg.operacoes) ? cfg.operacoes.filter(ehObjeto) : cfg.operacoes)) || {});
+  const op = typeof operacao === 'string' ? ops.find((o) => o.id === operacao) : ehObjeto(operacao) ? normalizarOperacao(operacao) : null;
   if (!op) return { sinal: 'vermelho', faltas: ['A operação fiscal não existe. Escolha outra ou crie a pasta em Configurações → Nota fiscal eletrônica.'], avisos, info, proprias: 0, herdadas: 0 };
   for (const e of errosOperacao(op)) faltas.push(e + ' Corrija os dados da pasta.');
-  const L = ((cfg && cfg.linhas) || []).map(normalizarLinha), ids = ops.map((o) => o.id);
+  // linha que não é um registro (gravada à mão) não pesa aqui; validarTabela recusa ao gravar
+  const L = (Array.isArray(cfg && cfg.linhas) ? cfg.linhas : []).filter(ehObjeto).map(normalizarLinha), ids = ops.map((o) => o.id);
   const proprias = L.filter((l) => l.operacaoId === op.id), herd = L.filter(herdada);
   const valeHoje = (l) => !!l.inicio && vale(l, d);
   const validas = proprias.concat(herd).filter(valeHoje);
@@ -461,7 +474,7 @@ function checklistOperacao(cfg, operacao, hoje) {
     faltas.push(proprias.concat(herd).length
       ? 'Falta a regra de ICMS (CSOSN) valendo hoje: as regras desta operação estão vencidas ou ainda não começaram. Na aba ICMS, feche a antiga e crie a nova com início hoje.'
       : 'Falta a regra de ICMS (CSOSN) desta operação. Na aba ICMS use "Nova regra" (o padrão do Simples é o CSOSN 102) ou copie uma herdada.');
-  } else if (!validas.some((l) => l.uf === '*' && l.destino === '*')) {
+  } else if (!cobreTudo(validas)) {
     avisos.push('As regras desta operação valem só para algumas vendas (UF ou tipo de cliente escolhidos). Venda fora delas fica bloqueada: crie uma regra para "Qualquer UF" e "Qualquer cliente".');
   }
   // erros de cada regra que ainda vale ou vai valer (a vencida não pesa): 101 sem alíquota, CSOSN fora da lista, operação sumida…
@@ -471,17 +484,24 @@ function checklistOperacao(cfg, operacao, hoje) {
     for (const a of avisosLinha(l)) avisos.push(a);
   }
   for (const c of conflitos(proprias)) faltas.push(c.motivo);
-  // vencendo em até 30 dias sem a regra seguinte (mesmas vendas, começando depois do fim)
+  // vencendo em até 30 dias sem a regra seguinte. A herdada só avisa se a pasta não tem regra própria valendo hoje que cubra
+  // as mesmas vendas (é a própria que vale); a seguinte é qualquer regra desta pasta ou herdada que cubra as mesmas vendas
+  // e já valha no dia seguinte ao fim
   const ate = somaDias(d, 30);
   for (const l of proprias.concat(herd)) {
-    if (!l.fim || l.fim < d || l.fim > ate) continue;
-    if (L.some((x) => x !== l && chaveIgual(x, l) && x.inicio > l.fim)) continue;
+    if (!l.fim || !dataOk(l.fim) || l.fim < d || l.fim > ate) continue; // fim inválido já é falta da regra
+    // …e que continue valendo depois do fim da herdada (se a própria vence antes, a emissão para no fim da herdada: avisa)
+    if (herdada(l) && proprias.some((x) => valeHoje(x) && cobre(x, l, op.id) && (!x.fim || x.fim > l.fim))) continue;
+    const depois = somaDias(l.fim, 1);
+    if (L.some((x) => x !== l && cobre(x, l, op.id) && !!x.inicio && vale(x, depois))) continue;
     avisos.push('A regra ' + nomeLinha(l) + ' vence em ' + dBR(l.fim) + ' e não tem regra seguinte. Cadastre a próxima começando em ' + dBR(somaDias(l.fim, 1)) + ' para a emissão não parar.');
   }
   for (const l of validas) if (!l.pisCofinsCst) avisos.push('A regra ' + nomeLinha(l) + ' está sem CST de PIS/COFINS: a nota usa o 49 (outras saídas, padrão do Simples). Escolha na aba PIS/COFINS se o contador pedir outro.');
   if (!ops.some((o) => o.padrao)) avisos.push('Nenhuma operação está marcada como padrão: a nota que não escolher a operação não sai. Use "Marcar como padrão" numa pasta.');
   const herdUsadas = herd.filter(valeHoje);
-  if (herdUsadas.length && !proprias.some(valeHoje)) info.push('Usa regra herdada (vale para todas as operações): ' + herdUsadas.map(nomeLinha).join(', ') + '. Use "Copiar para esta operação" para deixar a regra dentro desta pasta.');
+  // D32 (meio-termo): só a operação padrão fica verde apoiada nas herdadas; as outras pastas ficam amarelas até ter regra própria
+  if (herdUsadas.length && !proprias.some(valeHoje) && !op.padrao) avisos.push(AVISO_GERAIS);
+  if (herdUsadas.length && !proprias.some(valeHoje) && op.padrao) info.push('Usa regra herdada (vale para todas as operações): ' + herdUsadas.map(nomeLinha).join(', ') + '. Use "Copiar para esta operação" para deixar a regra dentro desta pasta.');
   info.push('IBS/CBS: no Simples Nacional a nota não informa IBS e CBS em 2026. A partir de 2027 cada regra ganha o CST e o cClassTrib do IBS/CBS, que o contador vai passar.');
   const uniq = (a) => [...new Set(a)];
   const F = uniq(faltas), A = uniq(avisos);
@@ -496,11 +516,16 @@ function checklistOperacao(cfg, operacao, hoje) {
  */
 function validarTabela(cfg, antes) {
   const e = [];
+  // item que não é um registro (null, texto, número, lista): 422 com mensagem, nunca erro 500
+  if (Array.isArray(cfg && cfg.operacoes) && !cfg.operacoes.every(ehObjeto)) return ['Lista de operações inválida: cada operação precisa ter nome, natureza e os três CFOP.'];
+  if (cfg && cfg.linhas != null && (!Array.isArray(cfg.linhas) || !cfg.linhas.every(ehObjeto))) return ['Tabela de impostos inválida: cada regra precisa ter nome, vigência e CSOSN.'];
   const brutas = Array.isArray(cfg && cfg.operacoes) ? cfg.operacoes : Object.entries((cfg && cfg.operacoes) || {}).map(([id, o]) => Object.assign({}, typeof o === 'object' ? o : {}, { id }));
   for (const o of brutas) {
     if (!o || o.observacao == null || o.observacao === '') continue;
-    if (typeof o.observacao !== 'string') e.push('Observação da operação "' + (o.nome || o.id || '?') + '": precisa ser um texto.');
-    else if (o.observacao.trim().length > 500) e.push('Observação da operação "' + (o.nome || o.id || '?') + '": até 500 letras (hoje tem ' + o.observacao.trim().length + '). Encurte o texto.');
+    // conta como a tela e a gravação: quebra de linha do Windows (CRLF) vale uma letra
+    const obs = typeof o.observacao === 'string' ? o.observacao.replace(/\r\n?/g, '\n').trim() : null;
+    if (obs == null) e.push('Observação da operação "' + (o.nome || o.id || '?') + '": precisa ser um texto.');
+    else if (obs.length > 500) e.push('Observação da operação "' + (o.nome || o.id || '?') + '": até 500 letras (hoje tem ' + obs.length + '). Encurte o texto.');
   }
   const ops = listaOps(cfg && cfg.operacoes), ids = ops.map((o) => o.id);
   e.push(...errosOperacoes(ops));
@@ -508,8 +533,15 @@ function validarTabela(cfg, antes) {
   e.push(...errosTabela(linhas, ids));
   const primeira = !antes || typeof antes !== 'object' || !Array.isArray(antes.linhas);
   if (!primeira) {
-    const antigas = new Set(antes.linhas.map((l) => l && l.id).filter(Boolean));
-    for (const l of linhas) if (herdada(l) && !antigas.has(l.id)) e.push('Regra ' + nomeLinha(l) + ': regra nova precisa estar dentro de uma operação. Abra a pasta da operação e use "Nova regra" (ou "Copiar para esta operação" numa herdada).');
+    const antigas = new Map(antes.linhas.filter((l) => ehObjeto(l) && l.id).map((l) => { const n = normalizarLinha(l); return [n.id, n]; }));
+    for (const l of linhas) {
+      const a = antigas.get(l.id);
+      if (herdada(l) && !a) e.push('Regra ' + nomeLinha(l) + ': regra nova precisa estar dentro de uma operação. Abra a pasta da operação e use "Nova regra" (ou "Copiar para esta operação" numa herdada).');
+      // própria não vira herdada: passaria a valer para todas as operações sem ninguém ter decidido isso
+      else if (herdada(l) && !herdada(a)) e.push('Regra ' + nomeLinha(l) + ': era da operação "' + a.operacaoId + '" e não pode virar regra geral (de todas as operações). Deixe-a na pasta, ou copie para cada operação que precisar dela.');
+      // herdada só muda vigência, CSOSN e PIS/COFINS: com outra UF ou outro cliente seria uma regra geral nova (id reciclado)
+      else if (herdada(l) && (a.uf !== l.uf || a.destino !== l.destino)) e.push('Regra ' + nomeLinha(l) + ': numa regra geral (herdada) dá para mudar a vigência, o CSOSN e o PIS/COFINS, não a UF nem o tipo de cliente. Para outras vendas, crie a regra dentro da pasta da operação.');
+    }
   }
   return [...new Set(e)];
 }

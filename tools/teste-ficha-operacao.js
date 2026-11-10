@@ -68,6 +68,30 @@ function fim(codigo) {
   r = await pedido('POST', '/api/fiscal/config', { operacoes: [Object.assign({}, venda, { observacao: 'y'.repeat(500) })] });
   ok('observação com 500 letras gravada e devolvida', r.s === 200 && r.j.operacoes[0].observacao === 'y'.repeat(500), r.t.slice(0, 300));
 
+  // F6 · 5: item nulo ou que não é registro → 422 com mensagem (antes: 500) e nada gravado
+  const gravado = JSON.stringify(lerCfg().fiscal);
+  r = await pedido('POST', '/api/fiscal/config', { operacoes: [venda, null] });
+  ok('F6 · operacoes: [venda, null] → 422 com mensagem', r.s === 422 && /Lista de operações inválida/.test(r.j && r.j.mensagem), r.s + ' ' + r.t);
+  r = await pedido('POST', '/api/fiscal/config', { operacoes: [venda, 'montagem'] });
+  ok('F6 · operacoes com um texto no lugar da operação → 422', r.s === 422 && /Lista de operações inválida/.test(r.j && r.j.mensagem), r.s + ' ' + r.t);
+  r = await pedido('POST', '/api/fiscal/config', { linhas: [padrao, null] });
+  ok('F6 · linhas com item nulo → 422 com mensagem', r.s === 422 && /Tabela de impostos inválida/.test(r.j && r.j.mensagem), r.s + ' ' + r.t);
+  r = await pedido('POST', '/api/fiscal/config', { linhas: [padrao, 7, ['x']] });
+  ok('F6 · linhas com número e lista → 422', r.s === 422 && /Tabela de impostos inválida/.test(r.j && r.j.mensagem), r.s + ' ' + r.t);
+  // F6 · 7: própria → herdada pela API, e herdada com outra UF/cliente (id reciclado) → 422
+  r = await pedido('POST', '/api/fiscal/config', { linhas: L3.map((l) => (l.id === 'nova' ? Object.assign({}, l, { operacaoId: '*' }) : l)) });
+  ok('F6 · regra própria mandada como herdada ("*") → 422', r.s === 422 && /não pode virar regra geral/.test(r.j && r.j.mensagem), r.s + ' ' + r.t);
+  r = await pedido('POST', '/api/fiscal/config', { linhas: L3.map((l) => (l.id === 'nova' ? Object.assign({}, l, { operacaoId: '' }) : l)) });
+  ok('F6 · regra própria com operação em branco → 422', r.s === 422 && /não pode virar regra geral/.test(r.j && r.j.mensagem), r.s + ' ' + r.t);
+  r = await pedido('POST', '/api/fiscal/config', { linhas: [Object.assign({}, padrao, { nome: 'Outra geral', destino: 'contribuinte' })].concat(L3.slice(1)) });
+  ok('F6 · id da herdada reciclado com outro tipo de cliente → 422', r.s === 422 && /regra geral \(herdada\)/.test(r.j && r.j.mensagem), r.s + ' ' + r.t);
+  ok('F6 · … e nada disso gravou', JSON.stringify(lerCfg().fiscal) === gravado);
+  // F6 · 3 (D32): pasta nova sem regra própria (não padrão) → amarela "usa as regras gerais"; a padrão não ganha o aviso
+  r = await pedido('POST', '/api/fiscal/config', { operacoes: [venda, { id: 'outra', nome: 'Outra venda', naturezaOperacao: 'Outra venda', cfopInterna: '5102', cfopContribuinte: '6102', cfopNaoContribuinte: '6108', padrao: false }] });
+  ok('F6 · D32: pasta não padrão só com herdadas fica amarela com "usa as regras gerais"; a padrão não',
+    r.s === 200 && r.j.fichas.outra.sinal === 'amarelo' && r.j.fichas.outra.avisos.includes('Esta operação usa as regras gerais; confira se valem para ela e copie para a pasta.') &&
+    !r.j.fichas.venda.avisos.some((x) => /regras gerais/.test(x)), r.t.slice(0, 700));
+
   // nova operação sem regra própria; depois tirar as herdadas → vermelha
   const mont = { id: 'montagem', nome: 'Venda com montagem', naturezaOperacao: 'Venda de moveis com montagem', cfopInterna: '5101', cfopContribuinte: '6101', cfopNaoContribuinte: '6107', padrao: false };
   r = await pedido('POST', '/api/fiscal/config', { operacoes: [venda, mont], linhas: [Object.assign({}, L3[2], { pisCofinsCst: '49' }), Object.assign({}, padrao, { id: 'vpad', operacaoId: 'venda' })] });
