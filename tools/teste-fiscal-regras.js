@@ -355,6 +355,14 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
     const c = ck([herd, L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-19' })]);
     assert.deepStrictEqual([c.sinal, c.avisos], ['verde', []]);
   });
+  ok('F6 · 1 (revisão f9bf0e8): própria vence antes e a herdada vence depois, sem nada em seguida → avisa pela herdada (a emissão para no fim dela)', () => {
+    const c = ck([L({ id: 'h', nome: 'Herdada', inicio: '2000-01-01', fim: '2026-11-25' }), L({ id: 'a', nome: 'x', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-15' })]);
+    assert.strictEqual(c.sinal, 'amarelo');
+    assert.ok(c.avisos.some((x) => /"Herdada" vence em 25\/11\/2026/.test(x)), c.avisos.join(' | '));
+    // própria com fim depois da herdada: quem avisa é a própria, a herdada não
+    const c2 = ck([L({ id: 'h', nome: 'Herdada', inicio: '2000-01-01', fim: '2026-11-15' }), L({ id: 'a', nome: 'x', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-25' })]);
+    assert.ok(c2.avisos.some((x) => /"x" vence em 25\/11\/2026/.test(x)) && !c2.avisos.some((x) => /"Herdada"/.test(x)), c2.avisos.join(' | '));
+  });
   ok('F6 · 1: a seguinte só conta se cobrir a mesma venda e começar logo depois do fim; herdada que a pasta não cobre continua avisando', () => {
     // própria vence e a seguinte é de outra UF: avisa
     let c = ck([L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-19' }), L({ id: 'b', operacaoId: 'venda', uf: 'SC', inicio: '2026-11-20' })]);

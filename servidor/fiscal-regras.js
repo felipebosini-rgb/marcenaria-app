@@ -490,7 +490,8 @@ function checklistOperacao(cfg, operacao, hoje) {
   const ate = somaDias(d, 30);
   for (const l of proprias.concat(herd)) {
     if (!l.fim || !dataOk(l.fim) || l.fim < d || l.fim > ate) continue; // fim inválido já é falta da regra
-    if (herdada(l) && proprias.some((x) => valeHoje(x) && cobre(x, l, op.id))) continue;
+    // …e que continue valendo depois do fim da herdada (se a própria vence antes, a emissão para no fim da herdada: avisa)
+    if (herdada(l) && proprias.some((x) => valeHoje(x) && cobre(x, l, op.id) && (!x.fim || x.fim > l.fim))) continue;
     const depois = somaDias(l.fim, 1);
     if (L.some((x) => x !== l && cobre(x, l, op.id) && !!x.inicio && vale(x, depois))) continue;
     avisos.push('A regra ' + nomeLinha(l) + ' vence em ' + dBR(l.fim) + ' e não tem regra seguinte. Cadastre a próxima começando em ' + dBR(somaDias(l.fim, 1)) + ' para a emissão não parar.');
