@@ -31,9 +31,10 @@ const DIA = 24 * 3600 * 1000;
 const INATIVA = 30 * DIA, MAXIMA = 90 * DIA;
 const COOKIE = 'kl_sessao';
 
-// permissões do dinheiro (o servidor aplica: recorte de /api/all, /api/changes, /api/export e as rotas que gravam)
-const PERMISSOES = ['fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.aprovar', 'fin.config', 'proj.custo'];
+// permissões (o servidor aplica: recorte de /api/all, /api/changes, /api/export e as rotas que gravam)
+const PERMISSOES = ['agenda.editar', 'fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.aprovar', 'fin.config', 'proj.custo'];
 const NOME_PERMISSAO = {
+  'agenda.editar': 'Criar e alterar compromissos da agenda',
   'fin.receber': 'Plano de pagamento do projeto e receber parcelas',
   'fin.ver': 'Ver todo o financeiro (saldos, contas a pagar, extrato, relatórios)',
   'fin.pagar': 'Lançar e pagar contas',
@@ -42,10 +43,12 @@ const NOME_PERMISSAO = {
   'fin.config': 'Fechar e reabrir mês, contas bancárias, categorias e encargos',
   'proj.custo': 'Custo e margem do projeto (preço das notas de compra)',
 };
+// grupo de cada permissão, para a tela de perfis
+const GRUPO_PERMISSAO = { 'agenda.editar': 'Agenda', 'fin.receber': 'Financeiro', 'fin.ver': 'Financeiro', 'fin.pagar': 'Financeiro', 'fin.estornar': 'Financeiro', 'fin.aprovar': 'Financeiro', 'fin.config': 'Financeiro', 'proj.custo': 'Projetos' };
 const PERFIS_PADRAO = {
   admin: { id: 'admin', nome: 'Administrador', perms: PERMISSOES.slice() },
-  financeiro: { id: 'financeiro', nome: 'Financeiro', perms: ['fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.config', 'proj.custo'] },
-  escritorio: { id: 'escritorio', nome: 'Escritório', perms: ['fin.receber'] },
+  financeiro: { id: 'financeiro', nome: 'Financeiro', perms: ['agenda.editar', 'fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.config', 'proj.custo'] },
+  escritorio: { id: 'escritorio', nome: 'Escritório', perms: ['agenda.editar', 'fin.receber'] },
 };
 const perfilIdOk = (id) => /^[a-z0-9_-]{2,40}$/.test(String(id || ''));
 // perfis valendo: os prontos + os da empresa (cfg.perfis). O de administrador não muda.
@@ -241,7 +244,80 @@ function criar(dir, opcoes) {
   }
   // perfis para a tela escolher, com as permissões em português
   function listaPerfis() {
-    return Object.values(perfis()).map((p) => ({ id: p.id, nome: p.nome, personalizado: !!p.personalizado, perms: p.perms.slice(), permsNomes: p.perms.map((x) => NOME_PERMISSAO[x] || x) }));
+    const uso = {};
+    for (const reg of Object.values(usuarios)) { const id = perfilDe(reg); uso[id] = (uso[id] || 0) + 1; }
+    const lista = cfgPerfis();
+    return Object.values(perfis()).map((p) => ({ id: p.id, nome: p.nome, personalizado: !!p.personalizado, pronto: !!PERFIS_PADRAO[p.id], alterado: !!PERFIS_PADRAO[p.id] && p.id !== 'admin' && lista.some((x) => x && x.id === p.id), usuarios: uso[p.id] || 0, perms: p.perms.slice(), permsNomes: p.perms.map((x) => NOME_PERMISSAO[x] || x) }));
+  }
+  // permissões que existem, com nome e grupo, para a tela marcar
+  function listaPermissoes() { return PERMISSOES.map((id) => ({ id, nome: NOME_PERMISSAO[id], grupo: GRUPO_PERMISSAO[id] || 'Outros' })); }
+  // ---------- perfis (cfg.perfis) ----------
+  // a lista gravada (só os personalizados e as mudanças nos prontos Financeiro/Escritório); o Administrador nunca entra
+  const cfgPerfis = () => { const l = typeof opcoes.perfis === 'function' ? opcoes.perfis() : opcoes.perfis; return Array.isArray(l) ? l : []; };
+  function gravarPerfis(lista) {
+    if (typeof opcoes.gravarPerfis !== 'function') throw new ErroAcesso('sem_config', 'Os perfis não podem ser gravados nesta instalação.', 503);
+    opcoes.gravarPerfis(lista);
+  }
+  function permsValidas(perms) {
+    if (!Array.isArray(perms)) throw new ErroAcesso('perms', 'Permissões inválidas.', 422);
+    const desconhecida = perms.find((x) => !PERMISSOES.includes(x));
+    if (desconhecida !== undefined) throw new ErroAcesso('perms', 'Permissão desconhecida: ' + String(desconhecida).slice(0, 40) + '.', 422);
+    return PERMISSOES.filter((x) => perms.includes(x)); // sem repetição, na ordem da lista
+  }
+  function nomeValido(nome, ignorarId) {
+    const n = String(nome == null ? '' : nome).trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!n) throw new ErroAcesso('nome', 'Informe o nome do perfil.', 422);
+    const igual = Object.values(perfis()).find((p) => p.id !== ignorarId && p.nome.toLocaleLowerCase('pt-BR') === n.toLocaleLowerCase('pt-BR'));
+    if (igual) throw new ErroAcesso('existe', 'Já existe o perfil ' + igual.nome + '.', 409);
+    return n;
+  }
+  // id a partir do nome ("Montador de obra" → montador-de-obra), sem colidir com os que existem
+  function idDoNome(nome) {
+    let base = String(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 34);
+    if (base.length < 2) base = 'perfil';
+    const usados = perfis();
+    let id = base, n = 2;
+    while (usados[id] || id === 'admin') id = base + '-' + n++;
+    return id;
+  }
+  function criarPerfil(m, quem) {
+    exigeAdmin(quem);
+    m = m || {};
+    const nome = nomeValido(m.nome, null);
+    const perms = permsValidas(m.perms || []);
+    const id = idDoNome(nome);
+    gravarPerfis(cfgPerfis().filter((x) => x && x.id !== id).concat([{ id, nome, perms }]));
+    return listaPerfis();
+  }
+  function alterarPerfil(id, m, quem) {
+    exigeAdmin(quem);
+    id = String(id || '');
+    m = m || {};
+    if (id === 'admin') throw new ErroAcesso('admin', 'O perfil Administrador tem sempre todas as permissões e não muda.', 409);
+    const atual = perfis()[id];
+    if (!atual) throw new ErroAcesso('nao_encontrado', 'Perfil não encontrado.', 404);
+    // pronto (Financeiro, Escritório) volta ao padrão: some da lista gravada
+    if (m.padrao === true) {
+      if (!PERFIS_PADRAO[id]) throw new ErroAcesso('padrao', 'Só os perfis prontos voltam ao padrão.', 422);
+      gravarPerfis(cfgPerfis().filter((x) => !x || x.id !== id));
+      return listaPerfis();
+    }
+    const nome = m.nome != null ? nomeValido(m.nome, id) : atual.nome;
+    const perms = m.perms != null ? permsValidas(m.perms) : atual.perms.slice();
+    const L = cfgPerfis().filter((x) => x && x.id !== id).concat([{ id, nome, perms }]);
+    gravarPerfis(L);
+    return listaPerfis();
+  }
+  function excluirPerfil(id, quem) {
+    exigeAdmin(quem);
+    id = String(id || '');
+    const atual = perfis()[id];
+    if (!atual) throw new ErroAcesso('nao_encontrado', 'Perfil não encontrado.', 404);
+    if (PERFIS_PADRAO[id]) throw new ErroAcesso('pronto', 'Os perfis prontos não podem ser excluídos.', 409);
+    const n = Object.values(usuarios).filter((reg) => perfilDe(reg) === id).length;
+    if (n) throw new ErroAcesso('em_uso', 'O perfil ' + atual.nome + ' ainda é usado por ' + n + ' usuário(s). Troque o perfil deles antes de excluir.', 409);
+    gravarPerfis(cfgPerfis().filter((x) => !x || x.id !== id));
+    return listaPerfis();
   }
   // {perfil} ou, de telas antigas, {papel}: devolve {papel, perfil} já conferidos
   function papelPerfil(m, atual) {
@@ -321,9 +397,9 @@ function criar(dir, opcoes) {
   function encerrar() { clearInterval(tmrLimpa); if (tmrS) gravarSessoes(); }
 
   return {
-    login, sessao, sair, lista, listaPerfis, adicionar, remover, alterar, trocarSenha, encerrar,
+    login, sessao, sair, lista, listaPerfis, listaPermissoes, criarPerfil, alterarPerfil, excluirPerfil, adicionar, remover, alterar, trocarSenha, encerrar,
     problema: () => problema, temUsuarios: () => Object.keys(usuarios).length > 0,
   };
 }
 
-module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar, PERMISSOES, NOME_PERMISSAO, PERFIS_PADRAO, perfisDe };
+module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar, PERMISSOES, NOME_PERMISSAO, GRUPO_PERMISSAO, PERFIS_PADRAO, perfisDe };

@@ -361,7 +361,7 @@ async function testesNuvem() {
   const caio = await entra(s, 'caio', 'caio-senha-boa-1');
 
   r = await nv(s, 'GET', '/api/sessao', undefined, ana);
-  confere('sessão devolve o perfil e as permissões resolvidas', r.j.perfil === 'escritorio' && JSON.stringify(r.j.perms) === '["fin.receber"]' && r.j.admin === false, r.t);
+  confere('sessão devolve o perfil e as permissões resolvidas', r.j.perfil === 'escritorio' && JSON.stringify(r.j.perms) === '["agenda.editar","fin.receber"]' && r.j.admin === false, r.t);
   const aAna = (await nv(s, 'GET', '/api/all', undefined, ana)).j;
   const nAna = aAna.cols.notas.nt1;
   confere('/api/all, escritório: sem contas a pagar, nota de compra sem preço nem custo, parcelas do projeto ficam',

@@ -7,10 +7,10 @@
 (function () {
   'use strict';
   var APP = !!window.KlApp;                  // dentro do app Android
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -264,6 +264,16 @@
       // a tela passa a mostrar o que está no servidor (se nada mais deste registro espera envio)
       if (q.coll && st.cache[q.coll] && !temPendente(q.coll, q.id)) { if (r.json.atual == null) delete st.cache[q.coll][q.id]; else st.cache[q.coll][q.id] = r.json.atual; await salvar(true); notificar([q.coll]); }
       avisoTela('Não gravado: ' + (r.json.mensagem || 'este registro mudou enquanto você editava.') + ' A tela foi atualizada com o que está no servidor.', 10000);
+    } else if (q.coll === 'compromissos' && !(q.op === 'update' && q.data && Object.keys(q.data).length === 1 && 'gcal' in q.data)) {
+      // compromisso recusado (sem permissão ou inválido): avisa e pede tudo de novo ao servidor (a tela volta ao que está lá)
+      avisoTela('Não gravado: ' + ((r.json && r.json.mensagem) || 'o servidor recusou o compromisso.'), 10000);
+      if (!temPendente(q.coll, q.id)) {
+        try {
+          var ra = await net('GET', '/api/all');
+          var srv = ra.status === 200 && ra.json && ra.json.cols ? ra.json.cols.compromissos : null;
+          if (srv) { if (srv[q.id]) st.cache.compromissos[q.id] = srv[q.id]; else delete st.cache.compromissos[q.id]; await salvar(true); notificar(['compromissos']); }
+        } catch (e) { }
+      }
     }
   }
   async function enviarFila() {
@@ -316,6 +326,7 @@
     var j = r.json, tocadas = [];
     if (j.versao) versaoServidor(j.versao);
     // o perfil mudou (o servidor recorta de outro jeito): pega a lista inteira e larga o que não pode mais ver
+    if (j.recorte && st.recorte && j.recorte !== st.recorte) { try { if (typeof window.klPermsMudaram === 'function') window.klPermsMudaram(); } catch (e) { } }
     if (j.recorte && st.recorte && j.recorte !== st.recorte && !j.full) {
       var ra = await net('GET', '/api/all');
       if (ra.status !== 200 || !ra.json) throw new Error('resposta');

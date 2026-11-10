@@ -387,6 +387,12 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .ev.k-inst{--k:var(--inst-bar);--kb:var(--inst-bg);--kc:var(--inst)}
 .ev.k-ent{--k:var(--fin-bar);--kb:var(--fin-bg);--kc:var(--fin)}
 .ev.k-pg{--k:var(--orc-bar);--kb:var(--orc-bg);--kc:var(--orc)}
+.ev.k-comp{--k:var(--ink-2);--kb:var(--surface-2);--kc:var(--ink)}
+.day-add{border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:4px;width:24px;height:24px;line-height:20px;padding:0;font-size:16px;cursor:pointer;flex:0 0 auto}
+.day-add:hover,.day-add:focus-visible{color:var(--ink);border-color:var(--ink-2)}
+.pf-grupo{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin:0 0 10px}
+.pf-grupo legend{font-weight:700;padding:0 4px}
+.pf-grupo label{display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-weight:400}
 .ev.bad{--k:var(--bad);--kb:var(--bad-bg);--kc:var(--bad)}
 .gantt{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:6px}
 .g-in{min-width:780px}
@@ -505,7 +511,7 @@ var CAUSA={apurar:'A apurar',defeito:'Defeito',mau_uso:'Mau uso'};
 var CAUSA_CLS={apurar:'neutral',defeito:'bad',mau_uso:'warn'};
 var MATERIAIS=['MDF Branco TX','MDF Amadeirado','MDF Laqueado','MDP','Compensado naval','Madeira maciça (Freijó)','Madeira maciça (Cumaru)','Madeira maciça (Peroba)'];
 
-var S={clientes:[],projetos:[],ocorrencias:[],ready:{clientes:false,projetos:false,ocorrencias:false},
+var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],ready:{clientes:false,projetos:false,ocorrencias:false},
   tab:'inicio',filtro:'todos',busca:'',buscaP:'',clienteId:null,verTodosFin:false,canWrite:true,assets:null,
   dbOk:true,err:null,fotoTarget:null,busy:false,booting:true,cfg:null,cfgDoc:false,semana:0,agView:'semana',downloads:null,wa:null,pgValor:0};
 var db=null, D=null;
@@ -806,8 +812,11 @@ function renderSide(){
 // permissões do perfil (nuvem, /api/sessao). No computador do servidor vale tudo. Só esconde o que o perfil não usa:
 // quem decide é o servidor (403), a tela não mostra erro por isso.
 S.perms=null;
+// o perfil mudou no servidor (web/shim.js avisa): pede as permissões de novo
+window.klPermsMudaram=function(){S.perms=null;S.permsPedido=false;permsCarregar()};
+function podeAgenda(){return !window.KL_CAMPO&&S.canWrite&&temPerm('agenda.editar')}
 function temPerm(x){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return false}return S.perms.indexOf(x)>=0}
-function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.finRes=null;S.precif=null;render()}else S.permsPedido=false},function(){S.permsPedido=false})}
+function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.finRes=null;S.precif=null;renderControls();render()}else S.permsPedido=false},function(){S.permsPedido=false})}
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
@@ -1113,6 +1122,11 @@ async function apagar(kind,id){
   var comBoleto=kind==='projeto'?temBoletoAberto(projById(id)):kind==='cliente'?S.projetos.some(function(p){return p.clienteId===id&&temBoletoAberto(p)}):false;
   if(comBoleto){toast('Há boleto em aberto no banco para '+(kind==='cliente'?'um projeto deste cliente':'este projeto')+'. Cancele o boleto no banco antes de excluir.',true);return false}
   if(kind==='ocorrencia')return save(function(){return db.doc('ocorrencias/'+id).delete()},'Ocorrência excluída.');
+  if(kind==='compromisso')return save(async function(){
+    var k=(S.compromissos||[]).find(function(x){return x.id===id});
+    if(k)await gcalApagaComp(k);
+    await db.doc('compromissos/'+id).delete();
+  },'Compromisso excluído.');
   if(kind==='projeto')return save(async function(){
     var p=projById(id);
     if(p&&p.fotos&&S.assets){for(var i=0;i<p.fotos.length;i++){try{await S.assets.delete(p.fotos[i])}catch(e){}}}
@@ -1250,6 +1264,12 @@ async function act(a,el,e){
     case 'ac-senha-redef':acessoRedefinir(el);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
+    case 'comp-novo':if(podeAgenda())modalCompromisso(null,el.dataset.d||null);break;
+    case 'comp':if(!window.KL_CAMPO)modalCompromisso(id);break;
+    case 'pf-novo':modalPerfil(null);break;
+    case 'pf-edita':modalPerfil(el.dataset.p);break;
+    case 'pf-padrao':perfilPadrao(el.dataset.p);break;
+    case 'pf-apaga':perfilApaga(el.dataset.p);break;
     case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
     case 'ag-prev':S.semana-=1;render();break;
     case 'ag-next':S.semana+=1;render();break;
@@ -1274,7 +1294,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1289,6 +1309,8 @@ document.addEventListener('change',function(e){
   if(t.id==='fin-mes'){S.finMes=t.value;S.finRes=null;renderContent();return}
   if(t.dataset&&t.dataset.acPapel){acessoPapel(t);return}
   if(t.dataset&&t.dataset.acPerfil){acessoPerfil(t);return}
+  if(t.id==='f-kc'){compClienteMudou(t);return}
+  if(t.id==='f-kp'){var kp=projById(t.value),kcs=$('#f-kc');if(kp&&kcs&&!kcs.value){kcs.value=kp.clienteId;compClienteMudou(kcs)}return}
   if(t.dataset&&t.dataset.gcalcal){
     saveCfg({gcal:{calendarId:t.value}},'Agenda escolhida. Use Sincronizar para mover os compromissos.');return;
   }
@@ -1536,29 +1558,78 @@ function acessoCfgHTML(){
 }
 function acessoCarregar(){
   if(!$('#ac-box'))return;
-  Promise.all([window.KlNet.api('GET','/api/sessao'),window.KlNet.api('GET','/api/usuarios'),window.KlNet.api('GET','/api/info')]).then(function(rs){
+  Promise.all([window.KlNet.api('GET','/api/sessao'),window.KlNet.api('GET','/api/usuarios'),window.KlNet.api('GET','/api/info'),window.KlNet.api('GET','/api/perfis')]).then(function(rs){
     var b=$('#ac-box');if(!b)return;
     if(rs[0].status!==200){b.innerHTML='<p class="muted small">Não foi possível ler os usuários.</p>';return}
     var eu=rs[0].json,us=(rs[1].json&&rs[1].json.usuarios)||[],pfs=(rs[1].json&&rs[1].json.perfis)||[],inf=rs[2].json||{},adm=!!eu.admin;
+    var pfx=rs[3]&&rs[3].status===200&&rs[3].json?rs[3].json:null;if(pfx){pfs=pfx.perfis||pfs;S.acPerfis=pfs;S.acPermissoes=pfx.permissoes||[]}
     if(S.euAdmin!==adm){S.euAdmin=adm;render();return}
     var PAPEL={admin:'Administrador',escritorio:'Escritório'};
     // perfil: o que cada um vê e faz no financeiro (o servidor aplica; aqui só mostra e, para o administrador, troca)
     var PF={};pfs.forEach(function(p){PF[p.id]=p});
     var pfNome=function(u){var p=PF[u.perfil];return p?(p.nome+(p.personalizado?' (personalizado)':'')):(u.perfilNome||'Sem perfil')};
-    var pfPerms=function(u){var p=PF[u.perfil],L=p?p.permsNomes:[];if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão do financeiro.'};
+    var pfPerms=function(u){var p=PF[u.perfil],L=p?p.permsNomes:[];if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão.'};
     var pfOpts=function(u){return pfs.map(function(p){return opt(p.id,p.nome+(p.personalizado?' (personalizado)':''),u.perfil===p.id)}).join('')};
     b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3>'+(adm?'<p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p>':'<p class="small muted">A chave dos celulares fica com o administrador.</p>')+'</div>'+
       '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · perfil '+esc(eu.perfilNome||PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
-      '<h3>Usuários do escritório</h3><p class="hint">O perfil diz o que cada pessoa vê e faz. Administrador: tudo, inclusive banco, certificado, nota fiscal, backup e usuários. Financeiro: todo o dinheiro (receber, pagar, saldos, custos), sem as configurações. Escritório: clientes, projetos, agenda e compras, recebe as parcelas dos projetos, mas não vê contas a pagar nem o preço das notas de compra. Só o administrador muda o perfil; quem tem o perfil mudado precisa entrar de novo.</p><div class="small">'+us.map(function(u){
+      '<h3>Usuários do escritório</h3><p class="hint">O perfil diz o que cada pessoa vê e faz. Administrador: tudo, inclusive banco, certificado, nota fiscal, backup e usuários. Financeiro: todo o dinheiro (receber, pagar, saldos, custos), sem as configurações. Escritório: clientes, projetos, agenda e compras, cria compromissos, recebe as parcelas dos projetos, mas não vê contas a pagar nem o preço das notas de compra. Só o administrador muda o perfil; quem tem o perfil mudado precisa entrar de novo. Em Perfis, logo abaixo, o administrador cria perfis e escolhe as permissões de cada um.</p><div class="small">'+us.map(function(u){
         var eh=u.usuario===eu.usuario;
         return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span></span>'+
           (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-perfil="'+esc(u.usuario)+'" aria-label="Perfil de '+esc(u.usuario)+'">'+pfOpts(u)+'</select><button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
       (adm?'<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
       '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Perfil','<select id="ac-p" name="perfil">'+pfOpts({perfil:'escritorio'})+'</select>')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>':'')+
+      (adm&&pfx?perfisHTML(pfs):'')+
       '<form data-form="ac-senha" style="margin-top:10px"><h3>Trocar minha senha</h3><div class="two">'+fld('ac-atual','Senha atual','<input id="ac-atual" name="atual" type="password" autocomplete="current-password">')+fld('ac-nova','Senha nova','<input id="ac-nova" name="nova" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. Os outros computadores em que você entrou vão pedir a senha de novo.')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Trocar senha</button></div></form>';
   },function(){var b=$('#ac-box');if(b)b.innerHTML='<p class="muted small">Sem conexão com o servidor.</p>'});
+}
+/* ---------- perfis e permissões (só administrador, na nuvem) ---------- */
+function perfisHTML(pfs){
+  return '<h3 style="margin-top:16px">Perfis</h3><p class="hint">Cada perfil reúne as permissões de quem o usa. Administrador tem sempre tudo. Financeiro e Escritório vêm prontos e podem ser ajustados. A mudança vale na próxima ação de quem usa o perfil, sem precisar entrar de novo.</p><div class="small">'+
+    pfs.map(function(p){
+      var tag=p.id==='admin'?'':p.personalizado?' (personalizado)':p.alterado?' (alterado)':'';
+      var pode=p.id==='admin'?'Tudo, inclusive as configurações.':(p.permsNomes&&p.permsNomes.length?p.permsNomes.join(' · '):'Nenhuma permissão.');
+      var bt=p.id==='admin'?'':'<button type="button" class="btn sm" data-action="pf-edita" data-p="'+esc(p.id)+'">Editar</button>'+
+        (p.pronto&&p.alterado?'<button type="button" class="btn sm" data-action="pf-padrao" data-p="'+esc(p.id)+'">Voltar ao padrão</button>':'')+
+        (p.personalizado?'<button type="button" class="btn sm" data-action="pf-apaga" data-p="'+esc(p.id)+'">Excluir</button>':'');
+      return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(p.nome)+'</b>'+esc(tag)+' · '+(p.usuarios||0)+' usuário'+((p.usuarios||0)===1?'':'s')+'<br><span class="muted">Pode: '+esc(pode)+'</span></span>'+bt+'</div>';
+    }).join('')+'</div><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="pf-novo">Novo perfil</button></div>';
+}
+function pfById(id){return (S.acPerfis||[]).find(function(p){return p.id===id})}
+function modalPerfil(id){
+  var p=id?pfById(id):null;
+  if(id&&!p){toast('Perfil não encontrado. Atualize a tela.');return}
+  if(p&&p.id==='admin')return;
+  var tem=p?p.perms:['agenda.editar'],grupos={};
+  (S.acPermissoes||[]).forEach(function(x){(grupos[x.grupo]=grupos[x.grupo]||[]).push(x)});
+  var caixas=Object.keys(grupos).map(function(g){
+    return '<fieldset class="pf-grupo"><legend>'+esc(g)+'</legend>'+grupos[g].map(function(x){
+      return '<label><input type="checkbox" name="perm" value="'+esc(x.id)+'"'+(tem.indexOf(x.id)>=0?' checked':'')+'><span>'+esc(x.nome)+'</span></label>';
+    }).join('')+'</fieldset>';
+  }).join('');
+  openModal('<form data-form="perfil" data-id="'+esc(id||'')+'"><h2>'+(p?'Editar perfil':'Novo perfil')+'</h2>'+
+    (p&&p.usuarios?'<p class="lead small">'+p.usuarios+' usuário'+(p.usuarios===1?' usa':'s usam')+' este perfil. A mudança vale para '+(p.usuarios===1?'ele':'todos')+' na próxima ação.</p>':'')+
+    fld('f-pfn','Nome do perfil','<input id="f-pfn" name="nome" type="text" maxlength="60" required value="'+esc(p?p.nome:'')+'">',p?'':'Ex.: Montador, Projetista, Vendedor.')+
+    '<p class="small" style="margin:8px 0">Permissões</p>'+caixas+
+    actions('',p?'Salvar perfil':'Criar perfil')+'</form>');
+}
+function subPerfil(f){
+  var fd=formObj(f),id=f.dataset.id,nome=String(fd.get('nome')||'').trim(),perms=fd.getAll('perm');
+  if(!nome){toast('Informe o nome do perfil.');return false}
+  var r=id?cobrApi('PATCH','/api/perfis/'+encodeURIComponent(id),{nome:nome,perms:perms}):cobrApi('POST','/api/perfis',{nome:nome,perms:perms});
+  return r.then(function(j){if(!j)return false;toast(id?'Perfil salvo.':'Perfil criado. Escolha-o ao adicionar ou editar um usuário.');acessoCarregar();return true});
+}
+function perfilPadrao(id){
+  var p=pfById(id);if(!p)return;
+  if(!window.confirm('Voltar o perfil '+p.nome+' ao padrão? O nome e as permissões voltam a ser os do sistema.'))return;
+  cobrApi('PATCH','/api/perfis/'+encodeURIComponent(id),{padrao:true}).then(function(j){if(j){toast('Perfil de volta ao padrão.');acessoCarregar()}});
+}
+function perfilApaga(id){
+  var p=pfById(id);if(!p)return;
+  if(p.usuarios){toast('O perfil '+p.nome+' ainda é usado por '+p.usuarios+' usuário(s). Troque o perfil deles antes de excluir.',true);return}
+  if(!window.confirm('Excluir o perfil '+p.nome+'?'))return;
+  cobrApi('DELETE','/api/perfis/'+encodeURIComponent(id)).then(function(j){if(j){toast('Perfil excluído.');acessoCarregar()}});
 }
 function acessoNovo(f){
   var fd=formObj(f);
@@ -2452,15 +2523,26 @@ function eventos(o){
     if(p.instalacaoEm)ev.push({kind:'inst',ini:p.instalacaoEm,fim:isoAdd(p.instalacaoEm,Math.max(1,p.instalacaoDias||1)-1),p:p,cn:cn,hora:p.instalacaoHora||''});
     if(p.previsao)ev.push({kind:'ent',ini:p.previsao,fim:p.previsao,p:p,cn:cn});
   });
+  // compromissos manuais (visita, medição, reunião, feriado): com horário duram um dia; sem horário, de 1 a 60 dias
+  (S.compromissos||[]).forEach(function(c){
+    if(!c.data)return;
+    if(o.clienteId&&c.clienteId!==o.clienteId)return;
+    var d=Math.max(1,Math.floor(Number(c.dias)||1));
+    ev.push({kind:'comp',ini:c.data,fim:c.hora?c.data:isoAdd(c.data,d-1),c:c,cn:c.clienteId?nomeCliente(c.clienteId):'',hora:c.hora||''});
+  });
   if(!o.semFin&&modOn('financeiro'))S.projetos.forEach(function(p){
     if(o.clienteId&&p.clienteId!==o.clienteId)return;
     (p.parcelas||[]).forEach(function(x,i){if(!x.pagoEm&&x.vence)ev.push({kind:'pg',ini:x.vence,fim:x.vence,p:p,cn:nomeCliente(p.clienteId),x:x,i:i,bad:x.vence<todayISO()})});
   });
   return ev;
 }
-var ORD={inst:0,ent:1,prod:2,pg:3};
+var ORD={inst:0,comp:1,ent:2,prod:3,pg:4};
 function ordEv(a,b){return (ORD[a.kind]-ORD[b.kind])||String(a.hora||'').localeCompare(String(b.hora||''))}
 function evChip(e){
+  if(e.kind==='comp'){
+    var k=e.c,hr=k.hora?k.hora+(k.horaFim?'–'+k.horaFim:''):'';
+    return '<button class="ev k-comp" data-action="comp" data-id="'+esc(k.id)+'"><b>'+esc(hr?'Compromisso · '+hr:'Compromisso')+'</b><span>'+esc(k.titulo)+'</span>'+(e.cn?'<span>'+esc(e.cn)+'</span>':'')+'</button>';
+  }
   var p=e.p,label={prod:'Produção',inst:'Instalação'+(e.hora?' · '+e.hora:''),ent:'Entrega prevista',pg:(e.x&&e.x.tipo||'Parcela')+' · '+money(e.x&&e.x.valor)}[e.kind];
   return '<button class="ev k-'+e.kind+(e.bad?' bad':'')+'" data-action="'+(e.kind==='pg'?'pagamentos':'evento')+'" data-id="'+esc(p.id)+'"><b>'+esc(label)+'</b><span>'+esc(p.nome)+'</span><span>'+esc(e.cn)+'</span></button>';
 }
@@ -2469,6 +2551,7 @@ function agendaControls(){
     '<button class="btn sm" data-action="ag-view" data-v="semana" aria-pressed="'+(S.agView==='semana')+'">Semana</button>'+
     '<button class="btn sm" data-action="ag-view" data-v="cronograma" aria-pressed="'+(S.agView==='cronograma')+'">Cronograma</button></div>'+
     '<button class="btn sm" data-action="ag-prev">‹ Anterior</button><button class="btn sm" data-action="ag-hoje">Hoje</button><button class="btn sm" data-action="ag-next">Próxima ›</button>'+
+    (podeAgenda()?'<button class="btn sm primary" data-action="comp-novo">Novo compromisso</button>':'')+
     (S.downloads&&!window.KL_CAMPO?'<button class="btn sm" data-action="ag-csv">Baixar agenda (.csv)</button>':'')+
     (modOn('gcal')&&S.mcp&&S.canWrite?'<button class="btn sm" data-action="gcal-sync"'+(S.gcalRun?' disabled':'')+'>'+(S.gcalRun?'Sincronizando…':'Sincronizar Google Agenda')+'</button>':'')+'</div>';
 }
@@ -2479,9 +2562,10 @@ function viewSemana(){
   for(var i=0;i<7;i++){
     var iso=isoAdd(ini,i),d=parseISO(iso),dow=d.getDay();
     var list=ev.filter(function(e){return e.ini<=iso&&iso<=e.fim}).sort(ordEv);
-    h+='<div class="day'+(iso===hoje?' today':'')+(dow===0?' off':'')+'"><div class="day-h"><span>'+DOW[dow]+'</span><b>'+d.getDate()+'</b></div>'+list.map(evChip).join('')+'</div>';
+    var add=podeAgenda()?'<button type="button" class="day-add" data-action="comp-novo" data-d="'+iso+'" title="Novo compromisso" aria-label="Novo compromisso em '+fmtDate(iso).slice(0,5)+'">+</button>':'';
+    h+='<div class="day'+(iso===hoje?' today':'')+(dow===0?' off':'')+'"><div class="day-h"><span>'+DOW[dow]+'</span>'+add+'<b>'+d.getDate()+'</b></div>'+list.map(evChip).join('')+'</div>';
   }
-  h+='</div>'+semData()+'<div class="legend"><span><i style="background:var(--prod-bar)"></i>Produção</span><span><i style="background:var(--inst-bar)"></i>Instalação</span><span><i style="background:var(--fin-bar)"></i>Entrega prevista</span>'+(modOn('financeiro')&&!window.KL_CAMPO?'<span><i style="background:var(--orc-bar)"></i>Parcela a receber</span><span><i style="background:var(--bad)"></i>Parcela vencida</span>':'')+'</div>';
+  h+='</div>'+semData()+'<div class="legend"><span><i style="background:var(--prod-bar)"></i>Produção</span><span><i style="background:var(--inst-bar)"></i>Instalação</span><span><i style="background:var(--fin-bar)"></i>Entrega prevista</span>'+(window.KL_CAMPO?'':'<span><i style="background:var(--ink-2)"></i>Compromisso</span>')+(modOn('financeiro')&&!window.KL_CAMPO?'<span><i style="background:var(--orc-bar)"></i>Parcela a receber</span><span><i style="background:var(--bad)"></i>Parcela vencida</span>':'')+'</div>';
   return h;
 }
 function semData(){
@@ -2549,6 +2633,67 @@ async function subAgendar(f){
   if(okA)gcalSoon(id);
   return okA;
 }
+/* ---------- compromissos manuais da agenda ---------- */
+function compById(id){return (S.compromissos||[]).find(function(x){return x.id===id})}
+function compProjOpts(clienteId,sel){
+  var L=S.projetos.filter(function(p){return !clienteId||p.clienteId===clienteId}).sort(porNome);
+  return opt('','Sem projeto',!sel)+L.map(function(p){return opt(p.id,p.nome+(clienteId?'':' · '+nomeCliente(p.clienteId)),p.id===sel)}).join('');
+}
+function compEndCliente(id){var c=id?S.clientes.find(function(x){return x.id===id}):null;return c?enderecoCompleto(c):''}
+function modalCompromisso(id,dataIni){
+  var c=id?compById(id):null;
+  if(id&&!c){toast('Este compromisso foi excluído.');return}
+  var v=c||{data:dataIni||todayISO(),dias:1},ro=!podeAgenda();
+  var cs=S.clientes.slice().sort(porNome);
+  var cliOpts=opt('','Sem cliente',!v.clienteId)+cs.map(function(x){return opt(x.id,x.nome,x.id===v.clienteId)}).join('');
+  if(v.clienteId&&!cs.some(function(x){return x.id===v.clienteId}))cliOpts+=opt(v.clienteId,'Cliente removido',true);
+  openModal('<form data-form="compromisso" data-id="'+esc(id||'')+'"><h2>'+(c?(ro?'Compromisso':'Editar compromisso'):'Novo compromisso')+'</h2>'+
+    (c&&c.criadoPor?'<p class="lead small muted">Criado por '+esc(c.criadoPor)+(c.criadoEm?' em '+esc(fmtDate(String(c.criadoEm))):'')+'</p>':'')+
+    '<fieldset'+(ro?' disabled':'')+' style="border:0;padding:0;margin:0;min-width:0">'+
+    fld('f-kt','Título','<input id="f-kt" name="titulo" type="text" maxlength="120" required value="'+esc(v.titulo||'')+'">','Ex.: medição, visita técnica, reunião, feriado.')+
+    '<div class="two">'+fld('f-kd','Data','<input id="f-kd" name="data" type="date" required value="'+esc(v.data||'')+'">')+
+    fld('f-kn','Dias','<input id="f-kn" name="dias" type="number" min="1" max="60" step="1" value="'+(Math.max(1,Math.floor(Number(v.dias)||1)))+'">','Sem horário, pode durar até 60 dias.')+'</div>'+
+    '<div class="two">'+fld('f-kh','Início','<input id="f-kh" name="hora" type="time" value="'+esc(v.hora||'')+'">','Em branco: o dia inteiro.')+
+    fld('f-kf','Fim','<input id="f-kf" name="horaFim" type="time" value="'+esc(v.horaFim||'')+'">')+'</div>'+
+    '<div class="two">'+fld('f-kc','Cliente','<select id="f-kc" name="clienteId">'+cliOpts+'</select>')+
+    fld('f-kp','Projeto','<select id="f-kp" name="projetoId">'+compProjOpts(v.clienteId||'',v.projetoId||'')+'</select>')+'</div>'+
+    fld('f-ke','Endereço','<input id="f-ke" name="endereco" type="text" maxlength="300" value="'+esc(v.endereco||'')+'" data-auto="'+esc(c?'':compEndCliente(v.clienteId))+'">','Ao escolher o cliente, vem o endereço dele.')+
+    fld('f-ko','Observação','<textarea id="f-ko" name="obs" rows="3" maxlength="2000">'+esc(v.obs||'')+'</textarea>')+
+    '</fieldset>'+
+    (ro?'<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>':
+      actions(c?'<button type="button" class="btn danger" data-action="del" data-kind="compromisso" data-id="'+esc(c.id)+'">Excluir compromisso</button>':'',c?'Salvar':'Criar compromisso'))+'</form>');
+}
+// cliente trocado: refaz a lista de projetos e, se o endereço ainda é o que veio do cliente (ou está vazio), troca
+function compClienteMudou(sel){
+  var ps=$('#f-kp'),pe=$('#f-ke');
+  if(ps){var atual=ps.value,pj=projById(atual);ps.innerHTML=compProjOpts(sel.value,pj&&pj.clienteId===sel.value?atual:'')}
+  if(pe){var novo=compEndCliente(sel.value);if(!pe.value||pe.value===pe.dataset.auto)pe.value=novo;pe.dataset.auto=novo}
+}
+async function subCompromisso(f){
+  if(!podeAgenda()){toast('Seu perfil não cria nem altera compromissos da agenda.');return false}
+  var fd=formObj(f),id=f.dataset.id;
+  var d={titulo:String(fd.get('titulo')||'').trim().replace(/\s+/g,' '),data:fd.get('data')||'',hora:fd.get('hora')||'',horaFim:fd.get('horaFim')||'',
+    dias:Math.floor(num(fd.get('dias'))||1),clienteId:fd.get('clienteId')||'',projetoId:fd.get('projetoId')||'',
+    endereco:String(fd.get('endereco')||'').trim(),obs:String(fd.get('obs')||'').trim()};
+  if(!d.titulo){toast('Informe o título do compromisso.');return false}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d.data)){toast('Informe a data do compromisso.');return false}
+  if(d.horaFim&&!d.hora){toast('Informe o horário de início antes do horário de fim.');return false}
+  if(d.hora&&d.horaFim&&d.horaFim<=d.hora){toast('O horário de fim precisa ser depois do início.');return false}
+  if(d.dias<1||d.dias>60){toast('Duração: de 1 a 60 dias.');return false}
+  if(d.hora&&d.dias>1){toast('Compromisso com horário dura um dia só. Deixe 1 dia ou apague o horário.');return false}
+  var pj=d.projetoId?projById(d.projetoId):null;
+  if(pj&&!d.clienteId)d.clienteId=pj.clienteId;
+  if(pj&&pj.clienteId!==d.clienteId){toast('O projeto escolhido é de outro cliente.');return false}
+  // ligação com cliente ou projeto que não existe mais: não reenvia (o servidor recusaria)
+  var c=id?compById(id):null;
+  if(c&&d.clienteId===c.clienteId&&!S.clientes.some(function(x){return x.id===d.clienteId}))delete d.clienteId;
+  if(c&&d.projetoId===c.projetoId&&d.projetoId&&!pj)delete d.projetoId;
+  var ok;
+  if(c)ok=await save(function(){return db.doc('compromissos/'+id).update(d)},'Compromisso salvo.');
+  else{var ref=db.collection('compromissos').doc();id=ref.id;d.criadoEm=todayISO();ok=await save(function(){return ref.set(d)},'Compromisso criado.')}
+  if(ok&&id)gcalSoon('k:'+id);
+  return ok;
+}
 function cronPanelHTML(d){
   if(!modOn('agenda'))return '';
   var fila=filaLista(),L=d.projs.filter(function(p){return p.status==='producao'||p.status==='instalacao'}).sort(function(a,b){return filaKey(a).localeCompare(filaKey(b))});
@@ -2565,12 +2710,17 @@ function cronPanelHTML(d){
   });
   return h+'</section>';
 }
-function csvEscape(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"'}
+function csvEscape(v){var t=String(v==null?'':v);if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'}
 function usDate(iso){var p=iso.split('-');return p[1]+'/'+p[2]+'/'+p[0]}
 function agendaCSV(ev){
   ev.sort(function(a,b){return a.ini.localeCompare(b.ini)});
   var rows=[['Subject','Start Date','End Date','All Day Event','Description','Location']];
   ev.forEach(function(e){
+    if(e.kind==='comp'){
+      var k=e.c,kc=k.clienteId?S.clientes.find(function(x){return x.id===k.clienteId}):null;
+      rows.push([prefixoAgenda()+' · '+k.titulo+(e.cn?' ('+e.cn+')':'')+(k.hora?' às '+k.hora:''),usDate(e.ini),usDate(e.fim),'True',k.obs||'',k.endereco||(kc&&kc.endereco)||'']);
+      return;
+    }
     var base={prod:'Produção',inst:'Instalação',ent:'Entrega prevista'}[e.kind];
     var c=S.clientes.find(function(x){return x.id===e.p.clienteId});
     rows.push([prefixoAgenda()+' · '+base+': '+e.p.nome+' ('+e.cn+')'+(e.hora?' às '+e.hora:''),usDate(e.ini),usDate(e.fim),'True','Material: '+(e.p.material||'não informado'),(c&&c.endereco)||'']);
@@ -2659,6 +2809,50 @@ async function gcalProjeto(p){
   }
   return {n:n,falhas:falhas,err:lastErr};
 }
+// compromisso manual no Google Agenda: um evento por compromisso (id e hash guardados em compromisso.gcal)
+function gcalCompDesired(k){
+  if(!modOn('gcal')||!k||!k.data||!k.titulo)return null;
+  var cn=k.clienteId?nomeCliente(k.clienteId):'',pj=k.projetoId?projById(k.projetoId):null;
+  var desc=(cn?'Cliente: '+cn+'\n':'')+(pj?'Projeto: '+pj.nome+'\n':'')+(k.obs?k.obs+'\n':'')+'\nLançado pelo app Gestão '+prefixoAgenda()+'.';
+  var ev={summary:prefixoAgenda()+' · '+k.titulo+(cn?' ('+cn+')':''),description:desc,location:k.endereco||''};
+  if(k.hora){
+    var fim=k.horaFim;
+    if(!fim){var hh=Number(k.hora.slice(0,2))+1;fim=hh<24?('0'+hh).slice(-2)+k.hora.slice(2,5):'23:59'}
+    ev.startTime=k.data+'T'+k.hora.slice(0,5)+':00';ev.endTime=k.data+'T'+fim.slice(0,5)+':00';ev.allDay=false;
+  }else{var d=Math.max(1,Math.floor(Number(k.dias)||1));ev.startTime=k.data+'T00:00:00';ev.endTime=isoAdd(k.data,d)+'T00:00:00';ev.allDay=true}
+  return ev;
+}
+async function gcalComp(k){
+  var w=gcalCompDesired(k),old=k.gcal||{},cal=S.cfg.gcal.calendarId||'',oldCal=old.cal||'',id=old.id||null;
+  var n={criou:0,atualizou:0,apagou:0},neu=null,falhas=0,lastErr=null;
+  try{
+    if(id&&oldCal!==cal){ // trocou de agenda: apaga na antiga
+      try{await S.mcp.callTool(GC,'delete_event',Object.assign({eventId:id,notificationLevel:'NONE'},oldCal?{calendarId:oldCal}:{}))}catch(e){if(!(e&&e.code==='tool_error'))throw e}
+      id=null;n.apagou++;
+    }
+    if(w&&!id){
+      var r=await S.mcp.callTool(GC,'create_event',Object.assign({notificationLevel:'NONE'},w,cal?{calendarId:cal}:{}));
+      var x=gcalPayload(r),nid=x&&(x.id||x.eventId);
+      if(!nid)throw {code:'upstream_error'};
+      neu={cal:cal,id:nid,h:gcalHash(w)};n.criou++;
+    }else if(w&&id){
+      if(old.h===gcalHash(w)&&oldCal===cal)neu={cal:cal,id:id,h:old.h};
+      else{await S.mcp.callTool(GC,'update_event',Object.assign({eventId:id,notificationLevel:'NONE'},w,cal?{calendarId:cal}:{}));neu={cal:cal,id:id,h:gcalHash(w)};n.atualizou++}
+    }else if(!w&&id){
+      try{await S.mcp.callTool(GC,'delete_event',Object.assign({eventId:id,notificationLevel:'NONE'},cal?{calendarId:cal}:{}))}catch(e){if(!(e&&e.code==='tool_error'))throw e}
+      n.apagou++;
+    }
+  }catch(e){falhas++;lastErr=e;neu=k.gcal||null} // falhou: guarda o que já estava e tenta de novo na próxima
+  if(JSON.stringify(neu)!==JSON.stringify(k.gcal||null)&&db){
+    try{await db.doc('compromissos/'+k.id).update({gcal:neu})}catch(e){falhas++;lastErr=lastErr||e}
+  }
+  return {n:n,falhas:falhas,err:lastErr};
+}
+// antes de excluir o compromisso: tira o evento do Google (se não der, o compromisso é excluído assim mesmo)
+async function gcalApagaComp(k){
+  if(!S.mcp||!k||!k.gcal||!k.gcal.id)return;
+  try{await S.mcp.callTool(GC,'delete_event',Object.assign({eventId:k.gcal.id,notificationLevel:'NONE'},k.gcal.cal?{calendarId:k.gcal.cal}:{}))}catch(e){}
+}
 var gcalTimer=null;
 function gcalSoon(id){
   if(!modOn('gcal')||!S.mcp||!S.canWrite)return;
@@ -2677,6 +2871,14 @@ async function gcalReconcile(ids,manual){
       var cur=projById(p.id)||p,r=await gcalProjeto(cur);
       tot.criou+=r.n.criou;tot.atualizou+=r.n.atualizou;tot.apagou+=r.n.apagou;falhas+=r.falhas;err=err||r.err;
       if(err&&/^(needs_reauth|server_not_connected|selection_required|not_in_manifest|approval_required|consent_required|blocked_by_policy)$/.test(err.code))break;
+    }
+    var GRAVE=/^(needs_reauth|server_not_connected|selection_required|not_in_manifest|approval_required|consent_required|blocked_by_policy)$/;
+    var K=(err&&GRAVE.test(err.code))?[]:(S.compromissos||[]).filter(function(k){return !ids||ids.indexOf('k:'+k.id)>=0});
+    for(var kk of K){
+      var ck=compById(kk.id);if(!ck)continue; // excluído durante a sincronização
+      var rk=await gcalComp(ck);
+      tot.criou+=rk.n.criou;tot.atualizou+=rk.n.atualizou;tot.apagou+=rk.n.apagou;falhas+=rk.falhas;err=err||rk.err;
+      if(err&&GRAVE.test(err.code))break;
     }
   }catch(e){falhas++;err=e}
   S.gcalRun=false;
@@ -3211,7 +3413,7 @@ async function init(){
   renderControls();
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');avisosServidor()}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');avisosServidor()}
   render();
 }
 init();

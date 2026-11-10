@@ -8,7 +8,7 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos'];
   var CHAVE = 'kl_demo_v4';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
@@ -93,7 +93,12 @@
     };
     maisDados(cli, proj, oc);
     var compras = comprasEx(proj);
-    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, notasFiscais: notasFiscaisEx(), contasPagar: contasEx(compras.notas),
+    var comp = {
+      k1: { titulo: 'Medição no apartamento', data: dia(1), hora: '09:00', horaFim: '10:00', clienteId: 'c2', obs: 'Levar trena a laser e fotos do projeto.', criadoEm: dia(-2) },
+      k2: { titulo: 'Visita ao fornecedor de ferragens', data: dia(3), hora: '14:30', criadoEm: dia(-1) },
+      k3: { titulo: 'Fábrica fechada (manutenção da seccionadora)', data: dia(8), dias: 2, criadoEm: dia(-3) }
+    };
+    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, notasFiscais: notasFiscaisEx(), contasPagar: contasEx(compras.notas), compromissos: comp,
       config: { geral: { mod: { fiscal: true }, wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
   }
 
