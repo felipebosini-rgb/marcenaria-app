@@ -41,7 +41,7 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
 const SO_SERVIDOR = ['notasFiscais', 'chavesOp'];
@@ -109,15 +109,17 @@ if (NUVEM && soDigitos(cfg.chaveCampo).length < 12) {
   console.log('Chave nova dos celulares para a nuvem (12 números). Veja em Configurações → Celulares e passe aos marceneiros.');
 }
 // guarda também a versão anterior (config.json.bak) para recuperar se o arquivo se perder
+// devolve true quando o arquivo ficou gravado (ou já estava igual)
 function salvarConfig() {
   try {
     const texto = JSON.stringify(cfg, null, 2);
     let atual = null;
     try { atual = fs.readFileSync(CFG_ARQ, 'utf8'); } catch (e) { atual = null; }
-    if (atual === texto) return;
+    if (atual === texto) return true;
     if (atual) { try { JSON.parse(atual); gravarArquivoSeguro(CFG_ARQ + '.bak', atual); } catch (e) { /* atual ilegível: não vira cópia */ } }
     gravarArquivoSeguro(CFG_ARQ, texto);
-  } catch (e) { console.error('Erro ao gravar a configuração:', e.message); }
+    return true;
+  } catch (e) { console.error('Erro ao gravar a configuração:', e.message); return false; }
 }
 segredo.protegerTudo(cfg); // no Windows, cifra senhas que ainda estejam em texto
 // nota fiscal: instalação que já emitia ganha a tabela de impostos e a operação padrão (a nota de hoje sai igual)
@@ -127,7 +129,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -513,11 +515,48 @@ function recorte(doc, campos) {
 function paraCampo(coll, doc) {
   if (coll === 'clientes') return doc ? recorte(doc, CAMPO_CLIENTE) : null;
   if (coll === 'projetos') return doc && CAMPO_STATUS.includes(doc.status) ? recorte(doc, CAMPO_PROJETO) : null;
-  return undefined; // ocorrências, configurações, matérias-primas, notas (preços) e notas fiscais não vão para a obra
+  return undefined; // ocorrências, configurações, matérias-primas, notas (preços), notas fiscais e compromissos não vão para a obra
+}
+// compromisso manual da agenda (visita, medição, reunião, feriado): confere o documento como fica depois de gravado.
+// Devolve a mensagem do problema ou '' (tudo certo).
+const COMP_CAMPOS = ['titulo', 'data', 'hora', 'horaFim', 'dias', 'clienteId', 'projetoId', 'endereco', 'obs', 'gcal', 'criadoEm', 'criadoPor', 'v', 'id'];
+const dataIsoOk = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !isNaN(Date.parse(x + 'T12:00:00Z')) && new Date(x + 'T12:00:00Z').toISOString().slice(0, 10) === x;
+const horaOk = (x) => x == null || x === '' || (typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x));
+// `mudou`: campos que este pedido grava. Cliente e projeto só são conferidos quando mudam (excluir o cliente depois
+// não trava o compromisso, que mostra "Cliente removido").
+function compromissoProblema(doc, cols, mudou) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return 'Compromisso inválido.';
+  const extra = Object.keys(doc).find((k) => !COMP_CAMPOS.includes(k));
+  if (extra) return 'Campo desconhecido no compromisso: ' + extra.slice(0, 40) + '.';
+  const t = typeof doc.titulo === 'string' ? doc.titulo.trim() : '';
+  if (!t || t.length > 120) return 'Informe o título do compromisso (até 120 letras).';
+  if (!dataIsoOk(doc.data)) return 'Informe a data do compromisso.';
+  if (!horaOk(doc.hora) || !horaOk(doc.horaFim)) return 'Horário inválido (use HH:MM).';
+  if (doc.horaFim && !doc.hora) return 'Informe o horário de início antes do horário de fim.';
+  if (doc.hora && doc.horaFim && doc.horaFim <= doc.hora) return 'O horário de fim precisa ser depois do início.';
+  if (doc.dias != null && !(Number.isInteger(doc.dias) && doc.dias >= 1 && doc.dias <= 60)) return 'Duração: de 1 a 60 dias.';
+  if (doc.hora && doc.dias != null && doc.dias > 1) return 'Compromisso com horário dura um dia só.';
+  for (const [k, coll] of [['clienteId', 'clientes'], ['projetoId', 'projetos']]) {
+    const v = doc[k];
+    if (v == null || v === '' || (mudou && !mudou.includes(k))) continue;
+    if (typeof v !== 'string' || !cols[coll][v]) return k === 'clienteId' ? 'Cliente não encontrado.' : 'Projeto não encontrado.';
+  }
+  const pj = doc.projetoId ? cols.projetos[doc.projetoId] : null;
+  if (pj && doc.clienteId && (!mudou || mudou.includes('clienteId') || mudou.includes('projetoId')) && pj.clienteId !== doc.clienteId) return 'O projeto escolhido é de outro cliente.';
+  if (doc.endereco != null && (typeof doc.endereco !== 'string' || doc.endereco.length > 300)) return 'Endereço muito longo.';
+  if (doc.obs != null && (typeof doc.obs !== 'string' || doc.obs.length > 2000)) return 'Observação muito longa (até 2000 letras).';
+  if (doc.gcal != null) {
+    const g = doc.gcal;
+    if (typeof g !== 'object' || Array.isArray(g) || Object.keys(g).some((k) => !['cal', 'id', 'h'].includes(k))) return 'Dados do Google Agenda inválidos.';
+    if ((g.cal != null && (typeof g.cal !== 'string' || g.cal.length > 200)) || (g.id != null && (typeof g.id !== 'string' || g.id.length > 200)) || (g.h != null && (typeof g.h !== 'string' || g.h.length > 4000))) return 'Dados do Google Agenda inválidos.';
+  }
+  if (doc.criadoEm != null && doc.criadoEm !== '' && !dataIsoOk(doc.criadoEm)) return 'Data de criação inválida.';
+  if (doc.criadoPor != null && (typeof doc.criadoPor !== 'string' || doc.criadoPor.length > 60)) return 'Autor inválido.';
+  return '';
 }
 // só os clientes dos serviços em andamento vão para o celular
 function colsCampo(cols) {
-  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {} };
+  const r = { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {} };
   for (const id of Object.keys(cols.projetos)) { const d = paraCampo('projetos', cols.projetos[id]); if (d) r.projetos[id] = d; }
   for (const p of Object.values(r.projetos)) { const c = cols.clientes[p.clienteId]; if (c) r.clientes[p.clienteId] = recorte(c, CAMPO_CLIENTE); }
   return r;
@@ -752,7 +791,12 @@ setTimeout(verificarAuto, 60 * 1000);
 setInterval(verificarAuto, 3 * 3600 * 1000);
 
 // ---------- usuários e backup da nuvem ----------
-const acesso = NUVEM ? acessoMod.criar(DADOS, { adminUsuario: process.env.KLISTOCCH_ADMIN_USUARIO, adminSenha: process.env.KLISTOCCH_ADMIN_SENHA, adminNome: process.env.KLISTOCCH_ADMIN_NOME, avisar, perfis: () => cfg.perfis }) : null;
+const acesso = NUVEM ? acessoMod.criar(DADOS, { adminUsuario: process.env.KLISTOCCH_ADMIN_USUARIO, adminSenha: process.env.KLISTOCCH_ADMIN_SENHA, adminNome: process.env.KLISTOCCH_ADMIN_NOME, avisar, perfis: () => cfg.perfis, gravarPerfis: (lista) => {
+  // perfis mexem em permissão: se o arquivo não gravar, nada muda (nem na memória) e o administrador fica sabendo
+  const antes = cfg.perfis;
+  cfg.perfis = lista;
+  if (!salvarConfig()) { cfg.perfis = antes; throw new acessoMod.ErroAcesso('gravacao', 'Não consegui gravar os perfis no disco do servidor. Nada foi alterado: tente de novo.', 503); }
+} }) : null;
 if (NUVEM && !acesso.temUsuarios() && !acesso.problema()) console.error('\nNenhum usuário do escritório ainda. Defina KLISTOCCH_ADMIN_USUARIO e KLISTOCCH_ADMIN_SENHA (10 caracteres ou mais) no .env e ligue de novo.\n');
 const bkNuvem = NUVEM ? backupNuvem.criar({
   dados: DADOS, instancia: amb.INSTANCIA, destino: backupNuvem.destinoDoAmbiente(process.env), chave: segredo.chaveDe('backup'),
@@ -831,13 +875,18 @@ const server = http.createServer(async (req, res) => {
       const perms = permsDe(req, papelDe);
       const semPermissao = (mensagem) => json(res, 403, { erro: 'sem_permissao', mensagem: mensagem || 'Seu perfil de acesso não permite isso. Fale com o administrador.' });
       // ---------- usuários do escritório (nuvem) ----------
-      if (NUVEM && !campo && (p === '/api/sessao' || p === '/api/usuarios' || p.startsWith('/api/usuarios/') || p === '/api/senha')) {
+      if (NUVEM && !campo && (p === '/api/sessao' || p === '/api/usuarios' || p.startsWith('/api/usuarios/') || p === '/api/senha' || p === '/api/perfis' || p.startsWith('/api/perfis/'))) {
         try {
           if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin, perfil: req.usuario.perfil, perfilNome: req.usuario.perfilNome, perms: req.usuario.perms });
           if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: acesso.lista(), perfis: acesso.listaPerfis() });
           if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'DELETE') return json(res, 200, { usuarios: acesso.remover(decodeURIComponent(p.slice('/api/usuarios/'.length)), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'PATCH') return json(res, 200, { usuarios: acesso.alterar(decodeURIComponent(p.slice('/api/usuarios/'.length)), JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
+          // perfis e permissões: todos leem (para a tela mostrar), só o administrador grava (acesso confere)
+          if (p === '/api/perfis' && req.method === 'GET') return json(res, 200, { perfis: acesso.listaPerfis(), permissoes: acesso.listaPermissoes() });
+          if (p === '/api/perfis' && req.method === 'POST') return json(res, 200, { perfis: acesso.criarPerfil(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
+          if (p.startsWith('/api/perfis/') && req.method === 'PATCH') return json(res, 200, { perfis: acesso.alterarPerfil(decodeURIComponent(p.slice('/api/perfis/'.length)), JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
+          if (p.startsWith('/api/perfis/') && req.method === 'DELETE') return json(res, 200, { perfis: acesso.excluirPerfil(decodeURIComponent(p.slice('/api/perfis/'.length)), req.usuario.usuario) });
           if (p === '/api/senha' && req.method === 'POST') {
             const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
             return json(res, 200, await acesso.trocarSenha(req.usuario.usuario, m.atual, m.nova, acessoMod.cookies(req)[acessoMod.COOKIE]));
@@ -1189,6 +1238,8 @@ const server = http.createServer(async (req, res) => {
         if (!campo) {
           if (m.coll === 'contasPagar' && !perms.has('fin.pagar')) return semPermissao('Seu perfil não lança nem paga contas.');
           if (m.coll === 'notas' && regraVista(perms, 'notas') !== true) return semPermissao('Seu perfil não altera as notas de compra.');
+          // compromisso manual: só quem tem agenda.editar; a sincronização do Google (só o campo gcal) vale para quem sincroniza
+          if (m.coll === 'compromissos' && !perms.has('agenda.editar') && !(m.op === 'update' && Object.keys(m.data).length === 1 && 'gcal' in m.data)) return semPermissao('Seu perfil não cria nem altera compromissos da agenda.');
           // quem não vê o plano de pagamento (fin.receber) ou o custo do projeto (proj.custo, D28) não mexe neles: o que vier
           // é ignorado e o que está gravado fica (num set, os campos escondidos voltam do documento gravado)
           if (m.coll === 'projetos' && m.op !== 'delete') {
@@ -1224,6 +1275,18 @@ const server = http.createServer(async (req, res) => {
             if (!m.data.fotosAdd || !m.data.fotosAdd.length) return json(res, 403, { erro: 'campo_nao_permitido' });
             m.data = { fotosAdd: m.data.fotosAdd };
           }
+        }
+        if (m.coll === 'compromissos' && m.op !== 'delete') {
+          const atual = db.cols.compromissos[id];
+          if (m.op === 'update' && !atual) return json(res, 404, { erro: 'nao_encontrado', mensagem: 'Este compromisso foi apagado. Nada foi gravado.' });
+          // quem criou e quando: só o servidor decide (o que vier da tela é ignorado; o gravado fica)
+          m.data = Object.assign({}, m.data);
+          for (const k of ['id', 'v', 'criadoPor']) delete m.data[k];
+          if (atual) { delete m.data.criadoEm; if (m.op === 'set') { if (atual.criadoEm !== undefined) m.data.criadoEm = atual.criadoEm; if (atual.criadoPor !== undefined) m.data.criadoPor = atual.criadoPor; } }
+          else if (NUVEM && req.usuario) m.data.criadoPor = req.usuario.usuario;
+          const depois = m.op === 'set' ? Object.assign({}, m.data) : Object.assign({}, atual, m.data);
+          const problema = compromissoProblema(depois, db.cols, m.op === 'set' ? null : Object.keys(m.data));
+          if (problema) return json(res, 422, { erro: 'compromisso', mensagem: problema });
         }
         if (m.coll === 'projetos') {
           const atual = db.cols.projetos[id];
