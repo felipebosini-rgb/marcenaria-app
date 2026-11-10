@@ -897,7 +897,7 @@ function modalCliente(id){
     fld('f-bai','Bairro','<input id="f-bai" name="bairro" type="text" value="'+esc(v.bairro)+'">')+'</div>'+
     '<div class="two">'+fld('f-cid','Cidade','<input id="f-cid" name="cidade" type="text" value="'+esc(v.cidade)+'">')+
     fld('f-uf','UF','<select id="f-uf" name="uf"><option value="">—</option>'+uf.map(function(x){return opt(x,x,v.uf===x)}).join('')+'</select>')+'</div>'+
-    fld('f-ibge','Código IBGE da cidade','<input id="f-ibge" name="codIbge" type="text" inputmode="numeric" maxlength="7" value="'+esc(v.codIbge)+'">','7 números (Curitiba 4106902). "Buscar CEP" preenche sozinho. A nota fiscal precisa dele.')+
+    fld('f-ibge','Código IBGE da cidade','<input id="f-ibge" name="codIbge" type="text" inputmode="numeric" maxlength="7" value="'+esc(v.codIbge)+'">','7 números. "Buscar CEP" preenche sozinho. A nota fiscal precisa dele.')+
     '<h3 class="fs-h">Comercial</h3>'+
     '<label class="chk"><input type="checkbox" id="f-ind" name="indicacao"'+(v.indicacao?' checked':'')+'> Veio por indicação</label>'+
     '<div id="w-ind"'+(v.indicacao?'':' hidden')+'>'+fld('f-indby','Indicado por','<input id="f-indby" name="indicadoPor" type="text" value="'+esc(v.indicadoPor)+'">')+'</div>'+
@@ -1393,7 +1393,7 @@ function viewConfig(){
   var h='<div class="cfg"><h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que a marcenaria vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
     mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Boletos pelo Asaas ou direto no Sicredi (configure abaixo). Sicoob: A implementar.')+
     mod('agenda','Agenda e cronograma da fábrica','Agenda da semana com produção, instalações e entregas, cronograma da fábrica em semanas e fila de produção. Monta o cronograma de cada cliente.')+
-    (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel por um provedor (Focus NFe ou Nuvem Fiscal) ou direto na SEFAZ do Paraná, com DANFE, cancelamento e carta de correção. Os padrões fiscais são sugestões: confirme com o contador.'))+
+    (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel por um provedor (Focus NFe ou Nuvem Fiscal), para empresa de qualquer estado, com DANFE, cancelamento e carta de correção. Os padrões fiscais são sugestões: confirme com o contador.'))+
     mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
   if(m.gcal)h+=gcalCfgHTML();
@@ -1843,7 +1843,7 @@ function nfLinhaNota(n){
   var acoes='';
   if(n.status==='autorizada'||n.status==='cancelada')acoes+='<button type="button" class="btn sm" data-action="nf-danfe" data-ch="'+esc(n.id)+'">DANFE</button><button type="button" class="btn sm" data-action="nf-xml" data-ch="'+esc(n.id)+'">Baixar XML</button>';
   if(n.status==='autorizada')acoes+='<button type="button" class="btn sm" data-action="nf-mostra" data-alvo="nf-cce">Carta de correção</button><button type="button" class="btn sm" data-action="nf-mostra" data-alvo="nf-canc">Cancelar nota</button>';
-  if(n.status==='enviando')acoes+='<button type="button" class="btn sm" data-action="nf-consultar" data-ch="'+esc(n.id)+'">'+(n.provedor?'Consultar no provedor':'Consultar na SEFAZ')+'</button>';
+  if(n.status==='enviando')acoes+='<button type="button" class="btn sm" data-action="nf-consultar" data-ch="'+esc(n.id)+'">'+(n.provedor?'Consultar no provedor':'Ver o que fazer')+'</button>';
   var ev=(n.eventos||[]).map(function(e){return '<li>'+(e.tipo==='cancelamento'?'Cancelada':'Carta de correção '+e.sequencia)+' em '+new Date(e.em).toLocaleString('pt-BR')+(e.correcao?': '+esc(e.correcao):'')+(e.justificativa?': '+esc(e.justificativa):'')+'</li>'}).join('');
   return '<div class="banner" style="display:block"><div><b>NF-e nº '+esc(n.numero)+' série '+esc(n.serie)+'</b> '+badge(NF_CLS[n.status]||'neutral',NF_ST[n.status]||n.status)+(n.ambiente===2?' '+badge('warn','Homologação'):'')+
     ' <span class="small muted">'+money(n.valor)+(n.emitidaEm?' · '+fmtDate(n.emitidaEm.slice(0,10)):'')+(n.protocolo?' · protocolo '+esc(n.protocolo):'')+'</span></div>'+
@@ -1867,7 +1867,7 @@ function nfDesenha(pid,r){
   var L=notasDoProjeto(pid),aberta=L.find(function(x){return x.status==='autorizada'||x.status==='enviando'});
   var h=L.map(nfLinhaNota).join('');
   if(aberta&&aberta.status==='enviando'){
-    h+='<p class="hint">'+(aberta.provedor?'O provedor ainda não confirmou esta nota; o Klistocch confere sozinho a cada minuto. "Enviar de novo" primeiro pergunta ao provedor e só reenvia a mesma nota (mesmo número) se ela não tiver chegado.':'A SEFAZ ainda não confirmou esta nota. "Enviar de novo" manda a mesma nota (mesmo número): se ela já tinha chegado, o sistema só busca a autorização.')+'</p>'+
+    h+='<p class="hint">'+(aberta.provedor?'O provedor ainda não confirmou esta nota; o Klistocch confere sozinho a cada minuto. "Enviar de novo" primeiro pergunta ao provedor e só reenvia a mesma nota (mesmo número) se ela não tiver chegado.':'Esta nota foi enviada pelo modo antigo (direto na SEFAZ) e ficou sem resposta. Veja a chave no portal da NF-e: se estiver autorizada, use "Importar XML autorizado"; se não, inutilize o número e emita de novo.')+'</p>'+
       '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="btn primary" data-action="nf-emitir" data-id="'+esc(pid)+'">Enviar de novo</button></div>';
     c.innerHTML=h;return;
   }
@@ -1880,7 +1880,7 @@ function nfDesenha(pid,r){
   h+='<form data-form="nota" data-id="'+esc(pid)+'">'+
     '<div class="two"><div><div class="small muted">Emitente</div><div><b>'+esc(r.emitente.razaoSocial||'—')+'</b><br><span class="small">CNPJ '+esc(fmtDoc(r.emitente.cnpj||''))+' · IE '+esc(r.emitente.ie||'—')+'</span></div></div>'+
     '<div><div class="small muted">Cliente</div><div><b>'+esc(d.nome)+'</b><br><span class="small">'+(d.tipo==='PJ'?'CNPJ ':'CPF ')+esc(fmtDoc(d.documento||''))+' · '+(IND[d.indIe]||'')+(d.indFinal===0?' · compra para revenda':' · consumidor final')+'<br>'+esc([en.logradouro,en.numero].filter(Boolean).join(', '))+' · '+esc(en.bairro)+' · '+esc(en.municipio)+'/'+esc(en.uf)+'</span></div></div></div>'+
-    fld('nf-cmun','Código IBGE da cidade do cliente','<input id="nf-cmun" name="codMunicipio" type="text" inputmode="numeric" maxlength="7" value="'+esc(en.codMunicipio)+'">','Curitiba é 4106902. Fica guardado no cadastro do cliente.')+
+    fld('nf-cmun','Código IBGE da cidade do cliente','<input id="nf-cmun" name="codMunicipio" type="text" inputmode="numeric" maxlength="7" value="'+esc(en.codMunicipio)+'">','7 números ("Buscar CEP" no cadastro do cliente preenche). Fica guardado no cadastro do cliente.')+
     ((r.operacoes||[]).length>1?fld('nf-op','Operação fiscal','<select id="nf-op" name="operacaoId">'+r.operacoes.map(function(o){return opt(o.id,o.nome+(o.padrao?' (padrão)':''),r.operacao&&r.operacao.id===o.id)}).join('')+'</select>','Muda a natureza da operação e os CFOP (Configurações → Nota fiscal eletrônica → Operações fiscais e impostos).'):'')+
     (r.operacao&&r.operacao.sinal?'<div class="fc-chk s-'+r.operacao.sinal+'"><span class="fc-sinal s-'+r.operacao.sinal+'"></span>Operação <b>'+esc(r.operacao.nome)+'</b>: '+esc(FC_SINAL[r.operacao.sinal]||'')+(r.operacao.sinal==='vermelho'?' (o que falta está em "Antes de emitir")':'')+'.'+(r.operacao.observacao?'<div class="small">'+esc(r.operacao.observacao)+'</div>':'')+((r.operacao.avisos||[]).length?'<ul>'+r.operacao.avisos.map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul>':'')+'</div>':'')+
     '<h3 style="margin:14px 0 6px">Itens</h3><div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Descrição</th><th>NCM</th><th class="r">Qtd.</th><th class="r">Valor unitário (R$)</th><th></th></tr></thead><tbody id="nf-its">'+L2.map(function(x,i){return nfItRow(x,i)}).join('')+'</tbody></table></div>'+
@@ -1942,7 +1942,7 @@ async function subNota(f){
 }
 function nfResultado(n){
   if(n.status==='autorizada')toast('NF-e nº '+n.numero+' autorizada.');
-  else if(n.status==='enviando')toast(n.provedor?'O provedor ainda está processando. O Klistocch confere sozinho a cada minuto.':'A SEFAZ ainda não respondeu. Use "Consultar na SEFAZ" ou "Enviar de novo".',true);
+  else if(n.status==='enviando')toast(n.provedor?'O provedor ainda está processando. O Klistocch confere sozinho a cada minuto.':'Nota do modo antigo sem resposta: veja a chave no portal da NF-e e importe o XML autorizado, ou inutilize o número.',true);
   else toast('SEFAZ '+(n.cStat||'')+': '+(n.xMotivo||NF_ST[n.status]||'')+(n.dica?' — '+n.dica:''),true);
 }
 function nfAcao(a,el){
@@ -1960,8 +1960,8 @@ function nfAcao(a,el){
 
 function fiscalCfgHTML(){
   var t=function(id,l,attr,hint){return fld(id,l,'<input id="'+id+'" type="text" '+(attr||'')+'>',hint)};
-  return '<h2>Nota fiscal eletrônica (NF-e)</h2><div class="banner"><span>A NF-e do móvel sai por um provedor (Focus NFe ou Nuvem Fiscal), que guarda o certificado A1, assina e fala com a SEFAZ, ou direto na SEFAZ do Paraná. As tabelas abaixo (operações com o CFOP, impostos com o CSOSN, NCM e textos) começam com sugestões para marcenaria no Simples Nacional: <b>confirme com o contador</b> antes de usar em produção. '+(naNuvem()?'':'Configure pelo computador do servidor.')+'</span></div>'+
-    '<div id="fc-box"><h3>Como a nota é emitida</h3><div class="two">'+fld('fc-prov','Modo de emissão','<select id="fc-prov">'+opt('','Escolha')+opt('focus','Focus NFe (API)')+opt('nuvemfiscal','Nuvem Fiscal (API)')+opt('sefaz','Direto na SEFAZ (sem provedor)')+'</select>')+'<p class="hint" id="fc-prov-d" style="align-self:end"></p></div>'+
+  return '<h2>Nota fiscal eletrônica (NF-e)</h2><div class="banner"><span>A NF-e do móvel sai por um provedor (Focus NFe ou Nuvem Fiscal), que guarda o certificado A1, assina e fala com a SEFAZ do estado da empresa. As tabelas abaixo (operações com o CFOP, impostos com o CSOSN, NCM e textos) começam com sugestões para marcenaria no Simples Nacional: <b>confirme com o contador</b> antes de usar em produção. '+(naNuvem()?'':'Configure pelo computador do servidor.')+'</span></div>'+
+    '<div id="fc-box"><h3>Como a nota é emitida</h3><div class="two">'+fld('fc-prov','Modo de emissão','<select id="fc-prov">'+opt('','Escolha')+opt('focus','Focus NFe (API)')+opt('nuvemfiscal','Nuvem Fiscal (API)')+'</select>')+'<p class="hint" id="fc-prov-d" style="align-self:end"></p></div>'+
     '<div id="fc-focus" hidden><div class="two">'+fld('fc-fo-h','Token de homologação (Focus)','<input id="fc-fo-h" type="password" autocomplete="off">','Painel da Focus → Empresas → sua empresa → Tokens.')+fld('fc-fo-p','Token de produção (Focus)','<input id="fc-fo-p" type="password" autocomplete="off">')+'</div>'+
       '<p class="hint">Na Focus, cadastre a empresa e envie o certificado A1 pelo painel deles. Cada ambiente tem o seu token.</p>'+
       '<div class="two">'+fld('fc-fo-w','Segredo do aviso (opcional)','<input id="fc-fo-w" type="password" autocomplete="off" spellcheck="false"> <button type="button" class="btn sm" data-action="fc-gerar-seg">Gerar segredo</button>','Pelo menos 32 letras e números. Para apagar, digite um traço (-).')+
@@ -1972,13 +1972,13 @@ function fiscalCfgHTML(){
     '<div class="two">'+t('fc-cnpj','CNPJ','inputmode="numeric" placeholder="00.000.000/0000-00"')+t('fc-ie','Inscrição estadual','inputmode="numeric"')+'</div>'+
     '<div class="two">'+t('fc-lgr','Rua','maxlength="60"')+t('fc-nro','Número','maxlength="10"')+'</div>'+
     '<div class="two">'+t('fc-cpl','Complemento','maxlength="60"')+t('fc-bai','Bairro','maxlength="60"')+'</div>'+
-    '<div class="two">'+t('fc-mun','Cidade','maxlength="60"')+t('fc-cmun','Código IBGE da cidade','inputmode="numeric" maxlength="7"','Curitiba: 4106902')+'</div>'+
+    '<div class="two">'+t('fc-mun','Cidade','maxlength="60"')+t('fc-cmun','Código IBGE da cidade','inputmode="numeric" maxlength="7"','7 números, da cidade da empresa')+'</div>'+
     '<div class="two">'+t('fc-cep','CEP','inputmode="numeric" maxlength="9"')+t('fc-fone','Telefone','inputmode="tel"')+'</div>'+
-    '<h3>Emissão</h3><div class="two">'+fld('fc-amb','Ambiente','<select id="fc-amb">'+opt('2','Homologação (teste, sem valor fiscal)')+opt('1','Produção (notas reais)')+'</select>')+fld('fc-cert','Certificado digital','<select id="fc-cert"><option value="">Cadastre em Certificado digital</option></select>')+'</div>'+
+    '<h3>Emissão</h3><div class="two">'+fld('fc-amb','Ambiente','<select id="fc-amb">'+opt('2','Homologação (teste, sem valor fiscal)')+opt('1','Produção (notas reais)')+'</select>')+'</div>'+
     '<div class="two">'+t('fc-serie','Série','inputmode="numeric" maxlength="3"')+t('fc-num','Próximo número','inputmode="numeric"','Só mude se já emitia NF-e em outro sistema.')+'</div>'+
     '<h3>NCM por tipo de móvel</h3><div class="two">'+t('fc-ncm-c','NCM cozinha','inputmode="numeric" maxlength="10"')+t('fc-ncm-d','NCM dormitório','inputmode="numeric" maxlength="10"')+'</div>'+
     '<div class="two">'+t('fc-ncm-o','NCM demais móveis','inputmode="numeric" maxlength="10"','O tipo sai do nome do projeto (cozinha, dormitório, quarto, closet…).')+'<span></span></div>'+
-    '<h3>Operações fiscais e impostos (ficha por operação)</h3><p class="hint">Cada operação é uma pasta com a natureza que vai na nota, três CFOP e as suas regras de impostos. O Klistocch escolhe o CFOP pelo cadastro do cliente: <b>no PR</b> usa o "dentro do PR" (5101); <b>em outro estado com inscrição estadual</b> usa o "contribuinte" (6101); <b>em outro estado sem IE ou isento</b> usa o "não contribuinte" (6107). A operação padrão vale quando a nota não escolhe outra (crie, por exemplo, "Venda com montagem" se o contador pedir).</p>'+
+    '<h3>Operações fiscais e impostos (ficha por operação)</h3><p class="hint">Cada operação é uma pasta com a natureza que vai na nota, três CFOP e as suas regras de impostos. O Klistocch escolhe o CFOP pelo cadastro do cliente: <b>no mesmo estado da empresa</b> usa o "dentro do estado" (5101); <b>em outro estado com inscrição estadual</b> usa o "contribuinte" (6101); <b>em outro estado sem IE ou isento</b> usa o "não contribuinte" (6107). A operação padrão vale quando a nota não escolhe outra (crie, por exemplo, "Venda com montagem" se o contador pedir).</p>'+
     '<p class="hint">Cada regra diz o CSOSN do ICMS e o CST do PIS/COFINS de um grupo de vendas, de uma data até outra (fim em branco = sem fim). Em cada nota vale a regra <b>mais específica</b> que esteja em vigor no dia: a da própria operação, depois a da UF do cliente, depois a do tipo de cliente; entre iguais, a de início mais recente. As <b>herdadas</b> (de antes da ficha por operação) valem para todas as operações. Duas regras para as mesmas vendas com datas que se cruzam não são aceitas: para mudar uma regra, ponha a data de fim na antiga e comece a nova no dia seguinte.<br>No Simples o ICMS, o PIS e a COFINS não aparecem na nota com valor: estão no DAS. <b>CSOSN 102</b> é o padrão; o <b>101</b> deixa o cliente que revende aproveitar o crédito de ICMS (informe a alíquota que o contador passar; ela sai com o texto obrigatório na nota); 103, 300 e 400 só se o contador pedir. Não há IPI na nota (NCM 9403 tem IPI zero) nem DIFAL (o Simples está dispensado, STF ADI 5464). O sinal de cada pasta (verde, amarelo, vermelho) confere o que está salvo: com vermelho a nota daquela operação não sai.</p>'+
     '<div id="fc-pastas"></div><div class="card-actions"><button type="button" class="btn sm" data-action="fc-op-add">+ Operação</button></div><div id="fc-herd"></div><p class="hint" id="fc-lin-st"></p>'+
     fld('fc-inf','Informações complementares','<textarea id="fc-inf" rows="2" maxlength="2000"></textarea>','Texto do Simples Nacional que vai em toda nota.')+
@@ -1991,7 +1991,6 @@ function fiscalModo(){
   var p=$('#fc-prov');if(!p)return;var m=p.value,M=(S.fcModos||{})[m];
   $('#fc-focus').hidden=m!=='focus';$('#fc-nuvem').hidden=m!=='nuvemfiscal';
   $('#fc-prov-d').textContent=M?M.descricao:'Escolha como as notas saem. O mais simples é um provedor (Focus NFe ou Nuvem Fiscal).';
-  var c=$('#fc-cert');if(c){var w=c.closest('.fld')||c.parentNode;if(w)w.hidden=m!=='sefaz'}
 }
 function fiscalPreenche(r){
   if(!$('#fc-box'))return;
@@ -2003,14 +2002,13 @@ function fiscalPreenche(r){
   S.fcListas=r.listas||{};S.fcFichas=r.fichas||{};S.fcOps=(r.operacoes||[]).map(function(o){return Object.assign({},o)});S.fcLinhas=(r.linhas||[]).map(function(l){return Object.assign({},l)});fcDesenha();
   fiscalModo();
   var e=r.emitente||{},en=e.endereco||{},pd=r.padroes||{},rt=r.responsavelTecnico||{},v=function(id,x){var el=$('#'+id);if(el)el.value=x==null?'':x};
+  S.fcUf=en.uf||''; // a UF da empresa vem do cadastro da empresa; aqui só é mantida ao gravar
   v('fc-rs',e.razaoSocial);v('fc-fan',e.fantasia);v('fc-cnpj',e.cnpj?fmtDoc(e.cnpj):'');v('fc-ie',e.ie);v('fc-lgr',en.logradouro);v('fc-nro',en.numero);v('fc-cpl',en.complemento);v('fc-bai',en.bairro);
   v('fc-mun',en.municipio);v('fc-cmun',en.codMunicipio);v('fc-cep',en.cep);v('fc-fone',en.fone);v('fc-amb',String(r.ambiente||2));v('fc-serie',r.serie);v('fc-num',r.proximoSeguro||r.proximoNumero);
   v('fc-ncm-c',(pd.ncm||{}).cozinha);v('fc-ncm-d',(pd.ncm||{}).dormitorio);v('fc-ncm-o',(pd.ncm||{}).outros);v('fc-inf',r.informacoesComplementares);
   v('fc-rt-cnpj',rt.cnpj?fmtDoc(rt.cnpj):'');v('fc-rt-cont',rt.contato);v('fc-rt-mail',rt.email);v('fc-rt-fone',rt.fone);
-  var sc=$('#fc-cert');if(sc)sc.innerHTML='<option value="">'+(r.certificados.length?'Escolha o certificado':'Cadastre em Certificado digital')+'</option>'+r.certificados.map(function(c){return opt(c.id,c.nome+(c.validade?' (vence '+fmtDate(c.validade)+')':''),c.id===r.certificado)}).join('');
   var st=[];
   if(!r.disponivel)st.push('A parte fiscal não carregou neste computador: atualize o Klistocch.');
-  if(r.certificadoInfo&&r.certificadoInfo.validade){var dias=diasEntre(todayISO(),r.certificadoInfo.validade);if(dias<0)st.push('O certificado venceu.');else if(dias<=30)st.push('O certificado vence em '+dias+' dias: renove com a certificadora.')}
   if(r.ambiente===2)st.push('Em homologação as notas não têm valor fiscal. Passe para produção quando o contador liberar e os testes derem certo.');
   $('#fc-st').textContent=st.join(' ');
   var pul=r.pulados||[];
@@ -2028,8 +2026,8 @@ function fiscalCarregar(){
 function fiscalDados(){
   var g=function(id){var el=$('#'+id);return el?el.value.trim():''},d=function(id){return g(id).replace(/\D/g,'')};
   var dn=function(id){return g(id).toUpperCase().replace(/[^0-9A-Z]/g,'')};
-  return {emitente:{razaoSocial:g('fc-rs'),fantasia:g('fc-fan'),cnpj:dn('fc-cnpj'),ie:g('fc-ie'),crt:1,endereco:{logradouro:g('fc-lgr'),numero:g('fc-nro'),complemento:g('fc-cpl'),bairro:g('fc-bai'),codMunicipio:d('fc-cmun'),municipio:g('fc-mun'),uf:'PR',cep:d('fc-cep'),fone:d('fc-fone')}},
-    ambiente:Number(g('fc-amb')||2),certificado:g('fc-cert'),serie:Number(g('fc-serie')||1),proximoNumero:Number(g('fc-num')||1),
+  return {emitente:{razaoSocial:g('fc-rs'),fantasia:g('fc-fan'),cnpj:dn('fc-cnpj'),ie:g('fc-ie'),crt:1,endereco:{logradouro:g('fc-lgr'),numero:g('fc-nro'),complemento:g('fc-cpl'),bairro:g('fc-bai'),codMunicipio:d('fc-cmun'),municipio:g('fc-mun'),uf:S.fcUf||'',cep:d('fc-cep'),fone:d('fc-fone')}},
+    ambiente:Number(g('fc-amb')||2),serie:Number(g('fc-serie')||1),proximoNumero:Number(g('fc-num')||1),
     padroes:{ncm:{cozinha:d('fc-ncm-c'),dormitorio:d('fc-ncm-d'),outros:d('fc-ncm-o')}},operacoes:fcLe().ops,linhas:S.fcLinhas,
     informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:dn('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')},
     provedor:g('fc-prov'),api:{focus:{tokenHomologacao:g('fc-fo-h'),tokenProducao:g('fc-fo-p'),webhookSegredo:g('fc-fo-w')},nuvemfiscal:{clientId:g('fc-nf-id'),clientSecret:g('fc-nf-sec')}}};
@@ -2082,7 +2080,7 @@ function fcDesenha(){
       (S.fcOps.length>1&&pr.length?'<p class="hint">Para remover esta operação, tire antes as regras dela.</p>':'');
     return '<details class="fc-pasta" data-op="'+k+'"'+(S.fcAbertas[o.id]?' open':'')+'><summary><span class="fc-sinal'+(sn?' s-'+sn:'')+'" title="'+esc(sn?FC_SINAL[sn]:'não conferida')+'"></span><b>'+esc(o.nome||'Operação sem nome')+'</b> <span class="small muted">CFOP '+esc([o.cfopInterna,o.cfopContribuinte,o.cfopNaoContribuinte].join(' / '))+'</span>'+(o.padrao?' <span class="badge ok">padrão</span>':'')+(sn?' <span class="badge '+(sn==='verde'?'ok':sn==='amarelo'?'warn':'bad')+'">'+FC_SINAL[sn]+'</span>':'')+'</summary><div class="fc-pasta-c">'+
       '<div class="two">'+inp('fc-o-nome',q+'-n','Nome',o.nome,'maxlength="60"')+inp('fc-o-nat',q+'-nat','Natureza da operação (na nota)',o.naturezaOperacao,'maxlength="60"')+'</div>'+
-      '<div class="fc-cfops">'+inp('fc-o-c5',q+'-c5','CFOP no PR',o.cfopInterna,'inputmode="numeric" maxlength="4"')+inp('fc-o-c6',q+'-c6','Outra UF, contribuinte',o.cfopContribuinte,'inputmode="numeric" maxlength="4"')+inp('fc-o-c7',q+'-c7','Outra UF, não contribuinte',o.cfopNaoContribuinte,'inputmode="numeric" maxlength="4"')+'</div>'+
+      '<div class="fc-cfops">'+inp('fc-o-c5',q+'-c5','Dentro do estado',o.cfopInterna,'inputmode="numeric" maxlength="4"')+inp('fc-o-c6',q+'-c6','Outra UF, contribuinte',o.cfopContribuinte,'inputmode="numeric" maxlength="4"')+inp('fc-o-c7',q+'-c7','Outra UF, não contribuinte',o.cfopNaoContribuinte,'inputmode="numeric" maxlength="4"')+'</div>'+
       fld(q+'-obs','Observação','<textarea class="fc-o-obs" id="'+q+'-obs" rows="2" maxlength="500">'+esc(o.observacao||'')+'</textarea>','Para o escritório e o contador (até 500 letras); não vai na nota.')+
       chk+'<div class="chips fc-abas" role="tablist">'+tab('icms','ICMS')+tab('pis','PIS/COFINS')+tab('ibs','IBS/CBS')+'</div>'+icms+pis+ibs+hd+ac+'</div></details>';
   }).join('');
@@ -2134,7 +2132,7 @@ function fiscalSalvar(el,testar){
     if(!testar){el.disabled=false;toast('Nota fiscal salva.');return}
     return nfApi('POST','/api/fiscal/status',{}).then(function(s){el.disabled=false;if(!s)return;
       if(s.provedor)toast(s.emOperacao?'Provedor respondeu: '+(s.xMotivo||'credenciais aceitas')+' ('+(s.ambiente===2?'homologação':'produção')+').':'Provedor: '+(s.xMotivo||'não aceitou as credenciais'),true);
-      else toast(s.emOperacao?'SEFAZ do Paraná respondeu: serviço em operação ('+(s.ambiente===2?'homologação':'produção')+').':'SEFAZ respondeu '+s.cStat+': '+s.xMotivo,true)});
+      else toast(s.xMotivo||'Escolha o provedor da nota.',true)});
   });
 }
 function fiscalInutilizar(el){

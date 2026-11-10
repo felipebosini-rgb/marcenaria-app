@@ -10,7 +10,7 @@
  *  - Cada linha diz o CSOSN do ICMS (101 com crédito; 102 sem crédito; 103, 300 e 400 se o contador pedir) e o CST de PIS e
  *    COFINS (49 outras saídas; 99, 07 e 08 como antes). No Simples não há IPI destacado: o NCM 9403 tem IPI 0 e o imposto
  *    vai dentro do DAS. PIS e COFINS também ficam no DAS: na nota só o CST, com base, alíquota e valor zerados.
- *  - OPERAÇÕES fiscais com id próprio (estrutura do SGPC) e uma padrão: natureza da operação e os três CFOP (dentro do PR,
+ *  - OPERAÇÕES fiscais com id próprio (estrutura do SGPC) e uma padrão: natureza da operação e os três CFOP (dentro do estado da empresa,
  *    outra UF a contribuinte, outra UF a não contribuinte). O escritório pode criar, por exemplo, "Venda com montagem".
  *  - DIFAL: NÃO entra. O Simples Nacional está dispensado do diferencial de alíquota na venda a consumidor de outra UF
  *    (STF, ADI 5464, que suspendeu a cláusula nona do Convênio ICMS 93/2015 para o Simples). A alíquota interestadual
@@ -173,7 +173,7 @@ function errosOperacao(o) {
   if (!/^[a-z0-9_-]{1,32}$/.test(o.id || '')) e.push(q + 'identificador inválido (letras minúsculas, números, - e _).');
   if (!o.nome) e.push(q + 'dê um nome.');
   if (!o.naturezaOperacao) e.push(q + 'informe a natureza da operação (vai na nota).');
-  if (!/^5\d{3}$/.test(o.cfopInterna || '')) e.push(q + 'o CFOP dentro do PR começa com 5 (ex.: 5101).');
+  if (!/^5\d{3}$/.test(o.cfopInterna || '')) e.push(q + 'o CFOP dentro do estado começa com 5 (ex.: 5101).');
   if (!/^6\d{3}$/.test(o.cfopContribuinte || '')) e.push(q + 'o CFOP para contribuinte de outra UF começa com 6 (ex.: 6101).');
   if (!/^6\d{3}$/.test(o.cfopNaoContribuinte || '')) e.push(q + 'o CFOP para não contribuinte de outra UF começa com 6 (ex.: 6107).');
   for (const c of [o.cfopInterna, o.cfopContribuinte, o.cfopNaoContribuinte]) if (/^\d{4}$/.test(c || '') && !CFOP_VENDA.includes(c)) e.push(q + 'o CFOP ' + c + ' não é de venda aceito na nota (aceitos: ' + CFOP_VENDA.join(', ') + ').');
@@ -276,7 +276,7 @@ const linhaForaDaData = (linhas, q) => !linhaVigente(linhas, q) && (linhas || []
 // para N/NE/CO/ES 7%; nos outros casos 12%. No Simples (CSOSN) não vai na nota: serve só para a explicação.
 const SUL_SUDESTE = ['SP', 'RJ', 'MG', 'PR', 'SC', 'RS'];
 const aliquotaInterestadual = (ufO, ufD, origem) => ([1, 2, 3, 8].includes(Number(origem)) ? 4 : SUL_SUDESTE.includes(ufO) && !SUL_SUDESTE.includes(ufD) ? 7 : 12);
-// CFOP pela operação e pelo destino: no PR → interna; outra UF com IE (indIEDest 1) → contribuinte; outra UF isento (2) ou não contribuinte (9) → não contribuinte
+// CFOP pela operação e pelo destino: no estado da empresa → interna; outra UF com IE (indIEDest 1) → contribuinte; outra UF isento (2) ou não contribuinte (9) → não contribuinte
 function escolherCfop(op, o) {
   const interna = o.ufDestino === o.ufEmitente;
   if (interna) return { cfop: op.cfopInterna, idDest: 1, motivo: 'Cliente no ' + o.ufDestino + ', mesma UF da empresa: venda dentro do estado (CFOP ' + op.cfopInterna + ').' };
@@ -308,7 +308,7 @@ function erroCfop(cfop, idDest, indIe) {
   if (!/^\d{4}$/.test(cfop || '')) return 'O CFOP tem 4 números.';
   const onde = ' Corrija na nota ou na operação em Configurações → Nota fiscal eletrônica.';
   if (!CFOP_VENDA.includes(cfop)) return 'O CFOP ' + cfop + ' não é de venda aceito na nota (aceitos: ' + CFOP_VENDA.join(', ') + '). Se o contador pedir outro, ele precisa entrar na lista do programa.' + onde;
-  if (idDest === 1 && cfop[0] !== '5') return 'Venda dentro do PR usa CFOP que começa com 5 (o ' + cfop + ' é de outra UF).' + onde;
+  if (idDest === 1 && cfop[0] !== '5') return 'Venda dentro do estado usa CFOP que começa com 5 (o ' + cfop + ' é de outra UF).' + onde;
   if (idDest === 2 && cfop[0] !== '6') return 'Venda para outra UF usa CFOP que começa com 6 (o ' + cfop + ' é de dentro do estado).' + onde;
   if (idDest === 2 && indIe === 1 && CFOP_CONTRIBUINTE[cfop]) return 'O CFOP ' + cfop + ' é de venda a quem não é contribuinte do ICMS, mas o cliente tem inscrição estadual (contribuinte). Use o ' + CFOP_CONTRIBUINTE[cfop] + '.' + onde;
   if (idDest === 2 && (indIe === 2 || indIe === 9) && CFOP_NAO_CONTRIBUINTE[cfop]) return 'O CFOP ' + cfop + ' é de venda a contribuinte do ICMS de outra UF, mas o cliente ' + (indIe === 2 ? 'é isento de inscrição estadual' : 'não tem inscrição estadual') + ' (não contribuinte). Use o ' + CFOP_NAO_CONTRIBUINTE[cfop] + '.' + onde;

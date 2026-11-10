@@ -412,7 +412,7 @@
     if (caminho.indexOf('/api/fiscal/') === 0 || caminho.indexOf('/api/financeiro/') === 0) return fiscalDemo(m, caminho, obj);
     return resp(404, { erro: 'rota' });
   }
-  // ---------- nota fiscal e financeiro simulados (o sistema instalado fala com a SEFAZ do Paraná) ----------
+  // ---------- nota fiscal e financeiro simulados (o sistema instalado emite pelo provedor: Focus NFe ou Nuvem Fiscal) ----------
   var fiscalCfg = { disponivel: true, ambiente: 1, serie: 1, proximoNumero: 42, certificado: 'sicoob-klistocch', certificadoInfo: { nome: 'sicoob-klistocch', validade: dia(240), cnpj: '11222333000181' },
     emitente: { razaoSocial: 'KLISTOCCH MOVEIS PLANEJADOS LTDA', fantasia: 'Klistocch', cnpj: '11222333000181', ie: '9044016688', crt: 1, endereco: { logradouro: 'Rua Exemplo', numero: '100', complemento: '', bairro: 'Centro', codMunicipio: '4106902', municipio: 'Curitiba', uf: 'PR', cep: '80010010', fone: '' } },
     responsavelTecnico: { cnpj: '', contato: 'Felipe Bosini', email: '', fone: '' }, padroes: { cfop: '5101', csosn: '102', pisCofinsCst: '49', presenca: 1, naturezaOperacao: 'Venda de moveis de fabricacao propria', ncm: { cozinha: '94034000', dormitorio: '94035000', outros: '94036000' } },
@@ -464,7 +464,7 @@
         linha: { id: 'padrao', nome: 'Venda de móveis', csosn: '102', pisCofinsCst: '49', inicio: '2000-01-01', fim: '' }, operacoes: [{ id: 'venda', nome: 'Venda de móveis', padrao: true }], operacao: { id: 'venda', nome: 'Venda de móveis' },
         explicacao: ['Regra de impostos usada: "Venda de móveis" (vale de 01/01/2000 sem data de fim).', 'CFOP ' + cfop + ': ' + mot, 'ICMS: Simples Nacional, CSOSN 102 (sem permissão de crédito). O ICMS não é destacado na nota: ele está dentro do DAS.', 'PIS/COFINS: CST 49, sem base nem valor na nota (no Simples eles também estão no DAS).'],
         meios: { '01': 'Dinheiro', '03': 'Cartão de crédito', '04': 'Cartão de débito', '15': 'Boleto', '17': 'PIX', '99': 'Outros' }, informacoesComplementares: fiscalCfg.informacoesComplementares, problemas: prob,
-        avisos: ['Demonstração: a nota não é enviada à SEFAZ. No sistema instalado ela vai para a SEFAZ do Paraná com o certificado digital.'], pisCofinsCst: '49' });
+        avisos: ['Demonstração: a nota não é enviada à SEFAZ. No sistema instalado ela sai pelo provedor (Focus NFe ou Nuvem Fiscal), que fala com a SEFAZ do estado da empresa.'], pisCofinsCst: '49' });
       if (prob.length) return resp(422, { erro: 'dados', mensagem: prob[0] });
       var num = fiscalCfg.proximoNumero++, ch = chaveFalsa(num);
       var nf = { id: ch, projetoId: p.id, clienteId: p.clienteId, numero: num, serie: 1, ambiente: fiscalCfg.ambiente, status: 'autorizada', cStat: '100', xMotivo: 'Autorizado o uso da NF-e', protocolo: '1412600' + String(num).padStart(8, '0'),

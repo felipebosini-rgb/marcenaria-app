@@ -170,7 +170,7 @@ async function emitir(ctx, projetoId, ajustes, h) {
   if (doProjeto.some((n) => n.status === 'autorizada')) throw erro('ja_emitida', 'Este projeto já tem nota autorizada. Para trocar, cancele a nota antes.', 409);
   const pendente = doProjeto.find((n) => n.status === 'enviando');
   if (pendente) {
-    if (!pendente.provedor) throw erro('outro_modo', 'Esta nota foi enviada direto à SEFAZ. Volte o modo de emissão para "Direto na SEFAZ" para terminar ou consultar.', 409);
+    if (!pendente.provedor) throw erro('modo_antigo', 'Esta nota foi enviada direto na SEFAZ (modo retirado). Consulte a chave no portal da NF-e e use "Importar XML autorizado" ou inutilize o número.', 409);
     // primeiro pergunta ao provedor; só reenvia (mesma referência, mesmo número) se ele não tiver a nota
     // (sem resposta do provedor, o erro sobe: reenviar sem saber poderia ir em dobro)
     const c = await consultar(ctx, pendente, h.dica);
