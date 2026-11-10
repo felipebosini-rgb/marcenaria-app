@@ -17,6 +17,7 @@ const segredo = require('./segredo');
 const notas = require('./notas');
 const sefaz = require('./sefaz');
 const emissor = require('./emissor');
+const empresa = require('./empresa');
 const financeiro = require('./financeiro');
 // pacote fiscal (TypeScript rodado direto pelo Node >= 22.18); carregado em iniciar(), null se o Node for antigo
 let fiscal = null;
@@ -799,6 +800,18 @@ const server = http.createServer(async (req, res) => {
       return json(res, w.status, w.json);
     }
 
+    // marca da empresa (nome, rodapé e logo): sem login, para a tela de entrar e o celular da obra. Nada fiscal.
+    if ((p === '/api/marca' || p === '/marca') && req.method === 'GET') {
+      if (!hostOk(req)) return json(res, 403, { erro: 'origem' });
+      if (p === '/api/marca') return json(res, 200, empresa.publico(cfg, ARQUIVOS));
+      const logo = empresa.dados(cfg).logo, arq = logo && path.join(ARQUIVOS, logo);
+      if (!arq || !fs.existsSync(arq)) { res.writeHead(404); return res.end(); }
+      if (naoMudou(req, res, logo)) return;
+      res.writeHead(200, { 'Content-Type': empresa.TIPOS_LOGO[path.extname(logo).slice(1)], 'Content-Length': fs.statSync(arq).size,
+        'Cache-Control': 'public, max-age=86400', ETag: '"' + logo + '"', 'Content-Security-Policy': "default-src 'none'" });
+      return fs.createReadStream(arq).pipe(res);
+    }
+
     if (p.startsWith('/api/') || p.startsWith('/blob/') || p.startsWith('/arquivo/')) {
       if (!hostOk(req) || !origemOk(req)) return json(res, 403, { erro: 'origem' });
       const ip = ipDe(req);
@@ -845,7 +858,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
-      if (campo && (p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // desligamento pedido pelo launcher: grava tudo e sai
       if (p === '/api/desligar' && req.method === 'POST') {
@@ -935,6 +948,48 @@ const server = http.createServer(async (req, res) => {
         try { await cobranca.testarConexao({ asaas: cfgCobranca() }); return json(res, 200, { ok: true }); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
+      // ---------- cadastro da empresa (dados, contato e logo) ----------
+      if (p === '/api/empresa' && req.method === 'GET') return json(res, 200, empresa.resumo(cfg, ARQUIVOS));
+      if (p.startsWith('/api/empresa') && req.method !== 'GET' && !podeConfigurar(req, papelDe)) {
+        return json(res, 403, { erro: 'so_neste_computador', mensagem: NUVEM ? 'Só um administrador muda o cadastro da empresa.' : 'O cadastro da empresa é mudado no computador do servidor.' });
+      }
+      if (p === '/api/empresa' && req.method === 'POST') {
+        const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8') || '{}');
+        // confere o contato antes de gravar o emitente: um erro não deixa o cadastro pela metade
+        const prova = { empresa: cfg.empresa };
+        const e1 = empresa.salvar(prova, m);
+        if (e1) return json(res, 422, { erro: 'config', mensagem: e1 });
+        if (m.emitente) {
+          const e2 = emissor.salvar(ctxFiscal(), { emitente: Object.assign({}, m.emitente, { crt: 1 }) }, segredo); // só Simples Nacional
+          if (e2) return json(res, 422, { erro: 'config', mensagem: e2 });
+        }
+        cfg.empresa = prova.empresa;
+        salvarConfig();
+        return json(res, 200, empresa.resumo(cfg, ARQUIVOS));
+      }
+      if (p === '/api/empresa/logo' && req.method === 'POST') {
+        // como o certificado: JSON com o arquivo em base64 (funciona igual no navegador, no app e na demonstração)
+        const m = JSON.parse((await lerCorpo(req, Math.ceil(empresa.MAX_LOGO * 4 / 3) + 4096)).toString('utf8') || '{}');
+        const buf = Buffer.from(String(m.arquivoB64 || ''), 'base64');
+        if (buf.length > empresa.MAX_LOGO) return json(res, 413, { erro: 'grande', mensagem: 'A logo pode ter até 1 MB. Diminua a imagem e envie de novo.' });
+        const ext = empresa.tipoImagem(buf);
+        if (!ext) return json(res, 415, { erro: 'tipo', mensagem: 'A logo precisa ser uma imagem PNG, JPG ou WebP.' });
+        const id = crypto.randomBytes(8).toString('hex') + '.' + ext;
+        fs.writeFileSync(path.join(ARQUIVOS, id), buf);
+        const antiga = empresa.dados(cfg).logo;
+        cfg.empresa = Object.assign({}, cfg.empresa, { logo: id });
+        salvarConfig();
+        if (antiga) paraLixeira(ARQUIVOS, antiga);
+        return json(res, 200, empresa.resumo(cfg, ARQUIVOS));
+      }
+      if (p === '/api/empresa/logo' && req.method === 'DELETE') {
+        const antiga = empresa.dados(cfg).logo;
+        cfg.empresa = Object.assign({}, cfg.empresa, { logo: '' });
+        salvarConfig();
+        if (antiga) paraLixeira(ARQUIVOS, antiga);
+        return json(res, 200, empresa.resumo(cfg, ARQUIVOS));
+      }
+
       // certificado: só no próprio computador (o arquivo e a senha não passam pela rede)
       if (p === '/api/certificado' && req.method === 'GET') {
         if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
@@ -973,6 +1028,8 @@ const server = http.createServer(async (req, res) => {
       }
       let ma = p.match(/^\/api\/arquivo\/([a-f0-9]{16}\.[a-z0-9]{2,6})(\/abrir)?$/);
       if (ma && req.method === 'DELETE' && !ma[2]) {
+        // a logo da empresa mora na mesma pasta, mas só sai pelo cadastro (só administrador)
+        if (ma[1] === empresa.dados(cfg).logo) return json(res, 409, { erro: 'em_uso', mensagem: 'Esse arquivo é a logo da empresa. Troque ou remova em Configurações → Empresa.' });
         if (emUso('arquivos', ma[1])) return json(res, 409, { erro: 'em_uso', mensagem: 'O arquivo ainda está em um projeto.' });
         paraLixeira(ARQUIVOS, ma[1]);
         return json(res, 200, { ok: true });
@@ -1306,6 +1363,16 @@ const server = http.createServer(async (req, res) => {
       const cab = { 'Content-Type': TIPOS[path.extname(arq).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
       // service worker do Klistocch Campo (marceneiro pelo link): vale para o site todo e é conferido a cada abertura
       if (rel === '/sw.js') cab['Service-Worker-Allowed'] = '/';
+      // app do celular com o nome da empresa do cadastro
+      if (rel === '/manifest.webmanifest') {
+        const nome = empresa.nomeExibicao(cfg);
+        let man; try { man = JSON.parse(fs.readFileSync(arq, 'utf8')); } catch (e) { man = null; }
+        if (man && nome) {
+          Object.assign(man, { name: nome + ' Campo', short_name: nome.slice(0, 12), description: 'Serviços, fotos e ocorrências da obra para os marceneiros da ' + nome + '.' });
+          res.writeHead(200, cab);
+          return res.end(JSON.stringify(man, null, 2));
+        }
+      }
       res.writeHead(200, cab);
       return fs.createReadStream(arq).pipe(res);
     }
