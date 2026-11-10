@@ -1,18 +1,16 @@
-# Klistocch · gestão da marcenaria
+# Marcenaria App · gestão para marcenarias
 
-- `web/` — o sistema (tela do escritório, no navegador do PC) e a camada que grava no servidor e guarda fotos sem internet (`shim.js`).
-- `servidor/` — servidor Node (sem dependências).
-- `nuvem/` — Docker Compose + Caddy (HTTPS) para rodar na nuvem.
-- `app/`, `launcher/`, `instalador/` — app Android e instalador do Windows **antigos**: ficam só como histórico. Não são mais gerados (sem APK e sem instalador novos).
+Sistema de gestão para marcenarias de móveis planejados: clientes, projetos, agenda da fábrica, materiais com preço pelas notas de compra, custo pelo OpenCutList (SketchUp), financeiro, boleto, NF-e de venda pelo provedor, avisos por WhatsApp e o modo "campo" no celular do marceneiro (funciona sem internet).
 
-**Onde roda**: na Oracle Cloud (Ampere, ARM64), em `https://klistocch.marceneiro.app`, com login por usuário e senha e backup diário cifrado em R2/S3. Passo a passo (inclusive o firewall da Oracle) em [`nuvem/LEIA-ME.md`](nuvem/LEIA-ME.md).
+Nasceu do Klistocch (github.com/felipebosini-rgb/klistocch), o sistema da Klistocch Móveis Planejados, e herda o histórico dele. O Klistocch continua sendo o sistema em produção da Klistocch; este repositório é a versão geral, para qualquer marcenaria. A generalização vem em etapas (cadastro da empresa e da marca, NF-e para qualquer estado, nome do produto); enquanto isso ainda aparecem nomes da Klistocch no código e na tela.
 
-**Escritório**: abre `https://klistocch.marceneiro.app` no navegador e entra com usuário e senha.
+- `web/` — a tela do escritório (navegador do PC) e a camada que grava no servidor e guarda fotos sem internet (`shim.js`).
+- `servidor/` — servidor Node (sem dependências); `servidor/fiscal/` é o motor fiscal (TypeScript, Node ≥ 22.18).
+- `nuvem/` — Docker Compose + Caddy (HTTPS) para rodar na nuvem. Passo a passo em [`nuvem/LEIA-ME.md`](nuvem/LEIA-ME.md).
+- `tools/` — testes e ferramentas (inclusive `tools/demo.js`, que gera a demonstração em `demo/`).
+- `docs/` — planos herdados do Klistocch: fiscal e financeiro, emissão por API e o desenho multiempresa (`PROJETO-FINANCEIRO-MULTIEMPRESA.md`).
+- `.claude/` — agentes e regras do modelo de trabalho (plano e aprovação antes de cada alteração, revisão independente).
 
-**Marceneiros**: abrem o link `https://klistocch.marceneiro.app/?campo` no celular (Chrome ou Safari), digitam a chave de 12 números (Configurações → Acesso) e tocam em "Adicionar à tela inicial". Funciona sem internet na obra; o que fizerem segue quando a internet voltar.
+**Nota fiscal**: a NF-e sai por um provedor (Focus NFe ou Nuvem Fiscal) ou, por enquanto, direto na SEFAZ (esse modo sai na etapa da NF-e nacional). Impostos do Simples, como funciona e o que confirmar na homologação: [`docs/EMISSAO-POR-API.md`](docs/EMISSAO-POR-API.md).
 
-**Atualizar**: no servidor, `cd nuvem && git pull && docker compose up -d --build`. Não há página de versões nem arquivo para baixar; os celulares pegam a tela nova sozinhos na próxima abertura com internet. Voltar uma versão: `git checkout <versão anterior> && docker compose up -d --build`.
-
-**Nota fiscal**: a NF-e sai por um provedor (Focus NFe ou Nuvem Fiscal) ou direto na SEFAZ. Impostos do Simples (tabela com vigência, CFOP 5101/6101/6107, CSOSN 101/102), como funciona e o que confirmar na homologação: [`docs/EMISSAO-POR-API.md`](docs/EMISSAO-POR-API.md).
-
-Testes (rodam no CI em ARM64, `ubuntu-24.04-arm`): `node tools/fumaca.js servidor`, `teste-dados.js`, `teste-nuvem.js`, `teste-campo-pwa.js`, `teste-emissao-api.js`, `teste-nfe.js`, `teste-financeiro.js`, `teste-fiscal-regras.js` e `(cd servidor/fiscal && npm test)`; a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.
+Testes (rodam no CI em ARM64, `ubuntu-24.04-arm`): a lista completa está em [`.github/workflows/testes.yml`](.github/workflows/testes.yml); a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.
