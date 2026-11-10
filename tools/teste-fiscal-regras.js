@@ -346,6 +346,94 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
     assert.ok(!c.info.some((x) => /herdada/.test(x)));
     assert.strictEqual(R.linhaVigente(t2.linhas.map(R.normalizarLinha), { operacaoId: 'montagem', uf: 'PR', destino: 'consumidor', data: D }).id, 'lh');
   });
+  // ---------- F6: ajustes da revisão independente da PR #9 (casos de rev9/meus/borda.js) ----------
+  ok('F6 · 1 (caso 8): herdada vencendo em 10 dias, mas a pasta tem regra própria completa valendo hoje → sem aviso de vencimento', () => {
+    const c = ck([L({ id: 'h', nome: 'Herdada', inicio: '2000-01-01', fim: '2026-11-19' }), L({ id: 'a', operacaoId: 'venda' })]);
+    assert.deepStrictEqual([c.sinal, c.avisos], ['verde', []]);
+  });
+  ok('F6 · 1 (caso 8b): própria vencendo em 10 dias com herdada sem fim cobrindo o dia seguinte → sem aviso de vencimento', () => {
+    const c = ck([herd, L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-19' })]);
+    assert.deepStrictEqual([c.sinal, c.avisos], ['verde', []]);
+  });
+  ok('F6 · 1: a seguinte só conta se cobrir a mesma venda e começar logo depois do fim; herdada que a pasta não cobre continua avisando', () => {
+    // própria vence e a seguinte é de outra UF: avisa
+    let c = ck([L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-19' }), L({ id: 'b', operacaoId: 'venda', uf: 'SC', inicio: '2026-11-20' })]);
+    assert.ok(c.avisos.some((x) => /"x" vence em 19\/11\/2026/.test(x)), c.avisos.join(' | '));
+    // a seguinte começa um mês depois (buraco): avisa
+    c = ck([L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-19' }), L({ id: 'b', operacaoId: 'venda', inicio: '2026-12-20' })]);
+    assert.ok(c.avisos.some((x) => /"x" vence em 19\/11\/2026/.test(x)), c.avisos.join(' | '));
+    // herdada vencendo e a única própria é só de SC: a venda fora de SC depende da herdada → avisa
+    c = ck([L({ id: 'h', nome: 'Herdada', inicio: '2000-01-01', fim: '2026-11-19' }), L({ id: 'a', operacaoId: 'venda', uf: 'SC' })]);
+    assert.ok(c.avisos.some((x) => /"Herdada" vence em 19\/11\/2026/.test(x)), c.avisos.join(' | '));
+    // herdada da outra pasta (própria de montagem) não serve de seguinte para a venda
+    c = ck([L({ id: 'a', operacaoId: 'venda', inicio: '2026-01-01', fim: '2026-11-19' }), L({ id: 'm', operacaoId: 'montagem', inicio: '2026-11-20' })]);
+    assert.ok(c.avisos.some((x) => /"x" vence em 19\/11\/2026/.test(x)), c.avisos.join(' | '));
+  });
+  ok('F6 · 3 (D32): pasta não padrão só com herdada → amarelo "usa as regras gerais"; a padrão continua verde só com a informação', () => {
+    let c = ck([herd], 'montagem');
+    assert.strictEqual(c.sinal, 'amarelo');
+    assert.ok(c.avisos.includes('Esta operação usa as regras gerais; confira se valem para ela e copie para a pasta.'), c.avisos.join(' | '));
+    c = ck([herd], 'venda');
+    assert.deepStrictEqual([c.sinal, c.avisos], ['verde', []]);
+    assert.ok(c.info.some((x) => /herdada/.test(x)));
+    // regra própria que ainda não começou: a pasta não padrão continua apoiada só na herdada → amarelo
+    c = ck([herd, L({ id: 'm', operacaoId: 'montagem', inicio: '2027-01-01' })], 'montagem');
+    assert.ok(c.sinal === 'amarelo' && c.avisos.some((x) => /usa as regras gerais/.test(x)), c.avisos.join(' | '));
+    // com regra própria valendo: verde
+    assert.strictEqual(ck([herd, L({ id: 'm', operacaoId: 'montagem' })], 'montagem').sinal, 'verde');
+  });
+  ok('F6 · 6: checklistOperacao com hoje inválido ou ausente não lança (usa a data de Brasília de agora)', () => {
+    for (const h of [undefined, null, '', 'ontem', '2026-02-30', 12]) {
+      const c = R.checklistOperacao({ operacoes: ops, linhas: [herd] }, 'venda', h);
+      assert.strictEqual(c.sinal, 'verde', String(h));
+    }
+    // a data de agora em Brasília: regra que vale só hoje (UTC−3) é encontrada sem passar a data
+    const agora = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    const c = R.checklistOperacao({ operacoes: ops, linhas: [L({ id: 'h1', inicio: agora, fim: '' })] }, 'venda');
+    assert.strictEqual(c.faltas.length, 0, c.faltas.join(' | '));
+  });
+  ok('F6 · 5: linha ou operação nula/não-objeto não derruba checklistOperacao nem validarTabela (validarTabela recusa com mensagem)', () => {
+    const c = ck([herd, null, 'x', 7]);
+    assert.strictEqual(c.sinal, 'verde');
+    for (const lixo of [null, 'x', 7, []]) {
+      let e = R.validarTabela(tab([herd, lixo]), antes);
+      assert.ok(e.some((x) => /Tabela de impostos inválida/.test(x)), JSON.stringify(lixo) + ': ' + e.join(' | '));
+      e = R.validarTabela(tab([herd], [opV, lixo]), antes);
+      assert.ok(e.some((x) => /Lista de operações inválida/.test(x)), JSON.stringify(lixo) + ': ' + e.join(' | '));
+    }
+  });
+  ok('F6 · 7: regra própria que vira herdada pela API → recusada; id de herdada reciclado com outra UF/cliente → recusado', () => {
+    const v1 = L({ id: 'v1', operacaoId: 'venda', nome: 'Própria', uf: 'SC' });
+    const ant = { linhas: [herd, v1], operacoes: ops };
+    let e = R.validarTabela(tab([herd, Object.assign({}, v1, { operacaoId: '*' })], [opV, opM]), ant);
+    assert.ok(e.some((x) => /"Própria": era da operação "venda"/.test(x)), e.join(' | '));
+    e = R.validarTabela(tab([herd, Object.assign({}, v1, { operacaoId: '' })], [opV, opM]), ant);
+    assert.ok(e.some((x) => /"Própria": era da operação "venda"/.test(x)), e.join(' | '));
+    // caso B: tira a herdada "padrao" e manda outra com o mesmo id para SC
+    e = R.validarTabela(tab([L({ id: 'padrao', nome: 'Nova SC', uf: 'SC' }), v1], [opV, opM]), ant);
+    assert.ok(e.some((x) => /"Nova SC"/.test(x) && /regra geral/.test(x)), e.join(' | '));
+    e = R.validarTabela(tab([L({ id: 'padrao', nome: 'Nova', destino: 'contribuinte' }), v1], [opV, opM]), ant);
+    assert.ok(e.some((x) => /regra geral/.test(x)), e.join(' | '));
+    // na herdada antiga continua dando para mudar vigência, CSOSN e PIS/COFINS; e a própria pode mudar de pasta
+    assert.deepStrictEqual(R.validarTabela(tab([Object.assign({}, herd, { fim: '2026-12-31', csosn: '103', pisCofinsCst: '99' }), v1], [opV, opM]), ant), []);
+    assert.deepStrictEqual(R.validarTabela(tab([herd, Object.assign({}, v1, { operacaoId: 'montagem' })], [opV, opM]), ant), []);
+  });
+  ok('F6 · 8: observação com quebras CRLF conta cada quebra como uma letra (500 com CRLF aceita; 501 recusada)', () => {
+    const s500 = ('x'.repeat(49) + '\r\n').repeat(9) + 'x'.repeat(50);
+    assert.strictEqual(s500.replace(/\r\n/g, '\n').length, 500);
+    assert.deepStrictEqual(R.validarTabela(tab([herd], [Object.assign({}, opV, { observacao: s500 })]), antes), []);
+    const e = R.validarTabela(tab([herd], [Object.assign({}, opV, { observacao: s500 + 'y' })]), antes);
+    assert.ok(e.some((x) => /até 500 letras \(hoje tem 501\)/.test(x)), e.join(' | '));
+  });
+  ok('F6 · 9 (caso 9): regras parciais que juntas cobrem consumidor e contribuinte → sem o aviso "valem só para algumas vendas"', () => {
+    let c = ck([L({ id: 'a', operacaoId: 'venda', destino: 'consumidor' }), L({ id: 'b', operacaoId: 'venda', destino: 'contribuinte' })]);
+    assert.deepStrictEqual([c.sinal, c.avisos], ['verde', []]);
+    // só consumidor, ou consumidor de qualquer UF + contribuinte só de SC: continua avisando
+    c = ck([L({ id: 'a', operacaoId: 'venda', destino: 'consumidor' })]);
+    assert.ok(c.avisos.some((x) => /valem só para algumas vendas/.test(x)));
+    c = ck([L({ id: 'a', operacaoId: 'venda', destino: 'consumidor' }), L({ id: 'b', operacaoId: 'venda', destino: 'contribuinte', uf: 'SC' })]);
+    assert.ok(c.avisos.some((x) => /valem só para algumas vendas/.test(x)));
+  });
 }
 
 // ---------- emissor (rascunho e XML), sem servidor ----------
@@ -431,11 +519,11 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
     ok('bloqueio: CSOSN 101 para consumidor final não deixa emitir (mensagem com a tela)', () => {
       const ctx = comCliente({}, (f) => { f.linhas = [Object.assign({}, f.linhas[0], { csosn: '101', creditoAliq: 2.56 })]; });
       const { r } = xmlDe(ctx, base);
-      assert.ok(r.problemas.some((e) => /CSOSN 101/.test(e) && /Configurações → Nota fiscal eletrônica → Impostos/.test(e)));
+      assert.ok(r.problemas.some((e) => /CSOSN 101/.test(e) && /Configurações → Nota fiscal eletrônica → Operações fiscais e impostos/.test(e)));
     });
     ok('bloqueio: sem linha vigente (vencida) e CSOSN fora da lista gravado à mão', () => {
       let r = xmlDe(comCliente({}, (f) => { f.linhas = [Object.assign({}, f.linhas[0], { fim: '2020-12-31' })]; }), base).r;
-      assert.ok(r.problemas.some((e) => /nenhuma vale em/.test(e) && /Impostos/.test(e)));
+      assert.ok(r.problemas.some((e) => /nenhuma vale em/.test(e) && /Operações fiscais e impostos/.test(e)));
       r = xmlDe(comCliente({}, (f) => { f.linhas = [Object.assign({}, f.linhas[0], { csosn: '500' })]; }), base).r;
       assert.ok(r.problemas.some((e) => /CSOSN 500 não é aceito/.test(e)));
       r = xmlDe(comCliente({}, (f) => { f.linhas = [Object.assign({}, f.linhas[0], { uf: 'SC' })]; }), base).r;
@@ -550,6 +638,23 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
       r = emissor.rascunho(ctx2, 'p2', {});
       assert.strictEqual(r.operacao.sinal, 'vermelho');
       assert.ok(r.problemas.some((e) => /101 precisa da alíquota do crédito/.test(e)));
+    });
+    ok('F6 · 2: a falta da ficha que repete um erro da tabela aparece uma vez só, com o caminho e a aba (a mais específica)', () => {
+      const ctx = comCliente({}, (f) => { f.linhas.push({ id: 'c', nome: 'Revenda', operacaoId: 'venda', uf: 'SC', destino: '*', inicio: '2026-01-01', fim: '', csosn: '101', creditoAliq: null, pisCofinsCst: '49' }); });
+      const r = emissor.rascunho(ctx, 'p2', {});
+      const iguais = r.problemas.filter((e) => /101 precisa da alíquota do crédito/.test(e));
+      assert.strictEqual(iguais.length, 1, r.problemas.join(' | '));
+      assert.ok(/Operações fiscais e impostos/.test(iguais[0]) && /aba ICMS/.test(iguais[0]), iguais[0]);
+      // operação com CFOP fora da lista: erro da operação (errOps) e falta da ficha com o mesmo texto → uma vez só
+      const ctx2 = comCliente({}, (f) => { f.operacoes.venda = Object.assign({}, f.operacoes.venda, { cfopInterna: '5949' }); });
+      const r2 = emissor.rascunho(ctx2, 'p2', {});
+      assert.strictEqual(r2.problemas.filter((e) => /^Operação "Venda de móveis": o CFOP 5949 não é de venda/.test(e)).length, 1, r2.problemas.join(' | '));
+    });
+    ok('F6 · 10: as mensagens do servidor apontam para a seção nova da ficha ("Operações fiscais e impostos"), nada de "→ Impostos"/"→ Operações"', () => {
+      const fontes = ['servidor/emissor.js', 'servidor/fiscal-regras.js', 'web/index.html'].map((f) => fs.readFileSync(path.join(RAIZ, f), 'utf8')).join('\n');
+      assert.ok(!/Nota fiscal eletrônica → (Impostos|Operações)(?! fiscais)/.test(fontes), (fontes.match(/.{60}Nota fiscal eletrônica → (Impostos|Operações)(?! fiscais).{20}/) || [''])[0]);
+      const r = emissor.rascunho(comCliente({}, (f) => { f.linhas = [Object.assign({}, f.linhas[0], { fim: '2020-12-31' })]; }), 'p2', {});
+      assert.ok(r.problemas.some((e) => /Confira as datas em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos/.test(e)), r.problemas.join(' | '));
     });
     {
       const ctx = comCliente({}, (f) => {

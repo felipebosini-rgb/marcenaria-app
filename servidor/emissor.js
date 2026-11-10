@@ -218,6 +218,7 @@ function salvar(ctx, m, segredo) {
   let ops = regras.operacoesLista(atual.operacoes), linhas = atual.linhas;
   if (m.operacoes != null) {
     if (!Array.isArray(m.operacoes)) return 'Lista de operações inválida.';
+    if (!m.operacoes.every((o) => o && typeof o === 'object' && !Array.isArray(o))) return 'Lista de operações inválida: cada operação precisa ter nome, natureza e os três CFOP.';
     ops = m.operacoes.map(regras.normalizarOperacao);
     const e = regras.errosOperacoes(ops);
     if (e.length) return e[0];
@@ -241,6 +242,7 @@ function salvar(ctx, m, segredo) {
   if (m.linhas != null) {
     if (!Array.isArray(m.linhas)) return 'Tabela de impostos inválida.';
     if (m.linhas.length > 200) return 'A tabela de impostos aceita no máximo 200 linhas.';
+    if (!m.linhas.every((l) => l && typeof l === 'object' && !Array.isArray(l))) return 'Tabela de impostos inválida: cada regra precisa ter nome, vigência e CSOSN.';
     linhas = m.linhas.map((l, i) => regras.normalizarLinha(Object.assign({}, l, { id: l.id || 'l' + Date.now().toString(36) + i })));
   }
   if (m.linhas != null || m.operacoes != null || m.padroes) {
@@ -318,6 +320,8 @@ const MEIOS = { '01': 'Dinheiro', '03': 'Cartão de crédito', '04': 'Cartão de
  * Rascunho: tudo o que vai na nota, já com os padrões, e a lista de problemas que impedem a emissão.
  * ajustes (da tela): { item: {descricao, ncm, cfop, valor}, destinatario: {codMunicipio, logradouro, numero, bairro}, meioPagamento, informacoesComplementares }
  */
+// a mensagem sem o "Corrija em…/na aba…" do fim, para não repetir no rascunho o mesmo erro vindo da tabela e da ficha
+const semCorrija = (x) => String(x).replace(/ Corrija (em Configurações[^]*|na aba ICMS|os dados da pasta)\.$/, '');
 function rascunho(ctx, projetoId, ajustes) {
   ajustes = ajustes || {};
   const f = config(ctx.cfg);
@@ -359,9 +363,9 @@ function rascunho(ctx, projetoId, ajustes) {
   const ufE = 'PR', hoje = sefaz.agoraBrasilia().slice(0, 10);
   const ops = regras.operacoesLista(f.operacoes);
   const errOps = regras.errosOperacoes(ops);
-  if (errOps.length) problemas.push(errOps[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Operações.');
+  if (errOps.length) problemas.push(errOps[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.');
   const op = regras.operacaoEscolhida(ops, ajustes.operacaoId);
-  if (!op) problemas.push(ajustes.operacaoId ? 'A operação fiscal escolhida não existe mais. Escolha outra na nota.' : 'Marque uma operação fiscal como padrão em Configurações → Nota fiscal eletrônica → Operações.');
+  if (!op) problemas.push(ajustes.operacaoId ? 'A operação fiscal escolhida não existe mais. Escolha outra na nota.' : 'Marque uma operação fiscal como padrão em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.');
   // F5: a ficha da operação (sinal e o que falta); vermelho bloqueia com as faltas
   const ficha = op ? regras.checklistOperacao({ operacoes: f.operacoes, linhas: f.linhas }, op.id, hoje) : null;
   const auto = op && uf ? regras.escolherCfop(op, { ufEmitente: ufE, ufDestino: uf, indIe }) : { cfop: '', idDest: uf && uf !== ufE ? 2 : 1, motivo: '' };
@@ -374,17 +378,24 @@ function rascunho(ctx, projetoId, ajustes) {
   // regra de impostos vigente na data (a mais específica para operação, UF e tipo de cliente)
   const destino = indFinal === 1 ? 'consumidor' : 'contribuinte';
   const errTab = regras.errosTabela(f.linhas, ops.map((o) => o.id));
-  if (errTab.length) problemas.push(errTab[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Impostos.');
+  if (errTab.length) problemas.push(errTab[0] + ' Corrija em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.');
   const q = { operacaoId: op ? op.id : '', uf, destino, data: hoje };
   const linha = regras.linhaVigente(f.linhas, q);
   if (ficha && ficha.sinal === 'vermelho') {
     // sem linha para a venda a mensagem de baixo já explica; a falta genérica "Falta a regra de ICMS" não se repete
-    for (const x of ficha.faltas) if (!(!linha && /^Falta a regra de ICMS/.test(x)) && !problemas.includes(x)) problemas.push(x);
+    // a mesma mensagem já veio da tabela ou das operações (com outro "Corrija…" no fim): fica uma só, a mais específica
+    // (o caminho da seção e, se a ficha disser, a aba ICMS)
+    for (const x of ficha.faltas) {
+      if (!linha && /^Falta a regra de ICMS/.test(x)) continue;
+      const i = problemas.findIndex((p) => semCorrija(p) === semCorrija(x));
+      if (i < 0) problemas.push(x);
+      else if (/ Corrija na aba ICMS\.$/.test(x)) problemas[i] = semCorrija(x) + ' Corrija em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos, aba ICMS.';
+    }
   }
   if (!linha) {
     problemas.push(regras.linhaForaDaData(f.linhas, q)
-      ? 'Há regra de impostos para esta venda, mas nenhuma vale em ' + hoje.split('-').reverse().join('/') + ' (vigência vencida ou ainda não começou). Confira as datas em Configurações → Nota fiscal eletrônica → Impostos.'
-      : 'Nenhuma regra de impostos vale para esta venda (' + (uf || 'UF?') + ', ' + regras.DESTINOS[destino].toLowerCase() + '). Cadastre uma linha em Configurações → Nota fiscal eletrônica → Impostos.');
+      ? 'Há regra de impostos para esta venda, mas nenhuma vale em ' + hoje.split('-').reverse().join('/') + ' (vigência vencida ou ainda não começou). Confira as datas em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.'
+      : 'Nenhuma regra de impostos vale para esta venda (' + (uf || 'UF?') + ', ' + regras.DESTINOS[destino].toLowerCase() + '). Cadastre uma regra em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.');
   }
   // itens: o projeto inteiro em um item (padrão) ou a lista ajustada na nota
   const tipo = tipoMovel(p.nome);
@@ -421,7 +432,7 @@ function rascunho(ctx, projetoId, ajustes) {
   const meio = MEIOS[ajustes.meioPagamento] ? ajustes.meioPagamento : (lista.length ? tPagDe(lista.find((x) => !x.pagoEm) || lista[0]) : '01');
   if (f.ambiente === 2) avisos.push('Ambiente de homologação (teste): a nota não tem valor fiscal. Mude para produção em Configurações quando o contador liberar.');
   if (cfop.idDest === 2) avisos.push('Venda para outro estado: confirme com o contador o CFOP ' + cfop.cfop + ' e a inscrição estadual do cliente antes de emitir em produção.');
-  if (linha) for (const a of regras.avisosLinha(linha)) avisos.push(a + ' (Configurações → Nota fiscal eletrônica → Impostos)');
+  if (linha) for (const a of regras.avisosLinha(linha)) avisos.push(a + ' (Configurações → Nota fiscal eletrônica → Operações fiscais e impostos)');
   // informações complementares: os textos obrigatórios (crédito do 101 e o do Simples) vão PRIMEIRO; o texto livre do escritório
   // fica com o que sobra até o limite do leiaute (5000). Não cabe: bloqueia aqui, antes de reservar número; nada é cortado.
   const info = String(ajustes.informacoesComplementares != null ? ajustes.informacoesComplementares : f.informacoesComplementares || '').replace(/\s+/g, ' ').trim();
