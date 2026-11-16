@@ -3158,13 +3158,15 @@ function lerOpenCutList(texto){
   // ambiente (cozinha, dormitório…): etiqueta, camada ou módulo da peça no SketchUp; com várias, vale a primeira
   var iAmb=acha(/^(tag|tags|etiqueta|etiquetas|camada|camadas|layer|layers|ambiente|ambientes|modulo|modulos|module|modules)$/);
   var bordas=[];H.forEach(function(h,i){if(/borda|edge|chant|fita/.test(h)){var lado=/ymin|ymax|frente|fren|tras|front|back|avant|arriere/.test(h)?'comp':/xmin|xmax|esquerd|direit|left|right|gauche|droite/.test(h)?'larg':null;if(lado)bordas.push({i:i,lado:lado})}});
-  var grupos={},fitas={},linhas=0;
+  var grupos=Object.create(null),fitas=Object.create(null),ambNome=Object.create(null),linhas=0;
   L.slice(1).forEach(function(r){
     var mat=String(r[iMat]||'').trim();if(!mat)return;
     var q=iQtd>=0?(parseFloat(String(r[iQtd]).replace(',','.'))||1):1,c=iComp>=0?emMM(r[iComp]):0,w=iLarg>=0?emMM(r[iLarg]):0,e=iEsp>=0?Math.round(emMM(r[iEsp])):0;
     var tipo=iTipo>=0?normaliza(r[iTipo]):'';
     var amb=iAmb>=0?String(r[iAmb]||'').split(/[,;|]/)[0].trim():'';
-    var noAmb=function(o,area,metros,pecas){if(!amb)return;var a=(o.amb||(o.amb={}))[amb]||(o.amb[amb]={area:0,metros:0,pecas:0});a.area+=area;a.metros+=metros;a.pecas+=pecas};
+    // "Cozinha" e "cozinha" são o mesmo ambiente: vale o nome da primeira peça
+    if(amb){var ak=normaliza(amb);amb=ambNome[ak]||(ambNome[ak]=amb)}
+    var noAmb=function(o,area,metros,pecas){if(!amb)return;var A=o.amb||(o.amb=Object.create(null)),a=A[amb]||(A[amb]={area:0,metros:0,pecas:0});a.area+=area;a.metros+=metros;a.pecas+=pecas};
     var ferr=/hardware|ferrag|quincaill|acessor/.test(tipo)||(!c&&!w);
     // madeira maciça e peças dimensionais (ripas, sarrafos) se compram por metro ou por m³, não por chapa
     var macica=/macic|solid|dimension|massif/.test(tipo);
@@ -3203,8 +3205,9 @@ function custoCalc(c){
   });
   c.materiais=Math.round(tot*100)/100;
   // mão de obra: (horas de produção + horas de montagem) × valor da hora (o do projeto ou, sem ele, o padrão da empresa)
-  var hs=c.horas||{},vh=hs.valorHora!=null?Number(hs.valorHora):(S.precif&&S.precif.valorHora!=null?Number(S.precif.valorHora):0);
-  c.valorHora=vh||0;c.maoObra=Math.round(((Number(hs.producao)||0)+(Number(hs.montagem)||0))*c.valorHora*100)/100;
+  var hs=c.horas||{},pos=function(v){v=Number(v);return v>0&&isFinite(v)?v:0};
+  var vh=hs.valorHora!=null?pos(hs.valorHora):(S.precif&&S.precif.valorHora!=null?pos(S.precif.valorHora):0);
+  c.valorHora=vh;c.horasTot=pos(hs.producao)+pos(hs.montagem);c.maoObra=Math.round(c.horasTot*vh*100)/100;
   c.total=Math.round((c.materiais+c.maoObra)*100)/100;return c;
 }
 // rateio de centavos pelo maior resto: as partes somam exatamente o total
@@ -3218,20 +3221,23 @@ function rateioPesos(totalC,pesos){
    preço = custo ÷ (1 − (DAS + despesas fixas + RT + comissão + frete + margem)). Cada parte é a porcentagem dela
    sobre o preço, em centavos; o lucro é o que sobra, então materiais + mão de obra + partes + lucro = preço. */
 function composicaoPreco(materiais,maoObra,q,rt){
-  q=q||{};rt=Number(rt)||0;
+  q=q||{};rt=Math.min(Math.max(Number(rt)||0,0),0.5);
   var pc={das:Number(q.aliquotaDas)||0,fixos:Number(q.fixos)||0,rt:rt,comissao:Number(q.comissao)||0,frete:Number(q.frete)||0},margem=Number(q.margem)||0;
   var semLucro=pc.das+pc.fixos+pc.rt+pc.comissao+pc.frete,soma=semLucro+margem;
   if(!(soma<0.95))return null;
   var matC=Math.round(Number(materiais||0)*100),moC=Math.round(Number(maoObra||0)*100),custoC=matC+moC;
-  var precoC=Math.round(custoC/(1-soma)),r={materiais:matC/100,maoObra:moC/100},usado=custoC;
-  Object.keys(pc).forEach(function(k){var v=Math.round(precoC*pc[k]);r[k]=v/100;usado+=v});
-  r.lucro=(precoC-usado)/100;r.preco=precoC/100;r.minimo=Math.round(custoC/(1-semLucro))/100;r.pct=pc;r.margem=margem;
+  var precoC=Math.round(custoC/(1-soma)),r={materiais:matC/100,maoObra:moC/100},K=Object.keys(pc);
+  // o que passa do custo é repartido entre as porcentagens (e a margem, que vira o lucro) pelo maior resto:
+  // cada parte fica a 1 centavo da porcentagem dela sobre o preço e nenhuma fica negativa
+  var partes=rateioPesos(precoC-custoC,K.map(function(k){return pc[k]}).concat([margem]));
+  K.forEach(function(k,i){r[k]=partes[i]/100});
+  r.lucro=partes[K.length]/100;r.preco=precoC/100;r.minimo=Math.round(custoC/(1-semLucro))/100;r.pct=pc;r.margem=margem;
   return r;
 }
 // custo por ambiente: cada item do OpenCutList com ambiente é rateado pela medida que vira a quantidade (área, metros ou peças);
 // itens à mão, sem ambiente e a mão de obra ficam em "Geral"
 function custoPorAmbiente(c){
-  var por={},ordem=[],soma=function(a,v){if(!por[a]){por[a]=0;ordem.push(a)}por[a]+=v};
+  var por=Object.create(null),ordem=[],soma=function(a,v){if(!(a in por)){por[a]=0;ordem.push(a)}por[a]+=v};
   var temAmb=c.itens.some(function(it){return it.base&&it.base.amb&&Object.keys(it.base.amb).length});
   if(!temAmb)return null;
   c.itens.forEach(function(it){
@@ -3258,12 +3264,12 @@ function modalCusto(pid){
   openModal('<form data-form="custo" id="custo-form" class="custo"><h2>Custo do projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p>'+
     '<div class="banner"><span>No SketchUp, exporte a lista de corte do OpenCutList em CSV e importe aqui. Os preços vêm das matérias-primas (notas de compra).</span>'+
     '<label class="btn sm">Importar CSV do OpenCutList<input type="file" id="ocl-in" accept=".csv,.txt,text/csv" hidden></label></div>'+
-    '<div class="two">'+fld('cs-perda','Perda no corte das chapas (%)','<input id="cs-perda" type="number" min="0" max="80" step="1" value="'+c.perda+'">')+
-    fld('cs-folga','Folga da fita de borda (%)','<input id="cs-folga" type="number" min="0" max="80" step="1" value="'+c.folga+'">')+'</div>'+
-    '<h3 class="cs-h">Mão de obra</h3><div class="two">'+fld('cs-hp','Horas de produção','<input id="cs-hp" type="number" min="0" step="0.5" value="'+(hs.producao!=null?hs.producao:'')+'" placeholder="0">','Corte, montagem na oficina e acabamento.')+
-    fld('cs-hm','Horas de montagem','<input id="cs-hm" type="number" min="0" step="0.5" value="'+(hs.montagem!=null?hs.montagem:'')+'" placeholder="0">','Instalação na casa do cliente.')+'</div>'+
-    '<div class="two">'+fld('cs-vh','Valor da hora (R$)','<input id="cs-vh" type="number" min="0" step="0.01" value="'+(hs.valorHora!=null?hs.valorHora:'')+'" placeholder="padrão da empresa">','<span id="cs-vh-hint">'+vhHint()+'</span>')+
-    fld('cs-rt','RT do arquiteto (%)','<input id="cs-rt" type="number" min="0" max="50" step="0.5" value="'+(c.rt!=null?Math.round(c.rt*1000)/10:'')+'" placeholder="sem arquiteto: 0">','Reserva técnica de quem indicou o projeto. Entra no preço sugerido e na composição.')+'</div>'+
+    '<div class="two">'+fld('cs-perda','Perda no corte das chapas (%)','<input id="cs-perda" type="number" min="0" max="80" step="1" value="'+numCampo(c.perda)+'">')+
+    fld('cs-folga','Folga da fita de borda (%)','<input id="cs-folga" type="number" min="0" max="80" step="1" value="'+numCampo(c.folga)+'">')+'</div>'+
+    '<h3 class="cs-h">Mão de obra</h3><div class="two">'+fld('cs-hp','Horas de produção','<input id="cs-hp" type="number" min="0" step="0.5" value="'+numCampo(hs.producao)+'" placeholder="0">','Corte, montagem na oficina e acabamento.')+
+    fld('cs-hm','Horas de montagem','<input id="cs-hm" type="number" min="0" step="0.5" value="'+numCampo(hs.montagem)+'" placeholder="0">','Instalação na casa do cliente.')+'</div>'+
+    '<div class="two">'+fld('cs-vh','Valor da hora (R$)','<input id="cs-vh" type="number" min="0" step="0.01" value="'+numCampo(hs.valorHora)+'" placeholder="padrão da empresa">','<span id="cs-vh-hint">'+vhHint()+'</span>')+
+    fld('cs-rt','RT do arquiteto (%)','<input id="cs-rt" type="number" min="0" max="50" step="0.5" value="'+(c.rt!=null?numCampo(Math.round(Number(c.rt)*1000)/10):'')+'" placeholder="0 (sem arquiteto)">','Reserva técnica de quem indicou o projeto. Entra no preço sugerido e na composição.')+'</div>'+
     '<div id="custo-box"></div>'+
     '<div class="actions"><button type="button" class="btn" data-action="custo-add">+ Item (mão de obra, frete, outros)</button><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">Salvar custo</button></div></form>');
   custoDesenha();precifCarregar();
@@ -3288,6 +3294,7 @@ function custoDesenha(){
   }
   if(semMat)h+='<p class="hint" style="color:var(--bad)">'+semMat+' material(is) do SketchUp sem matéria-prima: escolha na lista para entrar no custo. O sistema lembra a escolha.</p>';
   var v=Number(p.valor)||0,marg=v-c.total;
+  if(c.horasTot>0&&!c.valorHora)h+='<p class="hint" style="color:var(--bad)">Há horas de mão de obra, mas o valor da hora está zerado: digite o valor da hora'+(S.precif?'':' (o padrão da empresa ainda não carregou)')+'.</p>';
   if(c.maoObra||c.materiais!==c.total)h+='<p class="small">Materiais <b class="num">'+money(c.materiais)+'</b> + mão de obra <b class="num">'+money(c.maoObra)+'</b> ('+n2((Number((c.horas||{}).producao)||0)+(Number((c.horas||{}).montagem)||0),1)+' h × '+money(c.valorHora)+')</p>';
   var comp=custoComposicao(c);
   h+=ambientesHTML(c,comp);
@@ -3298,7 +3305,8 @@ function custoDesenha(){
   if(comp)h+=composicaoHTML(comp);
   box.innerHTML=h;
 }
-function rtDoProjeto(c){return c.rt!=null?Number(c.rt):(S.precif&&S.precif.rt!=null?Number(S.precif.rt):0)}
+function numCampo(v){var n=Number(v);return v==null||v===''||!isFinite(n)?'':String(n)}
+function rtDoProjeto(c){return c.rt!=null?Number(c.rt)||0:0}
 function custoComposicao(c){var q=S.precif;return q&&q.disponivel&&c.total>0?composicaoPreco(c.materiais,c.maoObra,q,rtDoProjeto(c)):null}
 function vhHint(){var q=S.precif;return (q&&q.valorHora!=null?'Padrão da empresa: '+money(q.valorHora)+'. ':'Sem padrão da empresa. ')+(temPerm('fin.config')?'<button type="button" class="lnk" data-action="custo-vh-padrao">Usar este como padrão</button>':'')}
 function ambientesHTML(c,comp){
@@ -3328,15 +3336,16 @@ function precoSugeridoHTML(c,comp){
   var q=S.precif;
   if(q&&q.disponivel){
     var pc=function(x){return String(Math.round((Number(x)||0)*1000)/10)},cfg=temPerm('fin.config');
+    var qf=Number(q.fixos)||0;
     var fixTxt=q.fixosInformado?'informado':(q.fixosAuto!=null?'automático':'sem contas fixas');
     return '<div><span class="small muted">Preço sugerido (Simples)</span><b class="num">'+(comp?money(comp.preco):'—')+'</b>'+
-      (cfg?'<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · despesas fixas <input id="cs-fix" type="number" min="0" max="60" step="0.5" value="'+(q.fixosInformado?pc(q.fixos):'')+'" placeholder="'+pc(q.fixos)+'" aria-label="Despesas fixas (%)" style="width:58px">% ('+fixTxt+') · margem <input id="cs-marg" type="number" min="0" max="80" step="0.5" value="'+pc(q.margem)+'" aria-label="Margem (%)" style="width:58px">% · comissão <input id="cs-com" type="number" min="0" max="50" step="0.5" value="'+pc(q.comissao)+'" aria-label="Comissão (%)" style="width:52px">%</span>':
-        '<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · despesas fixas '+n2(q.fixos*100,1)+'% · margem '+n2(q.margem*100,1)+'% · comissão '+n2(q.comissao*100,1)+'% (quem cuida do financeiro muda)</span>')+
+      (cfg?'<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · despesas fixas <input id="cs-fix" type="number" min="0" max="60" step="0.5" value="'+(q.fixosInformado?pc(qf):'')+'" placeholder="'+pc(qf)+'" aria-label="Despesas fixas (%)" style="width:58px">% ('+fixTxt+') · margem <input id="cs-marg" type="number" min="0" max="80" step="0.5" value="'+pc(q.margem)+'" aria-label="Margem (%)" style="width:58px">% · comissão <input id="cs-com" type="number" min="0" max="50" step="0.5" value="'+pc(q.comissao)+'" aria-label="Comissão (%)" style="width:52px">%</span>':
+        '<span class="small muted">DAS '+n2(q.aliquotaDas*100,2)+'% · despesas fixas '+n2(qf*100,1)+'% · margem '+n2(q.margem*100,1)+'% · comissão '+n2(q.comissao*100,1)+'% (quem cuida do financeiro muda)</span>')+
       (cfg&&!q.fixosInformado?'<span class="small muted">Despesas fixas em branco: '+(q.fixosAuto!=null?'média das contas "Despesa fixa" dos últimos meses'+(q.despesasFixasMes!=null?' ('+money(q.despesasFixasMes)+')':'')+' ÷ faturamento médio'+(q.faturamentoMedio!=null?' ('+money(q.faturamentoMedio)+')':''):'lance as contas fixas em Financeiro (tipo "Despesa fixa") ou informe a porcentagem')+'.</span>':'')+
       (q.avisoFixos?'<span class="small" style="color:var(--bad)">'+esc(q.avisoFixos)+'</span>':'')+
       (comp?'<span class="small muted">Mínimo para não ter prejuízo: '+money(comp.minimo)+'.</span>':'<span class="small" style="color:var(--bad)">As porcentagens juntas (com a RT) passam de 95% do preço.</span>')+'</div>';
   }
-  return '<div><span class="small muted">Preço sugerido</span><b class="num">'+money(c.total*c.mult)+'</b><label class="small muted">× <input id="cs-mult" type="number" min="1" step="0.1" value="'+c.mult+'" aria-label="Multiplicador do custo" style="width:64px"></label></div>';
+  return '<div><span class="small muted">Preço sugerido</span><b class="num">'+money(c.total*c.mult)+'</b>'+(q&&q.aviso&&modOn('fiscal')?'<span class="small muted">Sem o preço pelo Simples: '+esc(q.aviso)+'</span>':'')+'<label class="small muted">× <input id="cs-mult" type="number" min="1" step="0.1" value="'+c.mult+'" aria-label="Multiplicador do custo" style="width:64px"></label></div>';
 }
 // parâmetros do preço (e o valor da hora padrão): sem o módulo fiscal o preço sugerido segue no multiplicador
 function precifCarregar(){
@@ -3355,7 +3364,7 @@ function precifSalvar(extra){
   if($('#cs-marg')){var m=num($('#cs-marg').value),k=num($('#cs-com').value);if(m==null||k==null)return;o.margem=m/100;o.comissao=k/100}
   if($('#cs-fix')){var fx=num($('#cs-fix').value);o.fixos=fx==null?null:fx/100}
   if(extra)Object.keys(extra).forEach(function(k){o[k]=extra[k]});
-  cobrApi('POST','/api/financeiro/config',{precificacao:o}).then(function(r){if(r&&r.precificacao){var q=r.precificacao;if(!modOn('fiscal'))q.disponivel=false;S.precif=q;custoLe();precifDepois();if(extra&&extra.valorHora!=null)toast('Valor da hora padrão: '+money(extra.valorHora)+'.')}});
+  cobrApi('POST','/api/financeiro/config',{precificacao:o}).then(function(r){if(r&&r.precificacao){var q=r.precificacao;if(!modOn('fiscal'))q.disponivel=false;S.precif=q;custoLe();precifDepois();if(extra&&extra.valorHora!=null)toast('Valor da hora padrão: '+money(extra.valorHora)+'.')}else custoDesenha()});
 }
 function custoLe(){
   var c=S.custo&&S.custo.c;if(!c)return;
@@ -3371,6 +3380,7 @@ async function subCusto(f){
   if(!S.custo)return false;
   custoLe();
   var c=custoCalc(S.custo.c),pid=S.custo.pid;
+  if(c.horasTot>0&&!c.valorHora){toast('Há horas de mão de obra sem valor da hora. Digite o valor da hora'+(S.precif?'':' ou espere o padrão da empresa carregar')+'.',true);return false}
   var guarda={itens:c.itens.map(function(i){var o={desc:i.desc,origem:i.origem,materialId:i.materialId||null,qtd:i.qtd,tipo:i.tipo||null};if(i.base)o.base=i.base;if(i.qtdManual)o.qtdManual=true;if(i.precoManual)o.precoManual=i.precoManual;if(i.nomeSk)o.nomeSk=i.nomeSk;return o}),
     perda:c.perda,folga:c.folga,mult:c.mult,total:c.total,atualizadoEm:todayISO(),arquivo:c.arquivo||null};
   // mão de obra com o valor da hora usado (mudar o padrão da empresa depois não mexe neste projeto); RT do projeto

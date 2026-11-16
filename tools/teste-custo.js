@@ -40,7 +40,10 @@ ok('composição: materiais + mão de obra + imposto + fixos + RT + comissão + 
     if (!r) { assert.ok(q.aliquotaDas + q.fixos + q.comissao + q.frete + q.margem + rt >= 0.95); continue; }
     const soma = ['materiais', 'maoObra', 'das', 'fixos', 'rt', 'comissao', 'frete', 'lucro'].reduce((t, x) => t + cent(r[x]), 0);
     assert.strictEqual(soma, cent(r.preco), JSON.stringify({ q, mat, mo, rt, r }));
-    assert.ok(Math.abs(cent(r.das) - r.preco * 100 * q.aliquotaDas) <= 0.5 + 1e-6);
+    // cada parte fica a 1 centavo da porcentagem dela sobre o preço; nenhuma negativa
+    for (const [x, pc] of [['das', q.aliquotaDas], ['fixos', q.fixos], ['rt', rt], ['comissao', q.comissao], ['frete', q.frete], ['lucro', q.margem]]) {
+      assert.ok(Math.abs(cent(r[x]) - r.preco * 100 * pc) <= 1 + 1e-6 && r[x] >= 0, x + ' ' + JSON.stringify({ q, mat, mo, rt, r }));
+    }
     assert.ok(r.minimo <= r.preco + 1e-9);
   }
 });
@@ -52,6 +55,20 @@ ok('composição de exemplo: custo 10.000 (8.000 materiais + 2.000 mão de obra)
   assert.strictEqual(cent(r.lucro), cent(20202.02) - 1000000 - 90909 - 222222 - 202020 - 101010);
   // mínimo sem prejuízo: sem a margem, 10.000 ÷ (1 − 0,305)
   assert.strictEqual(r.minimo, Math.round(1000000 / 0.695) / 100);
+});
+
+ok('margem 0: lucro nunca negativo (custos de R$ 0,01 a R$ 5.000) e o preço é o mínimo', () => {
+  const c = carregar();
+  for (let k = 1; k <= 500000; k += 997) {
+    const r = c.composicaoPreco(k / 100, 0, { aliquotaDas: 0.0731, fixos: 0.1234, comissao: 0.035, frete: 0.017, margem: 0 }, 0.07);
+    assert.ok(r.lucro === 0 && r.preco === r.minimo, JSON.stringify(r));
+  }
+});
+
+ok('RT fora da faixa (vinda da API) fica entre 0% e 50%', () => {
+  const c = carregar();
+  assert.strictEqual(c.composicaoPreco(100, 0, { margem: 0.2 }, -0.5).rt, 0);
+  assert.strictEqual(JSON.stringify(c.composicaoPreco(100, 0, { margem: 0.2 }, 9)), JSON.stringify(c.composicaoPreco(100, 0, { margem: 0.2 }, 0.5)));
 });
 
 ok('composição: porcentagens juntas a partir de 95% não dão preço', () => {
@@ -127,6 +144,21 @@ ok('valor da hora do projeto vence o padrão da empresa; sem padrão nem valor, 
   const c2 = carregar(MATS, null);
   const k2 = { itens: [], perda: 0, folga: 0, horas: { producao: 2, montagem: 1, valorHora: null } };
   c2.custoCalc(k2); assert.strictEqual(k2.maoObra, 0);
+});
+
+ok('etiquetas com nome de propriedade do JavaScript (constructor, __proto__, toString) e "cozinha"/"Cozinha": soma fecha, nada no protótipo', () => {
+  const c = carregar(MATS, Q);
+  const csv = ['Material;Tipo de material;Quantidade;Comprimento de corte;Largura de corte;Espessura;Etiquetas',
+    'MDF Branco TX;Painel;1;1000 mm;1000 mm;18 mm;constructor', 'MDF Branco TX;Painel;1;1000 mm;1000 mm;18 mm;__proto__',
+    'MDF Branco TX;Painel;1;1000 mm;1000 mm;18 mm;toString', 'MDF Branco TX;Painel;1;1000 mm;1000 mm;18 mm;Cozinha', 'MDF Branco TX;Painel;1;1000 mm;1000 mm;18 mm;cozinha'].join('\n');
+  const g = c.lerOpenCutList(csv).grupos[0];
+  const k = { perda: 0, folga: 0, itens: [{ desc: g.desc, origem: 'ocl', tipo: g.tipo, materialId: 'm1', base: { area: g.area, metros: g.metros, pecas: g.pecas, amb: JSON.parse(JSON.stringify(g.amb)) } }] };
+  c.custoCalc(k);
+  const L = c.custoPorAmbiente(k);
+  assert.deepStrictEqual(Array.from(L, (a) => a.nome), ['constructor', '__proto__', 'toString', 'Cozinha']);
+  assert.deepStrictEqual(Array.from(L, (a) => a.custo), [100, 100, 100, 200]);
+  assert.strictEqual(vm.runInContext('({}).area', vm.createContext({})), undefined);
+  assert.strictEqual(vm.runInContext('typeof ({}).area', c), 'undefined');
 });
 
 console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Custo do móvel: tudo certo (' + passou + ' testes).');

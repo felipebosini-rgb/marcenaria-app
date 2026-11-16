@@ -455,7 +455,7 @@
     var rb = fiscalCfg.rbt12 != null ? fiscalCfg.rbt12 : sug, f = ANEXO2.filter(function (x) { return rb <= x[0]; })[0] || ANEXO2[5];
     var al = fiscalCfg.anexo !== 'II' ? fiscalCfg.aliquotaManual : (rb > 0 ? (rb * f[1] - f[2]) / rb : 0.045), fat = Math.round((porMes[mes] || 0) * 100) / 100;
     var das = { mes: mes, anexo: fiscalCfg.anexo, rbt12: rb, rbt12Informado: fiscalCfg.rbt12 != null, sugestaoRbt12: sug, base: 'recebimentos', faturamentoMes: fat, aliquota: al, partilha: null, das: al == null ? null : Math.round(al * fat * 100) / 100, aviso: al == null ? 'Para o Anexo ' + fiscalCfg.anexo + ' o Klistocch não tem a tabela: informe a alíquota efetiva que o contador passar.' : '' };
-    var q = fiscalCfg.precificacao, prec = al == null ? { disponivel: false } : { disponivel: true, fator: 1 / (1 - al) / (1 - (q.margem + q.comissao + q.frete)), fatorMinimo: 1 / (1 - al), aliquotaDas: al, margem: q.margem, comissao: q.comissao, frete: q.frete };
+    var q = fiscalCfg.precificacao, prec = al == null ? { disponivel: false } : { disponivel: true, fator: 1 / (1 - al - (q.fixos || 0) - q.margem - q.comissao - q.frete), fatorMinimo: 1 / (1 - al - (q.fixos || 0) - q.comissao - q.frete), aliquotaDas: al, margem: q.margem, comissao: q.comissao, frete: q.frete, fixos: q.fixos || 0, fixosInformado: q.fixos != null, fixosAuto: null, rt: 0, valorHora: q.valorHora != null ? q.valorHora : null };
     return { das: das, precificacao: prec };
   }
   function fiscalDemo(m, caminho, obj) {

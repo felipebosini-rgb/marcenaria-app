@@ -1161,12 +1161,19 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/financeiro/config' && !(ler && perms.has('fin.config'))) return semPermissao('Seu perfil não muda os parâmetros do financeiro (DAS e preço).');
         if (p !== '/api/financeiro/resumo' && p !== '/api/financeiro/config') return json(res, 404, { erro: 'nao_encontrado' });
       }
-      // quem só vê o custo do projeto (sem fin.ver) recebe as porcentagens, não os valores das despesas e do faturamento
-      const precifDoPerfil = (q, pp) => { if (!pp.has('fin.ver')) { delete q.despesasFixasMes; delete q.faturamentoMedio; } return q; };
+      // quem só vê o custo do projeto (sem fin.ver) recebe só as porcentagens do preço: nada de faturamento, RBT12,
+      // valor do DAS nem despesas (lista do que pode ir, não do que sai)
+      const PRECIF_CUSTO = ['disponivel', 'aviso', 'aliquotaDas', 'margem', 'comissao', 'frete', 'rt', 'fixos', 'fixosInformado', 'valorHora', 'fator', 'fatorMinimo', 'avisoFixos', 'anexo'];
+      const resumoFin = (c, mes, pp) => {
+        const q = financeiro.precificacao(c), d = financeiro.das(c, mes);
+        if (pp.has('fin.ver')) return { das: d, precificacao: q };
+        const so = {}; for (const k of PRECIF_CUSTO) if (q[k] !== undefined) so[k] = q[k];
+        return { das: { mes: d.mes, anexo: d.anexo, aliquota: d.aliquota, aviso: d.aviso }, precificacao: so };
+      };
       if (p === '/api/financeiro/resumo' && req.method === 'GET') {
         const mes = /^\d{4}-\d{2}$/.test(url.searchParams.get('mes') || '') ? url.searchParams.get('mes') : dataLocal().slice(0, 7);
         const c = ctxFiscal();
-        return json(res, 200, { das: financeiro.das(c, mes), precificacao: precifDoPerfil(financeiro.precificacao(c), perms) });
+        return json(res, 200, resumoFin(c, mes, perms));
       }
       if (p === '/api/financeiro/config' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8') || '{}');
@@ -1176,7 +1183,7 @@ const server = http.createServer(async (req, res) => {
         if (e) return json(res, 422, { erro: 'config', mensagem: e });
         const c = ctxFiscal();
         const mes = /^\d{4}-\d{2}$/.test(String(m.mes || '')) ? m.mes : dataLocal().slice(0, 7);
-        return json(res, 200, { das: financeiro.das(c, mes), precificacao: precifDoPerfil(financeiro.precificacao(c), perms) });
+        return json(res, 200, resumoFin(c, mes, perms));
       }
 
       // ---------- nota fiscal eletrônica (NF-e modelo 55 do projeto) ----------
