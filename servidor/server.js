@@ -655,12 +655,14 @@ function gravarCorpo(req, destino, max) {
 }
 
 // ---------- notas da Receita (Distribuição DF-e) ----------
+// UF da empresa (cadastro): padrão das notas da Receita quando ainda não foi escolhida
+const ufDaEmpresa = () => String((((cfg.fiscal || {}).emitente || {}).endereco || {}).uf || '').toUpperCase();
 function resumoNfe() {
   const n = cfg.nfe || {};
   const est = n.estado || {};
   const pend = est.pendentes || {};
   return {
-    ligado: !!n.ligado, cnpj: n.cnpj || '', uf: n.uf || 'PR', ambiente: n.ambiente || 'producao', certificado: n.certificado || '',
+    ligado: !!n.ligado, cnpj: n.cnpj || '', uf: n.uf || ufDaEmpresa(), ambiente: n.ambiente || 'producao', certificado: n.certificado || '',
     certificados: certificado.listar(cfg),
     ultimo: est.ultimo || null, ultimaRodada: est.ultimaRodada || null, ultNSU: est.ultNSU || '',
     proxima: est.aguardarAte ? new Date(est.aguardarAte).toISOString() : null,
@@ -673,10 +675,11 @@ function salvarNfe(m) {
   if (m.ligado && cnpj.length !== 14) return 'Informe o CNPJ da empresa (14 números).';
   if (m.ligado && !(cfg.certificados && cfg.certificados[m.certificado])) return 'Escolha o certificado digital (cadastre-o acima, em Certificado digital).';
   if (m.uf && !sefaz.UF[m.uf]) return 'UF inválida.';
+  if (m.ligado && !(m.uf || (cfg.nfe || {}).uf || ufDaEmpresa())) return 'Escolha a UF da empresa.';
   const antes = cfg.nfe || {};
   const mudouCnpj = antes.cnpj && antes.cnpj !== cnpj;
   cfg.nfe = Object.assign({}, antes, {
-    ligado: !!m.ligado, cnpj, uf: m.uf || antes.uf || 'PR',
+    ligado: !!m.ligado, cnpj, uf: m.uf || antes.uf || ufDaEmpresa(),
     ambiente: m.ambiente === 'homologacao' ? 'homologacao' : 'producao', certificado: m.certificado || antes.certificado || '',
   });
   if (mudouCnpj || (antes.ambiente && antes.ambiente !== cfg.nfe.ambiente)) cfg.nfe.estado = {}; // começa do zero para outro CNPJ ou ambiente
@@ -1183,7 +1186,9 @@ const server = http.createServer(async (req, res) => {
           if (p === '/api/fiscal/config' && req.method === 'POST') {
             // dados da empresa e escolha do certificado: só no computador do servidor (como banco e certificado)
             if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
-            const e = emissor.salvar(ctxFiscal(), await corpo(), segredo);
+            // quem grava fica anotado na liberação da nota do Simples de 2027
+            const quem = { por: (req.usuario && (req.usuario.nome || req.usuario.usuario)) || 'computador do servidor', em: new Date().toISOString() };
+            const e = emissor.salvar(ctxFiscal(), await corpo(), segredo, quem);
             if (e) return json(res, 422, { erro: 'config', mensagem: e });
             return json(res, 200, resumoFiscal());
           }

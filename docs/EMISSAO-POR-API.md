@@ -24,10 +24,23 @@ Escolha em **Configurações → Nota fiscal eletrônica → Modo de emissão**:
 
 ### Empresa de qualquer UF
 
-- A UF da empresa vem do cadastro da empresa (`config.fiscal.emitente.endereco.uf`, lida por `emissor.ufEmitente`); qualquer UF de `regras.UFS` é aceita. Instalação antiga sem UF gravada continua tratada como PR.
+- A UF da empresa vem do cadastro da empresa (`config.fiscal.emitente.endereco.uf`, lida por `emissor.ufEmitente`); qualquer UF de `regras.UFS` é aceita. Sem UF gravada não há UF padrão: o cadastro recusa ("Escolha a UF da empresa.") e o rascunho bloqueia ("Informe a UF da empresa em Configurações → Empresa."). As notas da Receita (Distribuição DF-e) usam a UF da empresa quando nenhuma foi escolhida.
 - O código IBGE da cidade da empresa precisa ter 7 números e começar com o código da UF (SP 35, PR 41…); o rascunho bloqueia sem ele. O `cUF` da nota (XML da Nuvem Fiscal) sai da UF; na Focus vão `uf_emitente` e `municipio_emitente`.
 - CFOP "dentro do estado" (5xxx) vale quando o cliente está na mesma UF da empresa; fora dela, os de outra UF (6xxx), como antes.
 - Os municípios da região de Curitiba (`MUNICIPIOS_PR`) só completam o IBGE de cliente do PR sem o código no cadastro; para as demais cidades, "Buscar CEP" no cadastro do cliente preenche.
+
+### Só Simples Nacional
+
+O sistema atende só empresas do **Simples Nacional** (CRT 1). Lucro Presumido e Lucro Real (CRT 3) e o sublimite excedido (CRT 2) são recusados ao gravar (`emissor.salvar`); um cadastro antigo com outro regime é lido como CRT 1 (`emissor.config`). Toda nota leva o texto do Simples nas informações complementares.
+
+### Simples Nacional em 2027 (reforma tributária)
+
+Portado do SGPC (`prod/fiscal_calc.js`, C2/D1/E2 do parecer; NT 2026.005), em `servidor/fiscal-regras.js` (`simples2027Nota`, `pisCofinsCst2027Item`, `emissaoSimples2027`, `FOCUS_TEM_CAMPOS_SIMPLES_2027`) e chamado no rascunho (`emissor.rascunho`). Vale para nota com data de **01/01/2027 em diante**; até 31/12/2026 nada muda.
+
+- **CST do PIS/COFINS**: o PIS e a COFINS acabam em 2027, mas o provedor ainda pede o CST no item. O 49 deixa de ir sozinho. Vale o código próprio da operação (`operacoes.<id>.pisCofinsCst2027`, com a fonte de 5 a 300 letras e um início opcional) e, sem ele, o padrão geral (`config.fiscal.pisCofinsCst2027`). Códigos aceitos: 04, 05, 06, 07, 08, 09, 49 e 99 (vão sem base nem valor). Sem nenhum dos dois, a nota não sai.
+- **Produção travada**: enquanto o provedor não recebe os campos novos do Simples (tipo de regime do IBS/CBS, `cAtivSN` e o IBS/CBS do Simples por item), a nota do Simples de 2027 em produção fica bloqueada. Homologação só avisa. O administrador pode liberar, com justificativa de 10 a 500 letras (`config.fiscal.simples2027Liberacao`; quem e quando o servidor anota). A nota emitida assim guarda a liberação usada (`simples2027Liberacao` no registro da nota). O bloqueio sai sozinho quando `FOCUS_TEM_CAMPOS_SIMPLES_2027` passar a `true`, no dia em que o sistema enviar os campos novos.
+- **Ainda não portado** (o provedor não recebe): o grupo `gTribSN` (IBS e CBS do Simples por item), o `cAtivSN` (atividade do item, Anexo II) e a opção pelo regime regular do IBS/CBS. Entram quando a Focus tiver os campos.
+- Tela: Configurações → Nota fiscal eletrônica, quadro "Simples Nacional em 2027" (padrão e liberação) e aba PIS/COFINS de cada operação (código próprio). Testes: `tools/teste-fiscal-regras.js` (regras e rascunho com o relógio em 2027) e `tools/teste-ficha-tela.js` (tela).
 
 ### Modo "Direto na SEFAZ": retirado
 
