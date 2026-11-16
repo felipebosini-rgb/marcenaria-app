@@ -166,7 +166,14 @@ function normalizarOperacao(o) {
   const t = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
   // observação da operação (F5): texto livre do escritório/contador, até 500 letras. Não é cortada aqui: validarTabela recusa a maior.
   const obs = o.observacao == null ? '' : typeof o.observacao === 'string' ? o.observacao.replace(/\r\n?/g, '\n').trim() : o.observacao;
-  return { id: t(o.id, 32).toLowerCase(), nome: t(o.nome, 60), naturezaOperacao: t(o.naturezaOperacao || o.nome, 60), cfopInterna: dig(o.cfopInterna), cfopContribuinte: dig(o.cfopContribuinte), cfopNaoContribuinte: dig(o.cfopNaoContribuinte), padrao: o.padrao === true, observacao: obs };
+  const r = { id: t(o.id, 32).toLowerCase(), nome: t(o.nome, 60), naturezaOperacao: t(o.naturezaOperacao || o.nome, 60), cfopInterna: dig(o.cfopInterna), cfopContribuinte: dig(o.cfopContribuinte), cfopNaoContribuinte: dig(o.cfopNaoContribuinte), padrao: o.padrao === true, observacao: obs };
+  // código próprio do PIS/COFINS de 2027 (SGPC D1/E2): só entra no registro quando existe, para a operação sem ele ficar como antes
+  if (dig(o.pisCofinsCst2027)) {
+    r.pisCofinsCst2027 = dig(o.pisCofinsCst2027).padStart(2, '0');
+    if (o.pisCofinsCst2027Inicio) r.pisCofinsCst2027Inicio = t(o.pisCofinsCst2027Inicio, 10);
+    r.pisCofinsCst2027Fonte = t(o.pisCofinsCst2027Fonte, 300);
+  }
+  return r;
 }
 function errosOperacao(o) {
   const e = [], q = 'Operação "' + (o.nome || o.id || '?') + '": ';
@@ -179,6 +186,12 @@ function errosOperacao(o) {
   for (const c of [o.cfopInterna, o.cfopContribuinte, o.cfopNaoContribuinte]) if (/^\d{4}$/.test(c || '') && !CFOP_VENDA.includes(c)) e.push(q + 'o CFOP ' + c + ' não é de venda aceito na nota (aceitos: ' + CFOP_VENDA.join(', ') + ').');
   if (CFOP_CONTRIBUINTE[o.cfopContribuinte]) e.push(q + 'o CFOP para contribuinte de outra UF não pode ser o ' + o.cfopContribuinte + ' (é de não contribuinte); use o ' + CFOP_CONTRIBUINTE[o.cfopContribuinte] + '.');
   if (CFOP_NAO_CONTRIBUINTE[o.cfopNaoContribuinte]) e.push(q + 'o CFOP para não contribuinte de outra UF não pode ser o ' + o.cfopNaoContribuinte + ' (é de contribuinte); use o ' + CFOP_NAO_CONTRIBUINTE[o.cfopNaoContribuinte] + '.');
+  if (o.pisCofinsCst2027 != null && o.pisCofinsCst2027 !== '') {
+    if (!PISCOFINS_CST_2027.includes(String(o.pisCofinsCst2027))) e.push(q + 'o CST do PIS/COFINS de 2027 ' + o.pisCofinsCst2027 + ' não é aceito (use ' + PISCOFINS_CST_2027.join(', ') + ').');
+    if (o.pisCofinsCst2027Inicio && !dataOk(o.pisCofinsCst2027Inicio)) e.push(q + PC27_INICIO_ERRO + '.');
+    const f = String(o.pisCofinsCst2027Fonte || '').trim();
+    if (f.length < 5 || f.length > 300) e.push(q + 'diga de onde veio o CST do PIS/COFINS de 2027 (orientação do contador, norma), de 5 a 300 letras.');
+  }
   return e;
 }
 function errosOperacoes(lista) {
@@ -397,9 +410,9 @@ function explicar(calc, o) {
   if (l) {
     if (l.csosn === '101') x.push('ICMS: Simples Nacional, CSOSN 101. O ICMS não é destacado (vai no DAS), mas o cliente pode aproveitar o crédito de ' + fmtPct(l.creditoAliq) + ' sobre ' + fmtR$(t.vNFC) + ' = ' + fmtR$(t.creditoC) + ' (texto obrigatório nas informações complementares).');
     else x.push('ICMS: Simples Nacional, CSOSN ' + l.csosn + ' (' + (CSOSN[l.csosn] || 'código não aceito').replace(' (padrão)', '').toLowerCase() + '). O ICMS não é destacado na nota: ele está dentro do DAS.');
-    x.push('PIS/COFINS: CST ' + pisCofinsDe(l) + (l.pisCofinsCst ? '' : ' (a regra não escolheu: vale o padrão do Simples)') + ', sem base nem valor na nota (no Simples eles também estão no DAS). IPI: não vai na nota (NCM 9403 tem IPI zero e, no Simples, ele fica no DAS).');
+    x.push('PIS/COFINS: CST ' + pisCofinsDe(l) + (l.pisCofinsCst ? '' : ' (a regra não escolheu: vale o padrão do Simples)') + ', com base e valor zerados na nota (no Simples eles também estão no DAS). IPI: não vai na nota (NCM 9403 tem IPI zero e, no Simples, ele fica no DAS).');
   }
-  if (o.idDest === 2 && o.ufDestino) x.push('Venda para outro estado: a alíquota interestadual seria ' + o.aliquotaInterestadual + '% (' + (o.ufEmitente || 'PR') + ' → ' + o.ufDestino + '). No Simples não há DIFAL na nota nem recolhimento do diferencial pelo remetente (STF, ADI 5464).');
+  if (o.idDest === 2 && o.ufDestino) x.push('Venda para outro estado: a alíquota interestadual seria ' + o.aliquotaInterestadual + '% (' + (o.ufEmitente || '?') + ' → ' + o.ufDestino + '). No Simples não há DIFAL na nota nem recolhimento do diferencial pelo remetente (STF, ADI 5464).');
   if (o.das && o.das.aliquota != null) x.push('DAS estimado desta nota: ' + fmtR$(t.vNFC) + ' × alíquota efetiva de ' + fmtPct(Math.round(o.das.aliquota * 1e6) / 1e4) + ' (' + o.das.mes.split('-').reverse().join('/') + ') = ' + fmtR$(porcentagem(t.vNFC, o.das.aliquota * 100)) + '. Estimativa: quem apura o DAS é o contador.');
   return x;
 }
@@ -507,6 +520,83 @@ function checklistOperacao(cfg, operacao, hoje) {
   const F = uniq(faltas), A = uniq(avisos);
   return { sinal: F.length ? 'vermelho' : A.length ? 'amarelo' : 'verde', faltas: F, avisos: A, info: uniq(info), proprias: proprias.length, herdadas: herd.length };
 }
+// ---------- Simples Nacional em 2027 (reforma tributária) ----------
+// Portado do SGPC (prod/fiscal_calc.js: C2, D1 e E2 do parecer; NT 2026.005), só a parte que vale para a nota de venda do Simples:
+//  - PIS/COFINS: de 01/01/2027 o PIS e a COFINS acabam (EC 132/2023; LC 214/2025, art. 542), mas a Focus ainda pede o CST em cada item.
+//    O 49 deixa de ser automático: o código vem do campo geral (cfg.fiscal.pisCofinsCst2027) ou do código próprio da operação
+//    (operacoes.<id>.pisCofinsCst2027, com início opcional e a fonte), que vence o geral. Sem nenhum dos dois a nota de 2027 não sai.
+//  - Produção: a nota do Simples de 2027 fica BLOQUEADA enquanto a Focus não recebe os campos novos do Simples (tpRegimeIBSCBS, cAtivSN,
+//    gTribSN), salvo liberação do administrador com justificativa (cfg.fiscal.simples2027Liberacao). Homologação só avisa.
+//  - Fica de fora por ora (o provedor ainda não envia): o IBS/CBS do Simples por item (gTribSN), o cAtivSN e o regime regular do IBS/CBS.
+const INICIO_REFORMA = '2027-01-01';
+const cobraReforma = (data) => dataOk(dia(data)) && dia(data) >= INICIO_REFORMA;
+const PISCOFINS_CST_2027 = ['04', '05', '06', '07', '08', '09', '49', '99'];
+// ponto único para ligar quando a Focus (e o programa) enviarem os campos novos do Simples
+const FOCUS_TEM_CAMPOS_SIMPLES_2027 = false;
+const PC27_INICIO_ERRO = 'início do código próprio do PIS/COFINS de 2027 no formato AAAA-MM-DD';
+const ERRO_SIMPLES_PISCOFINS_2027 = 'Nota do Simples Nacional de 2027 em diante: falta o código de situação (CST) do PIS e da COFINS. O PIS e a COFINS acabaram em 01/01/2027, mas o provedor ainda pede esse código em cada item, e o sistema não escolhe sozinho (até 31/12/2026 ia o 49). Peça o código ao contador e informe em Configurações → Nota fiscal eletrônica, no campo "CST do PIS/COFINS em 2027" (padrão de todas as operações) ou na ficha da operação; ele vai com base e valor zerados (49 e 99) ou só com o código (04 a 09).';
+const ERRO_SIMPLES_2027_PRODUCAO = 'Nota do Simples de 2027 em produção bloqueada: o provedor ainda não recebe os campos novos do Simples (NT 2026.005). O que fazer: teste em homologação e fale com o contador; se ele confirmar, o administrador grava a liberação, com justificativa, em Configurações → Nota fiscal eletrônica, quadro "Nota do Simples em 2027". Sem esses campos (o tipo de regime do IBS e da CBS, a atividade de cada item e o IBS e a CBS do Simples) a SEFAZ pode rejeitar a nota, ou ela sai sem o crédito de IBS e CBS que o cliente espera. O bloqueio sai sozinho quando o sistema passar a enviar os campos novos.';
+const cstPc27 = (v) => (v != null && v !== '' && PISCOFINS_CST_2027.includes(String(v)) ? String(v) : '');
+// código do PIS/COFINS de 2027 de um item: o da operação (válido e já começado na data) vence o geral
+// cfg: { pisCofinsCst2027, operacoes (objeto ou lista) }; devolve { cst, origem: 'operacao' | 'geral' | null }
+function pisCofinsCst2027Item(cfg, operacaoId, data) {
+  const C = ehObjeto(cfg) ? cfg : {};
+  const O = operacaoId == null ? null : Array.isArray(C.operacoes) ? C.operacoes.find((o) => ehObjeto(o) && o.id === operacaoId) || null
+    : ehObjeto(C.operacoes) && Object.prototype.hasOwnProperty.call(C.operacoes, operacaoId) && ehObjeto(C.operacoes[operacaoId]) ? C.operacoes[operacaoId] : null;
+  const ini = O && typeof O.pisCofinsCst2027Inicio === 'string' && dataOk(O.pisCofinsCst2027Inicio) ? O.pisCofinsCst2027Inicio : '';
+  const antes = !!ini && !!data && dia(data) < ini;
+  const op = O && !antes ? cstPc27(O.pisCofinsCst2027) : '', ge = cstPc27(C.pisCofinsCst2027);
+  return op ? { cst: op, origem: 'operacao' } : ge ? { cst: ge, origem: 'geral' } : { cst: '', origem: null };
+}
+// liberação do administrador: { liberar: true, justificativa (10 a 500 letras), por, em } (por e em o servidor anota)
+const SIMPLES2027_CAMPOS = ['liberar', 'justificativa', 'por', 'em'];
+function errosSimples2027Liberacao(x) {
+  if (x == null || x === '') return [];
+  const q = 'Liberação da nota do Simples em produção em 2027: ';
+  if (!ehObjeto(x)) return [q + 'dados em formato inválido.'];
+  const e = [];
+  for (const k of Object.keys(x)) if (!SIMPLES2027_CAMPOS.includes(k)) e.push(q + 'campo desconhecido (' + k + ').');
+  if (x.liberar !== true) e.push(q + 'marque "liberar" (ou apague a liberação).');
+  for (const k of ['justificativa', 'por', 'em']) if (x[k] != null && typeof x[k] !== 'string') e.push(q + k + ' precisa ser texto.');
+  const j = typeof x.justificativa === 'string' ? x.justificativa.trim() : '';
+  if (j.length < 10 || j.length > 500) e.push(q + 'escreva a justificativa (por que emitir assim: orientação do contador, teste aceito pela SEFAZ), de 10 a 500 letras.');
+  return e;
+}
+// a liberação válida (com quem e quando), ou null
+function simples2027Liberada(x) {
+  if (!x || errosSimples2027Liberacao(x).length) return null;
+  return typeof x.por === 'string' && x.por.trim() && typeof x.em === 'string' && x.em.trim() ? { justificativa: x.justificativa.trim(), por: x.por, em: x.em } : null;
+}
+// gravação: a mesma justificativa guarda quem e quando de antes; nova = quem grava agora (quem = { por, em })
+function prepararSimples2027Liberacao(ant, x, quem) {
+  if (x == null || x === '' || errosSimples2027Liberacao(x).length) return x;
+  const j = x.justificativa.trim(), a = simples2027Liberada(ant);
+  return a && a.justificativa === j ? Object.assign({ liberar: true }, a) : { liberar: true, justificativa: j, por: String((quem && quem.por) || '').slice(0, 80), em: String((quem && quem.em) || '') };
+}
+// decisão da emissão: null = não se aplica (nota até 31/12/2026 ou a Focus já tem os campos);
+// { bloqueada: true, erro } = produção sem liberação; { bloqueada: false, liberacao?, aviso } = homologação ou produção liberada.
+// ambiente: 1 produção, 2 homologação (como na NF-e)
+function emissaoSimples2027(x, focusTemCampos = FOCUS_TEM_CAMPOS_SIMPLES_2027) {
+  const X = x || {};
+  if (!cobraReforma(X.data) || focusTemCampos) return null;
+  if (Number(X.ambiente) !== 1) return { bloqueada: false, aviso: 'Homologação: em produção esta nota do Simples de 2027 ficaria bloqueada enquanto o provedor não recebe os campos novos do Simples (NT 2026.005), salvo liberação do administrador com justificativa.' };
+  const lib = simples2027Liberada(X.liberacao);
+  if (!lib) return { bloqueada: true, erro: ERRO_SIMPLES_2027_PRODUCAO };
+  return { bloqueada: false, liberacao: lib, aviso: 'Nota do Simples de 2027 em produção por liberação do administrador (' + (lib.por || '?') + ' em ' + dBR(dia(lib.em)) + '): ' + lib.justificativa + '. O provedor ainda não envia os campos novos do Simples (NT 2026.005): a nota pode ser rejeitada; confira com o contador.' };
+}
+// tudo o que a nota de uma data precisa saber de 2027: o CST do PIS/COFINS (vazio = segue o da regra, até 2026) e o que bloqueia ou avisa
+// cfg: config.fiscal (pisCofinsCst2027, operacoes, simples2027Liberacao); ambiente 1 ou 2
+function simples2027Nota(cfg, operacaoId, data, ambiente) {
+  const r = { aplica: cobraReforma(data), cst: '', origem: null, problemas: [], avisos: [], liberacao: null };
+  if (!r.aplica) return r;
+  const c = pisCofinsCst2027Item(cfg, operacaoId, data);
+  r.cst = c.cst; r.origem = c.origem;
+  if (!c.cst) r.problemas.push(ERRO_SIMPLES_PISCOFINS_2027);
+  const em = emissaoSimples2027({ data, ambiente, liberacao: cfg && cfg.simples2027Liberacao });
+  if (em && em.bloqueada) r.problemas.push(em.erro);
+  else if (em) { r.avisos.push(em.aviso); if (em.liberacao) r.liberacao = em.liberacao; }
+  return r;
+}
 /*
  * Conferência da tabela inteira antes de gravar (o servidor chama em emissor.salvar, que é o único caminho que grava
  * operações e linhas de config.fiscal; a rota POST /api/fiscal/config devolve 422 com a primeira mensagem).
@@ -555,4 +645,6 @@ module.exports = {
   aliquotaInterestadual, escolherCfop, erroCfop, CFOP_VENDA, avisosLinha,
   calcularNota, textoCredito, TEXTO_SIMPLES, MAX_INFCPL, montarInfCpl, explicar, impostosGravados, fmtR$, dataOk,
   checklistOperacao, validarTabela, herdada, pisCofinsDe,
+  INICIO_REFORMA, cobraReforma, PISCOFINS_CST_2027, FOCUS_TEM_CAMPOS_SIMPLES_2027, ERRO_SIMPLES_PISCOFINS_2027, ERRO_SIMPLES_2027_PRODUCAO,
+  pisCofinsCst2027Item, errosSimples2027Liberacao, simples2027Liberada, prepararSimples2027Liberacao, emissaoSimples2027, simples2027Nota,
 };

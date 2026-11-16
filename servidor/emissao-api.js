@@ -178,13 +178,19 @@ async function emitir(ctx, projetoId, ajustes, h) {
     let dados = null;
     try { dados = JSON.parse(fs.readFileSync(path.join(pastaNfe(ctx), pendente.id + '-dados.json'), 'utf8')); } catch (e) { /* sem os dados guardados */ }
     if (!dados) throw erro('sem_dados', 'Não achei os dados da nota em envio. Consulte de novo em instantes.', 409);
+    // a regra de 2027 vale de novo no reenvio (ex.: o administrador tirou a liberação da produção enquanto a nota estava em envio)
+    const p27 = h.conferirSimples2027 ? h.conferirSimples2027(ctx, pendente.operacao, pendente.ambiente, String(pendente.emitidaEm || '').slice(0, 10)) : '';
+    if (p27) throw erro('dados', p27, 422);
     return enviar(ctx, ctx.db.cols.notasFiscais[pendente.id], dados, h.dica, (n) => h.devolverNumero(ctx, n));
   }
   const r = h.rascunho(ctx, projetoId, ajustes);
   if (r.problemas.length) throw erro('dados', r.problemas[0], 422);
   const prov = ctx.cfg.fiscal.provedor;
-  const numero = h.reservarNumero(ctx); // grava a configuração antes de chamar o provedor
+  // a data que vale é a do envio (dhEmi): se virou o ano desde o rascunho, a regra de 2027 é conferida de novo, antes de gastar o número
   const emissao = h.agora();
+  const p27 = h.conferirSimples2027 ? h.conferirSimples2027(ctx, r.operacao ? r.operacao.id : null, r.ambiente, emissao.slice(0, 10), r.simples2027) : '';
+  if (p27) throw erro('dados', p27, 422);
+  const numero = h.reservarNumero(ctx); // grava a configuração antes de chamar o provedor
   const dados = h.dadosNfe(ctx, r, numero, String(crypto.randomInt(10000000, 100000000)), emissao);
   const id = novaRef();
   // os dados ficam guardados: um reenvio manda exatamente a mesma nota
@@ -194,6 +200,7 @@ async function emitir(ctx, projetoId, ajustes, h) {
     id, provedor: prov, projetoId, clienteId: r.clienteId, numero, serie: r.serie, ambiente: r.ambiente, status: 'enviando', cStat: '', xMotivo: 'Enviando ao provedor.',
     protocolo: '', chave: '', emitidaEm: emissao, valor: reg.valor, destinatario: r.destinatario.nome,
     itens: reg.itens, impostos: reg.impostos, operacao: reg.operacao, idDest: reg.idDest, indFinal: reg.indFinal,
+    ...(reg.simples2027Liberacao ? { simples2027Liberacao: reg.simples2027Liberacao } : {}),
     parcelas: r.parcelas, meioPagamento: r.meioPagamento, xmlArquivo: '', pdfArquivo: '', eventos: [],
   };
   ctx.aplicar('set', 'notasFiscais', id, nota);

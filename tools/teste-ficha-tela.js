@@ -113,6 +113,30 @@ async function fim(codigo) {
   await page.waitForTimeout(800);
   r = await pedido('GET', '/api/fiscal/config');
   ok('F6 · … e a tabela salva: três regras próprias novas na venda e quatro pastas', r.j.linhas.filter((l) => l.operacaoId === 'venda').length === 3 && r.j.operacoes.length === 4, JSON.stringify(r.j.linhas.map((l) => l.id + ':' + l.operacaoId)));
+  // Simples de 2027: CST geral, código próprio da operação (com a fonte) e a liberação de produção, pela tela
+  await page.waitForSelector('#fc-pc27');
+  await page.selectOption('#fc-pc27', '49');
+  await page.evaluate(() => { const d = document.querySelector('details.fc-pasta[data-op="montagem"]'); d.open = true; d.querySelector('[data-action="fc-aba"][data-aba="pis"]').click(); });
+  await page.selectOption('details.fc-pasta[data-op="montagem"] .fc-o-p27', '99');
+  await page.fill('details.fc-pasta[data-op="montagem"] .fc-o-p27f', 'Contador, e-mail de 10/12/2026');
+  await page.fill('details.fc-pasta[data-op="montagem"] .fc-o-p27i', '2027-02-01');
+  await page.check('#fc-s27-lib');
+  await page.fill('#fc-s27-just', 'Contador confirmou o teste em homologação');
+  await page.click('[data-action="fiscal-salvar"]');
+  await page.waitForTimeout(800);
+  r = await pedido('GET', '/api/fiscal/config');
+  const mo27 = r.j.operacoes.find((o) => o.id === 'montagem');
+  ok('2027 · salvo pela tela: CST geral 49, código 99 da montagem com fonte e início, liberação com quem e quando',
+    r.j.pisCofinsCst2027 === '49' && mo27.pisCofinsCst2027 === '99' && /Contador/.test(mo27.pisCofinsCst2027Fonte) && mo27.pisCofinsCst2027Inicio === '2027-02-01' &&
+    r.j.simples2027Liberacao && r.j.simples2027Liberacao.liberar === true && !!r.j.simples2027Liberacao.por && !!r.j.simples2027Liberacao.em, JSON.stringify([r.j.pisCofinsCst2027, mo27, r.j.simples2027Liberacao]));
+  ok('2027 · a tela volta preenchida e diz quem liberou', await page.evaluate(() => document.querySelector('#fc-pc27').value === '49' && document.querySelector('#fc-s27-lib').checked && /^Liberada por /.test(document.querySelector('#fc-s27-st').textContent)));
+  await page.uncheck('#fc-s27-lib');
+  await page.click('[data-action="fiscal-salvar"]');
+  await page.waitForTimeout(800);
+  r = await pedido('GET', '/api/fiscal/config');
+  ok('2027 · desmarcar a liberação apaga', r.j.simples2027Liberacao === null, JSON.stringify(r.j.simples2027Liberacao));
+  w = await largura();
+  ok('390 px: sem rolagem horizontal com o quadro de 2027', w.doc <= w.vw && w.body <= w.vw, JSON.stringify(w));
   ok('sem erro de script na página', !erros.length, erros.join(' | '));
   if (falhas) console.log(log.slice(-1200));
   console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Tela da ficha por operação: tudo certo (' + passou + ' testes).');

@@ -490,7 +490,8 @@ function fim(codigo) {
     const emissor = require(path.join(PASTA, 'emissor.js'));
     const cfg = { fiscal: { emitente: emitenteSP } };
     const em = emissor.config(cfg).emitente;
-    ok('a UF da empresa vem do cadastro (SP) e instalação antiga sem UF continua PR', emissor.ufEmitente(em) === 'SP' && emissor.ufEmitente({ endereco: {} }) === 'PR', emissor.ufEmitente(em));
+    ok('a UF da empresa vem do cadastro (SP); sem UF gravada não há UF padrão (nada de PR fixo)', emissor.ufEmitente(em) === 'SP' && emissor.ufEmitente({ endereco: {} }) === '' && emissor.config({}).emitente.endereco.uf === '' && emissor.config({}).emitente.endereco.codMunicipio === '', emissor.ufEmitente(em));
+    ok('só Simples Nacional: o regime gravado vira sempre o CRT 1', emissor.config({ fiscal: { emitente: Object.assign({}, emitenteSP, { crt: 3 }) } }).emitente.crt === 1, '');
     ok('configuração antiga com o modo sefaz vira "escolha o provedor"', emissor.config({ fiscal: { provedor: 'sefaz', certificado: 'c1' } }).provedor === '' && emissor.config({ fiscal: { certificado: 'c1' } }).provedor === '', '');
   }
   r = await pedido('POST', '/api/fiscal/config', { emitente });

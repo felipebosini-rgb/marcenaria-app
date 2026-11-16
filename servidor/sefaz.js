@@ -59,14 +59,15 @@ async function chamarSefaz(fiscal, end, xmlMsg, cert, opcoes) {
 
 // endereço do Ambiente Nacional (ou o da Receita simulada nos testes)
 function enderecoNacional(fiscal, c, servico, urls) {
-  const e = fiscal.enderecoServico(c.uf || 'PR', c.ambiente === 'producao' ? 1 : 2, servico);
+  if (!UF[c.uf]) throw new ErroCobranca('config', 'Escolha a UF da empresa em Configurações → Empresa.', 422);
+  const e = fiscal.enderecoServico(c.uf, c.ambiente === 'producao' ? 1 : 2, servico);
   const teste = urls && (servico === 'distribuicaoDFe' ? urls.dist : urls.evento);
   return teste ? Object.assign({}, e, { url: teste }) : e;
 }
 
 // ---------- mensagens (pelo pacote fiscal) ----------
 function pedidoDist(fiscal, c, ultNSU) {
-  return fiscal.distPorUltNsu({ ambiente: c.ambiente === 'producao' ? 1 : 2, cnpj: c.cnpj, cUFAutor: String(UF[c.uf] || 41), ultNSU: String(ultNSU || '0').replace(/^0+(?=\d)/, '') });
+  return fiscal.distPorUltNsu({ ambiente: c.ambiente === 'producao' ? 1 : 2, cnpj: c.cnpj, cUFAutor: String(UF[c.uf]), ultNSU: String(ultNSU || '0').replace(/^0+(?=\d)/, '') });
 }
 function eventoCiencia(fiscal, c, chave, cert) {
   const ev = fiscal.gerarEventoManifestacao({ ambiente: c.ambiente === 'producao' ? 1 : 2, chave, cnpj: c.cnpj, dhEvento: agoraBrasilia(), manifestacao: 'ciencia' });
