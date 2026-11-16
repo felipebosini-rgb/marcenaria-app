@@ -1161,10 +1161,12 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/financeiro/config' && !(ler && perms.has('fin.config'))) return semPermissao('Seu perfil não muda os parâmetros do financeiro (DAS e preço).');
         if (p !== '/api/financeiro/resumo' && p !== '/api/financeiro/config') return json(res, 404, { erro: 'nao_encontrado' });
       }
+      // quem só vê o custo do projeto (sem fin.ver) recebe as porcentagens, não os valores das despesas e do faturamento
+      const precifDoPerfil = (q, pp) => { if (!pp.has('fin.ver')) { delete q.despesasFixasMes; delete q.faturamentoMedio; } return q; };
       if (p === '/api/financeiro/resumo' && req.method === 'GET') {
         const mes = /^\d{4}-\d{2}$/.test(url.searchParams.get('mes') || '') ? url.searchParams.get('mes') : dataLocal().slice(0, 7);
         const c = ctxFiscal();
-        return json(res, 200, { das: financeiro.das(c, mes), precificacao: financeiro.precificacao(c) });
+        return json(res, 200, { das: financeiro.das(c, mes), precificacao: precifDoPerfil(financeiro.precificacao(c), perms) });
       }
       if (p === '/api/financeiro/config' && req.method === 'POST') {
         const m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8') || '{}');
@@ -1174,7 +1176,7 @@ const server = http.createServer(async (req, res) => {
         if (e) return json(res, 422, { erro: 'config', mensagem: e });
         const c = ctxFiscal();
         const mes = /^\d{4}-\d{2}$/.test(String(m.mes || '')) ? m.mes : dataLocal().slice(0, 7);
-        return json(res, 200, { das: financeiro.das(c, mes), precificacao: financeiro.precificacao(c) });
+        return json(res, 200, { das: financeiro.das(c, mes), precificacao: precifDoPerfil(financeiro.precificacao(c), perms) });
       }
 
       // ---------- nota fiscal eletrônica (NF-e modelo 55 do projeto) ----------
