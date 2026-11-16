@@ -1,7 +1,7 @@
 'use strict';
 /*
  * Financeiro do escritório: contas a pagar (das notas de compra e lançadas à mão), DAS estimado do Simples Nacional
- * e o fator de preço sugerido pelo pacote fiscal (formarPreco). O fluxo de caixa é montado na tela, com as parcelas
+ * e os parâmetros do preço sugerido do móvel (preço por dentro: DAS, despesas fixas, RT, comissão, frete e margem). O fluxo de caixa é montado na tela, com as parcelas
  * dos projetos (a receber) e as contas a pagar.
  *
  * Valores do Simples: Anexo II (indústria) do pacote fiscal. Anexos I e III não têm tabela aqui: com eles, a alíquota
@@ -98,17 +98,54 @@ function das(ctx, mes) {
   return r;
 }
 
-// parâmetros do preço sugerido: fator = preço ÷ custo pelo formarPreco do pacote (no Simples, sem ST, o preço é linear no custo)
+// despesas fixas do mês: média das contas a pagar "Despesa fixa" dos 3 meses antes deste (pelo vencimento),
+// contando só os meses que têm alguma; sem nenhuma nesses meses, as deste mês
+function despesasFixas(db, mes) {
+  const por = {};
+  for (const c of Object.values(db.cols.contasPagar || {})) {
+    if (!c || c.categoria !== 'fixa') continue;
+    const m = mesDe(c.vence); if (!m) continue;
+    por[m] = r2((por[m] || 0) + (Number(c.valor) || 0));
+  }
+  const ant = [1, 2, 3].map((i) => por[mesesAntes(mes, i)] || 0).filter((v) => v > 0);
+  if (ant.length) return { mes: r2(ant.reduce((t, v) => t + v, 0) / ant.length), meses: ant.length };
+  return { mes: por[mes] || 0, meses: por[mes] ? 1 : 0 };
+}
+
+// faturamento médio do mês: média dos 12 meses antes deste, só dos meses com faturamento (empresa nova não puxa para baixo)
+function faturamentoMedio(db, mes) {
+  const fat = faturamento(db);
+  const v = []; for (let i = 1; i <= 12; i++) { const x = fat.porMes[mesesAntes(mes, i)] || 0; if (x > 0) v.push(x); }
+  return { mes: v.length ? r2(v.reduce((t, x) => t + x, 0) / v.length) : 0, meses: v.length, base: fat.base };
+}
+
+/*
+ * Parâmetros do preço sugerido do móvel ("preço por dentro"): cada porcentagem sai do preço de venda.
+ *   preço = custo ÷ (1 − (DAS + despesas fixas + RT + comissão + frete + margem))
+ * O DAS é a alíquota efetiva do Simples (o imposto é pago sobre o preço). As despesas fixas entram como porcentagem
+ * do faturamento: despesas fixas do mês ÷ faturamento médio do mês (ou a porcentagem que a empresa informar).
+ * A RT do arquiteto é de cada projeto (aqui só o padrão). fator e fatorMinimo são sem RT.
+ */
 function precificacao(ctx) {
   const F = ctx.fiscal;
   const f = emissor.config(ctx.cfg);
-  const pr = Object.assign({ margem: 0.2, comissao: 0, frete: 0 }, f.precificacao || {});
-  const d = das(ctx, dia(new Date()).slice(0, 7));
-  if (!F || d.aliquota == null) return Object.assign({ disponivel: false, aviso: d.aviso || 'Sem a alíquota do Simples.' }, pr);
-  let aliquotaDas = d.aliquota, icmsNoDas = d.partilha ? d.partilha.icms : 0, icmsFora = !!(d.partilha && d.partilha.icmsForaDoDas);
-  if (icmsFora) { aliquotaDas -= icmsNoDas; icmsNoDas = 0; }
-  const res = F.formarPreco({ regime: 'simples', custoLiquido: 1, simples: { aliquotaDas, icmsNoDas, comissao: pr.comissao, frete: pr.frete, margem: pr.margem, deducaoIcmsProprio: 'nominal', icmsForaDoDas: icmsFora } });
-  return { disponivel: true, fator: res.preco, fatorMinimo: res.valorMinimo, ganhoPorReal: res.ganho, aliquotaDas, margem: pr.margem, comissao: pr.comissao, frete: pr.frete, rbt12: d.rbt12, anexo: d.anexo };
+  const pr = Object.assign({ margem: 0.2, comissao: 0, frete: 0, rt: 0, fixos: null, valorHora: null }, f.precificacao || {});
+  const mes = dia(new Date()).slice(0, 7);
+  const df = despesasFixas(ctx.db, mes), fm = faturamentoMedio(ctx.db, mes);
+  const fixosAuto = df.mes > 0 && fm.mes > 0 ? Math.round(df.mes / fm.mes * 10000) / 10000 : null;
+  const fixos = pr.fixos != null ? Number(pr.fixos) : (fixosAuto != null && fixosAuto < 0.6 ? fixosAuto : 0);
+  const base = { margem: pr.margem, comissao: pr.comissao, frete: pr.frete, rt: pr.rt, valorHora: pr.valorHora,
+    fixos, fixosInformado: pr.fixos != null, fixosAuto, despesasFixasMes: df.mes, mesesDespesas: df.meses, faturamentoMedio: fm.mes, mesesFaturamento: fm.meses, baseFaturamento: fm.base };
+  if (pr.fixos == null && fixosAuto != null && fixosAuto >= 0.6) base.avisoFixos = 'As despesas fixas passam de 60% do faturamento médio: confira as contas "Despesa fixa" ou informe a porcentagem.';
+  const d = das(ctx, mes);
+  if (!F || d.aliquota == null) return Object.assign({ disponivel: false, aviso: d.aviso || 'Sem a alíquota do Simples.' }, base);
+  let aliquotaDas = d.aliquota;
+  if (d.partilha && d.partilha.icmsForaDoDas) aliquotaDas -= d.partilha.icms; // acima do sublimite o ICMS é pago à parte (fica fora daqui)
+  aliquotaDas = Math.round(aliquotaDas * 1e6) / 1e6;
+  const semLucro = aliquotaDas + fixos + pr.comissao + pr.frete;
+  const soma = semLucro + pr.margem;
+  if (soma >= 0.95) return Object.assign({ disponivel: false, aviso: 'DAS, despesas fixas, comissão, frete e margem passam de 95% do preço. Baixe a margem ou as despesas.', aliquotaDas }, base);
+  return Object.assign({ disponivel: true, fator: 1 / (1 - soma), fatorMinimo: 1 / (1 - semLucro), aliquotaDas, rbt12: d.rbt12, anexo: d.anexo }, base);
 }
 
-module.exports = { contasDaNota, cancelarContasDaNota, faturamento, das, precificacao, somaDias };
+module.exports = { contasDaNota, cancelarContasDaNota, faturamento, das, precificacao, despesasFixas, faturamentoMedio, somaDias };

@@ -392,6 +392,14 @@ async function testesNuvem() {
   const rsm = { ana: await fr(ana), caio: await fr(caio), duda: await fr(duda), edu: await fr(edu), bia: await fr(bia), adm: await fr(adm) };
   confere('D27 /api/financeiro/resumo: escritório e perfil sem fin.ver nem proj.custo recebem 403; fin.ver ou proj.custo leem',
     rsm.ana === 403 && rsm.caio === 403 && rsm.duda === 200 && rsm.edu === 200 && rsm.bia === 200 && rsm.adm === 200, JSON.stringify(rsm));
+  {
+    // orçamentista (proj.custo sem fin.ver): só as porcentagens do preço, nada de faturamento, RBT12, valor do DAS nem despesas
+    const rd = (await nv(s, 'GET', '/api/financeiro/resumo', undefined, duda)).j, ra = (await nv(s, 'GET', '/api/financeiro/resumo', undefined, adm)).j;
+    const proibidos = ['rbt12', 'faturamentoMes', 'sugestaoRbt12', 'das', 'partilha', 'despesasFixasMes', 'faturamentoMedio', 'fixosAuto', 'mesesFaturamento', 'mesesDespesas', 'baseFaturamento', 'base'];
+    const vaza = proibidos.filter((k) => (rd.das && k in rd.das) || (rd.precificacao && k in rd.precificacao));
+    confere('D27 resumo do orçamentista: só porcentagens (margem, DAS em %), sem faturamento, RBT12, valor do DAS nem despesas; o administrador vê tudo',
+      vaza.length === 0 && 'margem' in rd.precificacao && 'aliquota' in rd.das && 'rbt12' in ra.das && 'faturamentoMedio' in ra.precificacao, JSON.stringify({ vaza, rd }));
+  }
   const cfgR = { ana: await fc(ana), duda: await fc(duda), edu: await fc(edu), bia: await fc(bia) };
   confere('D27 /api/financeiro/config: só fin.config grava (escritório, orçamentista e "só lê o financeiro": 403; financeiro: 200)',
     cfgR.ana.s === 403 && cfgR.duda.s === 403 && cfgR.edu.s === 403 && cfgR.edu.j.erro === 'sem_permissao' && cfgR.bia.s === 200,

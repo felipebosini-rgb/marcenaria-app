@@ -321,8 +321,17 @@ function salvar(ctx, m, segredo, quem) {
   if (m.aliquotaManual !== undefined) { const v = m.aliquotaManual === null || m.aliquotaManual === '' ? null : Number(m.aliquotaManual); if (v != null && !(v >= 0 && v < 1)) return 'Alíquota inválida (use fração, ex.: 0.10 para 10%).'; novo.aliquotaManual = v; }
   if (m.precificacao) {
     const q = m.precificacao, frac = (v, d) => { const n = Number(v); return v === '' || v == null || !isFinite(n) ? d : n; };
-    const pr = { margem: frac(q.margem, 0.2), comissao: frac(q.comissao, 0), frete: frac(q.frete, 0) };
-    if (pr.margem + pr.comissao + pr.frete > 0.9 - 1e-9 || pr.margem < 0 || pr.comissao < 0 || pr.frete < 0) return 'Margem, comissão e frete juntos precisam ficar abaixo de 90%.';
+    const ant = (ctx.cfg.fiscal && ctx.cfg.fiscal.precificacao) || {};
+    const pr = { margem: frac(q.margem, ant.margem != null ? ant.margem : 0.2), comissao: frac(q.comissao, ant.comissao || 0), frete: frac(q.frete, ant.frete || 0), rt: frac(q.rt, ant.rt || 0) };
+    // despesas fixas: null = calcula das contas "Despesa fixa" ÷ faturamento médio; número = a porcentagem informada
+    pr.fixos = q.fixos === undefined ? (ant.fixos != null ? ant.fixos : null) : q.fixos === null || q.fixos === '' ? null : Number(q.fixos);
+    // valor da hora de produção e montagem (reais), padrão dos projetos novos
+    pr.valorHora = q.valorHora === undefined ? (ant.valorHora != null ? ant.valorHora : null) : q.valorHora === null || q.valorHora === '' ? null : Number(q.valorHora);
+    if ([pr.margem, pr.comissao, pr.frete, pr.rt].some((v) => !(v >= 0))) return 'Margem, comissão, RT e frete não podem ser negativos.';
+    if (pr.margem + pr.comissao + pr.frete > 0.9 - 1e-9) return 'Margem, comissão e frete juntos precisam ficar abaixo de 90%.';
+    if (pr.rt > 0.5) return 'A RT do arquiteto vai até 50%.';
+    if (pr.fixos != null && !(pr.fixos >= 0 && pr.fixos <= 0.6)) return 'As despesas fixas vão de 0% a 60% do faturamento.';
+    if (pr.valorHora != null && !(pr.valorHora >= 0 && pr.valorHora <= 10000)) return 'Valor da hora inválido (de R$ 0 a R$ 10.000).';
     novo.precificacao = pr;
   }
   ctx.cfg.fiscal = novo;

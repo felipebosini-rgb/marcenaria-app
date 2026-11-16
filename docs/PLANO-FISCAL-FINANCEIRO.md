@@ -138,7 +138,7 @@ matérias-primas pelas notas de compra. Falta:
    alíquota × faturamento do mês", com o aviso de que o contador apura. Marcenaria sob encomenda é indústria (Anexo II);
    deixar o anexo como opção (II padrão, I e III disponíveis só se a tabela existir no pacote — hoje só Anexo II; não inventar
    tabelas: se outro anexo for escolhido, pedir a alíquota efetiva à mão).
-4. **Preço sugerido** no `modalCusto`: trocar o multiplicador fixo por `fiscal.formarPreco({ regime:'simples', custoLiquido:
+4. **Preço sugerido** no `modalCusto` (em 2026-11 trocado pelo "preço por dentro", ver `docs/CUSTO-E-PRECO.md`): trocar o multiplicador fixo por `fiscal.formarPreco({ regime:'simples', custoLiquido:
    custo.total, simples: { aliquotaDas, icmsNoDas, comissao, frete, margem, deducaoIcmsProprio:'nominal', icmsForaDoDas:false } })`,
    com margem e comissão editáveis e gravadas em `cfg.fiscal.precificacao`. Manter o multiplicador como alternativa quando o
    módulo fiscal estiver desligado.

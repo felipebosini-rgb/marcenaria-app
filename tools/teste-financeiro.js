@@ -88,9 +88,26 @@ const mes = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()
 
   r = await pedido('POST', '/api/financeiro/config', { precificacao: { margem: 0.25, comissao: 0.05, frete: 0 } });
   const q = r.j && r.j.precificacao;
-  ok('preço sugerido pelo formarPreco: custo ÷ (1 − DAS) ÷ (1 − margem − comissão)', r.s === 200 && q.disponivel && perto(q.fator, 1 / (1 - 0.045) / (1 - 0.3)) && perto(q.fatorMinimo, 1 / (1 - 0.045)), r.t);
+  ok('preço por dentro: custo ÷ (1 − DAS − margem − comissão); mínimo sem a margem', r.s === 200 && q.disponivel && perto(q.fator, 1 / (1 - 0.045 - 0.3)) && perto(q.fatorMinimo, 1 / (1 - 0.045 - 0.05)) && q.fixos === 0 && q.fixosAuto === null, r.t);
   r = await pedido('POST', '/api/financeiro/config', { precificacao: { margem: 0.6, comissao: 0.3, frete: 0 } });
   ok('margem + comissão absurda é recusada', r.s === 422, r.t);
+  // despesas fixas: contas "Despesa fixa" dos 3 meses antes (média dos meses que têm) ÷ faturamento médio (10 mil)
+  await pedido('POST', '/api/op', { op: 'set', coll: 'contasPagar', id: 'fx1', data: { descricao: 'Aluguel', categoria: 'fixa', valor: 800, vence: mes(-1) + '-10' } });
+  await pedido('POST', '/api/op', { op: 'set', coll: 'contasPagar', id: 'fx2', data: { descricao: 'Energia', categoria: 'fixa', valor: 200, vence: mes(-1) + '-15' } });
+  await pedido('POST', '/api/op', { op: 'set', coll: 'contasPagar', id: 'fx3', data: { descricao: 'Aluguel', categoria: 'fixa', valor: 1200, vence: mes(-2) + '-10' } });
+  await pedido('POST', '/api/op', { op: 'set', coll: 'contasPagar', id: 'fx4', data: { descricao: 'Antiga', categoria: 'fixa', valor: 9999, vence: mes(-5) + '-10' } });
+  r = await pedido('GET', '/api/financeiro/resumo');
+  let q2 = r.j && r.j.precificacao;
+  ok('despesas fixas automáticas: (1.000 + 1.200) ÷ 2 = 1.100 ÷ 10.000 = 11% e entram no fator', r.s === 200 && q2.despesasFixasMes === 1100 && q2.mesesDespesas === 2 && q2.faturamentoMedio === 10000 && perto(q2.fixosAuto, 0.11) && perto(q2.fixos, 0.11) && !q2.fixosInformado && perto(q2.fator, 1 / (1 - 0.045 - 0.11 - 0.3)), r.t);
+  r = await pedido('POST', '/api/financeiro/config', { precificacao: { fixos: 0.08, rt: 0.1, valorHora: 45 } });
+  q2 = r.j && r.j.precificacao;
+  ok('despesas fixas informadas (8%), RT padrão e valor da hora gravados; margem e comissão ficam', r.s === 200 && perto(q2.fixos, 0.08) && q2.fixosInformado && perto(q2.fixosAuto, 0.11) && perto(q2.rt, 0.1) && q2.valorHora === 45 && perto(q2.margem, 0.25) && perto(q2.comissao, 0.05) && perto(q2.fator, 1 / (1 - 0.045 - 0.08 - 0.3)), r.t);
+  r = await pedido('POST', '/api/financeiro/config', { precificacao: { fixos: null } });
+  ok('despesas fixas em branco voltam para o cálculo automático', r.s === 200 && perto(r.j.precificacao.fixos, 0.11) && r.j.precificacao.valorHora === 45, r.t);
+  for (const [x, nome] of [[{ rt: 0.6 }, 'RT acima de 50%'], [{ fixos: 0.7 }, 'despesas fixas acima de 60%'], [{ valorHora: -1 }, 'valor da hora negativo'], [{ rt: -0.1 }, 'RT negativa']]) {
+    r = await pedido('POST', '/api/financeiro/config', { precificacao: x });
+    ok(nome + ' é recusado', r.s === 422, r.t);
+  }
 
   if (ipRede) {
     r = await pedido('GET', '/api/all', undefined, { host: ipRede, chave: '654321' });
