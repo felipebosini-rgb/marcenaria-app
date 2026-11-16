@@ -780,6 +780,38 @@ ok('2027 · código próprio da operação: só da lista, com a fonte (5 a 300 l
       assert.ok(r.avisos.some((a) => /liberação do administrador \(Ana em 10\/01\/2027\)/.test(a)));
       assert.deepStrictEqual(emissor.registroNota(ctx, r).simples2027Liberacao, { justificativa: lib.justificativa, por: 'Ana', em: lib.em });
     }));
+    {
+      // a liberação usada vai para a nota emitida (não só para o registro): o envio pode falhar aqui, o que importa é a nota gravada
+      const lib = { liberar: true, justificativa: 'Contador confirmou o teste na SEFAZ', por: 'Ana', em: '2027-01-10T12:00:00.000Z' };
+      const ctx = ctx27(base27, (f) => { f.pisCofinsCst2027 = '49'; f.simples2027Liberacao = lib; });
+      const gravadas = [];
+      ctx.aplicar = (op, col, id, v) => { if (op === 'set' && col === 'notasFiscais') { gravadas.push(v); ctx.db.cols.notasFiscais[id] = v; } else if (op === 'update' && col === 'notasFiscais' && ctx.db.cols.notasFiscais[id]) Object.assign(ctx.db.cols.notasFiscais[id], v); };
+      ctx.aberto = { fiscal: {} };
+      ctx.dados = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nfe27-'));
+      const real = Date.now; Date.now = () => Date.parse('2027-01-15T15:00:00Z');
+      try { await emissor.emitir(ctx, base27.projetoId, {}); } catch (e) { /* sem provedor de verdade */ } finally { Date.now = real; fs.rmSync(ctx.dados, { recursive: true, force: true }); }
+      ok('2027 · emitir em produção com liberação: a nota gravada guarda quem liberou, quando e por quê', () => {
+        assert.strictEqual(gravadas.length, 1, 'não gravou a nota');
+        assert.deepStrictEqual(gravadas[0].simples2027Liberacao, { justificativa: lib.justificativa, por: 'Ana', em: lib.em });
+      });
+    }
+    ok('2027 · conferência na hora do envio: virada do ano depois do rascunho e reenvio sem a liberação são recusados', () => {
+      const ctx = ctx27(base27, (f) => { f.pisCofinsCst2027 = '49'; f.ambiente = 2; });
+      // rascunho montado em 31/12/2026 (sem 2027), envio já em 01/01/2027: recusa antes de gastar o número
+      assert.ok(/outro ano/.test(emissor.conferirSimples2027(ctx, 'venda', 2, '2027-01-01', null)));
+      assert.strictEqual(emissor.conferirSimples2027(ctx, 'venda', 2, '2026-12-31', null), '');
+      assert.strictEqual(emissor.conferirSimples2027(ctx, 'venda', 2, '2027-01-01', { cst: '49' }), '');
+      // reenvio (sem rascunho) de nota de produção de 2027 depois de o administrador tirar a liberação
+      const sem = ctx27(base27, (f) => { f.pisCofinsCst2027 = '49'; });
+      assert.strictEqual(emissor.conferirSimples2027(sem, 'venda', 1, '2027-01-15'), R.ERRO_SIMPLES_2027_PRODUCAO);
+      assert.strictEqual(emissor.conferirSimples2027(sem, 'venda', 1, '2026-12-20'), '');
+    });
+    ok('2027 · CST com mais de 2 dígitos é recusado (não vira outro código)', () => {
+      const ctx = ctx27(base27), seg = { proteger: (v) => v };
+      assert.ok(/não aceito/.test(emissor.salvar(ctx, { pisCofinsCst2027: '149' }, seg)));
+      assert.strictEqual(emissor.salvar(ctx, { pisCofinsCst2027: '4' }, seg), '');
+      assert.strictEqual(ctx.cfg.fiscal.pisCofinsCst2027, '04');
+    });
     ok('2026 · a nota de hoje não ganha nada de 2027 (sem simples2027 no rascunho nem no registro)', () => {
       const ctx = ctx27(base27, (f) => { f.pisCofinsCst2027 = '99'; });
       const real = Date.now; Date.now = () => Date.parse('2026-12-31T15:00:00Z');

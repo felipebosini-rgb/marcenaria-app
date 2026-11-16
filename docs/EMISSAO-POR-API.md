@@ -37,7 +37,7 @@ O sistema atende só empresas do **Simples Nacional** (CRT 1). Lucro Presumido e
 
 Portado do SGPC (`prod/fiscal_calc.js`, C2/D1/E2 do parecer; NT 2026.005), em `servidor/fiscal-regras.js` (`simples2027Nota`, `pisCofinsCst2027Item`, `emissaoSimples2027`, `FOCUS_TEM_CAMPOS_SIMPLES_2027`) e chamado no rascunho (`emissor.rascunho`). Vale para nota com data de **01/01/2027 em diante**; até 31/12/2026 nada muda.
 
-- **CST do PIS/COFINS**: o PIS e a COFINS acabam em 2027, mas o provedor ainda pede o CST no item. O 49 deixa de ir sozinho. Vale o código próprio da operação (`operacoes.<id>.pisCofinsCst2027`, com a fonte de 5 a 300 letras e um início opcional) e, sem ele, o padrão geral (`config.fiscal.pisCofinsCst2027`). Códigos aceitos: 04, 05, 06, 07, 08, 09, 49 e 99 (vão sem base nem valor). Sem nenhum dos dois, a nota não sai.
+- **CST do PIS/COFINS**: o PIS e a COFINS acabam em 2027, mas o provedor ainda pede o CST no item. O 49 deixa de ir sozinho. Vale o código próprio da operação (`operacoes.<id>.pisCofinsCst2027`, com a fonte de 5 a 300 letras e um início opcional) e, sem ele, o padrão geral (`config.fiscal.pisCofinsCst2027`). Códigos aceitos: 04, 05, 06, 07, 08, 09, 49 e 99 (o 49 e o 99 vão com base e valor zerados; os outros, só com o código). Sem nenhum dos dois, a nota não sai.
 - **Produção travada**: enquanto o provedor não recebe os campos novos do Simples (tipo de regime do IBS/CBS, `cAtivSN` e o IBS/CBS do Simples por item), a nota do Simples de 2027 em produção fica bloqueada. Homologação só avisa. O administrador pode liberar, com justificativa de 10 a 500 letras (`config.fiscal.simples2027Liberacao`; quem e quando o servidor anota). A nota emitida assim guarda a liberação usada (`simples2027Liberacao` no registro da nota). O bloqueio sai sozinho quando `FOCUS_TEM_CAMPOS_SIMPLES_2027` passar a `true`, no dia em que o sistema enviar os campos novos.
 - **Ainda não portado** (o provedor não recebe): o grupo `gTribSN` (IBS e CBS do Simples por item), o `cAtivSN` (atividade do item, Anexo II) e a opção pelo regime regular do IBS/CBS. Entram quando a Focus tiver os campos.
 - Tela: Configurações → Nota fiscal eletrônica, quadro "Simples Nacional em 2027" (padrão e liberação) e aba PIS/COFINS de cada operação (código próprio). Testes: `tools/teste-fiscal-regras.js` (regras e rascunho com o relógio em 2027) e `tools/teste-ficha-tela.js` (tela).
@@ -59,7 +59,7 @@ Marcenaria optante pelo **Simples Nacional**, emitente em qualquer UF. As regras
 | Campo | Aceito | Observação |
 |---|---|---|
 | CSOSN do ICMS | **102** (padrão), **101** (com crédito), 103, 300, 400 | 101 exige a alíquota do crédito (%, maior que 0 e menor que 100; acima de 10% a nota avisa "confira com o contador") e só vale para cliente que revende ou industrializa (consumidor final é bloqueado). |
-| CST de PIS/COFINS | **49** (padrão), 99, 07, 08 | No Simples vão sem base nem valor (estão no DAS). |
+| CST de PIS/COFINS | **49** (padrão), 99, 07, 08 | No Simples vão com base e valor zerados (estão no DAS). |
 | IPI | não vai na nota | NCM 9403 tem IPI 0 e, no Simples, ele fica no DAS. |
 
 Em cada nota vale a linha **mais específica** vigente na data (operação > UF > tipo de cliente); entre iguais, a de início mais recente. Duas linhas para as mesmas vendas com vigências que se cruzam são **erro** (fecha-se uma antes de abrir a outra). Sem linha vigente, a nota não sai.

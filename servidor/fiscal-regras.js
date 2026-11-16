@@ -169,7 +169,7 @@ function normalizarOperacao(o) {
   const r = { id: t(o.id, 32).toLowerCase(), nome: t(o.nome, 60), naturezaOperacao: t(o.naturezaOperacao || o.nome, 60), cfopInterna: dig(o.cfopInterna), cfopContribuinte: dig(o.cfopContribuinte), cfopNaoContribuinte: dig(o.cfopNaoContribuinte), padrao: o.padrao === true, observacao: obs };
   // código próprio do PIS/COFINS de 2027 (SGPC D1/E2): só entra no registro quando existe, para a operação sem ele ficar como antes
   if (dig(o.pisCofinsCst2027)) {
-    r.pisCofinsCst2027 = dig(o.pisCofinsCst2027).padStart(2, '0').slice(-2);
+    r.pisCofinsCst2027 = dig(o.pisCofinsCst2027).padStart(2, '0');
     if (o.pisCofinsCst2027Inicio) r.pisCofinsCst2027Inicio = t(o.pisCofinsCst2027Inicio, 10);
     r.pisCofinsCst2027Fonte = t(o.pisCofinsCst2027Fonte, 300);
   }
@@ -410,7 +410,7 @@ function explicar(calc, o) {
   if (l) {
     if (l.csosn === '101') x.push('ICMS: Simples Nacional, CSOSN 101. O ICMS não é destacado (vai no DAS), mas o cliente pode aproveitar o crédito de ' + fmtPct(l.creditoAliq) + ' sobre ' + fmtR$(t.vNFC) + ' = ' + fmtR$(t.creditoC) + ' (texto obrigatório nas informações complementares).');
     else x.push('ICMS: Simples Nacional, CSOSN ' + l.csosn + ' (' + (CSOSN[l.csosn] || 'código não aceito').replace(' (padrão)', '').toLowerCase() + '). O ICMS não é destacado na nota: ele está dentro do DAS.');
-    x.push('PIS/COFINS: CST ' + pisCofinsDe(l) + (l.pisCofinsCst ? '' : ' (a regra não escolheu: vale o padrão do Simples)') + ', sem base nem valor na nota (no Simples eles também estão no DAS). IPI: não vai na nota (NCM 9403 tem IPI zero e, no Simples, ele fica no DAS).');
+    x.push('PIS/COFINS: CST ' + pisCofinsDe(l) + (l.pisCofinsCst ? '' : ' (a regra não escolheu: vale o padrão do Simples)') + ', com base e valor zerados na nota (no Simples eles também estão no DAS). IPI: não vai na nota (NCM 9403 tem IPI zero e, no Simples, ele fica no DAS).');
   }
   if (o.idDest === 2 && o.ufDestino) x.push('Venda para outro estado: a alíquota interestadual seria ' + o.aliquotaInterestadual + '% (' + (o.ufEmitente || '?') + ' → ' + o.ufDestino + '). No Simples não há DIFAL na nota nem recolhimento do diferencial pelo remetente (STF, ADI 5464).');
   if (o.das && o.das.aliquota != null) x.push('DAS estimado desta nota: ' + fmtR$(t.vNFC) + ' × alíquota efetiva de ' + fmtPct(Math.round(o.das.aliquota * 1e6) / 1e4) + ' (' + o.das.mes.split('-').reverse().join('/') + ') = ' + fmtR$(porcentagem(t.vNFC, o.das.aliquota * 100)) + '. Estimativa: quem apura o DAS é o contador.');
@@ -534,7 +534,7 @@ const PISCOFINS_CST_2027 = ['04', '05', '06', '07', '08', '09', '49', '99'];
 // ponto único para ligar quando a Focus (e o programa) enviarem os campos novos do Simples
 const FOCUS_TEM_CAMPOS_SIMPLES_2027 = false;
 const PC27_INICIO_ERRO = 'início do código próprio do PIS/COFINS de 2027 no formato AAAA-MM-DD';
-const ERRO_SIMPLES_PISCOFINS_2027 = 'Nota do Simples Nacional de 2027 em diante: falta o código de situação (CST) do PIS e da COFINS. O PIS e a COFINS acabaram em 01/01/2027, mas o provedor ainda pede esse código em cada item, e o sistema não escolhe sozinho (até 31/12/2026 ia o 49). Peça o código ao contador e informe em Configurações → Nota fiscal eletrônica, no campo "CST do PIS/COFINS em 2027" (padrão de todas as operações) ou na ficha da operação; ele vai sem base nem valor.';
+const ERRO_SIMPLES_PISCOFINS_2027 = 'Nota do Simples Nacional de 2027 em diante: falta o código de situação (CST) do PIS e da COFINS. O PIS e a COFINS acabaram em 01/01/2027, mas o provedor ainda pede esse código em cada item, e o sistema não escolhe sozinho (até 31/12/2026 ia o 49). Peça o código ao contador e informe em Configurações → Nota fiscal eletrônica, no campo "CST do PIS/COFINS em 2027" (padrão de todas as operações) ou na ficha da operação; ele vai com base e valor zerados (49 e 99) ou só com o código (04 a 09).';
 const ERRO_SIMPLES_2027_PRODUCAO = 'Nota do Simples de 2027 em produção bloqueada: o provedor ainda não recebe os campos novos do Simples (NT 2026.005). O que fazer: teste em homologação e fale com o contador; se ele confirmar, o administrador grava a liberação, com justificativa, em Configurações → Nota fiscal eletrônica, quadro "Nota do Simples em 2027". Sem esses campos (o tipo de regime do IBS e da CBS, a atividade de cada item e o IBS e a CBS do Simples) a SEFAZ pode rejeitar a nota, ou ela sai sem o crédito de IBS e CBS que o cliente espera. O bloqueio sai sozinho quando o sistema passar a enviar os campos novos.';
 const cstPc27 = (v) => (v != null && v !== '' && PISCOFINS_CST_2027.includes(String(v)) ? String(v) : '');
 // código do PIS/COFINS de 2027 de um item: o da operação (válido e já começado na data) vence o geral

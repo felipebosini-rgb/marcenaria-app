@@ -269,7 +269,7 @@ function salvar(ctx, m, segredo, quem) {
   }
   // Simples de 2027: CST geral do PIS/COFINS (padrão das operações sem código próprio) e a liberação de produção do administrador
   if (m.pisCofinsCst2027 !== undefined) {
-    const v = m.pisCofinsCst2027 == null ? '' : dig(m.pisCofinsCst2027) ? dig(m.pisCofinsCst2027).padStart(2, '0').slice(-2) : '';
+    const v = m.pisCofinsCst2027 == null ? '' : dig(m.pisCofinsCst2027) ? dig(m.pisCofinsCst2027).padStart(2, '0') : '';
     if (v && !regras.PISCOFINS_CST_2027.includes(v)) return 'CST do PIS/COFINS em 2027 não aceito (use ' + regras.PISCOFINS_CST_2027.join(', ') + ', ou deixe em branco).';
     novo.pisCofinsCst2027 = v;
   }
@@ -573,7 +573,15 @@ async function status(ctx) {
   return { cStat: t.ok ? '107' : '', xMotivo: t.mensagem, emOperacao: !!t.ok, ambiente: f.ambiente, provedor: f.provedor };
 }
 
-const ajudaApi = { rascunho: (c, p, a) => rascunho(c, p, a), dadosNfe: (...x) => dadosNfe(...x), registro: (c, r) => registroNota(c, r), reservarNumero: (c) => reservarNumero(c), devolverNumero: (c, n) => devolverNumero(c, n), agora: () => sefaz.agoraBrasilia(), dica };
+// confere a regra do Simples de 2027 na data do envio. esperado (o simples2027 do rascunho), quando vem, tem de bater:
+// senão o rascunho foi montado antes da virada do ano e os impostos dos itens não valem para a data da nota
+function conferirSimples2027(ctx, operacaoId, ambiente, data, esperado) {
+  const s = regras.simples2027Nota(config(ctx.cfg), operacaoId || null, data, ambiente);
+  if (s.problemas.length) return s.problemas[0];
+  if (esperado !== undefined && (s.aplica !== !!esperado || (s.aplica && esperado && s.cst !== esperado.cst))) return 'A data da nota passou para outro ano enquanto ela era preparada. Abra a nota de novo para conferir os impostos e emita outra vez.';
+  return '';
+}
+const ajudaApi = { conferirSimples2027, rascunho: (c, p, a) => rascunho(c, p, a), dadosNfe: (...x) => dadosNfe(...x), registro: (c, r) => registroNota(c, r), reservarNumero: (c) => reservarNumero(c), devolverNumero: (c, n) => devolverNumero(c, n), agora: () => sefaz.agoraBrasilia(), dica };
 // um projeto por vez: dois cliques em "Enviar de novo" (ou duas abas) não mandam a mesma nota duas vezes
 const emitindo = new Set();
 async function emitir(ctx, projetoId, ajustes) {
@@ -791,4 +799,4 @@ async function importarXml(ctx, projetoId, xml) {
 // notas do provedor em processamento: consulta sozinha (chamado a cada minuto pelo servidor)
 function acompanhar(ctx) { return api.acompanhar(ctx, dica); }
 
-module.exports = { padrao, config, migrarFiscal, dadosNfe, registroNota, webhookFocus, importarXml, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, danfePdf, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, ufEmitente, tipoMovel, acompanhar, proximoSeguro, MODOS };
+module.exports = { padrao, config, migrarFiscal, dadosNfe, registroNota, conferirSimples2027, webhookFocus, importarXml, resumo, salvar, rascunho, emitir, consultarNota, cancelar, cartaCorrecao, inutilizar, numerosPulados, status, danfe, danfePdf, xmlDe, dica, cpfValido, MUNICIPIOS_PR, separarNumero, ufEmitente, tipoMovel, acompanhar, proximoSeguro, MODOS };
