@@ -482,6 +482,12 @@
     var b = caixa.querySelector('#kl-instalar');
     if (b && pedidoInstalar) b.onclick = function () { var p = pedidoInstalar; pedidoInstalar = null; b.remove(); try { p.prompt(); } catch (e) { } };
   }
+  // ícone do botão de mostrar/ocultar senha (olho aberto ou riscado)
+  function olhoSvg(riscado) {
+    return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="pointer-events:none">' +
+      (riscado ? '<path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/>'
+        : '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>') + '</svg>';
+  }
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   async function conexao() {
     var fundo = document.createElement('div');
@@ -524,15 +530,29 @@
       caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Entrar no Klistocch</h2>' +
         '<form id="kl-login" style="display:grid;gap:10px">' +
         '<label style="font-size:13px;display:grid;gap:6px">Usuário<input id="kl-u" name="username" style="' + inp + '" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>' +
-        '<label style="font-size:13px;display:grid;gap:6px">Senha<input id="kl-s" name="password" type="password" style="' + inp + '" autocomplete="current-password" required></label>' +
+        '<div style="font-size:13px;display:grid;gap:6px"><label for="kl-s">Senha</label><div style="position:relative;min-width:0">' +
+        '<input id="kl-s" name="password" type="password" style="' + inp + ';padding-right:52px" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>' +
+        '<button type="button" id="kl-ver" aria-controls="kl-s" aria-label="Mostrar senha" aria-pressed="false" style="position:absolute;top:0;right:0;bottom:0;width:48px;display:flex;align-items:center;justify-content:center;padding:0;border:0;background:none;color:var(--ink-2,#666);cursor:pointer;border-radius:8px;-webkit-tap-highlight-color:transparent">' + olhoSvg(false) + '</button></div></div>' +
         '<div id="kl-msg" role="alert" style="font-size:14px;min-height:20px;color:#c0392b"></div>' +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="submit" id="kl-ok" style="' + btp + '">Entrar</button></div></form>';
       document.body.appendChild(fundo);
       var f = caixa.querySelector('#kl-login'), m = caixa.querySelector('#kl-msg');
       setTimeout(function () { try { caixa.querySelector('#kl-u').focus(); } catch (e) { } }, 50);
       caixa.querySelector('#kl-u').oninput = caixa.querySelector('#kl-s').oninput = function () { m.textContent = ''; };
+      // olho da senha: a pessoa escolhe ver o que digitou; ao entrar, o campo volta a ficar oculto
+      var ver = caixa.querySelector('#kl-ver'), cs = caixa.querySelector('#kl-s');
+      function verSenha(mostrar) {
+        var ini = null, fim = null; try { ini = cs.selectionStart; fim = cs.selectionEnd; } catch (e) { }
+        cs.type = mostrar ? 'text' : 'password';
+        ver.setAttribute('aria-pressed', mostrar ? 'true' : 'false'); ver.setAttribute('aria-label', mostrar ? 'Ocultar senha' : 'Mostrar senha');
+        ver.innerHTML = olhoSvg(mostrar);
+        if (ini != null && document.activeElement === cs) try { cs.setSelectionRange(ini, fim); } catch (e) { }
+      }
+      ver.onmousedown = function (ev) { ev.preventDefault(); }; // não tira o foco do campo (no celular o teclado não fecha)
+      ver.onclick = function () { verSenha(ver.getAttribute('aria-pressed') !== 'true'); };
       f.onsubmit = async function (ev) {
         ev.preventDefault();
+        verSenha(false);
         var b = caixa.querySelector('#kl-ok'); b.disabled = true; m.textContent = '';
         try {
           var r = await net('POST', '/api/login', JSON.stringify({ usuario: caixa.querySelector('#kl-u').value.trim(), senha: caixa.querySelector('#kl-s').value }), 'application/json', 20000);
