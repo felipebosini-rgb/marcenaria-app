@@ -18,6 +18,9 @@
  *    'financeiro' e 'escritorio'; a empresa pode criar outros em cfg.perfis [{id, nome, perms}] (e mudar os dois prontos
  *    que não são de administrador). Perfil desconhecido fica sem nenhuma permissão, nunca "sem restrição". O papel segue
  *    o perfil: perfil 'admin' = papel 'admin'; qualquer outro = papel 'escritorio'. Mudar o perfil derruba as sessões.
+ *  - Ajuste por usuário: o administrador dá (permsMais) ou tira (permsMenos) permissões de uma pessoa sem mexer no perfil.
+ *    Vale = (perfil + mais) − menos. Guarda só a diferença: mudança futura no perfil continua chegando na pessoa, menos no
+ *    que foi ajustado. Administrador não tem ajuste (sempre tudo). Ajustar não derruba a sessão: vale na próxima ação.
  *  - O primeiro usuário vem só das variáveis KLISTOCCH_ADMIN_USUARIO/_SENHA, e só quando o arquivo de usuários nem existe.
  *    Arquivo danificado nunca vira "primeiro acesso": recupera da cópia (.bak) ou fica sem login até alguém restaurar.
  */
@@ -148,7 +151,28 @@ function criar(dir, opcoes) {
   const perfis = () => perfisDe(typeof opcoes.perfis === 'function' ? opcoes.perfis() : opcoes.perfis);
   // perfil do usuário: administrador é sempre 'admin'; escritório sem perfil (antes dos perfis) = 'escritorio'
   const perfilDe = (reg) => (papelDe(reg) === 'admin' ? 'admin' : (reg.perfil && reg.perfil !== 'admin' ? reg.perfil : 'escritorio'));
-  const permsDe = (reg) => { const p = perfis()[perfilDe(reg)]; return p ? p.perms.slice() : []; };
+  const permsPerfil = (reg) => { const p = perfis()[perfilDe(reg)]; return p ? p.perms.slice() : []; };
+  // ajuste da pessoa (só permissões que existem; administrador não tem ajuste)
+  const ajusteDe = (reg) => {
+    if (papelDe(reg) === 'admin') return { mais: [], menos: [] };
+    const lim = (l) => (Array.isArray(l) ? PERMISSOES.filter((x) => l.includes(x)) : []);
+    return { mais: lim(reg.permsMais), menos: lim(reg.permsMenos) };
+  };
+  // o ajuste que faz diferença hoje (dada que o perfil não tem; tirada que o perfil tem), para a tela mostrar
+  const ajusteVale = (reg) => { const base = permsPerfil(reg), a = ajusteDe(reg); return { mais: a.mais.filter((x) => !base.includes(x)), menos: a.menos.filter((x) => base.includes(x)) }; };
+  // permissões valendo: (perfil + mais) − menos, na ordem da lista
+  const permsDe = (reg) => {
+    const base = permsPerfil(reg), a = ajusteDe(reg);
+    return PERMISSOES.filter((x) => (base.includes(x) || a.mais.includes(x)) && !a.menos.includes(x));
+  };
+  // grava o ajuste como diferença em relação ao perfil atual (o que ficou igual ao perfil sai); lista vazia some do registro
+  function gravarAjuste(reg, mais, menos) {
+    const base = permsPerfil(reg);
+    mais = papelDe(reg) === 'admin' ? [] : PERMISSOES.filter((x) => mais.includes(x) && !base.includes(x));
+    menos = papelDe(reg) === 'admin' ? [] : PERMISSOES.filter((x) => menos.includes(x) && base.includes(x));
+    if (mais.length) reg.permsMais = mais; else delete reg.permsMais;
+    if (menos.length) reg.permsMenos = menos; else delete reg.permsMenos;
+  }
   const nomePerfil = (id) => { const p = perfis()[id]; return p ? p.nome : 'Perfil removido (sem permissões)'; };
   const admins = () => Object.values(usuarios).filter((r) => papelDe(r) === 'admin').length;
   let sessoes = {};  // sha256(token) → { u, c, v, ip, ag }
@@ -235,12 +259,12 @@ function criar(dir, opcoes) {
     if (!usuarios[s.u] || agora - s.v > INATIVA || agora - s.c > MAXIMA) { delete sessoes[k]; agendarSessoes(); return null; }
     if (agora - s.v > 10 * 60000) { s.v = agora; agendarSessoes(); }
     const reg = usuarios[s.u];
-    return { usuario: s.u, nome: reg.nome, papel: papelDe(reg), admin: papelDe(reg) === 'admin', perfil: perfilDe(reg), perfilNome: nomePerfil(perfilDe(reg)), perms: permsDe(reg) };
+    return { usuario: s.u, nome: reg.nome, papel: papelDe(reg), admin: papelDe(reg) === 'admin', perfil: perfilDe(reg), perfilNome: nomePerfil(perfilDe(reg)), perms: permsDe(reg), ajustado: (() => { const a = ajusteVale(reg); return a.mais.length + a.menos.length > 0; })() };
   }
   function exigeAdmin(quem) { if (!usuarios[quem] || papelDe(usuarios[quem]) !== 'admin') throw new ErroAcesso('so_admin', 'Só um administrador pode mexer nos usuários.', 403); }
   function sair(token) { if (token && sessoes[sha(token)]) { delete sessoes[sha(token)]; gravarSessoes(); } }
   function lista() {
-    return Object.keys(usuarios).sort().map((u) => ({ usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), perfil: perfilDe(usuarios[u]), perfilNome: nomePerfil(perfilDe(usuarios[u])), perms: permsDe(usuarios[u]), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '' }));
+    return Object.keys(usuarios).sort().map((u) => { const a = ajusteVale(usuarios[u]); return { usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), perfil: perfilDe(usuarios[u]), perfilNome: nomePerfil(perfilDe(usuarios[u])), perms: permsDe(usuarios[u]), permsPerfil: permsPerfil(usuarios[u]), permsMais: a.mais, permsMenos: a.menos, permsNomes: permsDe(usuarios[u]).map((x) => NOME_PERMISSAO[x] || x), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '' }; });
   }
   // perfis para a tela escolher, com as permissões em português
   function listaPerfis() {
@@ -257,6 +281,15 @@ function criar(dir, opcoes) {
   function gravarPerfis(lista) {
     if (typeof opcoes.gravarPerfis !== 'function') throw new ErroAcesso('sem_config', 'Os perfis não podem ser gravados nesta instalação.', 503);
     opcoes.gravarPerfis(lista);
+    // o ajuste de cada pessoa continua sendo só a diferença do perfil (sem ajuste "escondido" que volte depois)
+    let mudou = false;
+    for (const reg of Object.values(usuarios)) {
+      if (!reg || (!reg.permsMais && !reg.permsMenos)) continue;
+      const a = ajusteDe(reg), antes = JSON.stringify([reg.permsMais, reg.permsMenos]);
+      gravarAjuste(reg, a.mais, a.menos);
+      if (JSON.stringify([reg.permsMais, reg.permsMenos]) !== antes) mudou = true;
+    }
+    if (mudou) { try { gravarUsuarios(); } catch (e) { avisar('Não consegui gravar os ajustes de permissão dos usuários: ' + e.message); } }
   }
   function permsValidas(perms) {
     if (!Array.isArray(perms)) throw new ErroAcesso('perms', 'Permissões inválidas.', 422);
@@ -360,6 +393,7 @@ function criar(dir, opcoes) {
   // administrador altera outro usuário: nome, papel e/ou redefine a senha (derruba as sessões dele)
   function alterar(u, m, quem) {
     exigeAdmin(quem);
+    m = m && typeof m === 'object' && !Array.isArray(m) ? m : {};
     u = nomeUsuario(u);
     const reg = usuarios[u];
     if (!reg) throw new ErroAcesso('nao_encontrado', 'Usuário não encontrado.', 404);
@@ -367,11 +401,24 @@ function criar(dir, opcoes) {
     if (pp && papelDe(reg) === 'admin' && pp.papel !== 'admin' && admins() <= 1) throw new ErroAcesso('ultimo', 'Precisa ficar pelo menos um administrador.', 409);
     if (m.senha != null && m.senha !== '') { const e = senhaOk(m.senha); if (e) throw new ErroAcesso('senha_fraca', e, 422); }
     if (m.nome != null && !String(m.nome).trim()) throw new ErroAcesso('nome', 'Informe o nome.', 422);
+    // permissões da pessoa: lista final ({perms: [...]}) ou null (volta ao perfil); administrador não tem ajuste
+    const ajustar = Object.prototype.hasOwnProperty.call(m, 'perms');
+    const permsFinal = ajustar && m.perms !== null ? permsValidas(m.perms) : null;
+    if (ajustar && permsFinal && (pp ? pp.papel === 'admin' : papelDe(reg) === 'admin')) throw new ErroAcesso('admin', 'O administrador tem sempre todas as permissões. Para ajustar, troque antes o perfil dele.', 409);
     // tudo conferido: aplica
     if (m.nome != null) reg.nome = String(m.nome).trim().slice(0, 60);
     // mudou o perfil (ou o papel): as sessões dele caem e ele entra de novo com as permissões novas
     const mudouPerfil = !!pp && (pp.perfil !== perfilDe(reg) || pp.papel !== papelDe(reg));
+    // ajuste atual em permissões finais, para recalcular a diferença depois da troca de perfil
+    const antes = ajusteDe(reg);
     if (pp) { reg.papel = pp.papel; reg.perfil = pp.perfil; }
+    if (ajustar && permsFinal) {
+      // a lista final vira diferença em relação ao perfil (novo, se mudou junto)
+      const base = permsPerfil(reg);
+      gravarAjuste(reg, permsFinal.filter((x) => !base.includes(x)), base.filter((x) => !permsFinal.includes(x)));
+    } else if (ajustar) gravarAjuste(reg, [], []);
+    // trocou só o perfil: ficam os ajustes que ainda fazem diferença no perfil novo (os iguais ao perfil somem)
+    else if (pp) gravarAjuste(reg, antes.mais, antes.menos);
     let derrubou = false;
     if (m.senha != null && m.senha !== '') {
       reg.hash = hashSenha(m.senha); reg.senhaEm = new Date().toISOString();
