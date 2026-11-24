@@ -65,6 +65,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .logo img{display:block;max-width:100%;max-height:88px;width:auto;height:auto;margin:0 auto}
 .logo-txt{display:block;font-family:var(--font-display);font-size:19px;font-weight:700;line-height:1.2;color:#3B3128;overflow-wrap:anywhere}
 .emp-logo{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.emp-logo>*{min-width:0;max-width:100%}
 .emp-logo .logo{width:200px;max-width:100%}
 .brandbar{display:flex;height:5px;margin-top:10px;border-radius:3px;overflow:hidden}
 .brandbar i{flex:1}
@@ -421,7 +422,8 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .pg-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,1.1fr) auto;gap:6px;align-items:center;margin-bottom:6px}
 .pg-row.h{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--ink-2);text-transform:uppercase;margin-bottom:2px}
 .pg-btns{display:flex;gap:4px}
-@media (max-width:620px){.pg-row{grid-template-columns:1fr 1fr}.pg-row.h{display:none}.pg-gen{grid-template-columns:1fr}}
+@media (max-width:620px){.pg-row{grid-template-columns:repeat(2,minmax(0,1fr))}.pg-row.h{display:none}.pg-gen{grid-template-columns:1fr}}
+.pg-row input,.pg-row select{min-width:0;width:100%}
 .pg-sum{font-size:13.5px;margin:8px 0}
 .pg-sum.bad{color:var(--bad);font-weight:600}
 .pay{display:flex;flex-direction:column;gap:3px}
@@ -440,6 +442,13 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
   .panel .item{background:var(--bg)}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* celular: a página não rola de lado (tabelas, agenda e cronograma rolam dentro do próprio quadro) e os campos têm
+   16 px, porque o Safari do iPhone dá zoom ao tocar num campo com letra menor e a página passa a escorregar de lado */
+input[type=file]{max-width:100%}
+@media (max-width:899px){
+  html{overflow-x:hidden}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{font-size:16px}
+}
 </style>
 </head><body>
 <div class="shell">
