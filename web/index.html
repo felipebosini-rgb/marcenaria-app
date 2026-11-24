@@ -448,7 +448,15 @@ input[type=file]{max-width:100%}
 @media (max-width:899px){
   html{overflow-x:hidden}
   input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{font-size:16px}
+  .ver-senha input{min-height:44px}
 }
+/* campo de senha com o botão de olho (mostrar/ocultar) dentro, à direita */
+.ver-senha{position:relative;min-width:0}
+.ver-senha input{padding-right:48px}
+.ver-senha-b{position:absolute;top:0;right:0;bottom:0;width:44px;display:flex;align-items:center;justify-content:center;padding:0;border:0;background:none;color:var(--ink-2);cursor:pointer;border-radius:4px;-webkit-tap-highlight-color:transparent}
+.ver-senha-b:hover{color:var(--ink)}
+.ver-senha-b svg{width:20px;height:20px;pointer-events:none}
+.ver-senha-b[aria-pressed="true"] .olho,.ver-senha-b[aria-pressed="false"] .olho-x{display:none}
 </style>
 </head><body>
 <div class="shell">
@@ -891,6 +899,23 @@ function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;lockScroll()}
 function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
 window.klAlteracaoPendente=function(){var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
 function fld(id,label,inner,hint){return '<div class="fld"><label for="'+id+'">'+label+'</label>'+inner+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'}
+// campo de senha com botão de olho: a pessoa escolhe ver o que digitou. Volta a ocultar ao enviar (senhaOculta).
+var OLHO_SVG='<svg class="olho" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'+
+  '<svg class="olho-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>';
+function senhaInput(id,name,ac){
+  return '<div class="ver-senha"><input id="'+id+'"'+(name?' name="'+name+'"':'')+' type="password" autocomplete="'+ac+'" autocapitalize="off" autocorrect="off" spellcheck="false">'+
+    '<button type="button" class="ver-senha-b" data-action="ver-senha" aria-controls="'+id+'" aria-label="Mostrar senha" aria-pressed="false">'+OLHO_SVG+'</button></div>';
+}
+function senhaVer(b,mostrar){
+  var i=b&&b.parentNode&&b.parentNode.querySelector('input');if(!i)return;
+  var ini=null,fim=null;try{ini=i.selectionStart;fim=i.selectionEnd}catch(e){}
+  i.type=mostrar?'text':'password';
+  b.setAttribute('aria-pressed',mostrar?'true':'false');b.setAttribute('aria-label',mostrar?'Ocultar senha':'Mostrar senha');
+  if(ini!=null&&document.activeElement===i)try{i.setSelectionRange(ini,fim)}catch(e){}
+}
+function senhaOculta(raiz){(raiz||document).querySelectorAll('.ver-senha-b[aria-pressed="true"]').forEach(function(b){senhaVer(b,false)})}
+// tocar no olho não tira o foco do campo (no celular o teclado não fecha)
+document.addEventListener('mousedown',function(e){if(e.target.closest&&e.target.closest('.ver-senha-b'))e.preventDefault()});
 function actions(del,okTxt){
   return '<div class="actions">'+(del||'')+'<span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(okTxt||'Salvar')+'</button></div>';
 }
@@ -1275,6 +1300,7 @@ async function act(a,el,e){
     case 'ac-sair':window.KlNet.sair();break;
     case 'ac-remover':acessoRemover(el);break;
     case 'ac-senha-redef':acessoRedefinir(el);break;
+    case 'ver-senha':senhaVer(el,el.getAttribute('aria-pressed')!=='true');break;
     case 'ac-perms':modalPermsUsuario(el.dataset.u);break;
     case 'ac-perms-perfil':permsUsuarioPerfil(el.dataset.u);break;
     case 'verificar-cobr':verificarCobr(el);break;
@@ -1304,7 +1330,7 @@ document.addEventListener('click',function(e){
 });
 document.addEventListener('submit',async function(e){
   var f=e.target.closest('form[data-form]');if(!f)return;
-  e.preventDefault();if(S.busy)return;S.busy=true;
+  e.preventDefault();senhaOculta(f);if(S.busy)return;S.busy=true;
   var b=f.querySelector('button[type=submit]'),t=b&&b.textContent;if(b){b.disabled=true;b.textContent='Salvando…'}
   var ok=false;
   try{
@@ -1594,10 +1620,10 @@ function acessoCarregar(){
         return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(nAj(u)?' + '+nAj(u)+' ajuste'+(nAj(u)===1?'':'s'):'')+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span></span>'+
           (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-perfil="'+esc(u.usuario)+'" aria-label="Perfil de '+esc(u.usuario)+'">'+pfOpts(u)+'</select>'+(u.perfil!=='admin'?'<button type="button" class="btn sm" data-action="ac-perms" data-u="'+esc(u.usuario)+'">Permissões</button>':'')+'<button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
       (adm?'<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
-      '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Perfil','<select id="ac-p" name="perfil">'+pfOpts({perfil:'escritorio'})+'</select>')+'</div>'+
+      '<div class="two">'+fld('ac-s','Senha inicial',senhaInput('ac-s','senha','new-password'),'Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Perfil','<select id="ac-p" name="perfil">'+pfOpts({perfil:'escritorio'})+'</select>')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>':'')+
       (adm&&pfx?perfisHTML(pfs):'')+
-      '<form data-form="ac-senha" style="margin-top:10px"><h3>Trocar minha senha</h3><div class="two">'+fld('ac-atual','Senha atual','<input id="ac-atual" name="atual" type="password" autocomplete="current-password">')+fld('ac-nova','Senha nova','<input id="ac-nova" name="nova" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. Os outros computadores em que você entrou vão pedir a senha de novo.')+'</div>'+
+      '<form data-form="ac-senha" style="margin-top:10px"><h3>Trocar minha senha</h3><div class="two">'+fld('ac-atual','Senha atual',senhaInput('ac-atual','atual','current-password'))+fld('ac-nova','Senha nova',senhaInput('ac-nova','nova','new-password'),'Pelo menos 10 caracteres. Os outros computadores em que você entrou vão pedir a senha de novo.')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Trocar senha</button></div></form>';
   },function(){var b=$('#ac-box');if(b)b.innerHTML='<p class="muted small">Sem conexão com o servidor.</p>'});
 }
@@ -1655,7 +1681,7 @@ function acessoNovo(f){
 }
 function acessoSenha(f){
   var fd=formObj(f);
-  return cobrApi('POST','/api/senha',{atual:String(fd.get('atual')||''),nova:String(fd.get('nova')||'')}).then(function(r){if(r){toast('Senha trocada.');f.reset()}return false});
+  return cobrApi('POST','/api/senha',{atual:String(fd.get('atual')||''),nova:String(fd.get('nova')||'')}).then(function(r){if(r){toast('Senha trocada.');f.reset();senhaOculta(f)}return false});
 }
 function acessoPapel(el){
   cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPapel),{papel:el.value}).then(function(r){if(r)toast('Papel alterado.');acessoCarregar()});
@@ -1794,7 +1820,7 @@ function certCfgHTML(){
     '<div class="two" style="margin-top:10px">'+fld('c-nome','Nome do certificado','<input id="c-nome" type="text" placeholder="ex.: sicoob-klistocch">')+
     '<div></div></div>'+
     '<div class="two">'+fld('c-arq','Arquivo (.pfx ou .p12)','<input id="c-arq" type="file" accept=".pfx,.p12">')+
-    fld('c-senha','Senha do certificado','<input id="c-senha" type="password" autocomplete="off">')+'</div>'+
+    fld('c-senha','Senha do certificado',senhaInput('c-senha','','off'))+'</div>'+
     '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="cert-enviar">Guardar certificado</button></div></div>';
 }
 function certErro(r){
@@ -1815,6 +1841,7 @@ function certCarregar(){
   });
 }
 function certEnviar(el){
+  senhaOculta(el.closest('.cfg-box'));
   var nome=($('#c-nome').value||'').trim(), senha=$('#c-senha').value||'', val='', f=$('#c-arq').files&&$('#c-arq').files[0];
   if(!nome){toast('Dê um nome para o certificado.');return}
   if(!f){toast('Escolha o arquivo do certificado (.pfx ou .p12).');return}
