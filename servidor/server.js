@@ -893,8 +893,9 @@ const server = http.createServer(async (req, res) => {
       // ---------- usuários do escritório (nuvem) ----------
       if (NUVEM && !campo && (p === '/api/sessao' || p === '/api/usuarios' || p.startsWith('/api/usuarios/') || p === '/api/senha' || p === '/api/perfis' || p.startsWith('/api/perfis/'))) {
         try {
-          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin, perfil: req.usuario.perfil, perfilNome: req.usuario.perfilNome, perms: req.usuario.perms });
-          if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: acesso.lista(), perfis: acesso.listaPerfis() });
+          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin, perfil: req.usuario.perfil, perfilNome: req.usuario.perfilNome, perms: req.usuario.perms, ajustado: !!req.usuario.ajustado });
+          // o detalhe do ajuste de cada pessoa (dado, tirado, do perfil) só para o administrador
+          if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: req.usuario.admin ? acesso.lista() : acesso.lista().map((x) => { const o = Object.assign({}, x); delete o.permsMais; delete o.permsMenos; delete o.permsPerfil; return o; }), perfis: acesso.listaPerfis() });
           if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'DELETE') return json(res, 200, { usuarios: acesso.remover(decodeURIComponent(p.slice('/api/usuarios/'.length)), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'PATCH') return json(res, 200, { usuarios: acesso.alterar(decodeURIComponent(p.slice('/api/usuarios/'.length)), JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });

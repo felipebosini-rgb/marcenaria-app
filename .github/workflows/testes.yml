@@ -45,6 +45,7 @@ jobs:
           node tools/teste-fase1.js servidor
           node tools/teste-agenda.js servidor
           node tools/teste-empresa.js servidor
+          node tools/teste-permissoes-usuario.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm

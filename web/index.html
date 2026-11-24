@@ -824,17 +824,19 @@ function renderSide(){
 S.perms=null;
 // o perfil mudou no servidor (web/shim.js avisa): pede as permissões de novo
 window.klPermsMudaram=function(){S.perms=null;S.permsPedido=false;permsCarregar()};
+// aba Financeiro: some para quem não tem nenhuma permissão do financeiro (só depois de ler as permissões, sem piscar)
+function finNoMenu(){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return true}return S.perms.some(function(x){return x.indexOf('fin.')===0})}
 function podeAgenda(){return !window.KL_CAMPO&&S.canWrite&&temPerm('agenda.editar')}
 function temPerm(x){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return false}return S.perms.indexOf(x)>=0}
 function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.finRes=null;S.precif=null;renderControls();render()}else S.permsPedido=false},function(){S.permsPedido=false})}
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
-  if(S.tab==='financeiro'&&(window.KL_CAMPO||!modOn('financeiro'))){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
+  if(S.tab==='financeiro'&&(window.KL_CAMPO||!modOn('financeiro')||!finNoMenu())){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
   $('#page-title').textContent={inicio:'Início',clientes:'Clientes',projetos:'Projetos',agenda:'Agenda da fábrica',financeiro:'Financeiro',materiais:'Compras e matérias-primas',campo:'Campo',config:'Configurações'}[S.tab];
   var nl=window.KL_CAMPO?0:itensSemVinculo().length;$('#n-ligar').hidden=!nl;$('#n-ligar').textContent=nl;
   $('#tab-agenda').hidden=!modOn('agenda');
-  $('#tab-financeiro').hidden=!!window.KL_CAMPO||!modOn('financeiro');
+  $('#tab-financeiro').hidden=!!window.KL_CAMPO||!modOn('financeiro')||!finNoMenu();
   renderSide();
   $('#n-clientes').textContent=S.clientes.length;
   $('#n-projetos').textContent=S.projetos.filter(function(p){return p.status!=='finalizado'}).length;
@@ -1273,6 +1275,8 @@ async function act(a,el,e){
     case 'ac-sair':window.KlNet.sair();break;
     case 'ac-remover':acessoRemover(el);break;
     case 'ac-senha-redef':acessoRedefinir(el);break;
+    case 'ac-perms':modalPermsUsuario(el.dataset.u);break;
+    case 'ac-perms-perfil':permsUsuarioPerfil(el.dataset.u);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
     case 'comp-novo':if(podeAgenda())modalCompromisso(null,el.dataset.d||null);break;
@@ -1305,7 +1309,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1579,14 +1583,16 @@ function acessoCarregar(){
     // perfil: o que cada um vê e faz no financeiro (o servidor aplica; aqui só mostra e, para o administrador, troca)
     var PF={};pfs.forEach(function(p){PF[p.id]=p});
     var pfNome=function(u){var p=PF[u.perfil];return p?(p.nome+(p.personalizado?' (personalizado)':'')):(u.perfilNome||'Sem perfil')};
-    var pfPerms=function(u){var p=PF[u.perfil],L=p?p.permsNomes:[];if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão.'};
+    S.acUsuarios=us;
+    var nAj=function(u){return (u.permsMais||[]).length+(u.permsMenos||[]).length};
+    var pfPerms=function(u){var p=PF[u.perfil],L=u.permsNomes||(p?p.permsNomes:[]);if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão.'};
     var pfOpts=function(u){return pfs.map(function(p){return opt(p.id,p.nome+(p.personalizado?' (personalizado)':''),u.perfil===p.id)}).join('')};
     b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3>'+(adm?'<p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p>':'<p class="small muted">A chave dos celulares fica com o administrador.</p>')+'</div>'+
       '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · perfil '+esc(eu.perfilNome||PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
-      '<h3>Usuários do escritório</h3><p class="hint">O perfil diz o que cada pessoa vê e faz. Administrador: tudo, inclusive banco, certificado, nota fiscal, backup e usuários. Financeiro: todo o dinheiro (receber, pagar, saldos, custos), sem as configurações. Escritório: clientes, projetos, agenda e compras, cria compromissos, recebe as parcelas dos projetos, mas não vê contas a pagar nem o preço das notas de compra. Só o administrador muda o perfil; quem tem o perfil mudado precisa entrar de novo. Em Perfis, logo abaixo, o administrador cria perfis e escolhe as permissões de cada um.</p><div class="small">'+us.map(function(u){
+      '<h3>Usuários do escritório</h3><p class="hint">O perfil diz o que cada pessoa vê e faz. Administrador: tudo, inclusive banco, certificado, nota fiscal, backup e usuários. Financeiro: todo o dinheiro (receber, pagar, saldos, custos), sem as configurações. Escritório: clientes, projetos, agenda e compras, cria compromissos, recebe as parcelas dos projetos, mas não vê contas a pagar nem o preço das notas de compra. Só o administrador muda o perfil; quem tem o perfil mudado precisa entrar de novo. Em Permissões, o administrador dá ou tira permissões de uma pessoa sem mexer no perfil dela; vale na próxima ação, sem entrar de novo. Em Perfis, logo abaixo, o administrador cria perfis e escolhe as permissões de cada um.</p><div class="small">'+us.map(function(u){
         var eh=u.usuario===eu.usuario;
-        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span></span>'+
-          (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-perfil="'+esc(u.usuario)+'" aria-label="Perfil de '+esc(u.usuario)+'">'+pfOpts(u)+'</select><button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
+        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(nAj(u)?' + '+nAj(u)+' ajuste'+(nAj(u)===1?'':'s'):'')+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span></span>'+
+          (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-perfil="'+esc(u.usuario)+'" aria-label="Perfil de '+esc(u.usuario)+'">'+pfOpts(u)+'</select>'+(u.perfil!=='admin'?'<button type="button" class="btn sm" data-action="ac-perms" data-u="'+esc(u.usuario)+'">Permissões</button>':'')+'<button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
       (adm?'<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
       '<div class="two">'+fld('ac-s','Senha inicial','<input id="ac-s" name="senha" type="password" autocomplete="new-password">','Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Perfil','<select id="ac-p" name="perfil">'+pfOpts({perfil:'escritorio'})+'</select>')+'</div>'+
       '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit">Adicionar usuário</button></div></form>':'')+
@@ -1655,13 +1661,43 @@ function acessoPapel(el){
   cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPapel),{papel:el.value}).then(function(r){if(r)toast('Papel alterado.');acessoCarregar()});
 }
 function acessoPerfil(el){
-  if(!window.confirm('Mudar o perfil de '+el.dataset.acPerfil+'? A pessoa vai precisar entrar de novo.')){acessoCarregar();return}
+  var au=acUsuario(el.dataset.acPerfil),naj=au?(au.permsMais||[]).length+(au.permsMenos||[]).length:0;
+  if(!window.confirm('Mudar o perfil de '+el.dataset.acPerfil+'? A pessoa vai precisar entrar de novo.'+(naj&&el.value!=='admin'?' Os ajustes de permissão dela continuam valendo (onde ainda fizerem diferença no perfil novo); para tirá-los, use Permissões > Voltar ao perfil.':''))){acessoCarregar();return}
   cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.acPerfil),{perfil:el.value}).then(function(r){if(r)toast('Perfil alterado. A pessoa entra de novo com as permissões novas.');acessoCarregar()});
 }
 function acessoRedefinir(el){
   var s=window.prompt('Nova senha para '+el.dataset.u+' (pelo menos 10 caracteres). A pessoa vai precisar entrar de novo.');
   if(!s)return;
   cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(el.dataset.u),{senha:s}).then(function(r){if(r){toast('Senha redefinida.');acessoCarregar()}});
+}
+/* ---------- permissões de um usuário (ajuste sobre o perfil; o servidor guarda só a diferença) ---------- */
+function acUsuario(u){return (S.acUsuarios||[]).find(function(x){return x.usuario===u})}
+function modalPermsUsuario(usuario){
+  var u=acUsuario(usuario);
+  if(!u){toast('Usuário não encontrado. Atualize a tela.');return}
+  if(u.perfil==='admin')return;
+  var base=u.permsPerfil||[],tem=u.perms||[],grupos={},p=pfById(u.perfil);
+  (S.acPermissoes||[]).forEach(function(x){(grupos[x.grupo]=grupos[x.grupo]||[]).push(x)});
+  var caixas=Object.keys(grupos).map(function(g){
+    return '<fieldset class="pf-grupo"><legend>'+esc(g)+'</legend>'+grupos[g].map(function(x){
+      var doPerfil=base.indexOf(x.id)>=0,marca=tem.indexOf(x.id)>=0;
+      var tag=doPerfil?(marca?'do perfil':'tirada desta pessoa'):(marca?'a mais para esta pessoa':'');
+      return '<label><input type="checkbox" name="perm" value="'+esc(x.id)+'"'+(marca?' checked':'')+'><span>'+esc(x.nome)+(tag?' <span class="muted">('+esc(tag)+')</span>':'')+'</span></label>';
+    }).join('')+'</fieldset>';
+  }).join('');
+  var aj=(u.permsMais||[]).length+(u.permsMenos||[]).length;
+  openModal('<form data-form="ac-perms" data-u="'+esc(u.usuario)+'"><h2>Permissões de '+esc(u.nome||u.usuario)+'</h2>'+
+    '<p class="lead small">Perfil '+esc(p?p.nome:(u.perfilNome||''))+'. O que você marcar ou desmarcar aqui vale só para esta pessoa; o perfil não muda. Se o perfil mudar depois, a mudança chega nela, menos no que foi ajustado aqui. Vale na próxima ação, sem precisar entrar de novo.</p>'+
+    caixas+
+    actions(aj?'<button type="button" class="btn" data-action="ac-perms-perfil" data-u="'+esc(u.usuario)+'">Voltar ao perfil</button>':'','Salvar permissões')+'</form>');
+}
+function subPermsUsuario(f){
+  var fd=formObj(f),u=f.dataset.u;
+  return cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(u),{perms:fd.getAll('perm')}).then(function(j){if(!j)return false;toast('Permissões salvas. Valem na próxima ação da pessoa.');acessoCarregar();return true});
+}
+function permsUsuarioPerfil(u){
+  if(!window.confirm('Tirar os ajustes de '+u+'? As permissões voltam a ser só as do perfil.'))return;
+  cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(u),{perms:null}).then(function(j){if(j){closeModal();toast('Permissões de volta ao perfil.');acessoCarregar()}});
 }
 function acessoRemover(el){
   if(!window.confirm('Remover o usuário '+el.dataset.u+'? Ele deixa de entrar no sistema na hora.'))return;
