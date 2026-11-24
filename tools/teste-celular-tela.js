@@ -82,6 +82,14 @@ function conferir() {
           await olha(t + ' > ' + a);
         }
       }
+      // campos das tabelas editáveis (custo, itens da nota, ficha fiscal) têm letra menor no computador: no celular, 16 px
+      const tabelas = await page.evaluate(() => {
+        const m = document.createElement('div'); m.innerHTML = '<form class="custo"><table class="tbl"><tr><td><input><select><option>x</option></select></td></tr></table></form><table class="tbl-ed"><tr><td><input><select><option>x</option></select></td></tr></table>';
+        document.body.appendChild(m);
+        const r = [...m.querySelectorAll('input,select')].map((c) => getComputedStyle(c).fontSize).filter((f) => parseFloat(f) < 16);
+        m.remove(); return r;
+      });
+      if (tabelas.length) ruins.push('tabelas editáveis: ' + tabelas.join(', '));
       const faltou = ['pagamentos', 'custo', 'novo-cliente', 'novo-projeto', 'conta-nova'].filter((a) => !abertos.has(a));
       ok(largura + ' px: percorreu as abas e abriu modais (' + modais + ')', modais >= 10 && !faltou.length, 'não abriu: ' + faltou.join(', '));
       ok(largura + ' px: nada passa da largura da tela e todo campo tem 16 px', ruins.length === 0, ruins.join(' | '));
