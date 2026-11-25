@@ -172,7 +172,7 @@ async function testesNuvem() {
     const pf = (L, id) => (L || []).find((p) => p.id === id) || {};
     confere('perfis prontos vêm com agenda.editar (Administrador, Financeiro e Escritório) e a lista de permissões traz grupo e nome',
       r.s === 200 && ['admin', 'financeiro', 'escritorio'].every((id) => pf(r.j.perfis, id).perms.includes('agenda.editar')) &&
-      r.j.permissoes.some((x) => x.id === 'agenda.editar' && x.grupo === 'Agenda' && /compromissos/.test(x.nome)) && r.j.permissoes.length === 8, r.t);
+      r.j.permissoes.some((x) => x.id === 'agenda.editar' && x.grupo === 'Agenda' && /compromissos/.test(x.nome)) && r.j.permissoes.length === 11, r.t);
     r = await nv(s, 'POST', '/api/op', comp('a1', 'Visita da Ana'), ana);
     confere('Escritório cria compromisso', r.s === 200, r.t);
     r = await nv(s, 'GET', '/api/all', undefined, adm);

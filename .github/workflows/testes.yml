@@ -26,7 +26,7 @@ jobs:
           uname -m; node --version; openssl version; xmllint --version 2>&1 | head -1; zip -v | head -2 | tail -1
       - name: Servidor, tela, dados, nuvem, campo pelo link, emissão por API, parte fiscal, impostos e dinheiro seguro (fase 1)
         run: |
-          for f in servidor/*.js tools/*.js; do node --check "$f"; done
+          for f in servidor/*.js servidor/whatsapp/*.js tools/*.js; do node --check "$f"; done
           node --check web/shim.js
           node --check web/sw.js
           node tools/checar-tela.js web/index.html
@@ -46,6 +46,7 @@ jobs:
           node tools/teste-agenda.js servidor
           node tools/teste-empresa.js servidor
           node tools/teste-permissoes-usuario.js
+          node tools/teste-whatsapp-base.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm
