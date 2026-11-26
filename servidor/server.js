@@ -1050,6 +1050,13 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, resumoWa());
           }
           if (p === '/api/whatsapp/conferir' && req.method === 'POST') { await whatsapp.conferir(); return json(res, 200, resumoWa()); }
+          // questionário de primeiro uso: código de 6 números para o administrador mandar "configurar 123456" do WhatsApp
+          // dele (liga o número ao usuário dele). Só administrador: o questionário mexe em usuários e áreas.
+          if (p === '/api/whatsapp/questionario/codigo' && req.method === 'POST') {
+            if (!(req.usuario && req.usuario.admin)) return json(res, 403, { erro: 'so_admin', mensagem: 'Só um administrador configura a atendente pelo WhatsApp.' });
+            if (!whatsapp.ligado()) return json(res, 409, { erro: 'desligado', mensagem: 'Ligue e salve o WhatsApp antes de gerar o código.' });
+            return json(res, 200, Object.assign(whatsapp.questionario.gerarCodigo(req.usuario.usuario), { numeroExibido: whatsapp.resumo().numeroExibido }));
+          }
           // teste: o modelo hello_world (vem pronto em toda conta da Meta) ou, dentro das 24 h, um texto
           if (p === '/api/whatsapp/testar' && req.method === 'POST') {
             const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');

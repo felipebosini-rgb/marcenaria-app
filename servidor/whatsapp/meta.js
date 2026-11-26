@@ -157,4 +157,28 @@ async function baixarMidia(conf, midiaId) {
   return { buffer: a.buffer, mime: String(j.mime_type || a.cabecalhos['content-type'] || '') };
 }
 
-module.exports = { assinaturaOk, verificacao, eventos, corpoTexto, corpoBotoes, corpoModelo, enviar, numero, baixarMidia, erroMeta, VERSAO, MAX_MIDIA };
+// ---------- modelos de mensagem (questionário de primeiro uso) ----------
+// manda um modelo para a Meta aprovar. md: { nome, texto (com {{1}}, {{2}}...), exemplo: [valores] }. → { id, status }
+async function criarModelo(conf, wabaId, md) {
+  exigeConf(conf);
+  if (!/^\d{8,20}$/.test(String(wabaId || ''))) throw new ErroCobranca('sem_waba', 'Falta a identificação da conta (WhatsApp Business Account ID).', 409);
+  const corpo = { name: md.nome, language: md.idioma || 'pt_BR', category: 'UTILITY', components: [{ type: 'BODY', text: md.texto }] };
+  if (md.exemplo && md.exemplo.length) corpo.components[0].example = { body_text: [md.exemplo] };
+  const r = await pedir({ url: base(conf) + '/' + encodeURIComponent(wabaId) + '/message_templates', metodo: 'POST', cabecalhos: { authorization: 'Bearer ' + conf.token }, corpo, tempoMs: 30000, nome: 'o WhatsApp' });
+  if (r.status < 200 || r.status >= 300) {
+    const e = erroMeta(r);
+    // já existe um modelo com esse nome e idioma: não é erro, é só conferir a situação depois
+    if (/already exists|já existe|ja existe/i.test(e.detalhe || '') || (r.json && r.json.error && r.json.error.error_subcode === 2388024)) e.codigo = 'ja_existe';
+    throw e;
+  }
+  return { id: String((r.json && r.json.id) || ''), status: String((r.json && r.json.status) || 'PENDING') };
+}
+// modelos da conta → [{ nome, idioma, status }]
+async function modelos(conf, wabaId) {
+  exigeConf(conf);
+  const r = await pedir({ url: base(conf) + '/' + encodeURIComponent(wabaId) + '/message_templates?fields=name,status,language&limit=200', cabecalhos: { authorization: 'Bearer ' + conf.token }, tempoMs: 20000, nome: 'o WhatsApp' });
+  if (r.status < 200 || r.status >= 300) throw erroMeta(r);
+  return (r.json && Array.isArray(r.json.data) ? r.json.data : []).map((x) => ({ nome: String(x.name || ''), idioma: String(x.language || ''), status: String(x.status || '') }));
+}
+
+module.exports = { assinaturaOk, verificacao, eventos, corpoTexto, corpoBotoes, corpoModelo, enviar, numero, baixarMidia, criarModelo, modelos, erroMeta, VERSAO, MAX_MIDIA };
