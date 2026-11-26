@@ -1304,6 +1304,7 @@ async function act(a,el,e){
     case 'ac-perms':modalPermsUsuario(el.dataset.u);break;
     case 'ac-wa':modalWaUsuario(el.dataset.u);break;
     case 'wa-api-salvar':waApiSalvar(el);break;
+    case 'wa-at-salvar':waAtSalvar(el);break;
     case 'wa-api-conferir':waApiConferir(el);break;
     case 'wa-api-testar':waApiTestar(el);break;
     case 'wa-api-copiar':copiarTexto(el.dataset.t).then(function(ok){toast(ok?'Copiado.':'Copie: '+el.dataset.t,!ok)});break;
@@ -1749,7 +1750,7 @@ function subWaUsuario(f){
 }
 /* ---------- WhatsApp oficial (Cloud API da Meta): número, chaves e teste. Só na nuvem. ---------- */
 function waApiCfgHTML(){
-  return '<h2>WhatsApp oficial (atendente)</h2><div class="banner"><span>Número próprio da empresa na API oficial do WhatsApp (Meta). É a base da atendente: por enquanto o sistema só recebe e guarda as mensagens, ninguém responde sozinho. '+esc(ondeSenhas())+'</span></div>'+
+  return '<h2>WhatsApp oficial (atendente)</h2><div class="banner"><span>Número próprio da empresa na API oficial do WhatsApp (Meta). Com a atendente ligada (mais abaixo), ela responde com IA; desligada, o sistema só recebe e guarda as mensagens. '+esc(ondeSenhas())+'</span></div>'+
     '<div id="wa-api-box"><div class="loading">Carregando…</div></div>';
 }
 function waApiPreenche(r){
@@ -1773,7 +1774,39 @@ function waApiPreenche(r){
     '<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0 8px"><input id="wa-api-lig" type="checkbox"'+(r.ligado?' checked':'')+'> Receber as mensagens deste número</label>'+
     '<div class="actions"><button type="button" class="btn" data-action="wa-api-conferir"'+(r.temToken?'':' disabled')+'>Conferir na Meta</button><span class="sp"></span><button type="button" class="btn primary" data-action="wa-api-salvar">Salvar WhatsApp</button></div>'+
     '<h3 style="margin-top:14px">Mensagem de teste</h3><p class="hint">Manda o modelo de teste da Meta (hello_world, em inglês) para o número que você digitar. Com o número de teste da Meta, só chega a quem estiver cadastrado como destinatário no painel.</p>'+
-    '<div class="two">'+fld('wa-api-teste-num','Mandar para','<input id="wa-api-teste-num" type="tel" inputmode="tel" maxlength="25" placeholder="(41) 99876-5432">')+'<div class="fld" style="align-self:end"><button type="button" class="btn" data-action="wa-api-testar"'+(r.pronto&&r.ligado?'':' disabled')+'>Enviar teste</button></div></div>';
+    '<div class="two">'+fld('wa-api-teste-num','Mandar para','<input id="wa-api-teste-num" type="tel" inputmode="tel" maxlength="25" placeholder="(41) 99876-5432">')+'<div class="fld" style="align-self:end"><button type="button" class="btn" data-action="wa-api-testar"'+(r.pronto&&r.ligado?'':' disabled')+'>Enviar teste</button></div></div>'+
+    waAtHTML(r.atendente||{},r.modeloAviso);
+}
+// atendente com IA (bloco B): nome, base de respostas, limite de gasto, horário. No bloco C o questionário do WhatsApp preenche o mesmo.
+var DIAS_WA=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+function waAtHTML(a,mod){
+  var h=a.horario||null,dias=h?h.dias:[1,2,3,4,5];
+  var st=a.pronta?'<b>Atendente ligada.</b> Ela responde às conversas novas e às que estão com ela.':a.ligada?'<b>Atendente ligada, mas parada:</b> '+(!a.chaveClaude?'falta a chave da API do Claude no servidor.':'o WhatsApp acima está desligado ou incompleto.'):'<b>Atendente desligada.</b> As mensagens ficam guardadas para uma pessoa responder.';
+  var gasto='Gasto de hoje: US$ '+Number(a.gastoHoje||0).toFixed(2).replace('.',',')+' de US$ '+Number(a.limiteDia||2).toFixed(2).replace('.',',')+(a.pedidosHoje?' ('+a.pedidosHoje+' resposta'+(a.pedidosHoje===1?'':'s')+' da IA)':'')+'.';
+  return '<h3 style="margin-top:18px">Atendente (IA)</h3>'+
+    '<p class="small">'+st+' '+esc(gasto)+(a.chaveClaude?'':' <span class="muted">Chave do Claude: não configurada (KLISTOCCH_CLAUDE_CHAVE).</span>')+(a.transcricao?'':' <span class="muted">Áudios: sem transcrição configurada (KLISTOCCH_TRANSCRICAO_CHAVE); ela pede para a pessoa escrever.</span>')+'</p>'+
+    '<p class="hint">Ela é sempre simpática, cumprimenta pelo nome, não puxa assunto de projeto antes do cliente, não fala de preço nem confirma visita sozinha: o que não souber, passa para uma pessoa e avisa o responsável da área pelo WhatsApp (telefone e áreas em Usuários › WhatsApp). Essas regras são fixas.</p>'+
+    '<div class="two">'+fld('wa-at-nome','Nome da atendente','<input id="wa-at-nome" type="text" maxlength="30" placeholder="Lia" value="'+esc(a.nome||'')+'">')+
+      fld('wa-at-emp','Nome da empresa nas mensagens','<input id="wa-at-emp" type="text" maxlength="60" placeholder="'+esc(a.empresaPadrao||'')+'" value="'+esc(a.empresa||'')+'">','Em branco: o nome do cadastro da empresa.')+'</div>'+
+    fld('wa-at-base','Base de respostas (o que ela pode afirmar)','<textarea id="wa-at-base" rows="7" maxlength="8000" placeholder="Região que atendemos: Curitiba e região metropolitana.&#10;Prazo médio de entrega: 45 dias depois da aprovação do projeto.&#10;Trabalhamos com MDF, laca e madeira maciça.&#10;Garantia: 5 anos.&#10;Endereço da loja e horário: ...">'+esc(a.base||'')+'</textarea>','Sem preços. O que não estiver aqui, ela diz que vai confirmar e passa para a equipe.')+
+    '<div class="two">'+fld('wa-at-lim','Limite de gasto por dia (US$)','<input id="wa-at-lim" type="text" inputmode="decimal" maxlength="6" value="'+esc(String(a.limiteDia||2).replace('.',','))+'">','Chegou ao limite: as conversas passam para a equipe até o dia seguinte e o dono é avisado.')+
+      fld('wa-at-emo','Emojis','<select id="wa-at-emo"><option value="1"'+(a.emojis!==false?' selected':'')+'>Sim, poucos</option><option value="0"'+(a.emojis===false?' selected':'')+'>Não</option></select>')+'</div>'+
+    '<div class="fld"><label><input id="wa-at-hor" type="checkbox"'+(h?' checked':'')+'> Horário de atendimento</label><div class="small" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px">'+
+      DIAS_WA.map(function(d,i){return '<label style="display:flex;gap:3px;align-items:center"><input type="checkbox" class="wa-at-dia" value="'+i+'"'+(dias.indexOf(i)>=0?' checked':'')+'>'+d+'</label>'}).join('')+
+      '<input id="wa-at-ini" type="time" value="'+esc(h?h.inicio:'08:00')+'" style="width:auto"> às <input id="wa-at-fim" type="time" value="'+esc(h?h.fim:'18:00')+'" style="width:auto"></div>'+
+      '<div class="two" style="margin-top:6px">'+fld('wa-at-fora','Fora do horário','<select id="wa-at-fora"><option value="responder"'+(!h||h.fora!=='anotar'?' selected':'')+'>Ela responde mesmo assim</option><option value="anotar"'+(h&&h.fora==='anotar'?' selected':'')+'>Só avisa o horário e guarda a mensagem</option></select>')+
+      fld('wa-at-htxt','Como ela fala o horário','<input id="wa-at-htxt" type="text" maxlength="80" placeholder="de segunda a sexta, das 8h às 18h" value="'+esc(h&&h.texto||'')+'">')+'</div></div>'+
+    '<div class="two">'+fld('wa-at-mod','Modelo aprovado para avisar a equipe (opcional)','<input id="wa-at-mod" type="text" maxlength="60" placeholder="aviso_equipe" value="'+esc(mod&&mod.nome||'')+'">','Fora das 24 h depois da última mensagem da pessoa, o WhatsApp só entrega modelos aprovados pela Meta. Um modelo com uma variável no corpo. Sem ele, o aviso aparece na tela do sistema.')+'<div></div></div>'+
+    '<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0 8px"><input id="wa-at-lig" type="checkbox"'+(a.ligada?' checked':'')+(a.chaveClaude?'':' disabled')+'> Ligar a atendente</label>'+
+    '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="wa-at-salvar">Salvar atendente</button></div>';
+}
+function waAtSalvar(el){
+  var dias=Array.prototype.slice.call(document.querySelectorAll('.wa-at-dia')).filter(function(x){return x.checked}).map(function(x){return Number(x.value)});
+  var at={nome:$('#wa-at-nome').value.trim(),empresa:$('#wa-at-emp').value.trim(),base:$('#wa-at-base').value,limiteDia:$('#wa-at-lim').value.trim()||'2',emojis:$('#wa-at-emo').value==='1',ligada:$('#wa-at-lig').checked,
+    horario:$('#wa-at-hor').checked?{dias:dias,inicio:$('#wa-at-ini').value,fim:$('#wa-at-fim').value,fora:$('#wa-at-fora').value,texto:$('#wa-at-htxt').value.trim()}:null};
+  var mod=$('#wa-at-mod').value.trim();
+  el.disabled=true;
+  cobrApi('POST','/api/whatsapp/config',{atendente:at,modeloAviso:mod?{nome:mod,idioma:'pt_BR'}:null}).then(function(r){el.disabled=false;if(r){waApiPreenche(r);toast('Atendente salva.')}});
 }
 function waApiCarregar(){
   if(!$('#wa-api-box'))return;

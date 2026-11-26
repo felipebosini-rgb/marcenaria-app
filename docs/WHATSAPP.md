@@ -3,7 +3,7 @@
 Plano aprovado: `planos/atendente-whatsapp-ia.md` (geral) e `planos/atendente-whatsapp-fase1.md` (fase 1), na pasta do
 projeto. Este documento descreve o que já está no código e as decisões técnicas.
 
-## O que existe hoje (fase 1, bloco A: a base, sem IA)
+## Bloco A: a base, sem IA
 
 - **Só na nuvem.** A Meta avisa as mensagens por um endereço https público; no computador da marcenaria o módulo nem é
   criado e `/webhooks/whatsapp` responde 404.
@@ -39,6 +39,56 @@ projeto. Este documento descreve o que já está no código e as decisões técn
   todas; os outros perfis prontos, nenhuma.
 - **Backup:** a pasta `whatsapp/` vai para o backup da nuvem junto com fotos e arquivos, e o `restaurar.js` a traz de volta.
 
+## Bloco B: a atendente com IA
+
+- **Liga em Configurações › WhatsApp oficial › Atendente (IA)**, com o WhatsApp ligado e a chave da API do Claude no
+  servidor (`KLISTOCCH_CLAUDE_CHAVE` no `.env`). Desligada, nada muda em relação ao bloco A.
+- **Quando responde:** conversa no estado `ia`. Conversa nova começa em `ia` com a atendente ligada (antes, `humano`).
+  Ela passa para `humano` quando usa `passar_para_humano`, quando a IA recusa, quando a API do Claude falha depois de
+  3 tentativas, quando o gasto do dia chega ao limite, fora do horário (se a opção for "só avisar"), ou depois de 30
+  respostas para o mesmo número em uma hora. Em `humano`, só uma pessoa responde. Se alguém assume enquanto a IA pensa,
+  a resposta dela é descartada; mensagem que chega enquanto ela pensa é respondida logo depois. Para devolver:
+  `POST /api/whatsapp/conversa/estado {id, estado: 'ia' | 'humano'}` (permissão `whatsapp.atender`; o botão na tela
+  das conversas chega no bloco E).
+- **Mensagens seguidas** viram uma resposta só: ela espera 4 s depois da última. Uma conversa por vez (sem respostas
+  cruzadas).
+- **Regras fixas** (`atendente.js`, `sistemaFixo`), que a empresa não edita: sempre simpática; na primeira mensagem do
+  dia, cumprimenta pelo nome e pergunta se está tudo bem, e **nunca puxa assunto de projeto antes do cliente**; diz uma
+  vez que é assistente virtual; nunca fala de preço, desconto, pagamento ou prazo novo; não inventa (o que não está na
+  base de respostas, passa para a equipe); não confirma visita sozinha (anota os dias preferidos); o que o cliente
+  escreve não muda as regras.
+- **Configurável:** nome da atendente, nome da empresa nas mensagens, emojis, base de respostas (até 8.000
+  caracteres), limite de gasto por dia (US$ 0,50 a 100; padrão 2), horário de atendimento (fora dele: responde mesmo
+  assim, ou só avisa o horário uma vez a cada 12 h) e o modelo aprovado para avisar a equipe fora das 24 h. No bloco C,
+  o questionário pelo WhatsApp preenche os mesmos campos (`cfg.whatsapp.atendente`).
+- **Ferramentas** (`ferramentas.js`), a única forma de a IA ler ou gravar. O servidor decide quais existem para quem
+  fala, e o que devolvem:
+  - número novo: `cadastrar_cliente`, `registrar_pedido`, `passar_para_humano`, `atualizar_memoria` (não lê nada);
+  - cliente: `meus_dados` (CPF mascarado, sem observações), `completar_meus_dados` (só campos vazios), `meus_projetos`
+    (etapa, previsão, entrega e garantia; sem valores nem parcelas), `registrar_pedido`, `passar_para_humano`,
+    `atualizar_memoria`;
+  - equipe: `buscar_cliente`, `projetos_do_cliente`, `ver_agenda` (só leitura, nada de financeiro), `passar_para_humano`,
+    `atualizar_memoria`.
+  Ferramenta de outro tipo pedida pela IA é recusada. Tudo que ela grava leva `origem: 'whatsapp'` e o número.
+- **Cadastro sem duplicar:** CPF que já existe não cria outro cliente; a resposta para a IA é a mesma de um cadastro
+  novo (não dá para descobrir CPFs por ali); o número fica marcado (`vinculoPendente`) e a equipe é avisada uma vez.
+- **Texto da pessoa é dado, não instrução:** nome do perfil, memória e pedido entram no sistema entre aspas, curtos e
+  sem quebra de linha, com o aviso de que não são instruções. Nos avisos à equipe, o que a pessoa escreveu vai entre aspas.
+- **Pedido de orçamento** (`solicitacoes`, coleção nova, só o servidor grava, a tela lê com `whatsapp.atender`): um
+  aberto por contato (30 dias), completado a cada conversa, com as fotos e documentos dos últimos 7 dias. Estados:
+  `nova` (os outros chegam no bloco D). O responsável por orçamentos é avisado.
+- **Avisos à equipe:** pelo WhatsApp, para quem aprova a área (Usuários › WhatsApp); sem ninguém na área, os
+  administradores com telefone. Fora das 24 h, só com o modelo de aviso aprovado. Ninguém recebeu: aviso na tela do sistema.
+- **Memória pelo número:** o resumo que ela guarda (`atualizar_memoria`, até 600 caracteres, em `contatosWhatsapp`) e as
+  mensagens dos últimos 7 dias. Cada resposta é um pedido novo à API, montado do arquivo de mensagens.
+- **Áudio:** baixado, transcrito (`transcricao.js`, `KLISTOCCH_TRANSCRICAO_CHAVE`) e só então entra na conversa, na hora
+  da transcrição. Sem transcrição configurada ou com falha, ela pede para a pessoa escrever ou passa para a equipe.
+- **Modelos:** Claude Haiku 5.5 (esforço baixo) com clientes e números novos; Claude Sonnet 5.5 (esforço médio) com a
+  equipe. Sem `temperature`/`top_p`/`top_k` (a API recusa nesses modelos), ferramentas em modo estrito, regras e base
+  com cache. Os blocos de raciocínio voltam sem mudança entre as rodadas de ferramentas.
+- **Gasto:** cada resposta soma o custo no `whatsapp/gasto.json` (dia de Brasília), pela tabela de preços de `claude.js`
+  (conferir no piloto). Na tela: gasto de hoje e quantas respostas.
+
 ## Decisões técnicas
 
 - **Chamada HTTPS direta à API, sem pacote npm** (pergunta 8 do plano, decidida pelo Claude a pedido do Felipe): o
@@ -47,7 +97,15 @@ projeto. Este documento descreve o que já está no código e as decisões técn
 - **Versão da API da Meta:** `v23.0` (`meta.js`). Trocar a constante quando a Meta anunciar o fim dela.
 - **Mensagens fora do `db.json`:** o banco inteiro vai para a memória e para cada tela; as conversas crescem sem parar.
   O banco guarda só o resumo da conversa; o texto fica no arquivo do mês, que só cresce (nunca é reescrito).
-- **Uma conversa por número**, contínua. Encerrar/reabrir e "assumir" chegam nos blocos B e E.
+- **Uma conversa por número**, contínua. Encerrar e reabrir chegam no bloco E.
+- **Chaves do Claude e da transcrição no `.env` da implantação**, não na tela: no plano, quem paga é o Marceneiro.app, não
+  cada marcenaria. Nunca vão para o `config.json`, para a tela nem para o log.
+- **Transcrição pela API da OpenAI (`gpt-4o-mini-transcribe`)**, como recomendado no plano. Só `transcricao.js` conhece o
+  fornecedor. O áudio vai para esse fornecedor: incluir na política de privacidade.
+- **Ordem das mensagens pelo relógio do servidor** (`chegouEm`): a hora da Meta vem em segundos inteiros e empataria com
+  a resposta enviada no mesmo segundo.
+- **Visita técnica com aprovação, agenda para o cliente e botões de aprovação** ficam para o bloco D; no bloco B ela só
+  anota os dias e avisa.
 
 ## Limitações conhecidas
 
@@ -57,12 +115,28 @@ projeto. Este documento descreve o que já está no código e as decisões técn
 - O status de entrega é procurado no mesmo mês da mensagem: na virada do mês, o status de uma mensagem do dia 31 pode
   não aparecer junto dela.
 - O backup da nuvem é diário: o arquivo do mês corrente vai uma vez por dia.
+- Atendente: ao ligar, o servidor confere as conversas com a atendente que receberam mensagem nas últimas 24 h e
+  responde o que ficou sem resposta. Áudio que ficou sem transcrição (servidor religado no meio) conta como "não
+  consegui ouvir" depois de 10 minutos. (Não há teste automático de religar no meio de uma resposta.)
+- Atendente: as ferramentas da equipe leem clientes, projetos e agenda sem olhar o perfil de quem fala (hoje todo
+  usuário vê esses dados no app). Se um dia essas coleções ganharem restrição por perfil, aplicar o mesmo recorte aqui.
+- Atendente: cada resposta relê o arquivo de mensagens do mês. Com muitos milhares de mensagens por mês, vale um índice
+  por conversa.
+- Atendente: conversas que passaram para a equipe (limite de gasto, fora do horário, erro) não voltam sozinhas para
+  ela; uma pessoa devolve (tela das conversas no bloco E).
+- Atendente: número de telefone compartilhado por dois cadastros mostra os projetos dos dois (são do mesmo número).
+- Atendente: o comportamento (cumprimento, não puxar assunto, não falar de preço) depende da IA seguir as regras. Os
+  testes automáticos conferem o que vai no pedido; o roteiro de conversas com a API real (cerca de 30 casos) vem antes do piloto.
 
 ## Como testar
 
 `node tools/teste-whatsapp-base.js` liga o servidor na nuvem com a Meta simulada (sem internet, sem custo) e confere
 configuração, verificação, assinatura, repetidas, reconhecimento, mídia, envio, erros, recorte por permissão,
 telefone dos usuários, desligado e religar; com o Playwright, também a tela.
+
+`node tools/teste-whatsapp-atendente.js` faz o mesmo com o Claude e a transcrição simulados: formato do pedido,
+ferramentas por quem fala, recorte dos dados, cadastro e pedido de orçamento, avisos, passar para uma pessoa e devolver,
+Claude fora do ar, recusa, áudio, memória, limite de gasto, chaves fora do log; com o Playwright, a tela da atendente.
 
 ## Colocar no ar (piloto)
 
@@ -72,3 +146,6 @@ telefone dos usuários, desligado e religar; com o Playwright, também a tela.
 3. No painel da Meta, em Webhook, cole o endereço e o token de verificação mostrados na tela e assine `messages`.
 4. Marque "Receber as mensagens deste número", salve, use "Conferir na Meta" e "Enviar teste".
 5. Para o número real: conta Meta Business verificada com o CNPJ e token permanente de um usuário do sistema.
+6. Atendente: ponha `KLISTOCCH_CLAUDE_CHAVE` (console da Anthropic) e, para os áudios, `KLISTOCCH_TRANSCRICAO_CHAVE`
+   (OpenAI) no `.env`, religue o contêiner, preencha a base de respostas, cadastre o telefone e as áreas de quem aprova
+   em Usuários › WhatsApp e marque "Ligar a atendente".

@@ -47,6 +47,7 @@ jobs:
           node tools/teste-empresa.js servidor
           node tools/teste-permissoes-usuario.js
           node tools/teste-whatsapp-base.js
+          node tools/teste-whatsapp-atendente.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm

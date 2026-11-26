@@ -1,6 +1,6 @@
 'use strict';
 /*
- * WhatsApp oficial da empresa (Cloud API da Meta), parte 1: a base, sem a atendente com IA.
+ * WhatsApp oficial da empresa (Cloud API da Meta): a base (bloco A) e a ligação com a atendente com IA (bloco B, atendente.js).
  * Plano: /planos/atendente-whatsapp-fase1.md (bloco A). Só na nuvem: a Meta precisa de um endereço https público.
  *
  * O que faz:
@@ -22,6 +22,9 @@ const crypto = require('crypto');
 const meta = require('./meta');
 const mensagensMod = require('./mensagens');
 const telefone = require('../telefone');
+const claudeMod = require('./claude');
+const transcricaoMod = require('./transcricao');
+const atendenteMod = require('./atendente');
 const { ErroCobranca } = require('../cobranca-erro');
 
 const JANELA = 24 * 3600 * 1000;
@@ -32,12 +35,19 @@ const idConversa = (numero) => 'wc' + telefone.chave(numero);
 const previa = (m) => String(m.texto || (m.tipo === 'audio' ? '[áudio]' : m.tipo === 'imagem' ? '[foto]' : m.tipo === 'documento' ? '[documento]' : m.tipo === 'video' ? '[vídeo]' : '[' + m.tipo + ']')).slice(0, 120);
 
 /*
- * ctx: { cfg, salvarConfig, db, aplicarVarios, dados, arquivos, segredo, acesso, avisar, teste? }
- *   teste: { base } endereço da Meta simulada (testes automáticos)
+ * ctx: { cfg, salvarConfig, db, aplicarVarios, dados, arquivos, segredo, acesso, avisar, empresa: () => nome,
+ *        chaves: { claude, transcricao } (variáveis da implantação), teste? }
+ *   teste: { base, claude, transcricao, esperaMs } endereços da Meta, do Claude e da transcrição simulados (testes)
  */
+const LIMITE_DIA_PADRAO = 2; // US$ por dia, até a empresa mudar em Configurações
 function criar(ctx) {
   const msgs = mensagensMod.criar(path.join(ctx.dados, 'whatsapp'));
   const c = () => (ctx.cfg.whatsapp && typeof ctx.cfg.whatsapp === 'object' ? ctx.cfg.whatsapp : {});
+  const confAt = () => (c().atendente && typeof c().atendente === 'object' ? c().atendente : {});
+  const teste = ctx.teste || {};
+  const chaves = ctx.chaves || {};
+  const claude = claudeMod.criar({ chave: chaves.claude || '', base: teste.claude, dir: msgs.dir, limiteDia: () => (confAt().limiteDia > 0 ? confAt().limiteDia : LIMITE_DIA_PADRAO), esperaMs: teste.esperaMs });
+  const transcricao = transcricaoMod.criar({ chave: chaves.transcricao || '', base: teste.transcricao, esperaMs: teste.esperaMs });
   // configuração com o token e o segredo abertos (só em memória)
   function conf() {
     const w = c();
@@ -73,15 +83,34 @@ function criar(ctx) {
           const r = await meta.baixarMidia(conf(), it.midiaId);
           fs.writeFileSync(path.join(ctx.arquivos, it.arquivo), r.buffer);
           msgs.status({ metaId: it.metaId, status: 'midia_ok', arquivo: it.arquivo, bytes: r.buffer.length });
+          if (it.tipo === 'audio') await transcrever(it, r.buffer);
         } catch (e) {
           it.tentativas = (it.tentativas || 0) + 1;
           if (it.tentativas < 3 && !(e instanceof ErroCobranca && e.codigo === 'grande')) setTimeout(() => { fila.push(it); baixarFilaSeguro(); }, (ctx.teste ? 200 : 30000) * it.tentativas).unref();
-          else { try { msgs.status({ metaId: it.metaId, status: 'midia_erro', erro: { texto: String(e.message || e).slice(0, 300) } }); } catch (e2) { console.error('WhatsApp: não consegui registrar a falha da mídia:', e2.message); } }
+          else {
+            try { msgs.status({ metaId: it.metaId, status: 'midia_erro', erro: { texto: String(e.message || e).slice(0, 300) } }); } catch (e2) { console.error('WhatsApp: não consegui registrar a falha da mídia:', e2.message); }
+            if (it.tipo === 'audio') fimAudio(it, null, 'não baixou');
+          }
         }
       }
     } finally { baixando = false; }
   }
+  // áudio: transcreve e só então a atendente olha a conversa (o texto entra na hora da transcrição)
+  async function transcrever(it, buffer) {
+    if (!transcricao.pronto()) return fimAudio(it, null, 'sem transcrição configurada');
+    try { fimAudio(it, await transcricao.transcrever(buffer, it.mime, it.arquivo), null); }
+    catch (e) { console.error('WhatsApp: transcrição falhou:', e.message); fimAudio(it, null, String(e.message).slice(0, 200)); }
+  }
+  function fimAudio(it, texto, erro) {
+    try { msgs.status(texto != null ? { metaId: it.metaId, status: 'transcricao', texto } : { metaId: it.metaId, status: 'transcricao_erro', erro: { texto: erro } }); }
+    catch (e) { console.error('WhatsApp: não consegui registrar a transcrição:', e.message); }
+    if (it.conversa) atendente.agendar(it.conversa);
+  }
   const baixarFilaSeguro = () => { baixarFila().catch((e) => console.error('WhatsApp: erro ao baixar mídia:', e.message)); };
+
+  // conversa nova: com a atendente ligada, ela responde; senão, fica com a equipe
+  const estadoInicial = () => (atendente && atendente.pronta() ? 'ia' : 'humano');
+  let atendente = null;
 
   // ---------- aviso da Meta ----------
   // corpo: Buffer cru (a assinatura é do corpo exato). Devolve { status, json }.
@@ -95,6 +124,7 @@ function criar(ctx) {
     if (!w.ligado) return { status: 200, json: { ok: true, ignorado: 'desligado' } };
     const ev = meta.eventos(dados);
     let novas = 0;
+    const responder = new Set();
     for (const m of ev.mensagens) {
       if (m.numeroId && w.numeroId && m.numeroId !== w.numeroId) continue; // outro número da mesma conta
       if (msgs.jaVisto(m.id)) continue;
@@ -106,14 +136,15 @@ function criar(ctx) {
       const midia = m.midia ? { id: m.midia.id, mime: m.midia.mime, nome: m.midia.nome, arquivo: nomeMidia(m.id, m.midia.mime) } : undefined;
       // primeiro o arquivo (com fsync), depois o banco. O id só passa a contar como visto depois do banco: se o banco
       // falhar, a Meta reenvia e a mensagem entra de novo (no arquivo pode ficar uma linha repetida, nunca uma perdida)
-      msgs.registrar({ conversa: idV, dir: 'entrada', autor: 'contato', numero, nome: m.nome, tipo: m.tipo, texto: m.texto, midia, resposta: m.resposta, respondeA: m.respondeA, metaId: m.id, em: m.em }, { lembrar: false });
+      msgs.registrar({ conversa: idV, dir: 'entrada', autor: 'contato', numero, nome: m.nome, tipo: m.tipo, texto: m.texto, midia, resposta: m.resposta, respondeA: m.respondeA, metaId: m.id, em: m.em, chegouEm: new Date().toISOString() }, { lembrar: false });
       const contato = { numero, nomeWhatsapp: m.nome || (contatoAntes && contatoAntes.nomeWhatsapp) || '', tipo: quem.tipo, usuario: quem.usuario || null, clienteIds: quem.clienteIds, nomeCadastro: quem.nomeCadastro || '', situacao: (contatoAntes && contatoAntes.situacao) || 'ativo', ultimaMsgEm: m.em };
       if (!contatoAntes) contato.criadoEm = m.em;
-      const conversa = { contatoId: idC, numero, estado: (conversaAntes && conversaAntes.estado) || 'humano', ultimaEntradaEm: m.em, ultimaMsgEm: m.em, previa: previa(m), naoLidas: ((conversaAntes && conversaAntes.naoLidas) || 0) + 1 };
+      const conversa = { contatoId: idC, numero, estado: (conversaAntes && conversaAntes.estado) || estadoInicial(), ultimaEntradaEm: m.em, ultimaMsgEm: m.em, previa: previa(m), naoLidas: ((conversaAntes && conversaAntes.naoLidas) || 0) + 1 };
       if (!conversaAntes) conversa.criadaEm = m.em;
       ctx.aplicarVarios([{ op: 'update', coll: 'contatosWhatsapp', id: idC, data: contato }, { op: 'update', coll: 'conversas', id: idV, data: conversa }]);
       msgs.lembrar(m.id);
-      if (midia) { fila.push({ metaId: m.id, midiaId: midia.id, arquivo: midia.arquivo }); }
+      if (midia) { fila.push({ metaId: m.id, midiaId: midia.id, arquivo: midia.arquivo, tipo: m.tipo, mime: midia.mime, conversa: idV }); }
+      if (m.tipo !== 'audio') responder.add(idV); // áudio: depois da transcrição
       novas++;
     }
     for (const st of ev.status) {
@@ -126,6 +157,7 @@ function criar(ctx) {
     }
     if (novas || ev.status.length) avisoEm = new Date().toISOString();
     if (fila.length) setImmediate(baixarFilaSeguro);
+    for (const idV of responder) atendente.agendar(idV);
     return { status: 200, json: { ok: true, novas } };
   }
   let avisoEm = '';
@@ -133,7 +165,8 @@ function criar(ctx) {
 
   // ---------- envio ----------
   // conteudo: { texto } | { texto, botoes: [{id, titulo}] } | { modelo: { nome, idioma, variaveis } }
-  async function enviar(numero, conteudo, autor) {
+  // extra: campos a mais no registro (a atendente guarda respondeAte: até que momento ela leu a conversa)
+  async function enviar(numero, conteudo, autor, extra) {
     if (!ligado()) throw new ErroCobranca('desligado', 'O WhatsApp está desligado ou incompleto em Configurações › WhatsApp.', 409);
     const para = telefone.normalizar(numero, ddi());
     if (!para) throw new ErroCobranca('numero', 'Número de WhatsApp inválido.', 422);
@@ -152,10 +185,10 @@ function criar(ctx) {
     const textoReg = tipo === 'modelo' ? '[modelo ' + k.modelo.nome + ']' + ((k.modelo.variaveis || []).length ? ' ' + k.modelo.variaveis.join(' · ') : '') : String(k.texto);
     // a mensagem já saiu: falha ao registrar não vira erro (a pessoa tentaria de novo e o cliente receberia duas vezes)
     let reg = { id: '' };
-    try { reg = msgs.registrar({ conversa: idV, dir: 'saida', autor: autor || 'sistema', numero: para, tipo, texto: textoReg, botoes: k.botoes || undefined, metaId, em }); }
+    try { reg = msgs.registrar(Object.assign({}, extra && extra.respondeAte ? { respondeAte: extra.respondeAte } : {}, { conversa: idV, dir: 'saida', autor: autor || 'sistema', numero: para, tipo, texto: textoReg, botoes: k.botoes || undefined, metaId, em })); }
     catch (e) { console.error('WhatsApp: mensagem enviada, mas não consegui registrar:', e.message); return { id: '', metaId, semRegistro: true }; }
     const quem = conv ? null : identificar(para);
-    const ops = [{ op: 'update', coll: 'conversas', id: idV, data: Object.assign({ contatoId: idContato(para), numero: para, ultimaMsgEm: em, previa: textoReg.slice(0, 120) }, conv ? {} : { estado: 'humano', criadaEm: em, naoLidas: 0 }) }];
+    const ops = [{ op: 'update', coll: 'conversas', id: idV, data: Object.assign({ contatoId: idContato(para), numero: para, ultimaMsgEm: em, previa: textoReg.slice(0, 120) }, conv ? {} : { estado: estadoInicial(), criadaEm: em, naoLidas: 0 }) }];
     if (!ctx.db.cols.contatosWhatsapp[idContato(para)]) ops.push({ op: 'update', coll: 'contatosWhatsapp', id: idContato(para), data: { numero: para, nomeWhatsapp: '', tipo: quem.tipo, usuario: quem.usuario || null, clienteIds: quem.clienteIds, nomeCadastro: quem.nomeCadastro || '', situacao: 'ativo', criadoEm: em, ultimaMsgEm: em } });
     try { ctx.aplicarVarios(ops); } catch (e) { console.error('WhatsApp: mensagem enviada, conversa não atualizada:', e.message); return { id: reg.id, metaId, semRegistro: true }; }
     return { id: reg.id, metaId };
@@ -169,7 +202,41 @@ function criar(ctx) {
       tokenVerificacao: w.tokenVerificacao || '', numeroExibido: w.numeroExibido || '', nomeVerificado: w.nomeVerificado || '', conferidoEm: w.conferidoEm || '',
       ultimoAviso: avisoEm || w.ultimoAviso || '', ultimoErro: w.ultimoErro || null, versaoApi: meta.VERSAO,
       contatos: Object.keys(ctx.db.cols.contatosWhatsapp || {}).length, conversas: Object.keys(ctx.db.cols.conversas || {}).length,
+      atendente: resumoAtendente(), modeloAviso: w.modeloAviso || null,
     };
+  }
+  function resumoAtendente() {
+    const a = confAt(), g = claude.gastoHoje();
+    return {
+      ligada: !!a.ligada, pronta: atendente.pronta(), nome: a.nome || '', empresa: a.empresa || '', empresaPadrao: ctx.empresa ? ctx.empresa() : '', emojis: a.emojis !== false, base: a.base || '',
+      limiteDia: a.limiteDia > 0 ? a.limiteDia : LIMITE_DIA_PADRAO, horario: a.horario || null,
+      chaveClaude: claude.pronto(), transcricao: transcricao.pronto(), gastoHoje: g.usd, pedidosHoje: g.pedidos,
+      modelos: { atendimento: claudeMod.MODELO_ATENDIMENTO, equipe: claudeMod.MODELO_EQUIPE },
+    };
+  }
+  // dados da atendente vindos da tela (no bloco C, também do questionário). Devolve '' ou a mensagem de erro.
+  function validarAtendente(m, atual) {
+    const a = Object.assign({}, atual);
+    const txt = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, max);
+    if (m.nome != null) { a.nome = txt(m.nome, 30).replace(/\s+/g, ' '); }
+    if (m.empresa != null) { a.empresa = txt(m.empresa, 60).replace(/\s+/g, ' '); }
+    if (m.emojis != null) a.emojis = m.emojis !== false;
+    if (m.base != null) { if (String(m.base).length > 8000) return { erro: 'A base de respostas passa de 8.000 caracteres. Resuma um pouco.' }; a.base = txt(m.base, 8000); }
+    if (m.limiteDia != null) { const l = Number(String(m.limiteDia).replace(',', '.')); if (!(l >= 0.5 && l <= 100)) return { erro: 'O limite de gasto por dia vai de US$ 0,50 a US$ 100.' }; a.limiteDia = Math.round(l * 100) / 100; }
+    if (m.horario !== undefined) {
+      if (m.horario === null) delete a.horario;
+      else {
+        const h = m.horario || {};
+        const dias = Array.isArray(h.dias) ? [...new Set(h.dias.map(Number).filter((d) => d >= 0 && d <= 6))].sort() : [];
+        if (!dias.length || !/^([01]\d|2[0-3]):[0-5]\d$/.test(h.inicio || '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(h.fim || '') || h.fim <= h.inicio) return { erro: 'Horário de atendimento inválido: escolha os dias e um início antes do fim.' };
+        a.horario = { dias, inicio: h.inicio, fim: h.fim, fora: h.fora === 'anotar' ? 'anotar' : 'responder', texto: txt(h.texto, 80) };
+      }
+    }
+    if (m.ligada != null) {
+      if (m.ligada === true && !claude.pronto()) return { erro: 'Para ligar a atendente, o servidor precisa da chave da API do Claude (KLISTOCCH_CLAUDE_CHAVE). Veja nuvem/LEIA-ME.md.' };
+      a.ligada = m.ligada === true;
+    }
+    return { a };
   }
   // grava o que veio da tela. Token e segredo em branco = mantém os que já existem. Devolve '' ou a mensagem de erro.
   function salvar(m) {
@@ -180,6 +247,17 @@ function criar(ctx) {
     if (m.token != null && m.token !== '' && !/^[A-Za-z0-9_-]{20,1000}$/.test(String(m.token).trim())) return 'O token da Meta parece incompleto. Copie de novo do painel da Meta.';
     if (m.segredoApp != null && m.segredoApp !== '' && !/^[a-f0-9]{32}$/i.test(String(m.segredoApp).trim())) return 'O segredo do app da Meta tem 32 letras e números (Configurações do app › Básico › Chave secreta do app).';
     const w = Object.assign({}, c());
+    if (m.atendente != null) {
+      if (typeof m.atendente !== 'object') return 'Dados da atendente inválidos.';
+      const r = validarAtendente(m.atendente, confAt());
+      if (r.erro) return r.erro;
+      w.atendente = r.a;
+    }
+    if (m.modeloAviso !== undefined) {
+      if (!m.modeloAviso || !m.modeloAviso.nome) delete w.modeloAviso;
+      else if (!/^[a-z0-9_]{1,512}$/.test(String(m.modeloAviso.nome)) || !/^[a-z]{2,3}(_[A-Z]{2})?$/.test(String(m.modeloAviso.idioma || 'pt_BR'))) return 'Modelo de aviso inválido: o nome tem letras minúsculas, números e _ (como está na Meta), e o idioma é como pt_BR.';
+      else w.modeloAviso = { nome: String(m.modeloAviso.nome), idioma: String(m.modeloAviso.idioma || 'pt_BR') };
+    }
     if (m.numeroId != null) { const n = dig(m.numeroId); if (n !== w.numeroId) { w.numeroExibido = ''; w.nomeVerificado = ''; w.conferidoEm = ''; } w.numeroId = n; }
     if (m.wabaId != null) w.wabaId = dig(m.wabaId);
     if (m.token) w.token = ctx.segredo.proteger(String(m.token).trim());
@@ -208,7 +286,26 @@ function criar(ctx) {
     }
   }
 
-  return { receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
+  // uma pessoa assume a conversa (a atendente para) ou devolve para a atendente (responde a partir da próxima mensagem)
+  function definirEstado(conversaId, estado, usuario) {
+    const conv = ctx.db.cols.conversas[conversaId];
+    if (!conv) throw new ErroCobranca('nao_encontrado', 'Conversa não encontrada.', 404);
+    if (!['ia', 'humano'].includes(estado)) throw new ErroCobranca('estado', 'Estado inválido.', 422);
+    if (estado === 'ia' && !atendente.pronta()) throw new ErroCobranca('desligada', 'A atendente está desligada em Configurações › WhatsApp.', 409);
+    const agora = new Date().toISOString();
+    ctx.aplicarVarios([{ op: 'update', coll: 'conversas', id: conversaId, data: estado === 'humano' ? { estado, assumidaPor: usuario || '', assumidaEm: agora } : { estado, devolvidaPor: usuario || '', devolvidaEm: agora } }]);
+    return ctx.db.cols.conversas[conversaId];
+  }
+
+  atendente = atendenteMod.criar({
+    get db() { return ctx.db; }, aplicarVarios: ctx.aplicarVarios, enviar, msgs, conf: confAt, empresa: () => (ctx.empresa ? ctx.empresa() : ''),
+    claude, acesso: ctx.acesso, avisar: ctx.avisar, modeloAviso: () => c().modeloAviso || null, esperaMs: teste.esperaMs,
+    whatsappLigado: ligado, // a atendente só trabalha com o WhatsApp ligado
+  });
+  // ao ligar: o que ficou sem resposta (servidor religado no meio) volta para a fila
+  setTimeout(() => { try { const n = atendente.retomar(); if (n) console.log('Atendente: ' + n + ' conversa(s) conferida(s) ao ligar.'); } catch (e) { console.error('Atendente: não consegui retomar as conversas:', e.message); } }, teste.esperaMs != null ? 300 : 5000).unref();
+
+  return { receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, atendente, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
 }
 
 module.exports = { criar, idContato, idConversa, extDe, JANELA };
