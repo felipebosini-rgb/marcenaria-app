@@ -1302,6 +1302,11 @@ async function act(a,el,e){
     case 'ac-senha-redef':acessoRedefinir(el);break;
     case 'ver-senha':senhaVer(el,el.getAttribute('aria-pressed')!=='true');break;
     case 'ac-perms':modalPermsUsuario(el.dataset.u);break;
+    case 'ac-wa':modalWaUsuario(el.dataset.u);break;
+    case 'wa-api-salvar':waApiSalvar(el);break;
+    case 'wa-api-conferir':waApiConferir(el);break;
+    case 'wa-api-testar':waApiTestar(el);break;
+    case 'wa-api-copiar':copiarTexto(el.dataset.t).then(function(ok){toast(ok?'Copiado.':'Copie: '+el.dataset.t,!ok)});break;
     case 'ac-perms-perfil':permsUsuarioPerfil(el.dataset.u);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
@@ -1335,7 +1340,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario,'ac-wa':subWaUsuario})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1493,8 +1498,8 @@ function viewConfig(){
   if(!window.KL_CAMPO){
     if(naNuvem())h+=acessoCfgHTML();
     if(naNuvem()&&S.euAdmin===false)h+='<h2>Configurações do sistema</h2><div class="banner">Banco, certificado digital, nota fiscal, notas da Receita e backup são configurados por um administrador. Seu usuário é do escritório.</div>';
-    else{if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+(m.fiscal===true?fiscalCfgHTML():'')+nfeCfgHTML()+backupCfgHTML()}
-    setTimeout(function(){if(naNuvem())acessoCarregar();empresaCarregar();certCarregar();bancoCarregar();fiscalCarregar();nfeCarregar();backupCarregar()},0);
+    else{if(m.financeiro!==false)h+=bancoCfgHTML();h+=certCfgHTML()+(m.fiscal===true?fiscalCfgHTML():'')+nfeCfgHTML()+(naNuvem()?waApiCfgHTML():'')+backupCfgHTML()}
+    setTimeout(function(){if(naNuvem())acessoCarregar();empresaCarregar();certCarregar();bancoCarregar();fiscalCarregar();nfeCarregar();waApiCarregar();backupCarregar()},0);
   }
   if(m.whatsapp){
     var md=S.cfg.wa.modelos;
@@ -1617,7 +1622,7 @@ function acessoCarregar(){
       '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · perfil '+esc(eu.perfilNome||PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
       '<h3>Usuários do escritório</h3><p class="hint">O perfil diz o que cada pessoa vê e faz. Administrador: tudo, inclusive banco, certificado, nota fiscal, backup e usuários. Financeiro: todo o dinheiro (receber, pagar, saldos, custos), sem as configurações. Escritório: clientes, projetos, agenda e compras, cria compromissos, recebe as parcelas dos projetos, mas não vê contas a pagar nem o preço das notas de compra. Só o administrador muda o perfil; quem tem o perfil mudado precisa entrar de novo. Em Permissões, o administrador dá ou tira permissões de uma pessoa sem mexer no perfil dela; vale na próxima ação, sem entrar de novo. Em Perfis, logo abaixo, o administrador cria perfis e escolhe as permissões de cada um.</p><div class="small">'+us.map(function(u){
         var eh=u.usuario===eu.usuario;
-        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(nAj(u)?' + '+nAj(u)+' ajuste'+(nAj(u)===1?'':'s'):'')+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span></span>'+
+        return '<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;border-bottom:1px solid var(--line)"><span style="flex:1;min-width:220px"><b>'+esc(u.nome)+'</b> · '+esc(u.usuario)+' · <b>'+esc(pfNome(u))+'</b>'+(nAj(u)?' + '+nAj(u)+' ajuste'+(nAj(u)===1?'':'s'):'')+(u.ultimoAcesso?' · último acesso '+esc(new Date(u.ultimoAcesso).toLocaleString('pt-BR')):'')+'<br><span class="muted">Pode: '+esc(pfPerms(u))+'</span>'+(u.telefone||(u.aprova||[]).length?'<br><span class="muted">WhatsApp: '+esc(u.telefone?fmtTel(u.telefone):'sem telefone')+((u.aprova||[]).length?' · aprova '+esc(u.aprova.map(function(a){return AREAS_WA[a]||a}).join(', ')):'')+'</span>':'')+'</span>'+(adm?'<button type="button" class="btn sm" data-action="ac-wa" data-u="'+esc(u.usuario)+'">WhatsApp</button>':'')+
           (adm&&!eh?'<select class="sm" style="width:auto;flex:0 0 auto;padding:4px 8px" data-ac-perfil="'+esc(u.usuario)+'" aria-label="Perfil de '+esc(u.usuario)+'">'+pfOpts(u)+'</select>'+(u.perfil!=='admin'?'<button type="button" class="btn sm" data-action="ac-perms" data-u="'+esc(u.usuario)+'">Permissões</button>':'')+'<button type="button" class="btn sm" data-action="ac-senha-redef" data-u="'+esc(u.usuario)+'">Redefinir senha</button><button type="button" class="btn sm" data-action="ac-remover" data-u="'+esc(u.usuario)+'">Remover</button>':'')+'</div>'}).join('')+'</div>'+
       (adm?'<form data-form="ac-novo" style="margin-top:10px"><div class="two">'+fld('ac-nome','Nome','<input id="ac-nome" name="nome" type="text" maxlength="60" autocomplete="off">')+fld('ac-u','Usuário','<input id="ac-u" name="usuario" type="text" maxlength="60" autocapitalize="off" spellcheck="false" autocomplete="off">','Letras minúsculas, números, ponto, @ ou traço.')+'</div>'+
       '<div class="two">'+fld('ac-s','Senha inicial',senhaInput('ac-s','senha','new-password'),'Pelo menos 10 caracteres. A pessoa pode trocar depois.')+fld('ac-p','Perfil','<select id="ac-p" name="perfil">'+pfOpts({perfil:'escritorio'})+'</select>')+'</div>'+
@@ -1724,6 +1729,72 @@ function subPermsUsuario(f){
 function permsUsuarioPerfil(u){
   if(!window.confirm('Tirar os ajustes de '+u+'? As permissões voltam a ser só as do perfil.'))return;
   cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(u),{perms:null}).then(function(j){if(j){closeModal();toast('Permissões de volta ao perfil.');acessoCarregar()}});
+}
+/* ---------- telefone do WhatsApp e áreas que a pessoa aprova (só administrador) ---------- */
+var AREAS_WA={agenda:'Agenda e visitas',orcamentos:'Orçamentos',financeiro:'Financeiro',posvenda:'Pós-venda'};
+function fmtTel(n){var d=String(n||'').replace(/\D/g,''),m=/^55([1-9]{2})(9?\d{4})(\d{4})$/.exec(d);return m?'+55 ('+m[1]+') '+m[2]+'-'+m[3]:(d?'+'+d:'')}
+function modalWaUsuario(usuario){
+  var u=acUsuario(usuario);
+  if(!u){toast('Usuário não encontrado. Atualize a tela.');return}
+  var tem=u.aprova||[];
+  openModal('<form data-form="ac-wa" data-u="'+esc(u.usuario)+'"><h2>WhatsApp de '+esc(u.nome||u.usuario)+'</h2>'+
+    '<p class="lead small">Com o telefone, a atendente reconhece esta pessoa quando ela escrever e pode mandar a ela os pedidos de aprovação das áreas marcadas. Cada pessoa precisa de um número próprio.</p>'+
+    fld('f-watel','Telefone do WhatsApp','<input id="f-watel" name="telefone" type="tel" inputmode="tel" maxlength="25" autocomplete="off" value="'+esc(u.telefone?fmtTel(u.telefone):'')+'" placeholder="(41) 99876-5432">','Com DDD. Em branco, tira o telefone.')+
+    '<fieldset class="pf-grupo"><legend>Aprova pelo WhatsApp</legend>'+Object.keys(AREAS_WA).map(function(a){return '<label><input type="checkbox" name="aprova" value="'+a+'"'+(tem.indexOf(a)>=0?' checked':'')+'><span>'+esc(AREAS_WA[a])+'</span></label>'}).join('')+'</fieldset>'+
+    actions('','Salvar')+'</form>');
+}
+function subWaUsuario(f){
+  var fd=formObj(f);
+  return cobrApi('PATCH','/api/usuarios/'+encodeURIComponent(f.dataset.u),{telefone:String(fd.get('telefone')||'').trim(),aprova:fd.getAll('aprova')}).then(function(j){if(!j)return false;toast('WhatsApp da pessoa salvo.');acessoCarregar();return true});
+}
+/* ---------- WhatsApp oficial (Cloud API da Meta): número, chaves e teste. Só na nuvem. ---------- */
+function waApiCfgHTML(){
+  return '<h2>WhatsApp oficial (atendente)</h2><div class="banner"><span>Número próprio da empresa na API oficial do WhatsApp (Meta). É a base da atendente: por enquanto o sistema só recebe e guarda as mensagens, ninguém responde sozinho. '+esc(ondeSenhas())+'</span></div>'+
+    '<div id="wa-api-box"><div class="loading">Carregando…</div></div>';
+}
+function waApiPreenche(r){
+  var b=$('#wa-api-box');if(!b)return;
+  var dt=function(v){return v?new Date(v).toLocaleString('pt-BR'):''};
+  var copia=function(t){return '<button type="button" class="btn sm" data-action="wa-api-copiar" data-t="'+esc(t)+'">Copiar</button>'};
+  var st=r.pronto&&r.ligado?'<b>Ligado.</b>':r.ligado?'<b>Incompleto.</b>':'<b>Desligado.</b>';
+  b.innerHTML='<p class="small">'+st+(r.numeroExibido?' Número '+esc(r.numeroExibido)+(r.nomeVerificado?' · '+esc(r.nomeVerificado):'')+(r.conferidoEm?' · conferido em '+esc(dt(r.conferidoEm)):''):(r.temToken?' Número ainda não conferido na Meta.':''))+
+      (r.ultimoAviso?' Última mensagem recebida: '+esc(dt(r.ultimoAviso))+'.':'')+(r.conversas?' '+r.conversas+' conversa'+(r.conversas===1?'':'s')+'.':'')+'</p>'+
+    (r.ultimoErro?'<div class="banner warn"><span>Último erro ('+esc(dt(r.ultimoErro.em))+'): '+esc(r.ultimoErro.texto)+'</span></div>':'')+
+    '<ol class="small" style="margin:6px 0 10px 18px;padding:0"><li>No painel da Meta para desenvolvedores, crie um app do tipo Empresa e adicione o produto WhatsApp. O número de teste da Meta já vem pronto.</li>'+
+      '<li>Em WhatsApp › Configuração da API, copie a identificação do número (Phone number ID) e um token de acesso. Para usar de verdade, gere um token permanente de um usuário do sistema.</li>'+
+      '<li>Em Configurações do app › Básico, copie a chave secreta do app.</li>'+
+      '<li>Em WhatsApp › Configuração › Webhook, cole o endereço e o token de verificação abaixo e assine o campo <b>messages</b>.</li></ol>'+
+    '<div class="two">'+fld('wa-api-end','Endereço do aviso (webhook)','<div style="display:flex;gap:6px;align-items:center"><input id="wa-api-end" type="text" readonly value="'+esc(r.enderecoAviso||'')+'">'+copia(r.enderecoAviso||'')+'</div>')+
+      fld('wa-api-ver','Token de verificação','<div style="display:flex;gap:6px;align-items:center"><input id="wa-api-ver" type="text" readonly value="'+esc(r.tokenVerificacao||'')+'" placeholder="gerado ao salvar">'+(r.tokenVerificacao?copia(r.tokenVerificacao):'')+'</div>')+'</div>'+
+    '<div class="two">'+fld('wa-api-num','Identificação do número (Phone number ID)','<input id="wa-api-num" type="text" inputmode="numeric" maxlength="20" autocomplete="off" value="'+esc(r.numeroId||'')+'">')+
+      fld('wa-api-waba','Identificação da conta (WhatsApp Business Account ID)','<input id="wa-api-waba" type="text" inputmode="numeric" maxlength="20" autocomplete="off" value="'+esc(r.wabaId||'')+'">','Opcional por enquanto.')+'</div>'+
+    '<div class="two">'+fld('wa-api-tok','Token de acesso','<input id="wa-api-tok" type="password" autocomplete="off" placeholder="'+(r.temToken?'•••••• guardado (deixe em branco para manter)':'')+'">')+
+      fld('wa-api-seg','Chave secreta do app','<input id="wa-api-seg" type="password" autocomplete="off" placeholder="'+(r.temSegredo?'•••••• guardada (deixe em branco para manter)':'')+'">','Confere que os avisos vieram mesmo da Meta.')+'</div>'+
+    '<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0 8px"><input id="wa-api-lig" type="checkbox"'+(r.ligado?' checked':'')+'> Receber as mensagens deste número</label>'+
+    '<div class="actions"><button type="button" class="btn" data-action="wa-api-conferir"'+(r.temToken?'':' disabled')+'>Conferir na Meta</button><span class="sp"></span><button type="button" class="btn primary" data-action="wa-api-salvar">Salvar WhatsApp</button></div>'+
+    '<h3 style="margin-top:14px">Mensagem de teste</h3><p class="hint">Manda o modelo de teste da Meta (hello_world, em inglês) para o número que você digitar. Com o número de teste da Meta, só chega a quem estiver cadastrado como destinatário no painel.</p>'+
+    '<div class="two">'+fld('wa-api-teste-num','Mandar para','<input id="wa-api-teste-num" type="tel" inputmode="tel" maxlength="25" placeholder="(41) 99876-5432">')+'<div class="fld" style="align-self:end"><button type="button" class="btn" data-action="wa-api-testar"'+(r.pronto&&r.ligado?'':' disabled')+'>Enviar teste</button></div></div>';
+}
+function waApiCarregar(){
+  if(!$('#wa-api-box'))return;
+  window.KlNet.api('GET','/api/whatsapp/config').then(function(r){
+    if(r.status===200)return waApiPreenche(r.json);
+    var b=$('#wa-api-box');if(b)b.innerHTML='<p class="muted small">'+(r.status===403?'Seu perfil não configura o WhatsApp.':'Não foi possível ler a configuração do WhatsApp.')+'</p>';
+  },function(){});
+}
+function waApiDados(){return {numeroId:$('#wa-api-num').value.trim(),wabaId:$('#wa-api-waba').value.trim(),token:$('#wa-api-tok').value.trim(),segredoApp:$('#wa-api-seg').value.trim(),ligado:$('#wa-api-lig').checked}}
+function waApiSalvar(el){
+  el.disabled=true;
+  cobrApi('POST','/api/whatsapp/config',waApiDados()).then(function(r){el.disabled=false;if(r){waApiPreenche(r);toast('WhatsApp salvo.')}});
+}
+function waApiConferir(el){
+  el.disabled=true;
+  cobrApi('POST','/api/whatsapp/conferir',{}).then(function(r){el.disabled=false;if(r){waApiPreenche(r);toast('Número conferido na Meta: '+(r.numeroExibido||'')+'.')}else waApiCarregar()});
+}
+function waApiTestar(el){
+  var n=$('#wa-api-teste-num').value.trim();if(!n){toast('Digite o número para o teste.');return}
+  el.disabled=true;
+  cobrApi('POST','/api/whatsapp/testar',{numero:n}).then(function(r){el.disabled=false;if(r)toast('Mensagem de teste enviada. Confira o WhatsApp do número.')});
 }
 function acessoRemover(el){
   if(!window.confirm('Remover o usuário '+el.dataset.u+'? Ele deixa de entrar no sistema na hora.'))return;

@@ -6,7 +6,8 @@
  *   <instancia>/diario/<AAAA-MM-DDTHHMMSSZ>/db.json.gz         banco (todas as coleções)
  *   <instancia>/diario/<…>/config.json.gz                      configurações (as senhas já vão cifradas pela chave mestra)
  *   <instancia>/diario/<…>/usuarios.json.gz                    usuários do escritório (só o hash das senhas)
- *   <instancia>/arquivos/<pasta>/<nome>                        fotos, arquivos do projeto, XML das NF-e e certificados,
+ *   <instancia>/arquivos/<pasta>/<nome>                        fotos, arquivos do projeto, XML das NF-e, certificados e
+ *                                                              mensagens do WhatsApp (um arquivo por mês),
  *                                                              enviados uma vez (e de novo só se mudarem)
  *   <instancia>/indice.json e arquivos-indice.json             o que existe, para restaurar sem listar o balde
  *
@@ -172,7 +173,7 @@ function criar(ctx) {
   // fotos, arquivos do projeto, XML das NF-e e certificados ainda não enviados (ou que mudaram)
   async function enviarArquivos() {
     let n = 0;
-    const pastas = [['fotos', path.join(ctx.dados, 'fotos')], ['arquivos', path.join(ctx.dados, 'arquivos')], ['nfe', path.join(ctx.dados, 'arquivos', 'nfe')], ['certificados', path.join(ctx.dados, 'certificados')]];
+    const pastas = [['fotos', path.join(ctx.dados, 'fotos')], ['arquivos', path.join(ctx.dados, 'arquivos')], ['nfe', path.join(ctx.dados, 'arquivos', 'nfe')], ['certificados', path.join(ctx.dados, 'certificados')], ['whatsapp', path.join(ctx.dados, 'whatsapp')]];
     for (const [rot, dir] of pastas) {
       let nomes = [];
       try { nomes = await fs.promises.readdir(dir); } catch (e) { continue; }

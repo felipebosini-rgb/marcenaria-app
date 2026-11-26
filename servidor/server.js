@@ -26,6 +26,7 @@ const amb = require('./ambiente');
 const acessoMod = require('./acesso');
 const backupNuvem = require('./backup-nuvem');
 const diarioMod = require('./diario');
+const whatsappMod = require('./whatsapp');
 const { gravarArquivoSeguro, lerJson } = require('./arquivo');
 const NUVEM = amb.NUVEM;
 if (NUVEM && amb.problemasNuvem().length) {
@@ -42,10 +43,11 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
-const SO_SERVIDOR = ['notasFiscais', 'chavesOp'];
+// contatosWhatsapp e conversas: o servidor grava a cada mensagem do WhatsApp (whatsapp/index.js); a tela só lê, com whatsapp.atender.
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -130,7 +132,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -808,6 +810,12 @@ const bkNuvem = NUVEM ? backupNuvem.criar({
   hora: process.env.KLISTOCCH_BACKUP_HORA != null && process.env.KLISTOCCH_BACKUP_HORA !== '' ? Number(process.env.KLISTOCCH_BACKUP_HORA) : 3,
   gravarSincrono, permitirVazio: amb.sim(process.env.KLISTOCCH_BACKUP_PERMITIR_VAZIO),
 }) : null;
+// WhatsApp oficial (Cloud API da Meta): só na nuvem (a Meta avisa por um endereço https público). Desligado até configurar.
+const whatsapp = NUVEM ? whatsappMod.criar({
+  cfg, salvarConfig, get db() { return db; }, aplicarVarios, dados: DADOS, arquivos: ARQUIVOS, segredo, acesso, avisar,
+  // Meta simulada, só nos testes automáticos (tools/teste-whatsapp-base.js); nunca defina em produção
+  teste: (() => { try { return process.env.KLISTOCCH_WHATSAPP_TESTE ? JSON.parse(process.env.KLISTOCCH_WHATSAPP_TESTE) : null; } catch (e) { console.error('KLISTOCCH_WHATSAPP_TESTE inválido: ignorado.'); return null; } })(),
+}) : null;
 const MAX_SEM_LOGIN = 64 * 1024; // pedidos antes do login (entrar, avisos do banco)
 let drenando = false, emAndamento = 0;
 const msgNaNuvem = (o) => Object.assign({ erro: 'na_nuvem' }, o);
@@ -837,6 +845,22 @@ const server = http.createServer(async (req, res) => {
       let corpo;
       try { corpo = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN * 4)).toString('utf8')); } catch (e) { return json(res, e.status === 413 ? 413 : 400, { erro: 'json' }); }
       return json(res, 200, cobranca.tratarWebhook({ db, aplicar }, corpo));
+    }
+
+    // aviso do WhatsApp (Meta): GET de verificação com o token de verificação; POST assinado com o segredo do app
+    if (p === '/webhooks/whatsapp') {
+      if (!whatsapp) return json(res, 404, { erro: 'so_na_nuvem' });
+      if (req.method === 'GET') {
+        const desafio = whatsapp.verificar(url.searchParams);
+        if (!desafio) return json(res, 403, { erro: 'verificacao' });
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(desafio);
+      }
+      if (req.method !== 'POST') return json(res, 405, { erro: 'metodo' });
+      let corpo;
+      try { corpo = await lerCorpo(req, 1024 * 1024); } catch (e) { return json(res, e.status === 413 ? 413 : 400, { erro: 'corpo' }); }
+      const r = whatsapp.receber(corpo, req.headers);
+      return json(res, r.status, r.json);
     }
 
     // aviso da Focus NFe (a nota mudou): autenticado pelo segredo próprio do cabeçalho; só dispara uma consulta
@@ -895,7 +919,7 @@ const server = http.createServer(async (req, res) => {
         try {
           if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin, perfil: req.usuario.perfil, perfilNome: req.usuario.perfilNome, perms: req.usuario.perms, ajustado: !!req.usuario.ajustado });
           // o detalhe do ajuste de cada pessoa (dado, tirado, do perfil) só para o administrador
-          if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: req.usuario.admin ? acesso.lista() : acesso.lista().map((x) => { const o = Object.assign({}, x); delete o.permsMais; delete o.permsMenos; delete o.permsPerfil; return o; }), perfis: acesso.listaPerfis() });
+          if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: req.usuario.admin ? acesso.lista() : acesso.lista().map((x) => { const o = Object.assign({}, x); delete o.permsMais; delete o.permsMenos; delete o.permsPerfil; delete o.telefone; return o; }), perfis: acesso.listaPerfis() });
           if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'DELETE') return json(res, 200, { usuarios: acesso.remover(decodeURIComponent(p.slice('/api/usuarios/'.length)), req.usuario.usuario) });
           if (p.startsWith('/api/usuarios/') && req.method === 'PATCH') return json(res, 200, { usuarios: acesso.alterar(decodeURIComponent(p.slice('/api/usuarios/'.length)), JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
@@ -911,7 +935,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
-      if (campo && (p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // desligamento pedido pelo launcher: grava tudo e sai
       if (p === '/api/desligar' && req.method === 'POST') {
@@ -1000,6 +1024,29 @@ const server = http.createServer(async (req, res) => {
         if (!podeConfigurar(req, papelDe)) return json(res, 403, { erro: 'so_neste_computador' });
         try { await cobranca.testarConexao({ asaas: cfgCobranca() }); return json(res, 200, { ok: true }); }
         catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+      }
+      // ---------- WhatsApp oficial (configuração; só na nuvem, com whatsapp.config) ----------
+      if (p.startsWith('/api/whatsapp/')) {
+        if (!whatsapp) return json(res, 409, msgNaNuvem({ mensagem: 'O WhatsApp oficial funciona só com o sistema na nuvem (a Meta precisa de um endereço https).' }));
+        if (!perms.has('whatsapp.config')) return semPermissao('Seu perfil não configura o WhatsApp.');
+        const resumoWa = () => Object.assign(whatsapp.resumo(), { enderecoAviso: 'https://' + amb.DOMINIOS[0] + '/webhooks/whatsapp' });
+        try {
+          if (p === '/api/whatsapp/config' && req.method === 'GET') return json(res, 200, resumoWa());
+          if (p === '/api/whatsapp/config' && req.method === 'POST') {
+            const erro = whatsapp.salvar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'));
+            if (erro) return json(res, 422, { erro: 'config', mensagem: erro });
+            return json(res, 200, resumoWa());
+          }
+          if (p === '/api/whatsapp/conferir' && req.method === 'POST') { await whatsapp.conferir(); return json(res, 200, resumoWa()); }
+          // teste: o modelo hello_world (vem pronto em toda conta da Meta) ou, dentro das 24 h, um texto
+          if (p === '/api/whatsapp/testar' && req.method === 'POST') {
+            const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
+            const conteudo = m.texto ? { texto: String(m.texto).slice(0, 1000) } : { modelo: { nome: 'hello_world', idioma: 'en_US' } };
+            const r = await whatsapp.enviar(m.numero, conteudo, 'humano:' + (req.usuario ? req.usuario.usuario : 'escritorio'));
+            return json(res, 200, { ok: true, metaId: r.metaId });
+          }
+          return json(res, 404, { erro: 'rota' });
+        } catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       // ---------- cadastro da empresa (dados, contato e logo) ----------
       if (p === '/api/empresa' && req.method === 'GET') return json(res, 200, empresa.resumo(cfg, ARQUIVOS));

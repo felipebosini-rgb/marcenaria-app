@@ -17,7 +17,7 @@ const bk = require('./backup-nuvem');
 const segredo = require('./segredo');
 const amb = require('./ambiente');
 
-const PASTA_DE = { fotos: 'fotos', arquivos: 'arquivos', nfe: path.join('arquivos', 'nfe'), certificados: 'certificados' };
+const PASTA_DE = { fotos: 'fotos', arquivos: 'arquivos', nfe: path.join('arquivos', 'nfe'), certificados: 'certificados', whatsapp: 'whatsapp' };
 
 async function restaurar(destinoPasta, id, o) {
   o = o || {};
@@ -50,7 +50,7 @@ async function restaurar(destinoPasta, id, o) {
   let n = 0, ruins = 0;
   const tmp = path.join(destinoPasta, '.restaurando.tmp');
   for (const [k, info] of Object.entries(arquivos)) {
-    const m = /\/arquivos\/(fotos|arquivos|nfe|certificados)\/([A-Za-z0-9_.-]+)$/.exec(k);
+    const m = /\/arquivos\/(fotos|arquivos|nfe|certificados|whatsapp)\/([A-Za-z0-9_.-]+)$/.exec(k);
     if (!m) continue;
     const d = path.join(destinoPasta, PASTA_DE[m[1]]);
     fs.mkdirSync(d, { recursive: true });

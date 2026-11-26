@@ -99,6 +99,8 @@ function caminhos(cfg) {
   r.push(['fiscal', 'api', 'focus', 'tokenHomologacao'], ['fiscal', 'api', 'focus', 'tokenProducao'], ['fiscal', 'api', 'nuvemfiscal', 'clientSecret']);
   // segredo do aviso (webhook) da Focus NFe
   r.push(['fiscal', 'api', 'focus', 'webhookSegredo']);
+  // WhatsApp oficial (Meta): token de acesso e segredo do app (confere a assinatura dos avisos)
+  r.push(['whatsapp', 'token'], ['whatsapp', 'segredoApp']);
   return r;
 }
 function ler(o, cam) { for (const k of cam) { if (o == null) return undefined; o = o[k]; } return o; }

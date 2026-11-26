@@ -21,6 +21,8 @@
  *  - Ajuste por usuário: o administrador dá (permsMais) ou tira (permsMenos) permissões de uma pessoa sem mexer no perfil.
  *    Vale = (perfil + mais) − menos. Guarda só a diferença: mudança futura no perfil continua chegando na pessoa, menos no
  *    que foi ajustado. Administrador não tem ajuste (sempre tudo). Ajustar não derruba a sessão: vale na próxima ação.
+ *  - WhatsApp: cada pessoa pode ter um telefone (normalizado, um número por pessoa) e as áreas que aprova pela atendente
+ *    (AREAS). Mudar o telefone ou as áreas não derruba a sessão.
  *  - O primeiro usuário vem só das variáveis KLISTOCCH_ADMIN_USUARIO/_SENHA, e só quando o arquivo de usuários nem existe.
  *    Arquivo danificado nunca vira "primeiro acesso": recupera da cópia (.bak) ou fica sem login até alguém restaurar.
  */
@@ -28,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { gravarArquivoSeguro, lerJson, gravarJsonComCopia } = require('./arquivo');
+const telefone = require('./telefone');
 
 const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const DIA = 24 * 3600 * 1000;
@@ -35,7 +38,7 @@ const INATIVA = 30 * DIA, MAXIMA = 90 * DIA;
 const COOKIE = 'kl_sessao';
 
 // permissões (o servidor aplica: recorte de /api/all, /api/changes, /api/export e as rotas que gravam)
-const PERMISSOES = ['agenda.editar', 'fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.aprovar', 'fin.config', 'proj.custo'];
+const PERMISSOES = ['agenda.editar', 'fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.aprovar', 'fin.config', 'proj.custo', 'whatsapp.atender', 'whatsapp.aprovar', 'whatsapp.config'];
 const NOME_PERMISSAO = {
   'agenda.editar': 'Criar e alterar compromissos da agenda',
   'fin.receber': 'Plano de pagamento do projeto e receber parcelas',
@@ -45,9 +48,15 @@ const NOME_PERMISSAO = {
   'fin.aprovar': 'Aprovar pagamento acima do limite',
   'fin.config': 'Fechar e reabrir mês, contas bancárias, categorias e encargos',
   'proj.custo': 'Custo e margem do projeto (preço das notas de compra)',
+  'whatsapp.atender': 'Ver e assumir as conversas do WhatsApp',
+  'whatsapp.aprovar': 'Responder aos pedidos de aprovação da atendente',
+  'whatsapp.config': 'Configurar o WhatsApp (número, chaves e atendente)',
 };
 // grupo de cada permissão, para a tela de perfis
-const GRUPO_PERMISSAO = { 'agenda.editar': 'Agenda', 'fin.receber': 'Financeiro', 'fin.ver': 'Financeiro', 'fin.pagar': 'Financeiro', 'fin.estornar': 'Financeiro', 'fin.aprovar': 'Financeiro', 'fin.config': 'Financeiro', 'proj.custo': 'Projetos' };
+const GRUPO_PERMISSAO = { 'agenda.editar': 'Agenda', 'fin.receber': 'Financeiro', 'fin.ver': 'Financeiro', 'fin.pagar': 'Financeiro', 'fin.estornar': 'Financeiro', 'fin.aprovar': 'Financeiro', 'fin.config': 'Financeiro', 'proj.custo': 'Projetos', 'whatsapp.atender': 'WhatsApp', 'whatsapp.aprovar': 'WhatsApp', 'whatsapp.config': 'WhatsApp' };
+// áreas que um responsável aprova pelo WhatsApp (pedidos da atendente: visita, orçamento, financeiro, pós-venda)
+const AREAS = ['agenda', 'orcamentos', 'financeiro', 'posvenda'];
+const NOME_AREA = { agenda: 'Agenda e visitas', orcamentos: 'Orçamentos', financeiro: 'Financeiro', posvenda: 'Pós-venda' };
 const PERFIS_PADRAO = {
   admin: { id: 'admin', nome: 'Administrador', perms: PERMISSOES.slice() },
   financeiro: { id: 'financeiro', nome: 'Financeiro', perms: ['agenda.editar', 'fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.config', 'proj.custo'] },
@@ -175,6 +184,7 @@ function criar(dir, opcoes) {
   }
   const nomePerfil = (id) => { const p = perfis()[id]; return p ? p.nome : 'Perfil removido (sem permissões)'; };
   const admins = () => Object.values(usuarios).filter((r) => papelDe(r) === 'admin').length;
+  const areasDe = (reg) => (Array.isArray(reg && reg.aprova) ? AREAS.filter((x) => reg.aprova.includes(x)) : []);
   let sessoes = {};  // sha256(token) → { u, c, v, ip, ag }
   let problema = '';
 
@@ -264,7 +274,7 @@ function criar(dir, opcoes) {
   function exigeAdmin(quem) { if (!usuarios[quem] || papelDe(usuarios[quem]) !== 'admin') throw new ErroAcesso('so_admin', 'Só um administrador pode mexer nos usuários.', 403); }
   function sair(token) { if (token && sessoes[sha(token)]) { delete sessoes[sha(token)]; gravarSessoes(); } }
   function lista() {
-    return Object.keys(usuarios).sort().map((u) => { const a = ajusteVale(usuarios[u]); return { usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), perfil: perfilDe(usuarios[u]), perfilNome: nomePerfil(perfilDe(usuarios[u])), perms: permsDe(usuarios[u]), permsPerfil: permsPerfil(usuarios[u]), permsMais: a.mais, permsMenos: a.menos, permsNomes: permsDe(usuarios[u]).map((x) => NOME_PERMISSAO[x] || x), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '' }; });
+    return Object.keys(usuarios).sort().map((u) => { const a = ajusteVale(usuarios[u]); return { usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), perfil: perfilDe(usuarios[u]), perfilNome: nomePerfil(perfilDe(usuarios[u])), perms: permsDe(usuarios[u]), permsPerfil: permsPerfil(usuarios[u]), permsMais: a.mais, permsMenos: a.menos, permsNomes: permsDe(usuarios[u]).map((x) => NOME_PERMISSAO[x] || x), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '', telefone: usuarios[u].telefone || '', aprova: areasDe(usuarios[u]) }; });
   }
   // perfis para a tela escolher, com as permissões em português
   function listaPerfis() {
@@ -401,12 +411,23 @@ function criar(dir, opcoes) {
     if (pp && papelDe(reg) === 'admin' && pp.papel !== 'admin' && admins() <= 1) throw new ErroAcesso('ultimo', 'Precisa ficar pelo menos um administrador.', 409);
     if (m.senha != null && m.senha !== '') { const e = senhaOk(m.senha); if (e) throw new ErroAcesso('senha_fraca', e, 422); }
     if (m.nome != null && !String(m.nome).trim()) throw new ErroAcesso('nome', 'Informe o nome.', 422);
+    // telefone do WhatsApp ('' tira) e áreas que a pessoa aprova
+    let tel = null;
+    if (m.telefone != null) {
+      tel = String(m.telefone).trim() === '' ? '' : telefone.normalizar(m.telefone);
+      if (tel === '' && String(m.telefone).trim() !== '') throw new ErroAcesso('telefone', 'Telefone inválido. Use o DDD e o número, por exemplo (41) 99876-5432.', 422);
+      const dono = tel ? Object.keys(usuarios).find((x) => x !== u && telefone.mesmo(usuarios[x].telefone, tel)) : null;
+      if (dono) throw new ErroAcesso('telefone_em_uso', 'Este telefone já é de ' + (usuarios[dono].nome || dono) + '. Cada pessoa precisa de um número próprio.', 409);
+    }
+    if (m.aprova != null && (!Array.isArray(m.aprova) || m.aprova.some((x) => !AREAS.includes(x)))) throw new ErroAcesso('aprova', 'Área de aprovação inválida.', 422);
     // permissões da pessoa: lista final ({perms: [...]}) ou null (volta ao perfil); administrador não tem ajuste
     const ajustar = Object.prototype.hasOwnProperty.call(m, 'perms');
     const permsFinal = ajustar && m.perms !== null ? permsValidas(m.perms) : null;
     if (ajustar && permsFinal && (pp ? pp.papel === 'admin' : papelDe(reg) === 'admin')) throw new ErroAcesso('admin', 'O administrador tem sempre todas as permissões. Para ajustar, troque antes o perfil dele.', 409);
     // tudo conferido: aplica
     if (m.nome != null) reg.nome = String(m.nome).trim().slice(0, 60);
+    if (tel !== null) { if (tel) reg.telefone = tel; else delete reg.telefone; }
+    if (m.aprova != null) { const a = AREAS.filter((x) => m.aprova.includes(x)); if (a.length) reg.aprova = a; else delete reg.aprova; }
     // mudou o perfil (ou o papel): as sessões dele caem e ele entra de novo com as permissões novas
     const mudouPerfil = !!pp && (pp.perfil !== perfilDe(reg) || pp.papel !== papelDe(reg));
     // ajuste atual em permissões finais, para recalcular a diferença depois da troca de perfil
@@ -441,12 +462,19 @@ function criar(dir, opcoes) {
     gravarUsuarios(); gravarSessoes();
     return { ok: true };
   }
+  // quem da equipe usa este número (WhatsApp): usuário, nome, permissões e áreas que aprova; null se ninguém
+  function porTelefone(numero) {
+    const u = Object.keys(usuarios).find((x) => telefone.mesmo(usuarios[x].telefone, numero));
+    if (!u) return null;
+    const reg = usuarios[u];
+    return { usuario: u, nome: reg.nome, admin: papelDe(reg) === 'admin', perms: permsDe(reg), aprova: areasDe(reg), telefone: reg.telefone };
+  }
   function encerrar() { clearInterval(tmrLimpa); if (tmrS) gravarSessoes(); }
 
   return {
-    login, sessao, sair, lista, listaPerfis, listaPermissoes, criarPerfil, alterarPerfil, excluirPerfil, adicionar, remover, alterar, trocarSenha, encerrar,
+    login, sessao, sair, lista, listaPerfis, listaPermissoes, criarPerfil, alterarPerfil, excluirPerfil, adicionar, remover, alterar, trocarSenha, encerrar, porTelefone,
     problema: () => problema, temUsuarios: () => Object.keys(usuarios).length > 0,
   };
 }
 
-module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar, PERMISSOES, NOME_PERMISSAO, GRUPO_PERMISSAO, PERFIS_PADRAO, perfisDe };
+module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar, PERMISSOES, NOME_PERMISSAO, GRUPO_PERMISSAO, PERFIS_PADRAO, perfisDe, AREAS, NOME_AREA };

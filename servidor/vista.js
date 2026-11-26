@@ -6,7 +6,7 @@
  *
  * Para cada coleção, a regra devolve, dadas as permissões: true (vê tudo como está), false (não vê a coleção) ou uma
  * função doc → doc recortado | null (não vê este documento). Coleção sem regra: vê tudo.
- * Hoje valem contasPagar, notas, projetos e chavesOp; as coleções da fase 2 já ficam com a regra pronta.
+ * Hoje valem contasPagar, notas, projetos, chavesOp, contatosWhatsapp e conversas; as coleções da fase 2 já ficam com a regra pronta.
  */
 const sem = (d, campos) => { const o = Object.assign({}, d); for (const k of campos) delete o[k]; return o; };
 const CAMPOS_RECEBER = ['parcelas', 'cobranca']; // do projeto: plano de pagamento e boletos (fin.receber)
@@ -51,6 +51,9 @@ function criar(cols) {
     fechamentos: (p) => p.has('fin.ver'),
     fornecedores: (p) => p.has('fin.ver'),
     recorrencias: (p) => p.has('fin.ver'),
+    // WhatsApp: quem escreveu e o resumo de cada conversa, só para quem atende
+    contatosWhatsapp: (p) => p.has('whatsapp.atender'),
+    conversas: (p) => p.has('whatsapp.atender'),
   };
   const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;
