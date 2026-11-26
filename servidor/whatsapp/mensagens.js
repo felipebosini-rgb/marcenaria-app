@@ -7,6 +7,8 @@
  * Registros:
  *   { t: 'msg', id, conversa, dir: 'entrada' | 'saida', autor, numero, tipo, texto, midia?, metaId, em, ... }
  *   { t: 'status', metaId, status: 'sent' | 'delivered' | 'read' | 'failed', erro?, em }
+ *   { t: 'status', metaId, status: 'midia_ok' | 'midia_erro', arquivo?, erro? } (mídia recebida baixada ou não)
+ *   { t: 'status', metaId, status: 'transcricao', texto } | { ..., status: 'transcricao_erro', erro } (áudio)
  *
  * jaVisto(metaId): a Meta reenvia o mesmo aviso quando não recebe resposta a tempo; a mensagem repetida é ignorada.
  * Os ids das mensagens recebidas no mês atual e no anterior são lidos ao ligar (até 50 mil).
@@ -59,10 +61,23 @@ function criar(dir) {
     let mes = mesDe(), juntas = [];
     for (let i = 0; i < meses && juntas.length < limite; i++, mes = mesAnterior(mes)) {
       const L = linhas(mes);
-      const st = {};
-      for (const x of L) if (x.t === 'status' && x.metaId) st[x.metaId] = x;
+      // por mensagem: último status de entrega, situação da mídia e transcrição do áudio (registros separados)
+      const st = {}, md = {}, tr = {};
+      for (const x of L) {
+        if (x.t !== 'status' || !x.metaId) continue;
+        if (x.status === 'midia_ok' || x.status === 'midia_erro') md[x.metaId] = x;
+        else if (x.status === 'transcricao' || x.status === 'transcricao_erro') tr[x.metaId] = x;
+        else st[x.metaId] = x;
+      }
       const ja = new Set();
-      const doMes = L.filter((x) => x.t === 'msg' && x.conversa === conversa && !(x.dir === 'entrada' && x.metaId && (ja.has(x.metaId) || !ja.add(x.metaId)))).map((x) => (x.metaId && st[x.metaId] ? Object.assign({}, x, { status: st[x.metaId].status, erroEnvio: st[x.metaId].erro || undefined }) : x));
+      const doMes = L.filter((x) => x.t === 'msg' && x.conversa === conversa && !(x.dir === 'entrada' && x.metaId && (ja.has(x.metaId) || !ja.add(x.metaId)))).map((x) => {
+        if (!x.metaId || !(st[x.metaId] || md[x.metaId] || tr[x.metaId])) return x;
+        const o = Object.assign({}, x);
+        if (st[x.metaId]) { o.status = st[x.metaId].status; o.erroEnvio = st[x.metaId].erro || undefined; }
+        if (md[x.metaId]) o.midiaOk = md[x.metaId].status === 'midia_ok';
+        if (tr[x.metaId]) { if (tr[x.metaId].status === 'transcricao') o.transcricao = tr[x.metaId].texto || ''; else o.transcricaoErro = true; o.transcricaoEm = tr[x.metaId].em; }
+        return o;
+      });
       juntas = doMes.concat(juntas);
     }
     return juntas.slice(-limite);

@@ -43,11 +43,12 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
 // contatosWhatsapp e conversas: o servidor grava a cada mensagem do WhatsApp (whatsapp/index.js); a tela só lê, com whatsapp.atender.
-const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas'];
+// solicitacoes: pedidos de orçamento que a atendente registra (whatsapp/ferramentas.js); a tela só lê, com whatsapp.atender.
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -132,7 +133,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -813,7 +814,10 @@ const bkNuvem = NUVEM ? backupNuvem.criar({
 // WhatsApp oficial (Cloud API da Meta): só na nuvem (a Meta avisa por um endereço https público). Desligado até configurar.
 const whatsapp = NUVEM ? whatsappMod.criar({
   cfg, salvarConfig, get db() { return db; }, aplicarVarios, dados: DADOS, arquivos: ARQUIVOS, segredo, acesso, avisar,
-  // Meta simulada, só nos testes automáticos (tools/teste-whatsapp-base.js); nunca defina em produção
+  empresa: () => empresa.nomeExibicao(cfg),
+  // chaves da implantação (.env): API do Claude e transcrição de áudio da atendente; nunca no config.json nem no log
+  chaves: { claude: process.env.KLISTOCCH_CLAUDE_CHAVE || '', transcricao: process.env.KLISTOCCH_TRANSCRICAO_CHAVE || '' },
+  // Meta, Claude e transcrição simulados, só nos testes automáticos (tools/teste-whatsapp-*.js); nunca defina em produção
   teste: (() => { try { return process.env.KLISTOCCH_WHATSAPP_TESTE ? JSON.parse(process.env.KLISTOCCH_WHATSAPP_TESTE) : null; } catch (e) { console.error('KLISTOCCH_WHATSAPP_TESTE inválido: ignorado.'); return null; } })(),
 }) : null;
 const MAX_SEM_LOGIN = 64 * 1024; // pedidos antes do login (entrar, avisos do banco)
@@ -1028,6 +1032,14 @@ const server = http.createServer(async (req, res) => {
       // ---------- WhatsApp oficial (configuração; só na nuvem, com whatsapp.config) ----------
       if (p.startsWith('/api/whatsapp/')) {
         if (!whatsapp) return json(res, 409, msgNaNuvem({ mensagem: 'O WhatsApp oficial funciona só com o sistema na nuvem (a Meta precisa de um endereço https).' }));
+        // assumir a conversa (a atendente para) ou devolver para a atendente: quem atende (whatsapp.atender)
+        if (p === '/api/whatsapp/conversa/estado' && req.method === 'POST') {
+          if (!perms.has('whatsapp.atender')) return semPermissao('Seu perfil não atende as conversas do WhatsApp.');
+          try {
+            const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
+            return json(res, 200, { ok: true, conversa: whatsapp.definirEstado(String(m.id || ''), String(m.estado || ''), req.usuario ? req.usuario.usuario : 'escritorio') });
+          } catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+        }
         if (!perms.has('whatsapp.config')) return semPermissao('Seu perfil não configura o WhatsApp.');
         const resumoWa = () => Object.assign(whatsapp.resumo(), { enderecoAviso: 'https://' + amb.DOMINIOS[0] + '/webhooks/whatsapp' });
         try {

@@ -54,6 +54,7 @@ function criar(cols) {
     // WhatsApp: quem escreveu e o resumo de cada conversa, só para quem atende
     contatosWhatsapp: (p) => p.has('whatsapp.atender'),
     conversas: (p) => p.has('whatsapp.atender'),
+    solicitacoes: (p) => p.has('whatsapp.atender'),
   };
   const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;
