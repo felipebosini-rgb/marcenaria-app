@@ -390,6 +390,9 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .ev.k-ent{--k:var(--fin-bar);--kb:var(--fin-bg);--kc:var(--fin)}
 .ev.k-pg{--k:var(--orc-bar);--kb:var(--orc-bg);--kc:var(--orc)}
 .ev.k-comp{--k:var(--ink-2);--kb:var(--surface-2);--kc:var(--ink)}
+.ev.k-vis{--k:var(--accent);--kb:var(--accent-soft);--kc:var(--ink)}
+.ev.k-assist{--k:var(--warn);--kb:var(--warn-bg);--kc:var(--ink)}
+.ev.cancelado span,.ev.cancelado b{text-decoration:line-through;opacity:.75}
 .day-add{border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:4px;width:24px;height:24px;line-height:20px;padding:0;font-size:16px;cursor:pointer;flex:0 0 auto}
 .day-add:hover,.day-add:focus-visible{color:var(--ink);border-color:var(--ink-2)}
 .pf-grupo{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin:0 0 10px}
@@ -2753,10 +2756,12 @@ function eventos(o){
 }
 var ORD={inst:0,comp:1,ent:2,prod:3,pg:4};
 function ordEv(a,b){return (ORD[a.kind]-ORD[b.kind])||String(a.hora||'').localeCompare(String(b.hora||''))}
+// tipos de compromisso: manual (o de sempre), visita técnica (a atendente marca, com aprovação) e assistência
+var COMP_TIPO={manual:{n:'Compromisso',c:'k-comp'},visita_tecnica:{n:'Visita técnica',c:'k-vis'},assistencia:{n:'Assistência',c:'k-assist'}};
 function evChip(e){
   if(e.kind==='comp'){
-    var k=e.c,hr=k.hora?k.hora+(k.horaFim?'–'+k.horaFim:''):'';
-    return '<button class="ev k-comp" data-action="comp" data-id="'+esc(k.id)+'"><b>'+esc(hr?'Compromisso · '+hr:'Compromisso')+'</b><span>'+esc(k.titulo)+'</span>'+(e.cn?'<span>'+esc(e.cn)+'</span>':'')+'</button>';
+    var k=e.c,hr=k.hora?k.hora+(k.horaFim?'–'+k.horaFim:''):'',tp=COMP_TIPO[k.tipo]||COMP_TIPO.manual;
+    return '<button class="ev '+tp.c+(k.cancelado?' cancelado':'')+'" data-action="comp" data-id="'+esc(k.id)+'"><b>'+esc((k.cancelado?'Desmarcada · ':'')+(hr?tp.n+' · '+hr:tp.n))+'</b><span>'+esc(k.titulo)+'</span>'+(e.cn?'<span>'+esc(e.cn)+'</span>':'')+'</button>';
   }
   var p=e.p,label={prod:'Produção',inst:'Instalação'+(e.hora?' · '+e.hora:''),ent:'Entrega prevista',pg:(e.x&&e.x.tipo||'Parcela')+' · '+money(e.x&&e.x.valor)}[e.kind];
   return '<button class="ev k-'+e.kind+(e.bad?' bad':'')+'" data-action="'+(e.kind==='pg'?'pagamentos':'evento')+'" data-id="'+esc(p.id)+'"><b>'+esc(label)+'</b><span>'+esc(p.nome)+'</span><span>'+esc(e.cn)+'</span></button>';
@@ -2863,9 +2868,11 @@ function modalCompromisso(id,dataIni){
   var cliOpts=opt('','Sem cliente',!v.clienteId)+cs.map(function(x){return opt(x.id,x.nome,x.id===v.clienteId)}).join('');
   if(v.clienteId&&!cs.some(function(x){return x.id===v.clienteId}))cliOpts+=opt(v.clienteId,'Cliente removido',true);
   openModal('<form data-form="compromisso" data-id="'+esc(id||'')+'"><h2>'+(c?(ro?'Compromisso':'Editar compromisso'):'Novo compromisso')+'</h2>'+
-    (c&&c.criadoPor?'<p class="lead small muted">Criado por '+esc(c.criadoPor)+(c.criadoEm?' em '+esc(fmtDate(String(c.criadoEm))):'')+'</p>':'')+
+    (c&&(c.criadoPor||c.responsavel)?'<p class="lead small muted">'+[c.criadoPor?'Criado por '+esc(c.criadoPor==='atendente'?'atendente do WhatsApp':c.criadoPor)+(c.criadoEm?' em '+esc(fmtDate(String(c.criadoEm))):''):'',c.responsavel?'Responsável: '+esc(c.responsavel):'',c.clienteConfirmou?'Cliente confirmou':''].filter(Boolean).join(' · ')+'</p>':'')+
+    (c&&c.cancelado?'<p class="lead small"><span class="badge warn">Desmarcada</span>'+(c.canceladoPor?' por '+esc(c.canceladoPor):'')+(c.canceladoEm?' em '+esc(fmtDate(String(c.canceladoEm).slice(0,10))):'')+'</p>':'')+
     '<fieldset'+(ro?' disabled':'')+' style="border:0;padding:0;margin:0;min-width:0">'+
-    fld('f-kt','Título','<input id="f-kt" name="titulo" type="text" maxlength="120" required value="'+esc(v.titulo||'')+'">','Ex.: medição, visita técnica, reunião, feriado.')+
+    '<div class="two">'+fld('f-kt','Título','<input id="f-kt" name="titulo" type="text" maxlength="120" required value="'+esc(v.titulo||'')+'">','Ex.: medição, visita técnica, reunião, feriado.')+
+    fld('f-ky','Tipo','<select id="f-ky" name="tipo">'+Object.keys(COMP_TIPO).map(function(t){return opt(t,COMP_TIPO[t].n,(v.tipo||'manual')===t)}).join('')+'</select>')+'</div>'+
     '<div class="two">'+fld('f-kd','Data','<input id="f-kd" name="data" type="date" required value="'+esc(v.data||'')+'">')+
     fld('f-kn','Dias','<input id="f-kn" name="dias" type="number" min="1" max="60" step="1" value="'+(Math.max(1,Math.floor(Number(v.dias)||1)))+'">','Sem horário, pode durar até 60 dias.')+'</div>'+
     '<div class="two">'+fld('f-kh','Início','<input id="f-kh" name="hora" type="time" value="'+esc(v.hora||'')+'">','Em branco: o dia inteiro.')+
@@ -2889,7 +2896,7 @@ async function subCompromisso(f){
   var fd=formObj(f),id=f.dataset.id;
   var d={titulo:String(fd.get('titulo')||'').trim().replace(/\s+/g,' '),data:fd.get('data')||'',hora:fd.get('hora')||'',horaFim:fd.get('horaFim')||'',
     dias:Math.floor(num(fd.get('dias'))||1),clienteId:fd.get('clienteId')||'',projetoId:fd.get('projetoId')||'',
-    endereco:String(fd.get('endereco')||'').trim(),obs:String(fd.get('obs')||'').trim()};
+    endereco:String(fd.get('endereco')||'').trim(),obs:String(fd.get('obs')||'').trim(),tipo:COMP_TIPO[fd.get('tipo')]?fd.get('tipo'):'manual'};
   if(!d.titulo){toast('Informe o título do compromisso.');return false}
   if(!/^\d{4}-\d{2}-\d{2}$/.test(d.data)){toast('Informe a data do compromisso.');return false}
   if(d.horaFim&&!d.hora){toast('Informe o horário de início antes do horário de fim.');return false}
@@ -3026,7 +3033,7 @@ async function gcalProjeto(p){
 }
 // compromisso manual no Google Agenda: um evento por compromisso (id e hash guardados em compromisso.gcal)
 function gcalCompDesired(k){
-  if(!modOn('gcal')||!k||!k.data||!k.titulo)return null;
+  if(!modOn('gcal')||!k||!k.data||!k.titulo||k.cancelado)return null; // desmarcada: sai do Google Agenda
   var cn=k.clienteId?nomeCliente(k.clienteId):'',pj=k.projetoId?projById(k.projetoId):null;
   var desc=(cn?'Cliente: '+cn+'\n':'')+(pj?'Projeto: '+pj.nome+'\n':'')+(k.obs?k.obs+'\n':'')+'\nLançado pelo app Gestão '+prefixoAgenda()+'.';
   var ev={summary:prefixoAgenda()+' · '+k.titulo+(cn?' ('+cn+')':''),description:desc,location:k.endereco||''};

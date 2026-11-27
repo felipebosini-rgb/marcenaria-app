@@ -127,6 +127,25 @@ async function computador() {
   await sleep(500);
   ok('excluído some do "Hoje"', await page.evaluate(() => !/remarcada/.test(document.body.textContent)));
 
+  // visita técnica (bloco D da atendente): cor própria, desmarcada riscada, tipo e responsável no formulário
+  await pedido(PORTA, 'POST', '/api/op', { op: 'set', coll: 'compromissos', id: 'kVis', data: { titulo: 'Visita técnica: Maria Souza', data: hoje, hora: '16:00', dias: 1, clienteId: 'c1', tipo: 'visita_tecnica', responsavel: 'ana', origem: 'whatsapp', clienteConfirmou: true, criadoPor: 'atendente', criadoEm: hoje } });
+  await pedido(PORTA, 'POST', '/api/op', { op: 'set', coll: 'compromissos', id: 'kVisC', data: { titulo: 'Visita técnica: Elza', data: hoje, hora: '17:00', dias: 1, tipo: 'visita_tecnica', cancelado: true, canceladoPor: 'ana', criadoPor: 'atendente' } });
+  for (let i = 0; i < 30 && !(await page.$('.ini-hoje .ev.k-vis')); i++) await sleep(200);
+  ok('visita técnica aparece com a cor própria e o rótulo', await page.evaluate(() => [...document.querySelectorAll('.ini-hoje .ev.k-vis')].some((e) => /Visita técnica · 16:00/.test(e.textContent))));
+  ok('visita desmarcada aparece riscada', await page.evaluate(() => [...document.querySelectorAll('.ini-hoje .ev.k-vis.cancelado')].some((e) => /Desmarcada/.test(e.textContent) && getComputedStyle(e.querySelector('span')).textDecorationLine === 'line-through')));
+  await page.click('.ini-hoje .ev.k-vis:not(.cancelado)');
+  await page.waitForSelector('#f-ky');
+  const txtForm = await page.textContent('form[data-form="compromisso"]');
+  ok('formulário mostra o tipo e o responsável', await page.inputValue('#f-ky') === 'visita_tecnica' && /Responsável: ana/.test(txtForm), await page.inputValue('#f-ky') + ' | ' + txtForm.slice(0, 300));
+  await page.selectOption('#f-ky', 'assistencia');
+  await page.click('form[data-form="compromisso"] button[type=submit]');
+  await sleep(500);
+  let kv = (await pedido(PORTA, 'GET', '/api/all')).j.cols.compromissos.kVis || {};
+  ok('trocar o tipo grava e mantém o responsável; campos da atendente não vêm da tela', kv.tipo === 'assistencia' && kv.responsavel === 'ana' && kv.clienteConfirmou === undefined && kv.origem === undefined, JSON.stringify(kv));
+  ok('assistência com a cor própria', await page.evaluate(() => [...document.querySelectorAll('.ini-hoje .ev.k-assist')].some((e) => /Assistência · 16:00/.test(e.textContent))));
+  await pedido(PORTA, 'POST', '/api/op', { op: 'delete', coll: 'compromissos', id: 'kVis' });
+  await pedido(PORTA, 'POST', '/api/op', { op: 'delete', coll: 'compromissos', id: 'kVisC' });
+
   // celular (390 px)
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('#tab-agenda');

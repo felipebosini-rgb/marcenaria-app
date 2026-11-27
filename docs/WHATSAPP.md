@@ -136,6 +136,52 @@ um roteiro fixo, uma pergunta por vez, com botões quando dá.
 - **Tela:** Configurações › WhatsApp mostra a situação do questionário, quem falta confirmar o telefone e os modelos;
   Usuários › WhatsApp ganhou a marca "Marceneiro". As telas completas (conversas, decisões) são do bloco E.
 
+## Bloco D: visita técnica com aprovação, agenda e lembretes
+
+Plano: bloco D da fase 1. Código: `servidor/whatsapp/aprovacoes.js` (pedidos de aprovação, visita e agendador), as
+ferramentas novas em `ferramentas.js` e a ligação em `index.js`.
+
+- **A atendente nunca confirma.** Com a pessoa cadastrada e o endereço (do cadastro ou informado), ela pede 1 ou 2
+  opções de dia e período e usa `pedir_visita` (manhã = 9h, tarde = 14h, ou um horário; de amanhã até 60 dias; um pedido
+  de visita por vez). O servidor valida tudo e devolve "não confirme nada".
+- **Pedido de aprovação** (coleção `aprovacoes`, só o servidor grava; a tela lê com `whatsapp.aprovar`): vai a quem
+  aprova a agenda (Usuários › WhatsApp ou questionário; sem ninguém, os administradores), com cliente, telefone,
+  endereço, o pedido de orçamento, as opções e o que já está na agenda nesses dias. Botões: as opções e "Outra data"
+  (ids `ap:<id>:<opção>`, até 3, título até 20 letras). Fora das 24 h, vai pelo modelo de aviso, sem botões; quando a
+  pessoa escrever, os botões seguem. Ninguém recebeu: aviso na tela do sistema.
+- **A primeira resposta vale.** A decisão é gravada antes de qualquer envio; quem tocar depois (ou decidir pelo app)
+  recebe "já foi decidido por Fulano". Só quem recebeu o pedido decide pelo WhatsApp; pelo app, quem tem
+  `whatsapp.aprovar` (`POST /api/whatsapp/aprovacao`).
+- **Confirmada:** compromisso `tipo: 'visita_tecnica'` com o responsável (quem decidiu), `clienteConfirmou`, origem
+  WhatsApp e a ligação com o pedido de orçamento (que fica `visita_marcada` e ganha o cliente, se foi registrado antes do
+  cadastro). Aprovação, compromisso e pedido gravam num lote só. A cliente recebe dia, hora e endereço por texto fixo;
+  fora das 24 h, pelo modelo `lembrete_visita` (se aprovado); senão, quem decidiu é avisado para ligar. Opção cujo dia
+  já chegou (o pedido esperou dias) não é aceita: a pessoa usa "Outra data". Choque com outro compromisso do dia (até 2 h de
+  diferença, ou sem horário) é avisado a quem decidiu.
+- **Outra data:** a pessoa da equipe escreve, por exemplo, "05/12 às 14h", em até 10 minutos e com o pedido ainda
+  aberto (depois disso, ou decidido por outro caminho, a mensagem dela volta para a atendente); essa mensagem e os toques
+  nos botões não entram no histórico da IA. A data vai à
+  cliente; quando ela responder, a atendente usa `responder_proposta_visita` (aceitou: compromisso com quem propôs de
+  responsável; não: ela pede novas opções). Sem resposta em 7 dias, a proposta vence.
+- **Desmarcar:** `desmarcar_visita` abre um pedido com "Desmarcar" e "Manter". Desmarcar deixa o compromisso na agenda
+  riscado (`cancelado`, quem e quando), tira do Google Agenda e o pedido de orçamento volta a "nova". Manter passa a
+  conversa para uma pessoa.
+- **Prazos** (questionário ou `aprovacao` em Configurações): sem resposta em `lembrarMin` (padrão 60), lembra quem
+  recebeu e diz à cliente que ainda está confirmando; em `repassarMin` (padrão 180), manda também aos administradores
+  que não tinham recebido (no mesmo minuto, só o repasse). Pedido sem resposta vence em 7 dias, com aviso na tela. Pelo
+  WhatsApp decide quem recebeu o pedido e ainda aprova a área (ou é administrador).
+- **Lembrete de véspera** (das 9h às 20h de Brasília; vale também para visita técnica lançada à mão na agenda, com o
+  telefone do cadastro; remarcada pela tela, lembra de novo): à cliente (texto; fora das 24 h, o modelo `lembrete_visita` se
+  estiver aprovado) e ao responsável. Não chegou: aviso na tela. Visita marcada hoje pela atendente para amanhã não
+  ganha lembrete (acabaram de combinar).
+- **Virar projeto:** no dia seguinte à visita (ligada a um pedido de orçamento), quem aprova orçamentos recebe "Virar
+  projeto", "Descartar", "Depois". Virar cria o projeto na etapa orçamento (sem valor, garantia da base ou 12 meses, o
+  pedido nas observações); pelo app, `POST /api/whatsapp/solicitacao` (`acao: projeto | descartar`).
+- **Agenda:** compromisso ganhou `tipo` (Compromisso, Visita técnica, Assistência), com cor própria (cores da marca) e o
+  responsável no formulário; desmarcada aparece riscada. Os campos da atendente (`origem`, `clienteConfirmou`,
+  `aprovacaoId`, `solicitacaoId`, marcas do lembrete) só o servidor grava; desmarcar pela tela registra quem e quando.
+- **Agendador:** a cada minuto, com o WhatsApp ligado (`setInterval` no servidor).
+
 ## Decisões técnicas
 
 - **Chamada HTTPS direta à API, sem pacote npm** (pergunta 8 do plano, decidida pelo Claude a pedido do Felipe): o
@@ -151,8 +197,9 @@ um roteiro fixo, uma pergunta por vez, com botões quando dá.
   fornecedor. O áudio vai para esse fornecedor: incluir na política de privacidade.
 - **Ordem das mensagens pelo relógio do servidor** (`chegouEm`): a hora da Meta vem em segundos inteiros e empataria com
   a resposta enviada no mesmo segundo.
-- **Visita técnica com aprovação, agenda para o cliente e botões de aprovação** ficam para o bloco D; no bloco B ela só
-  anota os dias e avisa.
+- **Visita técnica (bloco D):** no máximo 2 opções do cliente (a lista de botões tem 3: duas opções e "Outra data").
+  Manhã e tarde viram 9h e 14h no compromisso, para a agenda e o lembrete terem hora.
+- **"Outra data" esperando o texto fica na memória:** com o servidor religado no meio, a pessoa toca de novo no botão.
 
 ## Limitações conhecidas
 
@@ -178,6 +225,14 @@ um roteiro fixo, uma pergunta por vez, com botões quando dá.
   memória: com o servidor religado, gere outro. A pausa sozinha depois de 24 horas não tem teste automático.
 - Questionário: a lista de usuários é numerada na ordem do usuário (login); se alguém for criado no meio de uma pergunta,
   os números podem mudar. A pessoa que vai confirmar o telefone recebe o código pelo dono, fora do sistema.
+- Visita: as telas "Aguardando sua decisão" e Conversas são do bloco E; até lá, a decisão pelo app é só pela API
+  (`/api/whatsapp/aprovacao`) e o pedido que ninguém recebeu aparece como aviso na tela.
+- Visita: o choque de horário olha só a agenda de quem decide (compromissos dele e os sem responsável) e as instalações.
+- Visita: a confirmação e o lembrete para a cliente fora das 24 h dependem do modelo `lembrete_visita` aprovado pela
+  Meta. A data sugerida ("Outra data") e o aviso de desmarcada fora das 24 h não têm modelo: quem decidiu é avisado
+  para ligar.
+- Visita: o horário pedido não é limitado ao horário de atendimento (quem aprova vê e decide). O pedido que vence em 7
+  dias não avisa a cliente, só a tela.
 - Atendente: o comportamento (cumprimento, não puxar assunto, não falar de preço) depende da IA seguir as regras. Os
   testes automáticos conferem o que vai no pedido; o roteiro de conversas com a API real (cerca de 30 casos) vem antes do piloto.
 
@@ -196,6 +251,11 @@ certo, errado, usado e com tentativas demais, cada resposta gravada, respostas q
 continuar, botão antigo, telefone já usado, confirmação do telefone pela própria pessoa (e por outro número), base
 organizada pelo Claude, modelos enviados à Meta, resumo, mudar algo, ligar a atendente, a atendente usando a base e sem
 ver a conversa de configuração; com o Playwright, gerar o código na tela.
+
+`node tools/teste-whatsapp-visita.js` faz a visita técnica inteira: pedido com e sem cadastro e endereço, datas fora do
+prazo, botões e modelo fora das 24 h, a primeira resposta vale, compromisso e confirmação, outra data aceita, desmarcar,
+prazos (lembrete e repasse), véspera, virar projeto, decisões pelo app e os campos novos do compromisso. A tela da
+agenda (cores, riscado, tipo) está em `node tools/teste-agenda-tela.js`.
 
 ## Colocar no ar (piloto)
 

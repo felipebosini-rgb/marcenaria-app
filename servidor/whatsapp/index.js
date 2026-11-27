@@ -13,6 +13,9 @@
  *  - Envio: texto, botões e modelo aprovado; cada envio também vai para o arquivo e para a conversa.
  *  - Questionário de primeiro uso (bloco C, questionario.js): "configurar" e "confirmar" e as respostas do dono vão
  *    para o questionário, não para a atendente (marcadas no arquivo com questionario: true).
+ *  - Pedidos de aprovação e visita técnica (bloco D, aprovacoes.js): o toque num botão "ap:..." e a data que a pessoa da
+ *    equipe escreve depois de "Outra data" vão para as aprovações, não para a atendente. O agendador (a cada minuto)
+ *    cuida dos prazos, do lembrete de véspera e da pergunta "virar projeto?".
  *
  * Contato: id 'wa' + chave do número (telefone.chave). tipo 'equipe' | 'cliente' | 'desconhecido'.
  * Conversa: uma por contato, id 'wc' + chave. estado 'humano' (sem atendente, quem responde é uma pessoa).
@@ -28,6 +31,7 @@ const claudeMod = require('./claude');
 const transcricaoMod = require('./transcricao');
 const atendenteMod = require('./atendente');
 const questionarioMod = require('./questionario');
+const aprovacoesMod = require('./aprovacoes');
 const { ErroCobranca } = require('../cobranca-erro');
 
 const JANELA = 24 * 3600 * 1000;
@@ -114,7 +118,7 @@ function criar(ctx) {
 
   // conversa nova: com a atendente ligada, ela responde; senão, fica com a equipe
   const estadoInicial = () => (atendente && atendente.pronta() ? 'ia' : 'humano');
-  let atendente = null, questionario = null;
+  let atendente = null, questionario = null, aprovacoes = null;
 
   // ---------- aviso da Meta ----------
   // corpo: Buffer cru (a assinatura é do corpo exato). Devolve { status, json }.
@@ -128,7 +132,7 @@ function criar(ctx) {
     if (!w.ligado) return { status: 200, json: { ok: true, ignorado: 'desligado' } };
     const ev = meta.eventos(dados);
     let novas = 0;
-    const responder = new Set(), paraQuestionario = [];
+    const responder = new Set(), paraQuestionario = [], paraAprovacao = [], equipeEscreveu = new Map();
     for (const m of ev.mensagens) {
       if (m.numeroId && w.numeroId && m.numeroId !== w.numeroId) continue; // outro número da mesma conta
       if (msgs.jaVisto(m.id)) continue;
@@ -139,13 +143,14 @@ function criar(ctx) {
       const contatoAntes = ctx.db.cols.contatosWhatsapp[idC], conversaAntes = ctx.db.cols.conversas[idV];
       const midia = m.midia ? { id: m.midia.id, mime: m.midia.mime, nome: m.midia.nome, arquivo: nomeMidia(m.id, m.midia.mime) } : undefined;
       // configuração pelo WhatsApp: decide aqui (antes de gravar) para a atendente não ver nem responder essa mensagem
-      let doQuestionario = false;
+      let doQuestionario = false, daAprovacao = false;
       try { doQuestionario = questionario.quer(numero, m, quem); } catch (e) { console.error('Questionário: erro ao conferir a mensagem:', e.message); }
+      if (!doQuestionario) { try { daAprovacao = aprovacoes.quer(numero, m, quem); } catch (e) { console.error('Aprovações: erro ao conferir a mensagem:', e.message); } }
       // primeiro o arquivo (com fsync), depois o banco. O id só passa a contar como visto depois do banco: se o banco
       // falhar, a Meta reenvia e a mensagem entra de novo (no arquivo pode ficar uma linha repetida, nunca uma perdida)
       // o código de "configurar" e "confirmar" não fica no arquivo nem na prévia (quem atende lê os dois)
       const textoReg = doQuestionario || /^\s*(configurar|confirmar)\s+\d{6}\s*$/i.test(m.texto || '') ? String(m.texto || '').replace(/\b(\d{6})\b/g, '••••••') : m.texto;
-      msgs.registrar({ conversa: idV, dir: 'entrada', autor: 'contato', numero, nome: m.nome, tipo: m.tipo, texto: textoReg, midia, resposta: m.resposta, respondeA: m.respondeA, metaId: m.id, em: m.em, chegouEm: new Date().toISOString(), questionario: doQuestionario || undefined }, { lembrar: false });
+      msgs.registrar({ conversa: idV, dir: 'entrada', autor: 'contato', numero, nome: m.nome, tipo: m.tipo, texto: textoReg, midia, resposta: m.resposta, respondeA: m.respondeA, metaId: m.id, em: m.em, chegouEm: new Date().toISOString(), questionario: doQuestionario || undefined, aprovacao: daAprovacao || undefined }, { lembrar: false });
       const contato = { numero, nomeWhatsapp: m.nome || (contatoAntes && contatoAntes.nomeWhatsapp) || '', tipo: quem.tipo, usuario: quem.usuario || null, clienteIds: quem.clienteIds, nomeCadastro: quem.nomeCadastro || '', situacao: (contatoAntes && contatoAntes.situacao) || 'ativo', ultimaMsgEm: m.em };
       if (!contatoAntes) contato.criadoEm = m.em;
       const conversa = { contatoId: idC, numero, estado: (conversaAntes && conversaAntes.estado) || estadoInicial(), ultimaEntradaEm: m.em, ultimaMsgEm: m.em, previa: previa(Object.assign({}, m, { texto: textoReg })), naoLidas: ((conversaAntes && conversaAntes.naoLidas) || 0) + 1 };
@@ -154,7 +159,9 @@ function criar(ctx) {
       msgs.lembrar(m.id);
       if (midia) { fila.push({ metaId: m.id, midiaId: midia.id, arquivo: midia.arquivo, tipo: m.tipo, mime: midia.mime, conversa: doQuestionario ? null : idV }); }
       if (doQuestionario) paraQuestionario.push({ numero, m, quem });
+      else if (daAprovacao) paraAprovacao.push({ numero, m, quem });
       else if (m.tipo !== 'audio') responder.add(idV); // áudio: depois da transcrição
+      if (quem.tipo === 'equipe') equipeEscreveu.set(numero, quem);
       novas++;
     }
     for (const st of ev.status) {
@@ -169,6 +176,9 @@ function criar(ctx) {
     if (fila.length) setImmediate(baixarFilaSeguro);
     for (const idV of responder) atendente.agendar(idV);
     for (const x of paraQuestionario) questionario.tratar(x.numero, x.m, x.quem);
+    for (const x of paraAprovacao) aprovacoes.tratar(x.numero, x.m, x.quem);
+    // a janela de 24 h abriu: pedidos que chegaram só pelo modelo de aviso seguem agora com os botões
+    for (const [numero, quem] of equipeEscreveu) aprovacoes.aoReceber(numero, quem).catch((e) => console.error('Aprovações: erro ao reenviar os botões:', e.message));
     return { status: 200, json: { ok: true, novas } };
   }
   let avisoEm = '';
@@ -275,6 +285,15 @@ function criar(ctx) {
       if (r.erro) return r.erro;
       w.atendente = r.a;
     }
+    // prazos dos pedidos de aprovação (também pelo questionário): lembrar e repassar, em minutos
+    if (m.aprovacao !== undefined) {
+      if (m.aprovacao === null) delete w.aprovacao;
+      else {
+        const L = Number(m.aprovacao && m.aprovacao.lembrarMin), R = Number(m.aprovacao && m.aprovacao.repassarMin);
+        if (!(Number.isInteger(L) && L >= 1 && L <= 10080 && Number.isInteger(R) && R >= 1 && R <= 10080 && R >= L)) return 'Prazos de aprovação inválidos: de 1 minuto a 7 dias, e repassar depois de lembrar.';
+        w.aprovacao = { lembrarMin: L, repassarMin: R };
+      }
+    }
     if (m.modeloAviso !== undefined) {
       if (!m.modeloAviso || !m.modeloAviso.nome) delete w.modeloAviso;
       else if (!/^[a-z0-9_]{1,512}$/.test(String(m.modeloAviso.nome)) || !/^[a-z]{2,3}(_[A-Z]{2})?$/.test(String(m.modeloAviso.idioma || 'pt_BR'))) return 'Modelo de aviso inválido: o nome tem letras minúsculas, números e _ (como está na Meta), e o idioma é como pt_BR.';
@@ -335,6 +354,7 @@ function criar(ctx) {
     get db() { return ctx.db; }, aplicarVarios: ctx.aplicarVarios, enviar, msgs, conf: confAt, empresa: () => (ctx.empresa ? ctx.empresa() : ''),
     claude, acesso: ctx.acesso, avisar: ctx.avisar, modeloAviso: () => c().modeloAviso || null, esperaMs: teste.esperaMs,
     whatsappLigado: ligado, // a atendente só trabalha com o WhatsApp ligado
+    visitas: () => aprovacoes,
   });
   // grava uma mudança em cfg.whatsapp (numa cópia); se o disco falhar, nada muda. Devolve true se gravou.
   function gravarWa(fn) {
@@ -350,10 +370,17 @@ function criar(ctx) {
     validarAtendente, confAt, idContato, claudePronto: () => claude.pronto(),
     meta: { criarModelo: (waba, md) => meta.criarModelo(conf(), waba, md) },
   });
+  aprovacoes = aprovacoesMod.criar({
+    get db() { return ctx.db; }, aplicarVarios: ctx.aplicarVarios, enviar, acesso: ctx.acesso, avisar: ctx.avisar, wa: c,
+    modeloAviso: () => c().modeloAviso || null, idConversa, minutoMs: teste.minutoMs, horaLembrete: teste.horaLembrete, horaFimLembrete: teste.horaFimLembrete,
+  });
+  // agendador: prazos dos pedidos, lembrete de véspera e "virar projeto?" (só com o WhatsApp ligado)
+  const agendador = setInterval(() => { if (ligado()) aprovacoes.tick(); }, teste.tickMs || 60000);
+  agendador.unref();
   // ao ligar: o que ficou sem resposta (servidor religado no meio) volta para a fila
   setTimeout(() => { try { const n = atendente.retomar(); if (n) console.log('Atendente: ' + n + ' conversa(s) conferida(s) ao ligar.'); } catch (e) { console.error('Atendente: não consegui retomar as conversas:', e.message); } }, teste.esperaMs != null ? 300 : 5000).unref();
 
-  return { receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, atendente, questionario, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
+  return { receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, atendente, questionario, aprovacoes, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
 }
 
 module.exports = { criar, idContato, idConversa, extDe, JANELA };

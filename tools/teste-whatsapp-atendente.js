@@ -184,7 +184,7 @@ async function testesServidor(sim) {
   await calma();
   b = claude.pedidos[antes] || {};
   confere('duas mensagens seguidas: um pedido só, com as duas', claude.pedidos.length === antes + 1 && /Boa tarde!\nqueria saber de vocês/.test(ultimoUser(b)), ultimoUser(b));
-  confere('número novo: Haiku 5.5, esforço baixo, ferramentas de número novo (sem ler dados)', b.model === 'claude-haiku-5-5' && b.output_config && b.output_config.effort === 'low' && nomesFerr(b) === 'atualizar_memoria,cadastrar_cliente,passar_para_humano,registrar_pedido', nomesFerr(b));
+  confere('número novo: Haiku 5.5, esforço baixo, ferramentas de número novo (sem ler dados)', b.model === 'claude-haiku-5-5' && b.output_config && b.output_config.effort === 'low' && nomesFerr(b) === 'atualizar_memoria,cadastrar_cliente,passar_para_humano,pedir_visita,registrar_pedido', nomesFerr(b));
   confere('número novo: o sistema diz primeira conversa e primeira mensagem do dia', /número novo/.test(b.system[1].text) && /Primeira mensagem de hoje: sim/.test(b.system[1].text) && /Primeira conversa com a pessoa: sim/.test(b.system[1].text), b.system[1].text);
   cols = await ver(s, adm);
   confere('conversa nova começa com a atendente', cols.conversas.wc554133334444.estado === 'ia' && !!cols.contatosWhatsapp.wa554133334444.apresentouEm, JSON.stringify(cols.conversas.wc554133334444));
@@ -222,7 +222,7 @@ async function testesServidor(sim) {
   await aviso(s, msgTexto('554188881111', 'Oi, como está meu projeto?', 'Ana'));
   await calma();
   b = claude.pedidos[antes] || {};
-  confere('cliente: ferramentas de cliente (sem buscar outros)', nomesFerr(b) === 'atualizar_memoria,completar_meus_dados,meus_dados,meus_projetos,passar_para_humano,registrar_pedido' && /cliente cadastrado/.test(b.system[1].text) && /Nome: "Ana Pereira"/.test(b.system[1].text), nomesFerr(b));
+  confere('cliente: ferramentas de cliente (sem buscar outros)', nomesFerr(b) === 'atualizar_memoria,completar_meus_dados,desmarcar_visita,meus_dados,meus_projetos,minhas_visitas,passar_para_humano,pedir_visita,registrar_pedido,responder_proposta_visita' && /cliente cadastrado/.test(b.system[1].text) && /Nome: "Ana Pereira"/.test(b.system[1].text), nomesFerr(b));
   const rs = ((claude.pedidos[antes + 1] || { messages: [{}] }).messages.slice(-1)[0].content || []);
   const resProj = (rs.find((x) => x.tool_use_id === 'toolu_3') || {}).content || '', resBusca = rs.find((x) => x.tool_use_id === 'toolu_4') || {}, resDados = (rs.find((x) => x.tool_use_id === 'toolu_5') || {}).content || '';
   confere('meus_projetos: só o projeto dela, com garantia, sem valor nem observação', /Cozinha da Ana/.test(resProj) && /2031-05-10/.test(resProj) && !/Closet do Bruno/.test(resProj) && !/18000|margem/.test(resProj), resProj);

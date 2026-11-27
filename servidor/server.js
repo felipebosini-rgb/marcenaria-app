@@ -43,12 +43,14 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
 // contatosWhatsapp e conversas: o servidor grava a cada mensagem do WhatsApp (whatsapp/index.js); a tela só lê, com whatsapp.atender.
 // solicitacoes: pedidos de orçamento que a atendente registra (whatsapp/ferramentas.js); a tela só lê, com whatsapp.atender.
-const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes'];
+// aprovacoes: pedidos de aprovação da atendente (visita, desmarcar, virar projeto; whatsapp/aprovacoes.js); a tela lê
+// com whatsapp.aprovar e decide por /api/whatsapp/aprovacao.
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -133,7 +135,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -523,7 +525,14 @@ function paraCampo(coll, doc) {
 }
 // compromisso manual da agenda (visita, medição, reunião, feriado): confere o documento como fica depois de gravado.
 // Devolve a mensagem do problema ou '' (tudo certo).
-const COMP_CAMPOS = ['titulo', 'data', 'hora', 'horaFim', 'dias', 'clienteId', 'projetoId', 'endereco', 'obs', 'gcal', 'criadoEm', 'criadoPor', 'v', 'id'];
+const COMP_CAMPOS = ['titulo', 'data', 'hora', 'horaFim', 'dias', 'clienteId', 'projetoId', 'endereco', 'obs', 'gcal', 'criadoEm', 'criadoPor', 'v', 'id',
+  // bloco D (visita técnica pela atendente): tipo, quem vai, de onde veio e as marcas do agendador
+  'tipo', 'responsavel', 'origem', 'origemNumero', 'aprovacaoId', 'clienteConfirmou', 'solicitacaoId', 'cancelado', 'canceladoEm', 'canceladoPor', 'lembreteEm', 'perguntouProjetoEm'];
+const COMP_TIPOS = ['manual', 'visita_tecnica', 'assistencia'];
+// gravados só pela atendente (servidor): o que vier da tela é ignorado e o gravado fica
+const COMP_SO_SERVIDOR = ['origem', 'origemNumero', 'aprovacaoId', 'clienteConfirmou', 'solicitacaoId', 'canceladoEm', 'canceladoPor', 'lembreteEm', 'perguntouProjetoEm'];
+const textoCurto = (x, max) => x == null || x === '' || (typeof x === 'string' && x.length <= max);
+const momentoOk = (x) => x == null || x === '' || (typeof x === 'string' && x.length <= 40 && !isNaN(Date.parse(x)));
 const dataIsoOk = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !isNaN(Date.parse(x + 'T12:00:00Z')) && new Date(x + 'T12:00:00Z').toISOString().slice(0, 10) === x;
 const horaOk = (x) => x == null || x === '' || (typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x));
 // `mudou`: campos que este pedido grava. Cliente e projeto só são conferidos quando mudam (excluir o cliente depois
@@ -556,6 +565,10 @@ function compromissoProblema(doc, cols, mudou) {
   }
   if (doc.criadoEm != null && doc.criadoEm !== '' && !dataIsoOk(doc.criadoEm)) return 'Data de criação inválida.';
   if (doc.criadoPor != null && (typeof doc.criadoPor !== 'string' || doc.criadoPor.length > 60)) return 'Autor inválido.';
+  if (doc.tipo != null && doc.tipo !== '' && !COMP_TIPOS.includes(doc.tipo)) return 'Tipo de compromisso inválido.';
+  for (const k of ['responsavel', 'origem', 'origemNumero', 'aprovacaoId', 'solicitacaoId', 'canceladoPor']) if (!textoCurto(doc[k], 64)) return 'Campo inválido no compromisso: ' + k + '.';
+  for (const k of ['clienteConfirmou', 'cancelado']) if (doc[k] != null && typeof doc[k] !== 'boolean') return 'Campo inválido no compromisso: ' + k + '.';
+  for (const k of ['canceladoEm', 'lembreteEm', 'perguntouProjetoEm']) if (!momentoOk(doc[k])) return 'Data inválida no compromisso: ' + k + '.';
   return '';
 }
 // só os clientes dos serviços em andamento vão para o celular
@@ -1040,6 +1053,19 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { ok: true, conversa: whatsapp.definirEstado(String(m.id || ''), String(m.estado || ''), req.usuario ? req.usuario.usuario : 'escritorio') });
           } catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
         }
+        // pedidos de aprovação da atendente (visita, desmarcar visita, virar projeto) e o pedido de orçamento virar projeto:
+        // quem aprova (whatsapp.aprovar), pelo app. A primeira resposta vale (a mesma regra dos botões no WhatsApp).
+        if ((p === '/api/whatsapp/aprovacao' || p === '/api/whatsapp/solicitacao') && req.method === 'POST') {
+          if (!perms.has('whatsapp.aprovar')) return semPermissao('Seu perfil não responde aos pedidos de aprovação da atendente.');
+          try {
+            const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
+            const quem = req.usuario ? req.usuario.usuario : 'escritorio';
+            if (p === '/api/whatsapp/solicitacao') return json(res, 200, Object.assign({ ok: true }, whatsapp.aprovacoes.solicitacaoApp(String(m.id || ''), String(m.acao || ''), quem)));
+            const pr = m.proposta && typeof m.proposta === 'object' ? { data: String(m.proposta.data || ''), hora: String(m.proposta.hora || '') } : null;
+            const r = await whatsapp.aprovacoes.decidirApp(String(m.id || ''), String(m.opcao || ''), quem, pr);
+            return json(res, 200, { ok: true, mensagem: r.texto });
+          } catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+        }
         if (!perms.has('whatsapp.config')) return semPermissao('Seu perfil não configura o WhatsApp.');
         const resumoWa = () => Object.assign(whatsapp.resumo(), { enderecoAviso: 'https://' + amb.DOMINIOS[0] + '/webhooks/whatsapp' });
         try {
@@ -1419,9 +1445,16 @@ const server = http.createServer(async (req, res) => {
           if (m.op === 'update' && !atual) return json(res, 404, { erro: 'nao_encontrado', mensagem: 'Este compromisso foi apagado. Nada foi gravado.' });
           // quem criou e quando: só o servidor decide (o que vier da tela é ignorado; o gravado fica)
           m.data = Object.assign({}, m.data);
-          for (const k of ['id', 'v', 'criadoPor']) delete m.data[k];
-          if (atual) { delete m.data.criadoEm; if (m.op === 'set') { if (atual.criadoEm !== undefined) m.data.criadoEm = atual.criadoEm; if (atual.criadoPor !== undefined) m.data.criadoPor = atual.criadoPor; } }
+          for (const k of ['id', 'v', 'criadoPor'].concat(COMP_SO_SERVIDOR)) delete m.data[k];
+          if (atual) { delete m.data.criadoEm; if (m.op === 'set') { for (const k of ['criadoEm', 'criadoPor'].concat(COMP_SO_SERVIDOR)) if (atual[k] !== undefined) m.data[k] = atual[k]; } }
           else if (NUVEM && req.usuario) m.data.criadoPor = req.usuario.usuario;
+          // remarcada pela tela (dia ou hora): o lembrete de véspera e o "virar projeto?" valem de novo
+          if (atual && ((m.data.data !== undefined && m.data.data !== atual.data) || (m.data.hora !== undefined && m.data.hora !== atual.hora))) Object.assign(m.data, { lembreteEm: '', perguntouProjetoEm: '' });
+          // desmarcar pela tela: quem e quando ficam registrados pelo servidor
+          if (m.data.cancelado !== undefined && !!m.data.cancelado !== !!(atual && atual.cancelado)) {
+            if (m.data.cancelado === true) Object.assign(m.data, { canceladoEm: new Date().toISOString(), canceladoPor: req.usuario ? req.usuario.usuario : 'escritorio' });
+            else if (m.op === 'update') Object.assign(m.data, { canceladoEm: '', canceladoPor: '' });
+          }
           const depois = m.op === 'set' ? Object.assign({}, m.data) : Object.assign({}, atual, m.data);
           const problema = compromissoProblema(depois, db.cols, m.op === 'set' ? null : Object.keys(m.data));
           if (problema) return json(res, 422, { erro: 'compromisso', mensagem: problema });
