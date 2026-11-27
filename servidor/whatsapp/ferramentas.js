@@ -10,7 +10,9 @@
  *    passar_para_humano, atualizar_memoria. Só leitura (o que a pessoa já vê no app). Financeiro fica para a fase 3.
  *
  * Tudo que a IA grava leva origem 'whatsapp' e o número de quem falava (diário do banco).
- * Visita técnica com aprovação (propor_visita) e a agenda para o cliente chegam no bloco D.
+ * Visita técnica (bloco D, aprovacoes.js): pedir_visita (desconhecido, depois de cadastrar, e cliente),
+ * responder_proposta_visita, desmarcar_visita e minhas_visitas (cliente). A atendente nunca confirma: o pedido vai
+ * a quem aprova a agenda e só o "sim" dessa pessoa lança o compromisso.
  */
 const crypto = require('crypto');
 const telefone = require('../telefone');
@@ -51,11 +53,15 @@ const DEF = {
   meus_projetos: { description: 'Lista os projetos desta pessoa: nome, etapa, previsão, entrega e garantia. Use só se ela perguntar do projeto.', input_schema: obj({}) },
   buscar_cliente: { description: 'Procura clientes pelo nome ou telefone (equipe).', input_schema: obj({ texto: S('Parte do nome ou do telefone', 80) }, ['texto']) },
   projetos_do_cliente: { description: 'Projetos de um cliente, com etapa, previsão e entrega (equipe).', input_schema: obj({ clienteId: S('id do cliente (de buscar_cliente)', 64) }, ['clienteId']) },
+  pedir_visita: { description: 'Pede à equipe uma visita técnica para esta pessoa (já cadastrada). Mande 1 ou 2 opções de dia que ela pode, cada uma com período (manha, tarde) ou um horário. A equipe confirma uma; você NÃO confirma nada: diga que vai confirmar e avisa.', input_schema: obj({ opcoes: { type: 'array', description: '1 ou 2 opções de dia', items: obj({ data: S('AAAA-MM-DD, de amanhã até 60 dias'), periodo: { type: 'string', enum: ['manha', 'tarde', 'horario'], description: 'manha (9h), tarde (14h) ou horario (diga a hora)' }, hora: S('HH:MM, só com periodo horario') }, ['data', 'periodo']) }, endereco: S('Endereço da visita, se for diferente do cadastro'), observacao: S('O que é para ver na visita, em poucas palavras') }, ['opcoes']) },
+  responder_proposta_visita: { description: 'A equipe sugeriu outra data para a visita: registre se a pessoa aceitou ou não.', input_schema: obj({ aceita: { type: 'boolean', description: 'true se ela pode na data sugerida' }, observacao: S('O que ela disse, se não aceitou') }, ['aceita']) },
+  desmarcar_visita: { description: 'A pessoa quer desmarcar a visita técnica marcada: pede à equipe para desmarcar (a equipe confirma).', input_schema: obj({ motivo: S('Motivo, se ela disse') }) },
+  minhas_visitas: { description: 'Mostra a próxima visita técnica marcada desta pessoa (dia, horário e endereço).', input_schema: obj({}) },
   ver_agenda: { description: 'Compromissos da agenda entre duas datas, até 31 dias (equipe).', input_schema: obj({ de: S('AAAA-MM-DD', 10), ate: S('AAAA-MM-DD', 10) }, ['de', 'ate']) },
 };
 const POR_TIPO = {
-  desconhecido: ['cadastrar_cliente', 'registrar_pedido', 'passar_para_humano', 'atualizar_memoria'],
-  cliente: ['meus_dados', 'completar_meus_dados', 'meus_projetos', 'registrar_pedido', 'passar_para_humano', 'atualizar_memoria'],
+  desconhecido: ['cadastrar_cliente', 'registrar_pedido', 'pedir_visita', 'passar_para_humano', 'atualizar_memoria'],
+  cliente: ['meus_dados', 'completar_meus_dados', 'meus_projetos', 'registrar_pedido', 'pedir_visita', 'responder_proposta_visita', 'desmarcar_visita', 'minhas_visitas', 'passar_para_humano', 'atualizar_memoria'],
   equipe: ['buscar_cliente', 'projetos_do_cliente', 'ver_agenda', 'passar_para_humano', 'atualizar_memoria'],
 };
 const nomes = (tipo) => POR_TIPO[tipo] || POR_TIPO.desconhecido;
@@ -63,7 +69,7 @@ function definicoes(tipo) { return nomes(tipo).map((n) => Object.assign({ name: 
 
 /*
  * a: { db: () => db, aplicar(ops), contato: {id, numero, tipo, clienteIds, usuario, nomeWhatsapp}, conversaId,
- *      midiasRecentes: () => [{arquivo, tipo, em}], avisarArea(area, texto), ddi }
+ *      midiasRecentes: () => [{arquivo, tipo, em}], avisarArea(area, texto), ddi, visitas: () => aprovacoes.js }
  * Devolve { texto (para a IA), fim?: 'humano' }
  */
 async function executar(nome, entrada, a) {
@@ -126,6 +132,14 @@ async function executar(nome, entrada, a) {
     a.aplicar([{ op: ant ? 'update' : 'set', coll: 'solicitacoes', id, data: doc }]);
     if (!ant) await a.avisarArea('orcamentos', 'Atendente: novo pedido de orçamento de ' + q(doc.nome || 'contato') + ' (' + telefone.formatar(c.numero) + '): ' + q(doc.descricao, 200));
     return { texto: (ant ? 'Pedido atualizado' : 'Pedido registrado') + (midias.length ? ', com ' + midias.length + ' arquivo(s)' : '') + '. O responsável por orçamentos ' + (ant ? 'verá as novidades' : 'foi avisado') + '.' };
+  }
+  if (['pedir_visita', 'responder_proposta_visita', 'desmarcar_visita', 'minhas_visitas'].includes(nome)) {
+    const v = a.visitas && a.visitas();
+    if (!v) return { texto: 'A agenda de visitas não está disponível agora. Diga que vai confirmar e passe para a equipe.', erro: true };
+    if (nome === 'pedir_visita') return v.pedirVisita(c, a.conversaId, e);
+    if (nome === 'responder_proposta_visita') return v.responderProposta(c, e);
+    if (nome === 'desmarcar_visita') return v.desmarcar(c, e);
+    return v.minhasVisitas(c);
   }
   if (nome === 'meus_dados') {
     const L = meus();
