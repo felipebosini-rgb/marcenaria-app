@@ -59,8 +59,8 @@ projeto. Este documento descreve o que já está no código e as decisões técn
   escreve não muda as regras.
 - **Configurável:** nome da atendente, nome da empresa nas mensagens, emojis, base de respostas (até 8.000
   caracteres), limite de gasto por dia (US$ 0,50 a 100; padrão 2), horário de atendimento (fora dele: responde mesmo
-  assim, ou só avisa o horário uma vez a cada 12 h) e o modelo aprovado para avisar a equipe fora das 24 h. No bloco C,
-  o questionário pelo WhatsApp preenche os mesmos campos (`cfg.whatsapp.atendente`).
+  assim, ou só avisa o horário uma vez a cada 12 h) e o modelo aprovado para avisar a equipe fora das 24 h. O
+  questionário pelo WhatsApp (bloco C) preenche os mesmos campos (`cfg.whatsapp.atendente`).
 - **Ferramentas** (`ferramentas.js`), a única forma de a IA ler ou gravar. O servidor decide quais existem para quem
   fala, e o que devolvem:
   - número novo: `cadastrar_cliente`, `registrar_pedido`, `passar_para_humano`, `atualizar_memoria` (não lê nada);
@@ -88,6 +88,53 @@ projeto. Este documento descreve o que já está no código e as decisões técn
   com cache. Os blocos de raciocínio voltam sem mudança entre as rodadas de ferramentas.
 - **Gasto:** cada resposta soma o custo no `whatsapp/gasto.json` (dia de Brasília), pela tabela de preços de `claude.js`
   (conferir no piloto). Na tela: gasto de hoje e quantas respostas.
+
+## Bloco C: o questionário de primeiro uso
+
+`questionario.js`. A conversa de configuração com o dono pelo WhatsApp (§3 do plano da fase 1), sem IA nas perguntas:
+um roteiro fixo, uma pergunta por vez, com botões quando dá.
+
+- **Como começa:** um administrador toca em "Gerar código" em Configurações › WhatsApp (rota
+  `POST /api/whatsapp/questionario/codigo`, só administrador com `whatsapp.config`). O código tem 6 números, vale 15
+  minutos e serve uma vez. Cada número tem 5 tentativas erradas por hora; muitos erros no total travam as tentativas por
+  5 minutos, sem apagar o código (um estranho não consegue derrubar a configuração). A resposta é a mesma para código
+  errado e vencido. O código não fica no arquivo de mensagens nem na prévia da conversa (aparece como ••••••). Ele manda "configurar 123456" do WhatsApp dele, e o número
+  fica ligado ao usuário que gerou o código. Depois disso, "configurar" (sem código) desse número continua de onde parou,
+  ou, se já concluiu, mostra o resumo para mudar o que quiser. Número que não é de administrador recebe "só um
+  administrador configura"; número desconhecido sem código segue para a atendente normalmente.
+- **Perguntas, na ordem do plano:** nome da atendente (sugestão Lia), emojis, nome da empresa; dias, horário e o que faz
+  fora do horário; quem aprova agenda e visitas, orçamentos, financeiro e pós-venda (lista numerada dos usuários,
+  responde com os números); prazo de aprovação (lembrar e repassar); marceneiros; base de respostas (região, prazo
+  médio, materiais, garantia em meses, formas de pagamento sem valores, endereço e horário, link de avaliação no Google,
+  outras dúvidas); cobrança (dias antes, no dia, dias de atraso para o aviso gentil, até onde vai sozinha); mensagens
+  modelo da Meta. No fim, o resumo para confirmar ("Mudar algo" volta para a parte escolhida e depois ao resumo) e, se a
+  atendente estiver desligada e houver a chave do Claude, a pergunta "Posso ligar agora?".
+- **Cada resposta grava na hora** no lugar de destino: `cfg.whatsapp.atendente` (nome, emojis, empresa, horário,
+  `baseQ` com as respostas da base, `base` com as outras dúvidas), `usuarios.json` (`aprova`, `marceneiro`, `telefone`),
+  `cfg.whatsapp.aprovacao` (`lembrarMin`, `repassarMin`, usados no bloco D), `cfg.whatsapp.cobranca` (`diasAntes`,
+  `noDia`, `diasAtraso`, `ate`, usados na fase 3) e `cfg.whatsapp.modelos`. O andamento fica em
+  `cfg.whatsapp.questionario`. Se o disco falhar, a configuração não muda e a pergunta se repete.
+- **Comandos:** "parar" pausa (tudo já está salvo), "voltar" volta uma pergunta, "configurar" continua. Sem resposta por
+  24 horas, ele pausa sozinho e as mensagens voltam para a atendente. Botão de uma pergunta antiga é ignorado (ela repete
+  a pergunta atual).
+- **Telefone de quem foi escolhido e não tem WhatsApp no sistema:** o dono informa o número; a própria pessoa manda
+  "confirmar 654321" desse número (o código vale 2 dias, 5 tentativas). Só então o telefone entra no cadastro, e a pessoa
+  e o dono recebem a confirmação. Desvio do plano: o plano dizia "código enviado para ela"; mandar a ela o código exigiria
+  um modelo aprovado pela Meta (ela ainda não escreveu, fora das 24 h). Com a própria pessoa mandando o código, o número
+  fica provado pela mensagem dela, sem modelo.
+- **Outras dúvidas:** o texto livre do dono vai para o Claude Haiku 5.5 (um pedido, sem ferramentas, o texto marcado
+  como dado), que devolve perguntas e respostas, sem acrescentar nada e sem preços. O dono vê e escolhe "Ficou bom" ou
+  "Usar meu texto". Sem a chave do Claude (ou no limite de gasto), guarda o texto como veio.
+- **Mensagens modelo:** com a identificação da conta (WABA) preenchida, envia à Meta para aprovação, na categoria
+  utilidade: `aviso_equipe` (avisos à equipe fora das 24 h), `lembrete_visita` (bloco D) e `lembrete_vencimento`
+  (fase 3). "Conferir na Meta" atualiza a situação; aprovado o `aviso_equipe`, ele passa a ser o modelo de aviso.
+- **A atendente não vê a configuração:** as mensagens do questionário ficam no arquivo com `questionario: true` (ou autor
+  `questionario`) e saem do histórico que vai para o Claude. Durante o questionário, a atendente não responde ao dono.
+- **Base de respostas no sistema da atendente:** as respostas do questionário entram como linhas ("Região que
+  atendemos: ...", "Garantia padrão: 60 meses (5 anos)") antes do texto livre. A regra 3 deixa dizer só as formas de
+  pagamento aceitas que estiverem na base; preço, desconto, parcelamento e condição continuam com uma pessoa.
+- **Tela:** Configurações › WhatsApp mostra a situação do questionário, quem falta confirmar o telefone e os modelos;
+  Usuários › WhatsApp ganhou a marca "Marceneiro". As telas completas (conversas, decisões) são do bloco E.
 
 ## Decisões técnicas
 
@@ -125,6 +172,12 @@ projeto. Este documento descreve o que já está no código e as decisões técn
 - Atendente: conversas que passaram para a equipe (limite de gasto, fora do horário, erro) não voltam sozinhas para
   ela; uma pessoa devolve (tela das conversas no bloco E).
 - Atendente: número de telefone compartilhado por dois cadastros mostra os projetos dos dois (são do mesmo número).
+- Questionário: uma mensagem que chega logo depois de um "configurar" com código errado vai para o questionário e não
+  recebe resposta (a pessoa manda de novo).
+- Questionário: um questionário por vez (outro administrador que mandar "configurar" assume). O código do app fica só na
+  memória: com o servidor religado, gere outro. A pausa sozinha depois de 24 horas não tem teste automático.
+- Questionário: a lista de usuários é numerada na ordem do usuário (login); se alguém for criado no meio de uma pergunta,
+  os números podem mudar. A pessoa que vai confirmar o telefone recebe o código pelo dono, fora do sistema.
 - Atendente: o comportamento (cumprimento, não puxar assunto, não falar de preço) depende da IA seguir as regras. Os
   testes automáticos conferem o que vai no pedido; o roteiro de conversas com a API real (cerca de 30 casos) vem antes do piloto.
 
@@ -138,6 +191,12 @@ telefone dos usuários, desligado e religar; com o Playwright, também a tela.
 ferramentas por quem fala, recorte dos dados, cadastro e pedido de orçamento, avisos, passar para uma pessoa e devolver,
 Claude fora do ar, recusa, áudio, memória, limite de gasto, chaves fora do log; com o Playwright, a tela da atendente.
 
+`node tools/teste-whatsapp-questionario.js` faz o questionário inteiro pelo WhatsApp simulado: quem pode começar, código
+certo, errado, usado e com tentativas demais, cada resposta gravada, respostas que não entendeu, voltar, parar e
+continuar, botão antigo, telefone já usado, confirmação do telefone pela própria pessoa (e por outro número), base
+organizada pelo Claude, modelos enviados à Meta, resumo, mudar algo, ligar a atendente, a atendente usando a base e sem
+ver a conversa de configuração; com o Playwright, gerar o código na tela.
+
 ## Colocar no ar (piloto)
 
 1. No painel da Meta para desenvolvedores: app do tipo Empresa com o produto WhatsApp (o número de teste vem pronto;
@@ -147,5 +206,6 @@ Claude fora do ar, recusa, áudio, memória, limite de gasto, chaves fora do log
 4. Marque "Receber as mensagens deste número", salve, use "Conferir na Meta" e "Enviar teste".
 5. Para o número real: conta Meta Business verificada com o CNPJ e token permanente de um usuário do sistema.
 6. Atendente: ponha `KLISTOCCH_CLAUDE_CHAVE` (console da Anthropic) e, para os áudios, `KLISTOCCH_TRANSCRICAO_CHAVE`
-   (OpenAI) no `.env`, religue o contêiner, preencha a base de respostas, cadastre o telefone e as áreas de quem aprova
-   em Usuários › WhatsApp e marque "Ligar a atendente".
+   (OpenAI) no `.env` e religue o contêiner. Preencha a identificação da conta (WABA) em Configurações › WhatsApp, toque
+   em "Gerar código" e mande "configurar" e o código do seu WhatsApp para o número da atendente: o questionário preenche
+   tudo e, no fim, pergunta se pode ligar a atendente. (Dá também para preencher pela tela e marcar "Ligar a atendente".)

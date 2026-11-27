@@ -22,7 +22,8 @@
  *    Vale = (perfil + mais) − menos. Guarda só a diferença: mudança futura no perfil continua chegando na pessoa, menos no
  *    que foi ajustado. Administrador não tem ajuste (sempre tudo). Ajustar não derruba a sessão: vale na próxima ação.
  *  - WhatsApp: cada pessoa pode ter um telefone (normalizado, um número por pessoa) e as áreas que aprova pela atendente
- *    (AREAS). Mudar o telefone ou as áreas não derruba a sessão.
+ *    (AREAS), e se é marceneiro (marceneiro: true; serviço do dia e agenda nas fases seguintes). Mudar o telefone, as
+ *    áreas ou a marca de marceneiro não derruba a sessão.
  *  - O primeiro usuário vem só das variáveis KLISTOCCH_ADMIN_USUARIO/_SENHA, e só quando o arquivo de usuários nem existe.
  *    Arquivo danificado nunca vira "primeiro acesso": recupera da cópia (.bak) ou fica sem login até alguém restaurar.
  */
@@ -274,7 +275,7 @@ function criar(dir, opcoes) {
   function exigeAdmin(quem) { if (!usuarios[quem] || papelDe(usuarios[quem]) !== 'admin') throw new ErroAcesso('so_admin', 'Só um administrador pode mexer nos usuários.', 403); }
   function sair(token) { if (token && sessoes[sha(token)]) { delete sessoes[sha(token)]; gravarSessoes(); } }
   function lista() {
-    return Object.keys(usuarios).sort().map((u) => { const a = ajusteVale(usuarios[u]); return { usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), perfil: perfilDe(usuarios[u]), perfilNome: nomePerfil(perfilDe(usuarios[u])), perms: permsDe(usuarios[u]), permsPerfil: permsPerfil(usuarios[u]), permsMais: a.mais, permsMenos: a.menos, permsNomes: permsDe(usuarios[u]).map((x) => NOME_PERMISSAO[x] || x), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '', telefone: usuarios[u].telefone || '', aprova: areasDe(usuarios[u]) }; });
+    return Object.keys(usuarios).sort().map((u) => { const a = ajusteVale(usuarios[u]); return { usuario: u, nome: usuarios[u].nome, papel: papelDe(usuarios[u]), perfil: perfilDe(usuarios[u]), perfilNome: nomePerfil(perfilDe(usuarios[u])), perms: permsDe(usuarios[u]), permsPerfil: permsPerfil(usuarios[u]), permsMais: a.mais, permsMenos: a.menos, permsNomes: permsDe(usuarios[u]).map((x) => NOME_PERMISSAO[x] || x), criadoEm: usuarios[u].criadoEm || '', ultimoAcesso: usuarios[u].ultimoAcesso || '', telefone: usuarios[u].telefone || '', aprova: areasDe(usuarios[u]), marceneiro: !!usuarios[u].marceneiro }; });
   }
   // perfis para a tela escolher, com as permissões em português
   function listaPerfis() {
@@ -428,6 +429,7 @@ function criar(dir, opcoes) {
     if (m.nome != null) reg.nome = String(m.nome).trim().slice(0, 60);
     if (tel !== null) { if (tel) reg.telefone = tel; else delete reg.telefone; }
     if (m.aprova != null) { const a = AREAS.filter((x) => m.aprova.includes(x)); if (a.length) reg.aprova = a; else delete reg.aprova; }
+    if (m.marceneiro != null) { if (m.marceneiro === true) reg.marceneiro = true; else delete reg.marceneiro; }
     // mudou o perfil (ou o papel): as sessões dele caem e ele entra de novo com as permissões novas
     const mudouPerfil = !!pp && (pp.perfil !== perfilDe(reg) || pp.papel !== papelDe(reg));
     // ajuste atual em permissões finais, para recalcular a diferença depois da troca de perfil
@@ -467,7 +469,7 @@ function criar(dir, opcoes) {
     const u = Object.keys(usuarios).find((x) => telefone.mesmo(usuarios[x].telefone, numero));
     if (!u) return null;
     const reg = usuarios[u];
-    return { usuario: u, nome: reg.nome, admin: papelDe(reg) === 'admin', perms: permsDe(reg), aprova: areasDe(reg), telefone: reg.telefone };
+    return { usuario: u, nome: reg.nome, admin: papelDe(reg) === 'admin', perms: permsDe(reg), aprova: areasDe(reg), marceneiro: !!reg.marceneiro, telefone: reg.telefone };
   }
   function encerrar() { clearInterval(tmrLimpa); if (tmrS) gravarSessoes(); }
 
