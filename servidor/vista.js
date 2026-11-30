@@ -31,6 +31,8 @@ function criar(cols) {
   const REGRAS = {
     // chave de operação → resposta guardada: nunca sai do servidor
     chavesOp: () => false,
+    // até qual novidade do sistema cada pessoa já viu: só o servidor usa
+    novidadesVistas: () => false,
     contasPagar: (p) => p.has('fin.ver'),
     // D28: o custo de cada item só para proj.custo; fin.ver sem ele vê valor e duplicatas, sem o custo
     notas: (p) => p.has('proj.custo') || (p.has('fin.ver') ? notaSemCusto : notaSemPreco),

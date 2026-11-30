@@ -18,6 +18,7 @@ const notas = require('./notas');
 const sefaz = require('./sefaz');
 const emissor = require('./emissor');
 const empresa = require('./empresa');
+const novidadesMod = require('./novidades-sistema');
 const financeiro = require('./financeiro');
 // pacote fiscal (TypeScript rodado direto pelo Node >= 22.18); carregado em iniciar(), null se o Node for antigo
 let fiscal = null;
@@ -43,14 +44,15 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
+// novidadesVistas: até qual novidade do sistema cada pessoa já viu (novidades-sistema.js); nunca vai à tela (vista).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
 // contatosWhatsapp e conversas: o servidor grava a cada mensagem do WhatsApp (whatsapp/index.js); a tela só lê, com whatsapp.atender.
 // solicitacoes: pedidos de orçamento que a atendente registra (whatsapp/ferramentas.js); a tela só lê, com whatsapp.atender.
 // aprovacoes: pedidos de aprovação da atendente (visita, desmarcar, virar projeto; whatsapp/aprovacoes.js); a tela lê
 // com whatsapp.aprovar e decide por /api/whatsapp/aprovacao.
-const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes'];
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -135,7 +137,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -589,6 +591,12 @@ function permsDe(req, papel) {
   return TODAS_PERMS;
 }
 const { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER, CAMPOS_CUSTO } = require('./vista').criar(() => db.cols);
+// novidades do SISTEMA (melhorias e correções): lista no repositório, uma vez por pessoa (servidor/novidades-sistema.js).
+// KLISTOCCH_NOVIDADES troca a lista por um arquivo JSON (os testes de tela usam uma lista vazia).
+const novidades = novidadesMod.criar({
+  lista: require(process.env.KLISTOCCH_NOVIDADES ? path.resolve(process.env.KLISTOCCH_NOVIDADES) : './novidades-sistema-lista'),
+  cols: () => db.cols,
+});
 // assinatura do recorte: a tela guarda; quando muda (perfil trocado), pede a lista inteira e larga o que não vê mais
 const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.from(perms).sort().join(',')).digest('hex').slice(0, 8);
 // versão das telas servidas (§13.7): muda quando o programa é atualizado; a tela aberta recarrega sozinha
@@ -953,6 +961,26 @@ const server = http.createServer(async (req, res) => {
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+
+      // ---------- novidades do sistema (caixa ao entrar) ----------
+      // na nuvem, por login; no computador (sem login), um registro só para o escritório; no celular do marceneiro, o
+      // servidor manda a lista do celular e o aparelho guarda o que já viu (noAparelho)
+      if (p === '/api/novidades-sistema' || p === '/api/novidades-sistema/vistas') {
+        const quem = campo ? '' : NUVEM ? req.usuario.usuario : novidadesMod.COMPUTADOR;
+        const papel = campo ? 'campo' : (!NUVEM || req.usuario.admin) ? 'admin' : 'escritorio';
+        const criadoEm = () => { if (!NUVEM || campo) return ''; const u = acesso.lista().find((x) => x.usuario === quem); return u ? u.criadoEm : ''; };
+        const resposta = () => ({ novidades: novidades.paraQuem(quem, papel, criadoEm()), noAparelho: campo, nome: NUVEM && !campo ? String(req.usuario.nome || '').split(' ')[0] : '' });
+        if (req.method === 'GET' && p === '/api/novidades-sistema') return json(res, 200, resposta());
+        if (req.method === 'POST' && p === '/api/novidades-sistema/vistas') {
+          if (campo) return json(res, 200, { ok: true, novidades: [] });
+          const m = JSON.parse((await lerCorpo(req, 1024)).toString('utf8') || '{}');
+          const existe = NUVEM ? new Set(acesso.lista().map((x) => x.usuario)) : null;
+          const ops = novidades.opsVistas(quem, m.ate, existe ? (u) => existe.has(u) : null);
+          if (ops.length) aplicarVarios(ops);
+          return json(res, 200, Object.assign({ ok: true }, resposta()));
+        }
+        return json(res, 405, { erro: 'metodo' });
+      }
 
       // desligamento pedido pelo launcher: grava tudo e sai
       if (p === '/api/desligar' && req.method === 'POST') {
