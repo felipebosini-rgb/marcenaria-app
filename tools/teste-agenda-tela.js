@@ -1,5 +1,6 @@
 // Tela da agenda (compromissos manuais) e da seção Perfis num Chromium sem janela (Playwright).
-// No computador: Novo compromisso pela barra e pelo "+" do dia, chip na semana e no "Hoje", editar, excluir com
+// No computador: calendário do mês (pontinhos, nomes no dia, painel do dia tocado, lista dos próximos 30 dias, troca de
+// mês), Novo compromisso pela barra e pelo painel do dia, chip na lista e no "Hoje", editar, excluir com
 // confirmação, 390 px sem rolagem horizontal. Na nuvem: o administrador cria o perfil "Montador" pela tela, o usuário
 // do perfil cria compromisso e não vê o botão quando a permissão é tirada.
 // Precisa do Playwright instalado (não entra no CI, que não tem navegador): sem ele, diz NÃO EXECUTADO e sai com 0.
@@ -20,7 +21,7 @@ const ok = (n, c, x) => { if (!c) falhas++; console.log((c ? 'PASSOU ' : 'FALHOU
 const procs = [];
 let browser = null;
 function liga(env) {
-  const p = spawn(process.execPath, [path.join(RAIZ, 'servidor/server.js')], { env: Object.assign({}, process.env, { KLISTOCCH_SEM_NAVEGADOR: '1' }, env) });
+  const p = spawn(process.execPath, [path.join(RAIZ, 'servidor/server.js')], { env: Object.assign({}, process.env, { KLISTOCCH_SEM_NAVEGADOR: '1', KLISTOCCH_NOVIDADES: path.join(__dirname, 'novidades-sistema-vazia.json') }, env) });
   let log = ''; p.stdout.on('data', (d) => { log += d; }); p.stderr.on('data', (d) => { log += d; });
   procs.push(p); p.log = () => log;
   return p;
@@ -61,7 +62,10 @@ async function computador() {
   await page.waitForSelector('#tab-agenda', { timeout: 15000 });
   await page.click('#tab-agenda');
   await page.waitForSelector('[data-action="comp-novo"]', { timeout: 10000 });
-  ok('barra da agenda tem "Novo compromisso" e cada dia tem o "+"', await page.evaluate(() => !!document.querySelector('.agbar [data-action="comp-novo"]') && document.querySelectorAll('.day-add').length === 7));
+  ok('barra da agenda tem "Novo compromisso" e a visão Mês vem ligada', await page.evaluate(() => !!document.querySelector('.agbar [data-action="comp-novo"]') && document.querySelector('[data-action="ag-view"][data-v="mes"]').getAttribute('aria-pressed') === 'true'));
+  const grade = await page.evaluate(() => { const d = [...document.querySelectorAll('.cal-dia')]; return { n: d.length, prim: d[0].dataset.d, hoje: document.querySelectorAll('.cal-dia.hoje').length, tit: document.querySelector('.ag-range').textContent }; });
+  const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  ok('calendário do mês: semanas inteiras começando na segunda, hoje marcado, título do mês', grade.n % 7 === 0 && grade.n >= 28 && grade.n <= 42 && new Date(grade.prim + 'T12:00:00').getDay() === 1 && grade.hoje === 1 && grade.tit === meses[new Date().getMonth()] + ' de ' + new Date().getFullYear(), JSON.stringify(grade));
   ok('legenda mostra Compromisso', await page.evaluate(() => /Compromisso/.test(document.querySelector('.legend').textContent)));
 
   const hoje = iso(new Date());
@@ -83,26 +87,44 @@ async function computador() {
   await page.selectOption('#f-kp', 'p1');
   await page.fill('#f-ko', 'Levar trena');
   await page.click('form[data-form="compromisso"] button[type=submit]');
-  await page.waitForSelector('.day.today .ev.k-comp', { timeout: 5000 }).catch(() => null);
-  ok('compromisso aparece no dia de hoje da semana, com horário e cliente', await page.evaluate(() => { const e = document.querySelector('.day.today .ev.k-comp'); return !!e && /09:00–10:30/.test(e.textContent) && /Medição da cozinha/.test(e.textContent) && /Maria Souza/.test(e.textContent); }));
+  await page.waitForSelector('.lc .ev.k-comp', { timeout: 5000 }).catch(() => null);
+  ok('compromisso aparece na lista dos próximos 30 dias, em "hoje", com horário e cliente', await page.evaluate(() => { const e = document.querySelector('.lc-dia.hoje .ev.k-comp'); return !!e && /hoje/.test(document.querySelector('.lc-dia.hoje .lc-rot').textContent) && /09:00–10:30/.test(e.textContent) && /Medição da cozinha/.test(e.textContent) && /Maria Souza/.test(e.textContent); }));
+  ok('o dia de hoje no calendário ganha o pontinho e o nome do compromisso', await page.evaluate(() => { const d = document.querySelector('.cal-dia.hoje'); return !!d.querySelector('.pt.c-comp') && /09:00 Medição da cozinha/.test(d.querySelector('.cal-tit').textContent); }));
   let srvCols = (await pedido(PORTA, 'GET', '/api/all')).j;
   for (let i = 0; i < 20 && !Object.keys(srvCols.cols.compromissos).length; i++) { await sleep(150); srvCols = (await pedido(PORTA, 'GET', '/api/all')).j; }
   const k = Object.values(srvCols.cols.compromissos)[0] || {};
   ok('gravado no servidor com os campos do formulário', k.titulo === 'Medição da cozinha' && k.data === hoje && k.hora === '09:00' && k.horaFim === '10:30' && k.clienteId === 'c1' && k.projetoId === 'p1' && k.endereco === 'Rua das Araucárias, 100' && k.obs === 'Levar trena' && k.dias === 1, JSON.stringify(k));
 
-  // "+" de outro dia, vários dias
-  const amanha = await page.evaluate(() => { const b = document.querySelectorAll('.day-add'); return b[b.length - 1].dataset.d; });
-  await page.click('.day-add[data-d="' + amanha + '"]');
+  // painel do dia tocado, Novo compromisso de outro dia, vários dias
+  const amanha = iso(new Date(Date.now() + 864e5));
+  await page.click('.cal-dia[data-d="' + amanha + '"]');
+  await page.waitForSelector('#ag-dia');
+  ok('tocar num dia abre o painel do dia', await page.evaluate((d) => document.querySelector('.cal-dia[data-d="' + d + '"]').classList.contains('sel') && /Nada neste dia/.test(document.querySelector('#ag-dia').textContent), amanha));
+  ok('o foco do teclado fica no dia tocado', await page.evaluate((d) => document.activeElement && document.activeElement.dataset.d === d, amanha));
+  await page.click('#ag-dia [data-action="comp-novo"]');
   await page.waitForSelector('form[data-form="compromisso"]');
-  ok('"+" do dia abre com a data daquele dia', await page.inputValue('#f-kd') === amanha);
+  ok('"Novo compromisso" do painel abre com a data daquele dia', await page.inputValue('#f-kd') === amanha);
   await page.fill('#f-kt', 'Feriado');
   await page.fill('#f-kn', '3');
   await page.click('form[data-form="compromisso"] button[type=submit]');
   await sleep(500);
-  ok('compromisso de 3 dias aparece no dia escolhido', await page.evaluate((d) => { const btn = document.querySelector('.day-add[data-d="' + d + '"]'); return !!btn && /Feriado/.test(btn.closest('.day').textContent); }, amanha));
+  const fimFer = iso(new Date(Date.now() + 3 * 864e5));
+  ok('compromisso de 3 dias aparece no painel do dia com o período', await page.evaluate(() => /Feriado/.test(document.querySelector('#ag-dia').textContent) && /de \d+ \w+ a \d+ \w+/.test(document.querySelector('#ag-dia .ev-per').textContent)));
+  ok('e aparece uma vez só na lista, com "até"', await page.evaluate(() => { const l = [...document.querySelectorAll('.lc .ev')].filter((e) => /Feriado/.test(e.textContent)); return l.length === 1 && /até/.test(l[0].textContent); }));
+  ok('pontinho nos 3 dias do compromisso', await page.evaluate((ds) => ds.every((d) => { const c = document.querySelector('.cal-dia[data-d="' + d + '"]'); return !c || !!c.querySelector('.pt.c-comp'); }), [amanha, iso(new Date(Date.now() + 2 * 864e5)), fimFer]));
+  await page.click('[data-action="ag-dia-fechar"]');
+  await sleep(150);
+  ok('"Fechar" esconde o painel do dia', !(await page.$('#ag-dia')));
+  await page.click('[data-action="ag-hoje"]');
+  await sleep(150);
   await page.click('[data-action="ag-next"]');
   await sleep(200);
-  ok('e continua na semana seguinte', await page.evaluate(() => /Feriado/.test(document.querySelector('.week').textContent)));
+  const prox = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1);
+  const tituloProx = await page.evaluate(() => document.querySelector('.ag-range').textContent + ' / ' + document.querySelector('.p-sec h3').textContent);
+  ok('Próximo vai para o mês seguinte e a lista vira "Tudo de" o mês', tituloProx.startsWith(meses[prox.getMonth()] + ' de ' + prox.getFullYear() + ' / Tudo de'), tituloProx);
+  await page.click('.cal-dia.fora');
+  await sleep(200);
+  ok('tocar num dia do mês vizinho leva àquele mês', await page.evaluate(() => !!document.querySelector('#ag-dia')) && await page.evaluate((t) => document.querySelector('.ag-range').textContent !== t, meses[prox.getMonth()] + ' de ' + prox.getFullYear()));
   await page.click('[data-action="ag-hoje"]');
   await sleep(200);
 
@@ -152,6 +174,8 @@ async function computador() {
   await sleep(300);
   const w = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: window.innerWidth }));
   ok('390 px: agenda sem rolagem horizontal', w.doc <= w.vw, JSON.stringify(w));
+  ok('390 px: no calendário só os pontinhos, sem os nomes', await page.evaluate(() => { const d = document.querySelector('.cal-dia.tem'); return !!d && getComputedStyle(d.querySelector('.pts')).display === 'flex' && getComputedStyle(d.querySelector('.cal-tit')).display === 'none'; }));
+  await page.screenshot({ path: path.join(process.env.KL_PRINTS || os.tmpdir(), 'agenda-mes-390.png'), fullPage: true });
   await page.click('.agbar [data-action="comp-novo"]');
   await page.waitForSelector('form[data-form="compromisso"]');
   const w2 = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: window.innerWidth }));
@@ -159,7 +183,9 @@ async function computador() {
   await page.screenshot({ path: path.join(process.env.KL_PRINTS || os.tmpdir(), 'agenda-form-390.png') });
   await page.click('[data-action="close-modal"]');
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.screenshot({ path: path.join(process.env.KL_PRINTS || os.tmpdir(), 'agenda-semana.png') });
+  await page.click('.cal-dia.hoje');
+  await sleep(200);
+  await page.screenshot({ path: path.join(process.env.KL_PRINTS || os.tmpdir(), 'agenda-mes.png'), fullPage: true });
   ok('sem erro de JavaScript na página (computador)', !erros.length, erros.join(' | '));
   await page.close();
 }
@@ -234,7 +260,7 @@ async function nuvem() {
   await entra(B.page, 'caio', 'caio-senha-boa-1');
   await B.page.click('#tab-agenda');
   await B.page.waitForSelector('.agbar [data-action="comp-novo"]', { timeout: 8000 }).catch(() => null);
-  ok('Montador vê "Novo compromisso" e o "+" dos dias', !!(await B.page.$('.agbar [data-action="comp-novo"]')) && (await B.page.$$('.day-add')).length === 7);
+  ok('Montador vê "Novo compromisso"', !!(await B.page.$('.agbar [data-action="comp-novo"]')));
   await B.page.click('.agbar [data-action="comp-novo"]');
   await B.page.fill('#f-kt', 'Montagem no cliente');
   await B.page.click('form[data-form="compromisso"] button[type=submit]');
@@ -251,7 +277,7 @@ async function nuvem() {
   await sleep(500);
   ok('lista mostra o Montador sem permissões', await A.page.evaluate(() => [...document.querySelectorAll('#ac-box .row')].some((r) => /Montador/.test(r.textContent) && /Nenhuma permissão/.test(r.textContent))));
   await B.page.waitForFunction(() => !document.querySelector('.agbar [data-action="comp-novo"]'), null, { timeout: 12000 }).catch(() => null);
-  ok('tela do Montador perde "Novo compromisso" sem precisar entrar de novo', !(await B.page.$('.agbar [data-action="comp-novo"]')) && !(await B.page.$('.day-add')));
+  ok('tela do Montador perde "Novo compromisso" sem precisar entrar de novo', !(await B.page.$('.agbar [data-action="comp-novo"]')));
   await B.page.click('.ev.k-comp');
   await B.page.waitForSelector('form[data-form="compromisso"]');
   ok('sem a permissão, o compromisso abre só para ver (campos travados, sem Excluir)', await B.page.evaluate(() => document.querySelector('form[data-form="compromisso"] fieldset').disabled && !document.querySelector('[data-kind="compromisso"]')));
