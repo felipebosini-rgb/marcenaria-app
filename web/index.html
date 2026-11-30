@@ -374,14 +374,57 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .seg .btn{border:0;border-radius:0}
 .seg .btn[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 .ag-range{font-family:var(--font-display);font-size:20px;font-weight:500;margin-bottom:12px}
-.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
-@container (max-width:1000px){.week{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@container (max-width:600px){.week{grid-template-columns:minmax(0,1fr)}}
-.day{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px;min-height:160px;display:flex;flex-direction:column;gap:5px;min-width:0}
-.day.today{border-color:var(--accent);box-shadow:inset 0 3px 0 var(--accent)}
-.day.off{background:transparent;border-style:dashed}
-.day-h{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--ink-2);font-weight:600;text-transform:uppercase;letter-spacing:.08em}
-.day-h b{color:var(--ink);font-family:var(--font-display);font-size:18px;font-weight:500}
+/* agenda do mês: calendário com pontinhos + painel do dia + lista corrida (como no app da cerimonialista, 30/11/2026) */
+.c-prod{--cor:var(--prod-bar)}.c-inst{--cor:var(--inst-bar)}.c-ent{--cor:var(--fin-bar)}.c-pg{--cor:var(--orc-bar)}.c-bad{--cor:var(--bad)}
+.c-comp{--cor:var(--ink-2)}.c-vis{--cor:var(--accent)}.c-assist{--cor:var(--warn)}
+.cal{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px}
+.cal-sem,.cal-grade{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal-sem span{text-align:center;font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:600;color:var(--ink-2);padding:2px 0 6px}
+.cal-dia{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:3px;min-height:92px;min-width:0;padding:6px;border:1px solid transparent;border-radius:4px;background:var(--bg);cursor:pointer;text-align:left;color:var(--ink);font:inherit}
+@media (hover:hover){.cal-dia:hover{border-color:var(--line)}}
+.cal-dia:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.cal-dia b{font-family:var(--font-display);font-size:17px;font-weight:500;line-height:1.1}
+.cal-dia.fora{background:transparent;color:var(--ink-2)}
+.cal-dia.fora .pts,.cal-dia.fora .cal-tit{opacity:.55}
+.cal-dia.hoje b{display:inline-flex;align-self:flex-start;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--accent-ink)}
+.cal-dia.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--surface)}
+.pts{display:none;gap:3px;flex-wrap:wrap}
+.pt{display:block;width:7px;height:7px;border-radius:50%;background:var(--cor)}
+.pt.x,.cal-tit em.x{opacity:.45}
+.cal-tit{display:flex;flex-direction:column;gap:2px;min-width:0}
+.cal-tit em{display:block;font-style:normal;font-size:11px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid var(--cor);padding-left:4px}
+.cal-tit em.x{text-decoration:line-through}
+.cal-tit em.mais{border:0;padding:0;color:var(--ink-2)}
+@container (max-width:600px){
+  .cal{padding:6px 4px}.cal-sem,.cal-grade{gap:2px}
+  .cal-dia{min-height:50px;align-items:center;padding:6px 2px;gap:5px}
+  .cal-dia.hoje b{align-self:center}
+  .cal-dia .cal-tit{display:none}.cal-dia .pts{display:flex;justify-content:center}
+}
+.legend i.pt-l{border-radius:50%;background:var(--cor)}
+.ag-dia{margin-top:14px}
+.ag-dia .ag-dia-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.ag-dia .ag-dia-h h3{margin:0;flex:1 1 auto}
+.ag-dia-l{display:flex;flex-direction:column;gap:6px}
+.ev .ev-per{color:var(--ink-2);font-weight:600}
+/* caixa "Novidades do sistema" (ao entrar) */
+.nov-icone{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:17px;margin-bottom:6px}
+.nov-lista{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:12px}
+.nov-lista[hidden]{display:none}
+.nov-lista li{display:flex;gap:12px;align-items:flex-start}
+.nov-lista .nov-dia{flex:0 0 46px;font-size:12px;font-weight:600;color:var(--ink-2);padding-top:2px}
+.nov-lista b{display:block}
+.nov-lista p{margin:2px 0 0;color:var(--ink-2);font-size:14px;line-height:1.4}
+.nov-erro{color:var(--bad);font-size:14px;margin:12px 0 0}
+.lc{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:2px 14px}
+.lc-dia{display:flex;gap:14px;padding:12px 0;border-bottom:1px solid var(--line)}
+.lc-dia:last-child{border-bottom:0}
+.lc-data{flex:0 0 44px;text-align:center;color:var(--ink-2);font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+.lc-data b{display:block;font-family:var(--font-display);font-size:24px;font-weight:500;color:var(--ink);letter-spacing:0;line-height:1.1}
+.lc-dia.hoje .lc-data b{color:var(--accent)}
+.lc-itens{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.lc-rot{margin:0;font-size:12px;color:var(--ink-2);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+@container (max-width:600px){.lc{padding:2px 10px}.lc-dia{gap:10px}}
 .ev{display:block;width:100%;text-align:left;border:0;border-left:4px solid var(--k);border-radius:3px;padding:4px 6px;background:var(--kb);color:var(--kc);cursor:pointer;font-size:12.5px;line-height:1.25;min-width:0}
 .ev b{display:block;font-weight:700}
 .ev span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -393,8 +436,6 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .ev.k-vis{--k:var(--accent);--kb:var(--accent-soft);--kc:var(--ink)}
 .ev.k-assist{--k:var(--warn);--kb:var(--warn-bg);--kc:var(--ink)}
 .ev.cancelado span,.ev.cancelado b{text-decoration:line-through;opacity:.75}
-.day-add{border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:4px;width:24px;height:24px;line-height:20px;padding:0;font-size:16px;cursor:pointer;flex:0 0 auto}
-.day-add:hover,.day-add:focus-visible{color:var(--ink);border-color:var(--ink-2)}
 .pf-grupo{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin:0 0 10px}
 .pf-grupo legend{font-weight:700;padding:0 4px}
 .pf-grupo label{display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-weight:400}
@@ -534,7 +575,7 @@ var MATERIAIS=['MDF Branco TX','MDF Amadeirado','MDF Laqueado','MDP','Compensado
 
 var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],ready:{clientes:false,projetos:false,ocorrencias:false},
   tab:'inicio',filtro:'todos',busca:'',buscaP:'',clienteId:null,verTodosFin:false,canWrite:true,assets:null,
-  dbOk:true,err:null,fotoTarget:null,busy:false,booting:true,cfg:null,cfgDoc:false,semana:0,agView:'semana',downloads:null,wa:null,pgValor:0};
+  dbOk:true,err:null,fotoTarget:null,busy:false,booting:true,cfg:null,cfgDoc:false,semana:0,mes:0,diaSel:'',agView:'mes',downloads:null,wa:null,pgValor:0};
 var db=null, D=null;
 
 /* ---------- derivados ---------- */
@@ -1315,16 +1356,21 @@ async function act(a,el,e){
     case 'ac-perms-perfil':permsUsuarioPerfil(el.dataset.u);break;
     case 'verificar-cobr':verificarCobr(el);break;
     case 'agendar':if(!window.KL_CAMPO)modalAgendar(id);break;
-    case 'comp-novo':if(podeAgenda())modalCompromisso(null,el.dataset.d||null);break;
+    case 'comp-novo':if(podeAgenda())modalCompromisso(null,el.dataset.d||(S.tab==='agenda'&&S.agView==='mes'?(S.diaSel||(S.mes===0?todayISO():mesIni(S.mes))):null));break;
     case 'comp':if(!window.KL_CAMPO)modalCompromisso(id);break;
     case 'pf-novo':modalPerfil(null);break;
     case 'pf-edita':modalPerfil(el.dataset.p);break;
     case 'pf-padrao':perfilPadrao(el.dataset.p);break;
     case 'pf-apaga':perfilApaga(el.dataset.p);break;
     case 'evento':{if(window.KL_CAMPO)break;var pe=projById(id);if(pe){if(S.canWrite)modalAgendar(id);else{S.tab='clientes';S.clienteId=pe.clienteId;renderControls();render()}}break}
-    case 'ag-prev':S.semana-=1;render();break;
-    case 'ag-next':S.semana+=1;render();break;
-    case 'ag-hoje':S.semana=0;render();break;
+    case 'ag-prev':if(S.agView==='cronograma')S.semana-=1;else S.mes-=1;render();break;
+    case 'ag-next':if(S.agView==='cronograma')S.semana+=1;else S.mes+=1;render();break;
+    case 'ag-hoje':S.semana=0;S.mes=0;S.diaSel='';render();break;
+    case 'ag-dia':agDia(el.dataset.d);break;
+    case 'ag-dia-fechar':S.diaSel='';render();break;
+    case 'nov-mais':{var nm=$('#nov-mais');if(nm)nm.hidden=false;el.remove()}break;
+    case 'nov-depois':closeModal();break;
+    case 'nov-ok':novEntendi(el);break;
     case 'ag-view':S.agView=el.dataset.v;renderControls();render();break;
     case 'gcal-sync':gcalReconcile(null,true);break;
     case 'ag-csv':baixar('agenda-fabrica'+(S.marca.nome?'-'+slug(S.marca.nome):'')+'.csv',agendaCSV(eventos({semFin:true})));break;
@@ -2768,25 +2814,78 @@ function evChip(e){
 }
 function agendaControls(){
   return '<div class="bar agbar"><div class="seg" role="group" aria-label="Visão">'+
-    '<button class="btn sm" data-action="ag-view" data-v="semana" aria-pressed="'+(S.agView==='semana')+'">Semana</button>'+
+    '<button class="btn sm" data-action="ag-view" data-v="mes" aria-pressed="'+(S.agView!=='cronograma')+'">Mês</button>'+
     '<button class="btn sm" data-action="ag-view" data-v="cronograma" aria-pressed="'+(S.agView==='cronograma')+'">Cronograma</button></div>'+
-    '<button class="btn sm" data-action="ag-prev">‹ Anterior</button><button class="btn sm" data-action="ag-hoje">Hoje</button><button class="btn sm" data-action="ag-next">Próxima ›</button>'+
+    '<button class="btn sm" data-action="ag-prev">‹ Anterior</button><button class="btn sm" data-action="ag-hoje">Hoje</button><button class="btn sm" data-action="ag-next">'+(S.agView==='cronograma'?'Próxima ›':'Próximo ›')+'</button>'+
     (podeAgenda()?'<button class="btn sm primary" data-action="comp-novo">Novo compromisso</button>':'')+
     (S.downloads&&!window.KL_CAMPO?'<button class="btn sm" data-action="ag-csv">Baixar agenda (.csv)</button>':'')+
     (modOn('gcal')&&S.mcp&&S.canWrite?'<button class="btn sm" data-action="gcal-sync"'+(S.gcalRun?' disabled':'')+'>'+(S.gcalRun?'Sincronizando…':'Sincronizar Google Agenda')+'</button>':'')+'</div>';
 }
-function viewAgenda(){return S.agView==='cronograma'?viewGantt():viewSemana()}
-function viewSemana(){
-  var ini=weekIni(S.semana),fim=isoAdd(ini,6),ev=eventos({semFin:!!window.KL_CAMPO}),hoje=todayISO();
-  var h='<div class="ag-range">'+fmtCurto(ini)+' a '+fmtCurto(fim)+' de '+parseISO(fim).getFullYear()+'</div><div class="week">';
-  for(var i=0;i<7;i++){
-    var iso=isoAdd(ini,i),d=parseISO(iso),dow=d.getDay();
-    var list=ev.filter(function(e){return e.ini<=iso&&iso<=e.fim}).sort(ordEv);
-    var add=podeAgenda()?'<button type="button" class="day-add" data-action="comp-novo" data-d="'+iso+'" title="Novo compromisso" aria-label="Novo compromisso em '+fmtDate(iso).slice(0,5)+'">+</button>':'';
-    h+='<div class="day'+(iso===hoje?' today':'')+(dow===0?' off':'')+'"><div class="day-h"><span>'+DOW[dow]+'</span>'+add+'<b>'+d.getDate()+'</b></div>'+list.map(evChip).join('')+'</div>';
+function viewAgenda(){return S.agView==='cronograma'?viewGantt():viewMes()}
+// ----- agenda do mês (pedido do Felipe, 30/11/2026, no molde do app da cerimonialista) -----
+// Calendário de segunda a domingo com pontinhos nas cores da legenda (no computador, até 2 nomes no dia), painel do dia
+// tocado e lista corrida: no mês atual, de hoje até hoje+29; em outro mês, o mês inteiro. Item de vários dias (produção,
+// instalação longa, compromisso sem horário) tem pontinho em todos os dias, mas aparece uma vez só na lista: no dia em
+// que começa, com "até", ou no primeiro dia da lista, com "desde", se já tinha começado.
+var MES_LONGO=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+function mesIni(off){var d=parseISO(todayISO());d.setDate(1);d.setMonth(d.getMonth()+off);return toISO(d)}
+function mesFim(ini){var d=parseISO(ini);return toISO(new Date(d.getFullYear(),d.getMonth()+1,0))}
+function temTipo(t){return (S.compromissos||[]).some(function(c){return c.tipo===t})}
+// cor de cada item (a mesma da legenda); x = desmarcado (aparece apagado e riscado)
+function corEv(e){if(e.kind==='comp')return {manual:'comp',visita_tecnica:'vis',assistencia:'assist'}[e.c.tipo]||'comp';return e.kind==='pg'&&e.bad?'bad':e.kind}
+function nomeEv(e){if(e.kind==='comp')return (e.c.hora?e.c.hora+' ':'')+e.c.titulo;return (e.kind==='inst'&&e.hora?e.hora+' ':'')+e.p.nome}
+function evX(e){return e.kind==='comp'&&!!e.c.cancelado}
+// cartãozinho com o período, para item de vários dias
+function evChipPer(e,per){var h=evChip(e);return per?h.replace(/<\/button>$/,'<span class="ev-per">'+esc(per)+'</span></button>'):h}
+function diaMes(iso){var d=parseISO(iso);return d.getDate()+' '+MES[d.getMonth()]}
+function agDia(iso){
+  var ini=mesIni(S.mes),fim=mesFim(ini);
+  if(iso<ini||iso>fim){S.mes+=iso<ini?-1:1;S.diaSel=iso}else S.diaSel=S.diaSel===iso?'':iso;
+  render();
+  var x=$('#ag-dia');if(x&&x.getBoundingClientRect().top>innerHeight-80)x.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function viewMes(){
+  var ev=eventos({semFin:!!window.KL_CAMPO}),hoje=todayISO(),mIni=mesIni(S.mes),mFim=mesFim(mIni),md=parseISO(mIni);
+  var gIni=isoAdd(mIni,-((md.getDay()+6)%7)),nDias=Math.ceil((diasEntre(gIni,mFim)+1)/7)*7,gFim=isoAdd(gIni,nDias-1);
+  if(S.diaSel&&(S.diaSel<gIni||S.diaSel>gFim))S.diaSel='';
+  function doDia(iso){return ev.filter(function(e){return e.ini<=iso&&iso<=e.fim}).sort(ordEv)}
+  var h='<div class="ag-range">'+MES_LONGO[md.getMonth()].replace(/^./,function(x){return x.toUpperCase()})+' de '+md.getFullYear()+'</div>'+
+    '<div class="cal"><div class="cal-sem" aria-hidden="true">'+['seg','ter','qua','qui','sex','sáb','dom'].map(function(x){return '<span>'+x+'</span>'}).join('')+'</div><div class="cal-grade">';
+  for(var i=0;i<nDias;i++){
+    var iso=isoAdd(gIni,i),l=doDia(iso),cores={},pts='';
+    l.forEach(function(e){var c=corEv(e),x=evX(e);if(!(c in cores)||cores[c])cores[c]=x});
+    Object.keys(cores).forEach(function(c){pts+='<i class="pt c-'+c+(cores[c]?' x':'')+'"></i>'});
+    h+='<button type="button" class="cal-dia'+(iso<mIni||iso>mFim?' fora':'')+(iso===hoje?' hoje':'')+(iso===S.diaSel?' sel':'')+(l.length?' tem':'')+'" data-action="ag-dia" data-d="'+iso+'" aria-label="'+esc(fmtDate(iso)+(l.length?', '+l.length+(l.length===1?' item':' itens'):''))+'"'+(iso===S.diaSel?' aria-pressed="true"':'')+'>'+
+      '<b>'+parseISO(iso).getDate()+'</b>'+(pts?'<span class="pts">'+pts+'</span>':'')+
+      (l.length?'<span class="cal-tit">'+l.slice(0,2).map(function(e){return '<em class="c-'+corEv(e)+(evX(e)?' x':'')+'">'+esc(nomeEv(e))+'</em>'}).join('')+(l.length>2?'<em class="mais">+'+(l.length-2)+'</em>':'')+'</span>':'')+
+      '</button>';
   }
-  h+='</div>'+semData()+'<div class="legend"><span><i style="background:var(--prod-bar)"></i>Produção</span><span><i style="background:var(--inst-bar)"></i>Instalação</span><span><i style="background:var(--fin-bar)"></i>Entrega prevista</span>'+(window.KL_CAMPO?'':'<span><i style="background:var(--ink-2)"></i>Compromisso</span>')+(modOn('financeiro')&&!window.KL_CAMPO?'<span><i style="background:var(--orc-bar)"></i>Parcela a receber</span><span><i style="background:var(--bad)"></i>Parcela vencida</span>':'')+'</div>';
-  return h;
+  h+='</div></div><div class="legend"><span><i class="pt-l c-prod"></i>Produção</span><span><i class="pt-l c-inst"></i>Instalação</span><span><i class="pt-l c-ent"></i>Entrega prevista</span>'+(window.KL_CAMPO?'':'<span><i class="pt-l c-comp"></i>Compromisso</span>'+(temTipo('visita_tecnica')?'<span><i class="pt-l c-vis"></i>Visita técnica</span>':'')+(temTipo('assistencia')?'<span><i class="pt-l c-assist"></i>Assistência</span>':''))+(modOn('financeiro')&&!window.KL_CAMPO?'<span><i class="pt-l c-pg"></i>Parcela a receber</span><span><i class="pt-l c-bad"></i>Parcela vencida</span>':'')+'</div>';
+  // painel do dia tocado
+  if(S.diaSel){
+    var ds=S.diaSel,ld=doDia(ds);
+    h+='<section class="ag-dia" id="ag-dia"><div class="ag-dia-h"><h3>'+DOW[parseISO(ds).getDay()]+', '+diaMes(ds)+'</h3>'+(podeAgenda()?'<button type="button" class="btn sm primary" data-action="comp-novo" data-d="'+ds+'">Novo compromisso</button>':'')+
+      '<button type="button" class="btn sm" data-action="ag-dia-fechar">Fechar</button></div>'+
+      (ld.length?'<div class="ag-dia-l">'+ld.map(function(e){return evChipPer(e,e.fim>e.ini?'de '+diaMes(e.ini)+' a '+diaMes(e.fim):'')}).join('')+'</div>':'<div class="sec-empty">Nada neste dia.</div>')+'</section>';
+  }
+  // lista corrida
+  var lIni=S.mes===0?hoje:mIni,lFim=S.mes===0?isoAdd(hoje,29):mFim;
+  var lc=ev.filter(function(e){return e.ini<=lFim&&e.fim>=lIni}).map(function(e){return {e:e,d:e.ini<lIni?lIni:e.ini}})
+    .sort(function(a,b){return a.d.localeCompare(b.d)||ordEv(a.e,b.e)});
+  var corpo='',ult='';
+  lc.forEach(function(x){
+    if(x.d!==ult){
+      if(ult)corpo+='</div></div>';
+      ult=x.d;var dd=parseISO(x.d),dif=diasEntre(hoje,x.d);
+      corpo+='<div class="lc-dia'+(x.d===hoje?' hoje':'')+'"><div class="lc-data"><b>'+dd.getDate()+'</b><span>'+MES[dd.getMonth()]+'</span></div><div class="lc-itens"><p class="lc-rot">'+DOW[dd.getDay()]+(dif===0?' · hoje':dif===1?' · amanhã':dif>1&&dif<7?' · em '+dif+' dias':'')+'</p>';
+    }
+    var e=x.e,per=e.fim>e.ini?(e.ini<lIni?'desde '+diaMes(e.ini)+', ':'')+'até '+diaMes(e.fim):'';
+    corpo+=evChipPer(e,per);
+  });
+  if(ult)corpo+='</div></div>';
+  h+='<section class="p-sec"><h3>'+(S.mes===0?'Próximos compromissos <span class="small">próximos 30 dias</span>':'Tudo de '+MES_LONGO[md.getMonth()]+' de '+md.getFullYear())+'</h3>'+
+    (corpo?'<div class="lc">'+corpo+'</div>':'<div class="sec-empty">'+(S.mes===0?'Nada marcado nos próximos 30 dias.':'Nada marcado neste mês.')+'</div>')+'</section>';
+  return h+semData();
 }
 function semData(){
   var L=S.projetos.filter(function(p){return (p.status==='producao'&&!(p.inicioProducao&&p.fimProducao))||(p.status==='instalacao'&&!p.instalacaoEm)});
@@ -3721,6 +3820,54 @@ function nfeSalvar(el){
   });
 }
 
+/* ---------- novidades do sistema ---------- */
+// Caixa ao entrar com o que melhorou ou foi corrigido desde a última vez (pedido do Felipe, 30/11/2026, como no app da
+// cerimonialista). A lista vem do servidor (servidor/novidades-sistema-lista.js). "Entendi" marca como visto e não volta;
+// "Ver depois" (ou fechar) deixa para a próxima entrada. Na nuvem vale por login; no computador do servidor, um registro
+// para o escritório; no celular do marceneiro, o próprio aparelho guarda o que já viu. Não abre por cima de outra janela:
+// espera ela fechar. Na demonstração não aparece.
+var NOV_VIS=4,NOV_LS='kl_novidades_vistas';
+S.novMostrou=false;S.novLista=null;
+function novLocalAte(){try{return Number(localStorage.getItem(NOV_LS))||0}catch(e){return 0}}
+function novidadesSistema(){
+  if(S.novMostrou||S.novPedido||!window.KlNet||!window.KlNet.api||window.KlNet.danfe)return;
+  S.novPedido=true;
+  window.KlNet.api('GET','/api/novidades-sistema').then(function(r){
+    if(!r||r.status!==200||!r.json||!Array.isArray(r.json.novidades)){S.novPedido=false;return}
+    var L=r.json.novidades,a=r.json.noAparelho?novLocalAte():0;
+    S.novLista={itens:L.filter(function(x){return x.id>a}),noAparelho:!!r.json.noAparelho,nome:r.json.nome||''};
+    novAbrir(0);
+  },function(){S.novPedido=false});
+}
+function novAbrir(tent){
+  var n=S.novLista;
+  if(S.novMostrou||!n||!n.itens.length)return;
+  if($('#modal').innerHTML||S.booting){if(tent<40)setTimeout(function(){novAbrir(tent+1)},3000);return}
+  S.novMostrou=true;
+  var L=n.itens;
+  function li(x){return '<li><span class="nov-dia">'+fmtDate(x.data).slice(0,5)+'</span><div><b>'+esc(x.titulo)+'</b><p>'+esc(x.texto)+'</p></div></li>'}
+  openModal('<div class="nov-caixa" aria-labelledby="nov-tit"><span class="nov-icone" aria-hidden="true">✦</span><h2 id="nov-tit">Novidades do sistema</h2>'+
+    '<p class="lead">'+(n.nome?esc(n.nome)+', ':'')+(L.length===1?(n.nome?'esta melhoria chegou':'Esta melhoria chegou'):(n.nome?'estas ':'Estas ')+L.length+' melhorias chegaram')+' desde a última vez que você viu:</p>'+
+    '<ul class="nov-lista">'+L.slice(0,NOV_VIS).map(li).join('')+'</ul>'+
+    (L.length>NOV_VIS?'<ul class="nov-lista" id="nov-mais" hidden>'+L.slice(NOV_VIS).map(li).join('')+'</ul><button type="button" class="btn sm" data-action="nov-mais" style="margin-top:10px">Ver mais '+(L.length-NOV_VIS)+(L.length-NOV_VIS===1?' novidade':' novidades')+'</button>':'')+
+    '<p class="nov-erro" role="alert" hidden></p>'+
+    '<div class="actions"><button type="button" class="btn" data-action="nov-depois">Ver depois</button><span class="sp"></span><button type="button" class="btn primary" data-action="nov-ok" data-ate="'+Math.max.apply(null,L.map(function(x){return x.id}))+'">Entendi</button></div></div>');
+  var ok=$('#modal [data-action="nov-ok"]');if(ok)ok.focus();
+}
+function novEntendi(el){
+  var n=S.novLista,ate=Number(el.dataset.ate)||0,dep=$('#modal [data-action="nov-depois"]'),er=$('#modal .nov-erro');
+  if(n&&n.noAparelho){try{localStorage.setItem(NOV_LS,String(Math.max(ate,novLocalAte())))}catch(e){}closeModal();return}
+  el.disabled=true;if(dep)dep.disabled=true;if(er)er.hidden=true;el.textContent='Salvando…';
+  window.KlNet.api('POST','/api/novidades-sistema/vistas',{ate:ate}).then(function(r){
+    if(r&&r.status===200){closeModal();return}
+    throw new Error(r&&r.json&&r.json.mensagem||'');
+  }).catch(function(e){
+    if(!el.isConnected)return;
+    el.disabled=false;if(dep)dep.disabled=false;el.textContent='Entendi';
+    if(er){er.textContent=((e&&e.message)||'Não deu para salvar.')+' Tente de novo.';er.hidden=false}
+  });
+}
+
 /* ---------- inicialização ---------- */
 function sub(nome){
   db.collection(nome).onSnapshot(function(snap){
@@ -3754,6 +3901,7 @@ async function init(){
   try{S.mcp=c&&c.use?await c.use('mcp'):null}catch(e){S.mcp=null}
   S.booting=false;
   renderControls();
+  setTimeout(novidadesSistema,800);
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
   if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');avisosServidor()}

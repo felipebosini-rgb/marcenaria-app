@@ -1,0 +1,39 @@
+'use strict';
+/*
+ * NOVIDADES DO SISTEMA: o que melhorou ou foi corrigido no programa (pedido do Felipe, 30/11/2026).
+ * Cada novidade aparece UMA vez para cada pessoa, numa caixa ao entrar. "Entendi" marca como vista.
+ *
+ * COMO ACRESCENTAR (a cada PR com melhoria ou correção que alguém vá notar):
+ *   1. Copie a última entrada e cole embaixo dela.
+ *   2. id: o número seguinte (nunca reaproveite nem mude um id que já foi para o ar).
+ *   3. data: o dia em que vai para o ar, no formato 'AAAA-MM-DD' (nunca antes da data da entrada de cima).
+ *   4. para: 'todos', 'escritorio' (quem usa o escritório), 'admin' (só administradores) ou 'campo' (só o celular do
+ *      marceneiro). Se o texto muda conforme quem lê, faça duas entradas.
+ *   5. titulo: até 60 letras. texto: até 280 letras, em português simples, dizendo o que a pessoa ganha.
+ *      Nada de termos técnicos, nome de arquivo ou número de PR.
+ * Mudança só de bastidor (servidor, backup, instalação) não entra aqui.
+ * Quem acabou de ganhar acesso só vê as novidades do dia em que a conta foi criada em diante.
+ * O teste `node tools/teste-novidades-sistema.js` confere esta lista (ids em ordem, datas, tamanhos).
+ */
+module.exports = [
+  { id: 1, data: '2026-11-10', para: 'admin', titulo: 'A sua marca no sistema',
+    texto: 'Em Configurações → Empresa você cadastra os dados da marcenaria e coloca a sua logo, que aparece no alto da tela.' },
+  { id: 2, data: '2026-11-10', para: 'admin', titulo: 'Nota fiscal para qualquer estado',
+    texto: 'A nota fiscal do móvel sai pelo provedor (Focus NFe ou Nuvem Fiscal), para empresa de qualquer estado, com os impostos do Simples Nacional.' },
+  { id: 3, data: '2026-11-10', para: 'escritorio', titulo: 'Compromissos na agenda',
+    texto: 'Agora dá para marcar visitas, medições, reuniões e feriados direto na agenda, com horário, cliente e endereço.' },
+  { id: 4, data: '2026-11-16', para: 'admin', titulo: 'Custo do móvel mais completo',
+    texto: 'O custo do projeto passa a somar mão de obra por hora, despesas fixas e RT, e mostra como o preço foi composto.' },
+  { id: 5, data: '2026-11-24', para: 'admin', titulo: 'Perfis e permissões por pessoa',
+    texto: 'Em Configurações você cria perfis com as permissões de cada função e, se precisar, dá ou tira uma permissão de uma pessoa sem mudar o perfil dela.' },
+  { id: 6, data: '2026-11-24', para: 'todos', titulo: 'Celular mais firme',
+    texto: 'No celular a página não escorrega mais para o lado: tabelas, agenda e cronograma rolam dentro do próprio quadro.' },
+  { id: 7, data: '2026-11-24', para: 'escritorio', titulo: 'Ver a senha digitada',
+    texto: 'O botão de olho ao lado da senha mostra ou esconde o que você digitou, ao entrar e ao trocar a senha.' },
+  { id: 8, data: '2026-11-27', para: 'escritorio', titulo: 'Atendente do WhatsApp',
+    texto: 'Uma atendente com inteligência artificial responde os clientes no WhatsApp, registra pedidos de orçamento e propõe visitas técnicas, que só entram na agenda depois de aprovadas pela equipe.' },
+  { id: 9, data: '2026-11-30', para: 'todos', titulo: 'Agenda em calendário do mês',
+    texto: 'A agenda agora mostra o mês inteiro, com pontinhos coloridos nos dias que têm produção, instalação ou compromisso. Clique ou toque num dia para ver o que tem nele. Logo abaixo ficam os próximos 30 dias, em lista.' },
+  { id: 10, data: '2026-11-30', para: 'todos', titulo: 'Novidades do sistema',
+    texto: 'Toda melhoria ou correção nova vai aparecer nesta caixa, uma vez, quando você entrar.' },
+];
