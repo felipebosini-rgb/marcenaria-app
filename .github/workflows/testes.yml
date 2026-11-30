@@ -50,6 +50,7 @@ jobs:
           node tools/teste-whatsapp-atendente.js
           node tools/teste-whatsapp-questionario.js
           node tools/teste-whatsapp-visita.js
+          node tools/teste-whatsapp-telas.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm

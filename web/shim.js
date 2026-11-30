@@ -7,10 +7,11 @@
 (function () {
   'use strict';
   var APP = !!window.KlApp;                  // dentro do app Android
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos'];
+  // WhatsApp (só na nuvem; o servidor manda só o que o perfil vê): contatos, conversas, pedidos de orçamento e aprovações
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -304,7 +305,7 @@
     return true;
   }
   function aplicarOp(o) {
-    if (temPendente(o.coll, o.id)) return;
+    if (!st.cache[o.coll] || temPendente(o.coll, o.id)) return; // coleção que esta tela não guarda
     if (o.doc == null) delete st.cache[o.coll][o.id]; else st.cache[o.coll][o.id] = o.doc;
   }
   async function buscar() {
@@ -623,7 +624,7 @@
     }
     if (st.temCache) { st.pronto = true; notificar(); }
     // a tela precisa saber se o servidor está na nuvem (login, backup, textos)
-    if (!APP) net('GET', '/api/ping').then(function (r) { if (r.json && r.json.nuvem) window.KL_NUVEM = true; if (r.json && r.json.versao) versaoServidor(r.json.versao); }, function () { });
+    if (!APP) net('GET', '/api/ping').then(function (r) { if (r.json && r.json.nuvem && !window.KL_NUVEM) { window.KL_NUVEM = true; try { window.dispatchEvent(new Event('kl-nuvem')); } catch (e) { } } if (r.json && r.json.versao) versaoServidor(r.json.versao); }, function () { });
     function inicia() { pill(); tick(true); setInterval(function () { tick(); }, 3000); }
     if (document.body) inicia(); else document.addEventListener('DOMContentLoaded', inicia);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(true); });
