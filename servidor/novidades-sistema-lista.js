@@ -38,8 +38,8 @@ module.exports = [
     texto: 'Toda melhoria ou correção nova vai aparecer nesta caixa, uma vez, quando você entrar.' },
   { id: 11, data: '2026-11-30', para: 'escritorio', titulo: 'Conversas do WhatsApp no sistema',
     texto: 'No sistema na nuvem, a aba WhatsApp mostra as conversas da atendente, com fotos e áudios já escritos. Você assume, responde pelo sistema e decide ali mesmo as visitas que ela pediu.' },
-  { id: 13, data: '2026-11-30', para: 'todos', titulo: 'Nova tela de abertura',
+  { id: 12, data: '2026-11-30', para: 'todos', titulo: 'Nova tela de abertura',
     texto: 'Ao abrir o sistema aparece a tela de abertura do Marceneiro.App enquanto tudo carrega. Ela some sozinha em um ou dois segundos.' },
-  { id: 14, data: '2026-11-30', para: 'admin', titulo: 'Logo do Marceneiro.App no menu',
+  { id: 13, data: '2026-11-30', para: 'admin', titulo: 'Logo do Marceneiro.App no menu',
     texto: 'Enquanto a sua marcenaria não envia a própria logo em Configurações → Empresa, o alto do menu mostra a logo do Marceneiro.App. Enviou a logo, ela toma o lugar.' },
 ];
