@@ -1081,6 +1081,32 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { ok: true, conversa: whatsapp.definirEstado(String(m.id || ''), String(m.estado || ''), req.usuario ? req.usuario.usuario : 'escritorio') });
           } catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
         }
+        // tela das conversas (bloco E): ler a conversa, responder pelo app e ver a mídia: quem atende (whatsapp.atender)
+        if (p === '/api/whatsapp/conversa' || p === '/api/whatsapp/responder' || p.startsWith('/api/whatsapp/midia/')) {
+          if (!perms.has('whatsapp.atender')) return semPermissao('Seu perfil não atende as conversas do WhatsApp.');
+          try {
+            if (p === '/api/whatsapp/conversa' && req.method === 'GET') return json(res, 200, whatsapp.conversaApp(String(url.searchParams.get('id') || ''), url.searchParams.get('lida') === '1'));
+            if (p === '/api/whatsapp/responder' && req.method === 'POST') {
+              const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
+              const r = await whatsapp.responderApp(String(m.id || ''), m.texto, req.usuario ? req.usuario.usuario : 'escritorio');
+              return json(res, 200, { ok: true, metaId: r.metaId });
+            }
+            if (p.startsWith('/api/whatsapp/midia/') && req.method === 'GET') {
+              const nome = p.slice('/api/whatsapp/midia/'.length), arq = whatsapp.arquivoMidia(nome);
+              if (!arq) return json(res, 404, { erro: 'nao_encontrado' });
+              const ext = path.extname(arq).slice(1);
+              const tipo = ({ ogg: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', amr: 'audio/amr', mp4: 'video/mp4', '3gp': 'video/3gpp' })[ext] || TIPO_ARQUIVO[ext] || 'application/octet-stream';
+              res.writeHead(200, {
+                // foto, áudio e vídeo abrem na tela; documento (PDF e outros) é baixado
+                'Content-Type': tipo, 'Content-Length': fs.statSync(arq).size, 'Content-Disposition': /^(image|audio|video)\//.test(tipo) ? 'inline' : 'attachment; filename="' + nome + '"', 'Cache-Control': 'private, max-age=86400',
+                // o que a pessoa mandou nunca roda como página
+                'Content-Security-Policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+              });
+              return fs.createReadStream(arq).pipe(res);
+            }
+            return json(res, 404, { erro: 'rota' });
+          } catch (e) { if (e instanceof cobranca.ErroCobranca) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+        }
         // pedidos de aprovação da atendente (visita, desmarcar visita, virar projeto) e o pedido de orçamento virar projeto:
         // quem aprova (whatsapp.aprovar), pelo app. A primeira resposta vale (a mesma regra dos botões no WhatsApp).
         if ((p === '/api/whatsapp/aprovacao' || p === '/api/whatsapp/solicitacao') && req.method === 'POST') {

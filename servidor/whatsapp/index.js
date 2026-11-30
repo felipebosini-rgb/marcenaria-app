@@ -91,12 +91,14 @@ function criar(ctx) {
           const r = await meta.baixarMidia(conf(), it.midiaId);
           fs.writeFileSync(path.join(ctx.arquivos, it.arquivo), r.buffer);
           msgs.status({ metaId: it.metaId, status: 'midia_ok', arquivo: it.arquivo, bytes: r.buffer.length });
+          mexeu([it.idV]);
           if (it.tipo === 'audio') await transcrever(it, r.buffer);
         } catch (e) {
           it.tentativas = (it.tentativas || 0) + 1;
           if (it.tentativas < 3 && !(e instanceof ErroCobranca && e.codigo === 'grande')) setTimeout(() => { fila.push(it); baixarFilaSeguro(); }, (ctx.teste ? 200 : 30000) * it.tentativas).unref();
           else {
             try { msgs.status({ metaId: it.metaId, status: 'midia_erro', erro: { texto: String(e.message || e).slice(0, 300) } }); } catch (e2) { console.error('WhatsApp: não consegui registrar a falha da mídia:', e2.message); }
+            mexeu([it.idV]);
             if (it.tipo === 'audio') fimAudio(it, null, 'não baixou');
           }
         }
@@ -112,7 +114,14 @@ function criar(ctx) {
   function fimAudio(it, texto, erro) {
     try { msgs.status(texto != null ? { metaId: it.metaId, status: 'transcricao', texto } : { metaId: it.metaId, status: 'transcricao_erro', erro: { texto: erro } }); }
     catch (e) { console.error('WhatsApp: não consegui registrar a transcrição:', e.message); }
+    mexeu([it.idV]);
     if (it.conversa) atendente.agendar(it.conversa);
+  }
+  // a mídia baixou, a transcrição chegou ou a Meta mandou "entregue/lida": a tela com a conversa aberta recarrega (bloco E)
+  function mexeu(ids) {
+    const ops = [...new Set(ids)].filter((id) => id && ctx.db.cols.conversas[id]).map((id) => ({ op: 'update', coll: 'conversas', id, data: { msgsEm: new Date().toISOString() } }));
+    if (!ops.length) return;
+    try { ctx.aplicarVarios(ops); } catch (e) { console.error('WhatsApp: não consegui marcar a conversa para a tela:', e.message); }
   }
   const baixarFilaSeguro = () => { baixarFila().catch((e) => console.error('WhatsApp: erro ao baixar mídia:', e.message)); };
 
@@ -153,25 +162,32 @@ function criar(ctx) {
       msgs.registrar({ conversa: idV, dir: 'entrada', autor: 'contato', numero, nome: m.nome, tipo: m.tipo, texto: textoReg, midia, resposta: m.resposta, respondeA: m.respondeA, metaId: m.id, em: m.em, chegouEm: new Date().toISOString(), questionario: doQuestionario || undefined, aprovacao: daAprovacao || undefined }, { lembrar: false });
       const contato = { numero, nomeWhatsapp: m.nome || (contatoAntes && contatoAntes.nomeWhatsapp) || '', tipo: quem.tipo, usuario: quem.usuario || null, clienteIds: quem.clienteIds, nomeCadastro: quem.nomeCadastro || '', situacao: (contatoAntes && contatoAntes.situacao) || 'ativo', ultimaMsgEm: m.em };
       if (!contatoAntes) contato.criadoEm = m.em;
-      const conversa = { contatoId: idC, numero, estado: (conversaAntes && conversaAntes.estado) || estadoInicial(), ultimaEntradaEm: m.em, ultimaMsgEm: m.em, previa: previa(Object.assign({}, m, { texto: textoReg })), naoLidas: ((conversaAntes && conversaAntes.naoLidas) || 0) + 1 };
+      // conversa encerrada (bloco E): a mensagem nova reabre, como uma conversa nova
+      const reabre = !!(conversaAntes && conversaAntes.estado === 'encerrada');
+      const conversa = { contatoId: idC, numero, estado: conversaAntes && conversaAntes.estado && !reabre ? conversaAntes.estado : estadoInicial(), ultimaEntradaEm: m.em, ultimaMsgEm: m.em, previa: previa(Object.assign({}, m, { texto: textoReg })), naoLidas: ((conversaAntes && conversaAntes.naoLidas) || 0) + 1 };
+      // reaberta: começa limpa (o motivo de ter passado para a equipe e quem encerrou eram da conversa anterior)
+      if (reabre) Object.assign(conversa, { passadaMotivo: null, passadaEm: null, passadaArea: null, encerradaPor: null, encerradaEm: null, reabertaEm: m.em });
       if (!conversaAntes) conversa.criadaEm = m.em;
       ctx.aplicarVarios([{ op: 'update', coll: 'contatosWhatsapp', id: idC, data: contato }, { op: 'update', coll: 'conversas', id: idV, data: conversa }]);
       msgs.lembrar(m.id);
-      if (midia) { fila.push({ metaId: m.id, midiaId: midia.id, arquivo: midia.arquivo, tipo: m.tipo, mime: midia.mime, conversa: doQuestionario ? null : idV }); }
+      if (midia) { fila.push({ metaId: m.id, midiaId: midia.id, arquivo: midia.arquivo, tipo: m.tipo, mime: midia.mime, conversa: doQuestionario ? null : idV, idV }); }
       if (doQuestionario) paraQuestionario.push({ numero, m, quem });
       else if (daAprovacao) paraAprovacao.push({ numero, m, quem });
       else if (m.tipo !== 'audio') responder.add(idV); // áudio: depois da transcrição
       if (quem.tipo === 'equipe') equipeEscreveu.set(numero, quem);
       novas++;
     }
+    const comStatus = [];
     for (const st of ev.status) {
       if (st.numeroId && w.numeroId && st.numeroId !== w.numeroId) continue;
       msgs.status({ metaId: st.id, status: st.status, erro: st.erro || undefined, em: st.em });
+      if (st.para) comStatus.push(idConversa(st.para));
       if (st.status === 'failed' && st.para) {
         const idV = idConversa(st.para);
         if (ctx.db.cols.conversas[idV]) ctx.aplicarVarios([{ op: 'update', coll: 'conversas', id: idV, data: { ultimoErro: { em: st.em, texto: (st.erro && st.erro.texto) || 'Não entregue', codigo: (st.erro && st.erro.codigo) || null } } }]);
       }
     }
+    mexeu(comStatus);
     if (novas || ev.status.length) avisoEm = new Date().toISOString();
     if (fila.length) setImmediate(baixarFilaSeguro);
     for (const idV of responder) atendente.agendar(idV);
@@ -340,14 +356,51 @@ function criar(ctx) {
   }
 
   // uma pessoa assume a conversa (a atendente para) ou devolve para a atendente (responde a partir da próxima mensagem)
+  // encerrada (bloco E): ninguém responde; a próxima mensagem da pessoa reabre
   function definirEstado(conversaId, estado, usuario) {
     const conv = ctx.db.cols.conversas[conversaId];
     if (!conv) throw new ErroCobranca('nao_encontrado', 'Conversa não encontrada.', 404);
-    if (!['ia', 'humano'].includes(estado)) throw new ErroCobranca('estado', 'Estado inválido.', 422);
+    if (!['ia', 'humano', 'encerrada'].includes(estado)) throw new ErroCobranca('estado', 'Estado inválido.', 422);
     if (estado === 'ia' && !atendente.pronta()) throw new ErroCobranca('desligada', 'A atendente está desligada em Configurações › WhatsApp.', 409);
     const agora = new Date().toISOString();
-    ctx.aplicarVarios([{ op: 'update', coll: 'conversas', id: conversaId, data: estado === 'humano' ? { estado, assumidaPor: usuario || '', assumidaEm: agora } : { estado, devolvidaPor: usuario || '', devolvidaEm: agora } }]);
+    const data = estado === 'humano' ? { estado, assumidaPor: usuario || '', assumidaEm: agora } : estado === 'ia' ? { estado, devolvidaPor: usuario || '', devolvidaEm: agora } : { estado, encerradaPor: usuario || '', encerradaEm: agora, naoLidas: 0 };
+    ctx.aplicarVarios([{ op: 'update', coll: 'conversas', id: conversaId, data }]);
     return ctx.db.cols.conversas[conversaId];
+  }
+
+  // ---------- tela das conversas (bloco E) ----------
+  // as mensagens de uma conversa, como a tela mostra (só o que a pessoa que atende precisa ver); marca como lida
+  function conversaApp(conversaId, marcarLida) {
+    const conv = ctx.db.cols.conversas[conversaId];
+    if (!conv) throw new ErroCobranca('nao_encontrado', 'Conversa não encontrada.', 404);
+    const L = msgs.daConversa(conversaId, { limite: 300, meses: 12 }).map((m) => ({
+      id: m.id, dir: m.dir, autor: m.autor || '', tipo: m.tipo || 'texto', texto: m.texto || '', em: m.chegouEm || m.em,
+      midia: m.midia ? { arquivo: m.midia.arquivo || '', mime: m.midia.mime || '', nome: m.midia.nome || '' } : undefined,
+      midiaOk: m.midiaOk, transcricao: m.transcricao, transcricaoErro: m.transcricaoErro || undefined,
+      status: m.status || undefined, erro: m.erroEnvio ? String(m.erroEnvio.texto || m.erroEnvio.codigo || 'erro') : undefined,
+      botoes: Array.isArray(m.botoes) ? m.botoes.map((b) => b.titulo) : undefined,
+      config: m.questionario || m.aprovacao || m.autor === 'questionario' ? true : undefined,
+    }));
+    if (marcarLida && conv.naoLidas) ctx.aplicarVarios([{ op: 'update', coll: 'conversas', id: conversaId, data: { naoLidas: 0 } }]);
+    return { conversa: Object.assign({ id: conversaId }, ctx.db.cols.conversas[conversaId]), mensagens: L, janelaAberta: !!(conv.ultimaEntradaEm && Date.now() - Date.parse(conv.ultimaEntradaEm) < JANELA) };
+  }
+  // resposta escrita no app por uma pessoa: a conversa passa para ela (a atendente não responde por cima)
+  async function responderApp(conversaId, texto, usuario) {
+    const conv = ctx.db.cols.conversas[conversaId];
+    if (!conv) throw new ErroCobranca('nao_encontrado', 'Conversa não encontrada.', 404);
+    const tx = String(texto == null ? '' : texto).replace(/\r\n?/g, '\n').trim();
+    if (!tx) throw new ErroCobranca('texto', 'Escreva a mensagem.', 422);
+    if (tx.length > 4000) throw new ErroCobranca('texto', 'Mensagem longa demais (até 4.000 letras).', 422);
+    // assume antes de enviar: a atendente confere o estado antes de mandar e não responde por cima enquanto a Meta demora.
+    // Se o envio falhar (fora das 24 h, número inválido), a conversa continua com quem tentou responder.
+    if (ctx.db.cols.conversas[conversaId].estado !== 'humano') ctx.aplicarVarios([{ op: 'update', coll: 'conversas', id: conversaId, data: { estado: 'humano', assumidaPor: usuario || '', assumidaEm: new Date().toISOString() } }]);
+    return enviar(conv.numero, { texto: tx }, 'humano:' + (usuario || 'escritorio'));
+  }
+  // foto, áudio ou documento de uma conversa (nome gerado aqui: wa- + 16 letras); null se não existe
+  function arquivoMidia(nome) {
+    if (!/^wa-[a-f0-9]{16}\.[a-z0-9]{2,4}$/.test(String(nome || ''))) return null;
+    const f = path.join(ctx.arquivos, nome);
+    return fs.existsSync(f) ? f : null;
   }
 
   atendente = atendenteMod.criar({
@@ -380,7 +433,7 @@ function criar(ctx) {
   // ao ligar: o que ficou sem resposta (servidor religado no meio) volta para a fila
   setTimeout(() => { try { const n = atendente.retomar(); if (n) console.log('Atendente: ' + n + ' conversa(s) conferida(s) ao ligar.'); } catch (e) { console.error('Atendente: não consegui retomar as conversas:', e.message); } }, teste.esperaMs != null ? 300 : 5000).unref();
 
-  return { receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, atendente, questionario, aprovacoes, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
+  return { receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, conversaApp, responderApp, arquivoMidia, atendente, questionario, aprovacoes, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
 }
 
 module.exports = { criar, idContato, idConversa, extDe, JANELA };

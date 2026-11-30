@@ -36,4 +36,6 @@ module.exports = [
     texto: 'A agenda agora mostra o mês inteiro, com pontinhos coloridos nos dias que têm produção, instalação ou compromisso. Clique ou toque num dia para ver o que tem nele. Logo abaixo ficam os próximos 30 dias, em lista.' },
   { id: 10, data: '2026-11-30', para: 'todos', titulo: 'Novidades do sistema',
     texto: 'Toda melhoria ou correção nova vai aparecer nesta caixa, uma vez, quando você entrar.' },
+  { id: 11, data: '2026-11-30', para: 'escritorio', titulo: 'Conversas do WhatsApp no sistema',
+    texto: 'No sistema na nuvem, a aba WhatsApp mostra as conversas da atendente, com fotos e áudios já escritos. Você assume, responde pelo sistema e decide ali mesmo as visitas que ela pediu.' },
 ];

@@ -182,6 +182,37 @@ ferramentas novas em `ferramentas.js` e a ligação em `index.js`.
   `aprovacaoId`, `solicitacaoId`, marcas do lembrete) só o servidor grava; desmarcar pela tela registra quem e quando.
 - **Agendador:** a cada minuto, com o WhatsApp ligado (`setInterval` no servidor).
 
+## Bloco E: as telas
+
+Plano: bloco E da fase 1. Código: a aba **WhatsApp** em `web/index.html` (`viewWhatsapp` e funções `wa*`), as rotas em
+`server.js` e `conversaApp`, `responderApp` e `arquivoMidia` em `whatsapp/index.js`.
+
+- **Aba WhatsApp** (só na nuvem): aparece para quem tem `whatsapp.atender` ou `whatsapp.aprovar`. O número ao lado soma
+  as conversas com mensagem não lida (quem atende) e os pedidos esperando decisão (quem aprova).
+- **Aguardando sua decisão** (`whatsapp.aprovar`): cada pedido da atendente com os mesmos botões do WhatsApp (as opções
+  e "Outra data" da visita, com dia e horário ali mesmo; Desmarcar e Manter; Virar projeto, Descartar e Depois), por
+  `POST /api/whatsapp/aprovacao`. Abaixo, as datas propostas que esperam a cliente responder e os pedidos de orçamento
+  ainda abertos, com Virar projeto e Descartar (`POST /api/whatsapp/solicitacao`).
+- **Conversas** (`whatsapp.atender`): lista com nome (do cadastro ou do WhatsApp), situação (Atendente, Equipe,
+  Encerrada), não lidas e a última mensagem. A conversa aberta (`GET /api/whatsapp/conversa?id=`, as últimas 300 de até 12
+  meses) mostra fotos, áudios com a transcrição, vídeos, documentos, os botões que foram mandados e se a mensagem foi
+  entregue ou lida. Abrir marca como lida (só com a aba do navegador à vista, `lida=1`); mensagem nova, foto baixada,
+  transcrição e "entregue/lida" aparecem sozinhos na conversa aberta (o servidor marca `msgsEm` na conversa).
+- **O que a atendente gravou:** em cima da conversa, o cadastro (com link), a memória que ela guardou, os pedidos de
+  orçamento e as visitas.
+- **Assumir, Devolver à atendente e Encerrar** (`POST /api/whatsapp/conversa/estado`). Encerrada: ninguém responde e a
+  próxima mensagem da pessoa reabre a conversa (com a atendente, se ela estiver ligada).
+- **Responder pelo app** (`POST /api/whatsapp/responder`, até 4.000 letras): vai como texto e fica registrada com o nome
+  de quem mandou; a conversa passa para essa pessoa antes do envio, para a atendente não responder por cima (se o envio
+  falhar, a conversa continua com ela). Passadas 24 h da última
+  mensagem da pessoa, a caixa fica travada (o WhatsApp só entrega modelo aprovado). O texto que está sendo escrito não é
+  apagado quando chega mensagem nova.
+- **Fotos e áudios** (`GET /api/whatsapp/midia/<arquivo>`, com `whatsapp.atender`): só nomes que o servidor gerou
+  (`wa-` + 16 letras), abertos no navegador (imagem, áudio, vídeo) ou baixados (o resto), com `sandbox`.
+- **Celular:** a lista ocupa a tela; ao abrir uma conversa, só ela, com o botão de voltar.
+- **Configurações › WhatsApp:** botão **Desligar atendente**, que desliga na hora sem mexer no resto (as conversas novas
+  ficam com a equipe). Número, situação do webhook, respostas do questionário e limite de gasto já estavam lá.
+
 ## Decisões técnicas
 
 - **Chamada HTTPS direta à API, sem pacote npm** (pergunta 8 do plano, decidida pelo Claude a pedido do Felipe): o
@@ -190,7 +221,9 @@ ferramentas novas em `ferramentas.js` e a ligação em `index.js`.
 - **Versão da API da Meta:** `v23.0` (`meta.js`). Trocar a constante quando a Meta anunciar o fim dela.
 - **Mensagens fora do `db.json`:** o banco inteiro vai para a memória e para cada tela; as conversas crescem sem parar.
   O banco guarda só o resumo da conversa; o texto fica no arquivo do mês, que só cresce (nunca é reescrito).
-- **Uma conversa por número**, contínua. Encerrar e reabrir chegam no bloco E.
+- **Uma conversa por número**, contínua. Encerrada (bloco E), reabre na próxima mensagem da pessoa.
+- **Mensagens da conversa pedidas na hora de abrir** (bloco E), não sincronizadas como as coleções: elas ficam nos
+  arquivos do mês, fora do banco. A lista de conversas, contatos, pedidos e aprovações vem pela sincronização normal.
 - **Chaves do Claude e da transcrição no `.env` da implantação**, não na tela: no plano, quem paga é o Marceneiro.app, não
   cada marcenaria. Nunca vão para o `config.json`, para a tela nem para o log.
 - **Transcrição pela API da OpenAI (`gpt-4o-mini-transcribe`)**, como recomendado no plano. Só `transcricao.js` conhece o
@@ -217,7 +250,7 @@ ferramentas novas em `ferramentas.js` e a ligação em `index.js`.
 - Atendente: cada resposta relê o arquivo de mensagens do mês. Com muitos milhares de mensagens por mês, vale um índice
   por conversa.
 - Atendente: conversas que passaram para a equipe (limite de gasto, fora do horário, erro) não voltam sozinhas para
-  ela; uma pessoa devolve (tela das conversas no bloco E).
+  ela; uma pessoa devolve na aba WhatsApp.
 - Atendente: número de telefone compartilhado por dois cadastros mostra os projetos dos dois (são do mesmo número).
 - Questionário: uma mensagem que chega logo depois de um "configurar" com código errado vai para o questionário e não
   recebe resposta (a pessoa manda de novo).
@@ -225,8 +258,8 @@ ferramentas novas em `ferramentas.js` e a ligação em `index.js`.
   memória: com o servidor religado, gere outro. A pausa sozinha depois de 24 horas não tem teste automático.
 - Questionário: a lista de usuários é numerada na ordem do usuário (login); se alguém for criado no meio de uma pergunta,
   os números podem mudar. A pessoa que vai confirmar o telefone recebe o código pelo dono, fora do sistema.
-- Visita: as telas "Aguardando sua decisão" e Conversas são do bloco E; até lá, a decisão pelo app é só pela API
-  (`/api/whatsapp/aprovacao`) e o pedido que ninguém recebeu aparece como aviso na tela.
+- Telas: a resposta pelo app é só texto (sem foto, áudio ou modelo). A conversa mostra as últimas 300 mensagens.
+  A lista de conversas não tem busca nem filtro. Mídia que não baixou aparece como "[foto]" ou "[áudio]".
 - Visita: o choque de horário olha só a agenda de quem decide (compromissos dele e os sem responsável) e as instalações.
 - Visita: a confirmação e o lembrete para a cliente fora das 24 h dependem do modelo `lembrete_visita` aprovado pela
   Meta. A data sugerida ("Outra data") e o aviso de desmarcada fora das 24 h não têm modelo: quem decidiu é avisado
@@ -256,6 +289,10 @@ ver a conversa de configuração; com o Playwright, gerar o código na tela.
 prazo, botões e modelo fora das 24 h, a primeira resposta vale, compromisso e confirmação, outra data aceita, desmarcar,
 prazos (lembrete e repasse), véspera, virar projeto, decisões pelo app e os campos novos do compromisso. A tela da
 agenda (cores, riscado, tipo) está em `node tools/teste-agenda-tela.js`.
+
+`node tools/teste-whatsapp-telas.js` confere o bloco E: abrir a conversa (texto, áudio transcrito, foto; marca como
+lida), mídia (tipos e nomes inválidos), responder pelo app, encerrar e reabrir, permissões; com o Playwright, a aba
+inteira (decidir a visita, abrir a conversa, Assumir, responder, Encerrar, celular) e "Desligar atendente".
 
 ## Colocar no ar (piloto)
 
