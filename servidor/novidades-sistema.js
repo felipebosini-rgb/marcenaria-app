@@ -55,8 +55,9 @@ function criar(opcoes) {
   // até qual id esta pessoa já viu
   function visto(quem, papel, criadoEm) {
     const v = vistas()[quem];
-    if (v && Number.isInteger(v.ate)) return v.ate;
     const t = Date.parse(criadoEm || '');
+    // registro de uma conta apagada e criada de novo com o mesmo nome (gravado antes da criação) não vale
+    if (v && Number.isInteger(v.ate) && !(t > Date.parse(v.em || ''))) return v.ate;
     if (isNaN(t)) return 0;
     const dia = diaBrasilia(new Date(t));
     return Math.max(0, ...doPapel(papel).filter((x) => x.data < dia).map((x) => x.id));

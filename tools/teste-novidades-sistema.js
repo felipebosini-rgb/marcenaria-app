@@ -53,6 +53,8 @@ function testesLista() {
   // conta criada às 22h30 de Brasília (já é o dia seguinte em UTC): vê a novidade daquele dia, não as de antes
   confere('conta criada à noite em Brasília vê as do próprio dia', ids('n', 'admin', '2026-11-30T01:30:00.000Z') === '3,2', ids('n', 'admin', '2026-11-30T01:30:00.000Z'));
   confere('"Entendi" não passa do último id nem aceita lixo', ns.opsVistas('a', 99)[0].data.ate === 4 && ns.opsVistas('a', 'x')[0].data.ate === 0);
+  const ns3 = NS.criar({ lista: l, cols: () => ({ novidadesVistas: { ana: { ate: 3, em: '2026-11-29T10:00:00.000Z' } } }) });
+  confere('conta apagada e criada de novo com o mesmo nome não herda o registro antigo', ns3.paraQuem('ana', 'admin', '2026-11-29T15:00:00.000Z').map((x) => x.id).join() === '3,2' && ns3.paraQuem('ana', 'admin', '2026-11-20T15:00:00.000Z').length === 0);
   const ns2 = NS.criar({ lista: l, cols: () => ({ novidadesVistas: { a: { ate: 3 }, saiu: { ate: 1 }, _computador: { ate: 1 } } }) });
   confere('"Entendi" nunca volta para trás', ns2.opsVistas('a', 2).length === 0);
   const o = ns2.opsVistas('a', 4, (u) => u === 'a');
