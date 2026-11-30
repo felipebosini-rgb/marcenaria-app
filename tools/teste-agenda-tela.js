@@ -100,6 +100,7 @@ async function computador() {
   await page.click('.cal-dia[data-d="' + amanha + '"]');
   await page.waitForSelector('#ag-dia');
   ok('tocar num dia abre o painel do dia', await page.evaluate((d) => document.querySelector('.cal-dia[data-d="' + d + '"]').classList.contains('sel') && /Nada neste dia/.test(document.querySelector('#ag-dia').textContent), amanha));
+  ok('o foco do teclado fica no dia tocado', await page.evaluate((d) => document.activeElement && document.activeElement.dataset.d === d, amanha));
   await page.click('#ag-dia [data-action="comp-novo"]');
   await page.waitForSelector('form[data-form="compromisso"]');
   ok('"Novo compromisso" do painel abre com a data daquele dia', await page.inputValue('#f-kd') === amanha);

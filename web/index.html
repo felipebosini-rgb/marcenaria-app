@@ -1368,7 +1368,7 @@ async function act(a,el,e){
     case 'ag-hoje':S.semana=0;S.mes=0;S.diaSel='';render();break;
     case 'ag-dia':agDia(el.dataset.d);break;
     case 'ag-dia-fechar':S.diaSel='';render();break;
-    case 'nov-mais':{var nm=$('#nov-mais');if(nm)nm.hidden=false;el.remove()}break;
+    case 'nov-mais':{var nm=$('#nov-mais');if(nm){nm.hidden=false;nm.focus()}el.remove()}break;
     case 'nov-depois':closeModal();break;
     case 'nov-ok':novEntendi(el);break;
     case 'ag-view':S.agView=el.dataset.v;renderControls();render();break;
@@ -2834,6 +2834,8 @@ function temTipo(t){return (S.compromissos||[]).some(function(c){return c.tipo==
 // cor de cada item (a mesma da legenda); x = desmarcado (aparece apagado e riscado)
 function corEv(e){if(e.kind==='comp')return {manual:'comp',visita_tecnica:'vis',assistencia:'assist'}[e.c.tipo]||'comp';return e.kind==='pg'&&e.bad?'bad':e.kind}
 function nomeEv(e){if(e.kind==='comp')return (e.c.hora?e.c.hora+' ':'')+e.c.titulo;return (e.kind==='inst'&&e.hora?e.hora+' ':'')+e.p.nome}
+// nome do tipo, para o leitor de tela (a cor dos pontinhos não é lida)
+function nomeTipo(e){return e.kind==='pg'?(e.bad?'parcela vencida':'parcela'):e.kind==='comp'?String(e.c.tipo==='visita_tecnica'?'visita técnica':e.c.tipo==='assistencia'?'assistência':'compromisso'):({prod:'produção',inst:'instalação',ent:'entrega prevista'})[e.kind]||''}
 function evX(e){return e.kind==='comp'&&!!e.c.cancelado}
 // cartãozinho com o período, para item de vários dias
 function evChipPer(e,per){var h=evChip(e);return per?h.replace(/<\/button>$/,'<span class="ev-per">'+esc(per)+'</span></button>'):h}
@@ -2842,6 +2844,7 @@ function agDia(iso){
   var ini=mesIni(S.mes),fim=mesFim(ini);
   if(iso<ini||iso>fim){S.mes+=iso<ini?-1:1;S.diaSel=iso}else S.diaSel=S.diaSel===iso?'':iso;
   render();
+  var b=$('.cal-dia[data-d="'+iso+'"]');if(b)b.focus({preventScroll:true}); // o foco do teclado volta ao dia tocado
   var x=$('#ag-dia');if(x&&x.getBoundingClientRect().top>innerHeight-80)x.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 function viewMes(){
@@ -2855,7 +2858,7 @@ function viewMes(){
     var iso=isoAdd(gIni,i),l=doDia(iso),cores={},pts='';
     l.forEach(function(e){var c=corEv(e),x=evX(e);if(!(c in cores)||cores[c])cores[c]=x});
     Object.keys(cores).forEach(function(c){pts+='<i class="pt c-'+c+(cores[c]?' x':'')+'"></i>'});
-    h+='<button type="button" class="cal-dia'+(iso<mIni||iso>mFim?' fora':'')+(iso===hoje?' hoje':'')+(iso===S.diaSel?' sel':'')+(l.length?' tem':'')+'" data-action="ag-dia" data-d="'+iso+'" aria-label="'+esc(fmtDate(iso)+(l.length?', '+l.length+(l.length===1?' item':' itens'):''))+'"'+(iso===S.diaSel?' aria-pressed="true"':'')+'>'+
+    h+='<button type="button" class="cal-dia'+(iso<mIni||iso>mFim?' fora':'')+(iso===hoje?' hoje':'')+(iso===S.diaSel?' sel':'')+(l.length?' tem':'')+'" data-action="ag-dia" data-d="'+iso+'" aria-label="'+esc(fmtDate(iso)+(l.length?': '+l.map(nomeTipo).join(', '):''))+'" aria-pressed="'+(iso===S.diaSel)+'">'+
       '<b>'+parseISO(iso).getDate()+'</b>'+(pts?'<span class="pts">'+pts+'</span>':'')+
       (l.length?'<span class="cal-tit">'+l.slice(0,2).map(function(e){return '<em class="c-'+corEv(e)+(evX(e)?' x':'')+'">'+esc(nomeEv(e))+'</em>'}).join('')+(l.length>2?'<em class="mais">+'+(l.length-2)+'</em>':'')+'</span>':'')+
       '</button>';
@@ -3846,12 +3849,13 @@ function novAbrir(tent){
   S.novMostrou=true;
   var L=n.itens;
   function li(x){return '<li><span class="nov-dia">'+fmtDate(x.data).slice(0,5)+'</span><div><b>'+esc(x.titulo)+'</b><p>'+esc(x.texto)+'</p></div></li>'}
-  openModal('<div class="nov-caixa" aria-labelledby="nov-tit"><span class="nov-icone" aria-hidden="true">✦</span><h2 id="nov-tit">Novidades do sistema</h2>'+
-    '<p class="lead">'+(n.nome?esc(n.nome)+', ':'')+(L.length===1?(n.nome?'esta melhoria chegou':'Esta melhoria chegou'):(n.nome?'estas ':'Estas ')+L.length+' melhorias chegaram')+' desde a última vez que você viu:</p>'+
+  openModal('<div class="nov-caixa"><span class="nov-icone" aria-hidden="true">✦</span><h2 id="nov-tit">Novidades do sistema</h2>'+
+    '<p class="lead">'+(n.nome?esc(n.nome)+', ':'')+(L.length===1?(n.nome?'esta melhoria':'Esta melhoria'):(n.nome?'estas ':'Estas ')+L.length+' melhorias')+' '+(L.length===1?'chegou':'chegaram')+' ao sistema e você ainda não viu:</p>'+
     '<ul class="nov-lista">'+L.slice(0,NOV_VIS).map(li).join('')+'</ul>'+
-    (L.length>NOV_VIS?'<ul class="nov-lista" id="nov-mais" hidden>'+L.slice(NOV_VIS).map(li).join('')+'</ul><button type="button" class="btn sm" data-action="nov-mais" style="margin-top:10px">Ver mais '+(L.length-NOV_VIS)+(L.length-NOV_VIS===1?' novidade':' novidades')+'</button>':'')+
+    (L.length>NOV_VIS?'<ul class="nov-lista" id="nov-mais" tabindex="-1" hidden>'+L.slice(NOV_VIS).map(li).join('')+'</ul><button type="button" class="btn sm" data-action="nov-mais" style="margin-top:10px">Ver mais '+(L.length-NOV_VIS)+(L.length-NOV_VIS===1?' novidade':' novidades')+'</button>':'')+
     '<p class="nov-erro" role="alert" hidden></p>'+
     '<div class="actions"><button type="button" class="btn" data-action="nov-depois">Ver depois</button><span class="sp"></span><button type="button" class="btn primary" data-action="nov-ok" data-ate="'+Math.max.apply(null,L.map(function(x){return x.id}))+'">Entendi</button></div></div>');
+  var md=$('#modal .modal');if(md)md.setAttribute('aria-labelledby','nov-tit');
   var ok=$('#modal [data-action="nov-ok"]');if(ok)ok.focus();
 }
 function novEntendi(el){

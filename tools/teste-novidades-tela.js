@@ -69,7 +69,7 @@ async function computador(listaArq) {
   await page.goto('http://127.0.0.1:' + PORTA + '/');
   ok('a caixa abre ao entrar', await esperaCaixa(page));
   const c = await page.evaluate(() => ({ tit: document.querySelector('#nov-tit').textContent, lead: document.querySelector('.nov-caixa .lead').textContent, vis: [...document.querySelectorAll('.nov-lista li b')].filter((b) => b.offsetParent).map((b) => b.textContent), mais: (document.querySelector('[data-action="nov-mais"]') || {}).textContent }));
-  ok('título, "Estas 5 melhorias", as 4 mais novas primeiro e "Ver mais 1 novidade" (sem a do celular)', c.tit === 'Novidades do sistema' && /^Estas 5 melhorias chegaram/.test(c.lead) && c.vis.join('|') === 'Novidades do sistema|Agenda em calendário do mês|Celular mais firme|Compromissos na agenda' && c.mais === 'Ver mais 1 novidade', JSON.stringify(c));
+  ok('título, "Estas 5 melhorias", as 4 mais novas primeiro e "Ver mais 1 novidade" (sem a do celular)', c.tit === 'Novidades do sistema' && /^Estas 5 melhorias chegaram ao sistema e você ainda não viu:$/.test(c.lead) && c.vis.join('|') === 'Novidades do sistema|Agenda em calendário do mês|Celular mais firme|Compromissos na agenda' && c.mais === 'Ver mais 1 novidade', JSON.stringify(c));
   ok('"Entendi" vem com o foco', await page.evaluate(() => document.activeElement && document.activeElement.dataset.action === 'nov-ok'));
   await page.screenshot({ path: path.join(PRINTS, 'novidades-computador.png') });
   await page.click('[data-action="nov-mais"]');
