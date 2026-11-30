@@ -491,6 +491,8 @@
   }
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   async function conexao() {
+    // a janela de entrar ou de chave não fica escondida atrás da tela de abertura
+    try { if (window.__splashOut) window.__splashOut(true); } catch (e) { }
     var fundo = document.createElement('div');
     fundo.setAttribute('style', 'position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px');
     var caixa = document.createElement('div');

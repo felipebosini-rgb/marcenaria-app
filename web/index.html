@@ -63,10 +63,13 @@ button,input,select,textarea{font:inherit;color:inherit}
 .logo{display:block;background:var(--logo-plate);padding:10px 12px;border-radius:6px;border:1px solid var(--line)}
 .logo{text-decoration:none}
 .logo img{display:block;max-width:100%;max-height:88px;width:auto;height:auto;margin:0 auto}
-.logo-txt{display:block;font-family:var(--font-display);font-size:19px;font-weight:700;line-height:1.2;color:#3B3128;overflow-wrap:anywhere}
+.logo-pad{display:flex;align-items:center;justify-content:center;gap:10px;font-family:var(--font-display);font-size:20px;font-weight:600;line-height:1;color:#3B3128;white-space:nowrap}
+.logo-pad em{font-style:normal;color:#7A6449}
+.logo-pad svg{width:38px;height:34px;flex:none}
 .emp-logo{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .emp-logo>*{min-width:0;max-width:100%}
 .emp-logo .logo{width:200px;max-width:100%}
+.emp-logo .logo-pad{font-size:16px;gap:7px}.emp-logo .logo-pad svg{width:30px;height:27px}
 .brandbar{display:flex;height:5px;margin-top:10px;border-radius:3px;overflow:hidden}
 .brandbar i{flex:1}
 .side-sub{margin-top:10px;font-family:var(--font-display);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2)}
@@ -357,6 +360,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .so-campo .shell{display:block}
 .so-campo .main{padding:12px max(14px,env(safe-area-inset-right,0px)) 80px max(14px,env(safe-area-inset-left,0px))}
 .so-campo .logo{max-width:128px}
+.so-campo .logo-pad{font-size:10px;gap:4px}.so-campo .logo-pad svg{width:18px;height:16px}
 .fs-h{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:16px 0 6px;font-weight:600}
 .campo{max-width:680px;margin:0 auto}
 .cc{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;display:grid;gap:4px}
@@ -527,12 +531,56 @@ input[type=file]{max-width:100%}
 .ver-senha-b:hover{color:var(--ink)}
 .ver-senha-b svg{width:20px;height:20px;pointer-events:none}
 .ver-senha-b[aria-pressed="true"] .olho,.ver-senha-b[aria-pressed="false"] .olho-x{display:none}
+/* Tela de abertura (como a do Axiordos SGPC): esquadro, lápis riscando uma linha nas 4 cores, nome e a logo da Axiordos.
+   Fica no mínimo 1,5 s e some quando a tela tem o que mostrar (__splashOut); se algo travar, some sozinha em 8 s. */
+#splash{--axi:#15434D;position:fixed;inset:0;z-index:90000;background:var(--bg);color:var(--ink);display:flex;align-items:center;justify-content:center;padding:24px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px));transition:opacity .45s ease,visibility .45s}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #splash{--axi:#DCEBEE}}
+:root[data-theme="dark"] #splash{--axi:#DCEBEE}
+#splash.out{opacity:0;visibility:hidden;pointer-events:none}
+#splash .sp-in{display:flex;flex-direction:column;align-items:center;text-align:center;width:100%;max-width:420px}
+#splash .sp-cena{display:block;width:min(78vw,320px);height:auto;overflow:visible}
+#splash .sp-cena *{transform-box:view-box}
+#splash .sp-esq{animation:spSobe .45s cubic-bezier(.2,.8,.2,1) both}
+#splash .sp-linha{transform-origin:40px 68px;animation:spRisca .7s .25s cubic-bezier(.45,0,.3,1) both}
+#splash .sp-lapis{transform:translate(296px,68px);opacity:0;animation:spLapis 1.05s .15s cubic-bezier(.45,0,.3,1) both}
+#splash .sp-n{font:600 clamp(28px,8vw,36px)/1.05 var(--font-display);letter-spacing:.01em;margin:18px 0 6px;animation:spUp .45s .8s ease-out both}
+#splash .sp-n span{color:var(--accent)}
+#splash .sp-s{font:500 12px var(--font-display);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-2);animation:spUp .45s .9s ease-out both}
+#splash .sp-bar{width:150px;height:4px;border-radius:3px;background:var(--line);overflow:hidden;margin:26px 0 24px;animation:spUp .4s 1s ease-out both}
+#splash .sp-bar i{display:block;height:100%;width:40%;border-radius:3px;background:linear-gradient(90deg,var(--brand-coral) 0 25%,var(--brand-mustard) 25% 50%,var(--brand-turq) 50% 75%,var(--brand-taupe) 75%);animation:spBar 1.3s ease-in-out infinite}
+#splash .sp-a{font:500 12px var(--font-body);color:var(--ink-2);animation:spUp .45s 1s ease-out both}
+#splash .sp-a .axi{display:block;height:22px;width:auto;margin:8px auto 5px;color:var(--axi)}
+#splash .sp-a small{display:block;font:600 10.5px var(--font-display);letter-spacing:.24em;text-transform:uppercase;color:var(--axi);opacity:.85}
+@keyframes spSobe{from{opacity:0;transform:translateY(10px)}}
+@keyframes spRisca{from{transform:scaleX(0)}}
+@keyframes spLapis{0%{transform:translate(40px,52px);opacity:0}12%{transform:translate(40px,68px);opacity:1}80%{transform:translate(296px,68px);opacity:1}100%{transform:translate(306px,50px);opacity:0}}
+@keyframes spUp{from{opacity:0;transform:translateY(8px)}}
+@keyframes spBar{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
+@media (prefers-reduced-motion:reduce){#splash *{animation:none!important}#splash .sp-bar i{width:100%}#splash{transition-duration:.2s}}
 </style>
 </head><body>
+<div id="splash" aria-hidden="true"><div class="sp-in">
+<svg class="sp-cena" viewBox="0 0 320 112"><defs><linearGradient id="sp-cores" x1="40" x2="296" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F5886C"/><stop offset=".25" stop-color="#F5886C"/><stop offset=".25" stop-color="#D7CC75"/><stop offset=".5" stop-color="#D7CC75"/><stop offset=".5" stop-color="#5CC6D0"/><stop offset=".75" stop-color="#5CC6D0"/><stop offset=".75" stop-color="#A98F71"/><stop offset="1" stop-color="#A98F71"/></linearGradient></defs>
+<g class="sp-esq"><polygon points="18,8 32,8 32,72 304,72 304,86 18,86" fill="var(--ink)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/><path fill="none" stroke="var(--bg)" stroke-width="1.4" d="M40 72v7M50 72v4M60 72v4M70 72v7M80 72v4M90 72v4M100 72v7M110 72v4M120 72v4M130 72v7M140 72v4M150 72v4M160 72v7M170 72v4M180 72v4M190 72v7M200 72v4M210 72v4M220 72v7M230 72v4M240 72v4M250 72v7M260 72v4M270 72v4M280 72v7M290 72v4M32 64h-7M32 54h-4M32 44h-4M32 34h-7M32 24h-4M32 14h-4"/></g>
+<line class="sp-linha" x1="40" y1="68" x2="296" y2="68" stroke="url(#sp-cores)" stroke-width="4" stroke-linecap="round"/>
+<g class="sp-lapis"><g transform="rotate(28)"><rect x="-4.5" y="-52" width="9" height="6" rx="1.5" fill="#F5886C"/><rect x="-4.5" y="-47" width="9" height="3.5" fill="var(--ink-2)"/><rect x="-4.5" y="-44" width="9" height="32" fill="#D7CC75"/><path d="M-4.5-12h9L0 0Z" fill="#EADBC2"/><path d="M-1.8-4.6h3.6L0 0Z" fill="#3B3128"/></g></g>
+</svg>
+<div class="sp-n">Marceneiro<span>.App</span></div>
+<div class="sp-s">Gestão para marcenarias</div>
+<div class="sp-bar"><i></i></div>
+<div class="sp-a">Desenvolvido por<svg class="axi" viewBox="0 0 872 140" aria-hidden="true"><g transform="translate(3 0) scale(0.45454545454545453)" fill="currentColor" stroke="currentColor">
+<path d="M130 58h48L308 288h-62L154 125 62 288H0Z" stroke-width="6" stroke-linejoin="round"/>
+<g stroke-width="6" stroke-linecap="round" fill="none"><path d="M154 3v42M154 135v58M154 243v62M96 218h33M179 218h33"/></g>
+<circle cx="154" cy="218" r="20" stroke="none"/></g>
+<path d="M176 30v84" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(210 102)" fill="currentColor" d="M2.5 0H19.9L25.6 -14.9H52.9L58.8 0H76.3L49.4 -64H28.8ZM29.5 -25.1 31.8 -30.9C34.1 -37.3 36.3 -44.9 38.9 -53.7C41.6 -45 44 -37.5 46.5 -30.9L48.8 -25.1Z M95.4 0H113.6L124.7 -13.4C128.3 -17.9 129.8 -20.4 131.8 -23.5C133.8 -20.3 135.2 -17.9 138.8 -13.4L149.5 0H168.1L141 -33.1L165.8 -64H148L139.5 -53.3C135.8 -48.7 134 -45.3 131.9 -41.8C129.9 -45.3 128.1 -48.7 124.6 -53.3L116.2 -64H97.9L123 -32.7Z M207.4 -64H191.7V0H207.4Z M269 0.9C289.4 0.9 304.9 -11.1 304.9 -32C304.9 -52.9 289.4 -64.9 269 -64.9C248.7 -64.9 233.2 -52.9 233.2 -32C233.2 -11.2 248.7 0.9 269 0.9ZM269 -10.8C257.1 -10.8 249.2 -18.3 249.2 -32C249.2 -45.7 257.1 -53.2 269 -53.2C281 -53.2 288.9 -45.7 288.9 -32C288.9 -18.3 281 -10.8 269 -10.8Z M330.7 0H346.4V-22.9H358.8L373.4 0H390.8L374.5 -25C383.3 -28.1 388.1 -34.4 388.1 -43.2C388.1 -55.8 378.1 -64 360.6 -64H330.7ZM346.4 -33.5V-53.2H357.7C367.3 -53.2 371.9 -49.6 371.9 -43.2C371.9 -36.8 367.3 -33.5 357.7 -33.5Z M441 0C464.4 0 478.4 -12 478.4 -32C478.4 -52 464.4 -64 441.3 -64H414V0ZM429.7 -11.3V-52.7H440.3C455 -52.7 462.8 -46.3 462.8 -32C462.8 -17.7 455 -11.3 440.2 -11.3Z M537.9 0.9C558.3 0.9 573.8 -11.1 573.8 -32C573.8 -52.9 558.3 -64.9 537.9 -64.9C517.6 -64.9 502.1 -52.9 502.1 -32C502.1 -11.2 517.6 0.9 537.9 0.9ZM537.9 -10.8C526 -10.8 518.1 -18.3 518.1 -32C518.1 -45.7 526 -53.2 537.9 -53.2C549.9 -53.2 557.8 -45.7 557.8 -32C557.8 -18.3 549.9 -10.8 537.9 -10.8Z M627.7 0.9C646.4 0.9 657.4 -6.6 657.4 -18.2C657.4 -29 647.4 -34.4 634.4 -36.9L627.5 -38.4C621 -39.6 615.2 -41.7 615.2 -46.4C615.2 -50.7 619.7 -53.8 627.8 -53.8C635.7 -53.8 640.5 -50.9 641.1 -45.7H656.3C656.1 -57 644.9 -64.9 627.9 -64.9C611.2 -64.9 599.1 -57.1 599.1 -45.6C599.1 -36.3 606.8 -30.8 619.8 -28.2L628.3 -26.4C636.6 -24.7 641.5 -22.7 641.5 -18.3C641.5 -13.4 636 -10.1 627.6 -10.1C619.1 -10.1 612.8 -13.4 612.3 -19.8H597C597.5 -6.2 609.3 0.9 627.7 0.9Z"/></svg><small>Sistemas de Gestão</small></div>
+</div></div>
+<script>(function(){var t0=Date.now(),rm=false;try{rm=matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}function sai(agora){var s=document.getElementById('splash');if(!s||s.__fim||(s.__t&&agora!==true))return;clearTimeout(s.__t);s.__t=setTimeout(function(){s.__fim=1;s.classList.add('out');setTimeout(function(){if(s.parentNode)s.parentNode.removeChild(s)},600)},agora===true?0:Math.max(0,(rm?600:1500)-(Date.now()-t0)))}window.__splashOut=sai;setTimeout(sai,8000)})();</script>
+
 <div class="shell">
   <aside class="side">
     <div>
-      <a class="logo" id="marca-logo" target="_blank" rel="noopener"><span class="logo-txt" id="marca-nome">Sua marcenaria</span></a>
+      <a class="logo" id="marca-logo" target="_blank" rel="noopener"><span class="logo-pad" role="img" aria-label="Marceneiro.App"><svg viewBox="0 0 64 56" aria-hidden="true"><polygon points="4,4 14,4 14,42 60,42 60,52 4,52" fill="#3B3128" stroke="#3B3128" stroke-width="3" stroke-linejoin="round"/><path d="M18 38h10" stroke="#F5886C" stroke-width="3.5"/><path d="M28 38h10" stroke="#D7CC75" stroke-width="3.5"/><path d="M38 38h10" stroke="#5CC6D0" stroke-width="3.5"/><path d="M48 38h10" stroke="#A98F71" stroke-width="3.5"/><path fill="none" stroke="#fff" stroke-width="1.6" d="M20 42v4M28 42v6M36 42v4M44 42v6M52 42v4M14 34h-4M14 26h-6M14 18h-4M14 10h-6"/></svg><span>Marceneiro<em>.App</em></span></span></a>
       <div class="brandbar" aria-hidden="true"><i style="background:var(--brand-coral)"></i><i style="background:var(--brand-mustard)"></i><i style="background:var(--brand-turq)"></i><i style="background:var(--brand-taupe)"></i></div>
       <div class="side-sub">Gestão de clientes e projetos</div>
       <button class="menu-rec" type="button" data-action="menu-recolher" aria-label="Recolher o menu" title="Recolher o menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -930,6 +978,7 @@ function render(){
 function renderContent(){
   var ready=!db||(S.ready.clientes&&S.ready.projetos&&S.ready.ocorrencias);
   if(S.booting||(S.tab!=='config'&&db&&!ready&&!S.err)){$('#content').innerHTML='<div class="loading">Carregando…</div>';return}
+  if(window.__splashOut)window.__splashOut(); // a tela tem o que mostrar: tira a abertura (mínimo de 1,5 s)
   // escrevendo (configurações, resposta no WhatsApp): não redesenha por baixo de quem digita
   if(S.tab==='config'||S.tab==='whatsapp'){var ae=document.activeElement;if(ae&&$('#content').contains(ae)&&/^(TEXTAREA|INPUT)$/.test(ae.tagName)&&ae.type!=='checkbox'){if(S.tab==='whatsapp'){S.waSujo=true;waDepois()}return}}
   S.waSujo=false;
@@ -1557,6 +1606,8 @@ function saveCfg(patch,ok){
 }
 /* ---------- marca da empresa (cadastro em Configurações → Empresa): logo, nome, rodapé e site ---------- */
 S.marca={nome:'',site:'',rodape:'',logo:''};
+// logo padrão do Marceneiro.App (esquadro com a linha nas 4 cores): aparece enquanto a empresa não envia a dela
+var LOGO_PADRAO='<span class="logo-pad" role="img" aria-label="Marceneiro.App"><svg viewBox="0 0 64 56" aria-hidden="true"><polygon points="4,4 14,4 14,42 60,42 60,52 4,52" fill="#3B3128" stroke="#3B3128" stroke-width="3" stroke-linejoin="round"/><path d="M18 38h10" stroke="#F5886C" stroke-width="3.5"/><path d="M28 38h10" stroke="#D7CC75" stroke-width="3.5"/><path d="M38 38h10" stroke="#5CC6D0" stroke-width="3.5"/><path d="M48 38h10" stroke="#A98F71" stroke-width="3.5"/><path fill="none" stroke="#fff" stroke-width="1.6" d="M20 42v4M28 42v6M36 42v4M44 42v6M52 42v4M14 34h-4M14 26h-6M14 18h-4M14 10h-6"/></svg><span>Marceneiro<em>.App</em></span></span>';
 try{var mk=JSON.parse(localStorage.getItem('kl_marca')||'null');if(mk&&typeof mk==='object')S.marca=mk}catch(e){}
 // nome curto que identifica os compromissos na agenda e no CSV
 function prefixoAgenda(){return S.marca.nome||'Marcenaria'}
@@ -1567,7 +1618,7 @@ function marcaAplicar(m){
   if(a){
     var nome=S.marca.nome||'Sua marcenaria',site=/^https?:\/\//.test(S.marca.site)?S.marca.site:'';
     if(site){a.href=site;a.setAttribute('aria-label',nome+', abrir o site')}else{a.removeAttribute('href');a.removeAttribute('aria-label')}
-    a.innerHTML=S.marca.logo?'<img src="'+esc(S.marca.logo)+'" alt="'+esc(nome)+'">':'<span class="logo-txt" id="marca-nome">'+esc(nome)+'</span>';
+    a.innerHTML=S.marca.logo?'<img src="'+esc(S.marca.logo)+'" alt="'+esc(nome)+'">':LOGO_PADRAO;
     var r=$('#marca-rodape');if(r)r.textContent=S.marca.rodape;
     var l=$('#marca-site');if(l){l.hidden=!site;if(site){l.href=site;l.textContent=site.replace(/^https?:\/\/(www\.)?/,'').replace(/\/$/,'')}}
   }
@@ -1621,8 +1672,8 @@ var UFS=['AC','AL','AM','AP','BA','CE','DF','ES','GO','MA','MG','MS','MT','PA','
 function empresaCfgHTML(){
   var t=function(id,l,attr,hint){return fld(id,l,'<input id="'+id+'" type="text" '+(attr||'')+'>',hint)};
   return '<h2>Empresa</h2><div class="banner"><span>Dados da marcenaria: aparecem na tela, nas mensagens e na nota fiscal. Regime tributário: Simples Nacional. '+(naNuvem()?'Só um administrador muda.':'Configure pelo computador do servidor.')+'</span></div>'+
-    '<div id="emp-box"><h3>Marca</h3><div class="emp-logo"><div class="logo" id="emp-prev"><span class="logo-txt">Sem logo</span></div>'+
-    '<div>'+fld('emp-arq','Logo (PNG, JPG ou WebP, até 1 MB)','<input id="emp-arq" type="file" accept="image/png,image/jpeg,image/webp">','Fundo branco ou transparente fica melhor. Aparece no alto do menu.')+
+    '<div id="emp-box"><h3>Marca</h3><div class="emp-logo"><div class="logo" id="emp-prev">'+LOGO_PADRAO+'</div>'+
+    '<div>'+fld('emp-arq','Logo (PNG, JPG ou WebP, até 1 MB)','<input id="emp-arq" type="file" accept="image/png,image/jpeg,image/webp">','Fundo branco ou transparente fica melhor. Aparece no alto do menu, no lugar da logo do Marceneiro.App.')+
     '<div class="card-actions"><button type="button" class="btn sm" data-action="emp-logo-enviar">Enviar logo</button><button type="button" class="btn sm" data-action="emp-logo-remover" id="emp-logo-rem" hidden>Remover logo</button></div></div></div>'+
     '<div class="two">'+t('emp-nome','Nome na tela e nas mensagens','maxlength="60"','Em branco, usa o nome fantasia.')+t('emp-rodape','Texto do rodapé','maxlength="120"','Em branco: nome · cidade/UF.')+'</div>'+
     '<div class="two">'+t('emp-site','Site','maxlength="200" inputmode="url" placeholder="www.suamarcenaria.com.br"')+t('emp-email','E-mail','maxlength="120" inputmode="email"')+'</div>'+
@@ -1643,7 +1694,7 @@ function empresaPreenche(r){
   v('emp-cep',en.cep);v('emp-fone',en.fone);v('emp-lgr',en.logradouro);v('emp-nro',en.numero);v('emp-cpl',en.complemento);v('emp-bai',en.bairro);
   v('emp-mun',en.municipio);v('emp-uf',en.uf||'');v('emp-cmun',en.codMunicipio);
   var pub=r.publico||{},pv=$('#emp-prev');
-  if(pv)pv.innerHTML=pub.logo?'<img src="'+esc(pub.logo)+'" alt="Logo atual">':'<span class="logo-txt">'+esc(pub.nome||'Sem logo')+'</span>';
+  if(pv)pv.innerHTML=pub.logo?'<img src="'+esc(pub.logo)+'" alt="Logo atual">':LOGO_PADRAO;
   var rem=$('#emp-logo-rem');if(rem)rem.hidden=!pub.logo;
   $('#emp-st').textContent=(!e.razaoSocial||!e.cnpj)?'Preencha razão social e CNPJ: a nota fiscal sai com esses dados.':'';
   marcaAplicar(pub);
