@@ -213,6 +213,40 @@ Plano: bloco E da fase 1. Código: a aba **WhatsApp** em `web/index.html` (`view
 - **Configurações › WhatsApp:** botão **Desligar atendente**, que desliga na hora sem mexer no resto (as conversas novas
   ficam com a equipe). Número, situação do webhook, respostas do questionário e limite de gasto já estavam lá.
 
+## Módulo "Atendente de WhatsApp" (vendido à parte)
+
+Pedido do Felipe de 30/11/2026, plano `planos/atendente-modulo.md`. Como no SGPC, quem liga é o fornecedor, no servidor.
+
+- **Como liga:** linha `KLISTOCCH_MODULOS=atendente` no `.env` da instalação e religar o contêiner. Vários módulos:
+  separados por vírgula. Nome desconhecido só gera um aviso no log. Lido por `servidor/modulos.js` (catálogo dos
+  módulos); a lista vai para a tela em `GET /api/sessao` (`modulos`). Quando o painel do fornecedor unificado existir,
+  é ele que passa a decidir.
+- **Grátis (sem o módulo):** configurar o número da Meta, receber mensagens e mídia, a aba WhatsApp (lista, conversa,
+  responder pela tela, Assumir, Encerrar), mensagem de teste e "Mensagens prontas pelo WhatsApp" (os links wa.me, que
+  antes se chamavam "Avisos pelo WhatsApp").
+- **Do módulo:** a atendente com IA, a transcrição dos áudios, o questionário de primeiro uso, visitas com aprovação,
+  lembretes e "virar projeto?", "Aguardando sua decisão" e os pedidos de orçamento na tela, "Devolver à atendente",
+  limite de gasto e base de respostas.
+- **Sem o módulo** (`whatsapp/index.js`, `vista.js`, `server.js`):
+  - conversa nova nasce com a equipe; ao ligar o servidor, as que estavam com a atendente (`ia`) passam para `humano`
+    com o motivo "A atendente com IA não está ativa nesta instalação.";
+  - `/api/whatsapp/aprovacao`, `/api/whatsapp/solicitacao`, `/api/whatsapp/questionario/codigo` e devolver à atendente
+    respondem 403 (`sem_modulo`); `POST /api/whatsapp/config` recusa mudar a atendente e a aprovação (só "desligar" vale);
+  - `aprovacoes` e `solicitacoes` não vão para a tela; o agendador (lembretes, prazos, "virar projeto?") para;
+  - áudio só baixa para tocar, sem transcrição; o questionário e os botões de aprovação pelo WhatsApp não são tratados;
+  - a permissão `whatsapp.aprovar` some da tela de perfis, mas o que estava marcado continua gravado (a tela manda de
+    volta escondido) e volta a valer quando o módulo for religado;
+  - Configurações › WhatsApp oficial mostra "Atendente com IA: módulo não contratado. Fale com o fornecedor.";
+  - novidades com `modulo: 'atendente'` (nº 8) não aparecem. A nº 11 (conversas na aba WhatsApp) vale para todos.
+  - **Nada é apagado**: memória dos contatos, pedidos, aprovações e configuração da atendente voltam ao religar.
+- **Gasto:** a transcrição conta no mesmo limite do dia que as respostas da IA. `whatsapp/gasto.json` guarda também o
+  gasto de cada mês (`meses['AAAA-MM']`: total, respostas, transcrições e o custo só das transcrições; 24 meses), para o
+  fornecedor cobrar o excedente. Na tela: gasto de hoje, respostas, áudios transcritos e gasto do mês.
+- **Áudio:** só transcreve até 1,2 MB (cerca de 10 minutos de nota de voz); maior, fica para ouvir e a atendente pede
+  para escrever ou passa para a equipe. Com o módulo, o áudio é transcrito mesmo com a atendente desligada (a equipe
+  lê o texto na conversa) e conta no gasto do dia e do mês. Custo pela tabela de `transcricao.js` (uso informado pela OpenAI; sem ele, pela
+  duração ou pelo tamanho).
+
 ## Decisões técnicas
 
 - **Chamada HTTPS direta à API, sem pacote npm** (pergunta 8 do plano, decidida pelo Claude a pedido do Felipe): o
@@ -294,6 +328,12 @@ agenda (cores, riscado, tipo) está em `node tools/teste-agenda-tela.js`.
 lida), mídia (tipos e nomes inválidos), responder pelo app, encerrar e reabrir, permissões; com o Playwright, a aba
 inteira (decidir a visita, abrir a conversa, Assumir, responder, Encerrar, celular) e "Desligar atendente".
 
+`node tools/teste-whatsapp-modulo.js` liga o servidor três vezes na mesma pasta: com o módulo (áudio transcrito no gasto
+do dia e do mês, áudio longo sem transcrição), sem o módulo (mensagens chegam e ficam com a equipe, conversa da
+atendente passa para a equipe, rotas 403, coleções fora da tela, novidade escondida; com o Playwright, o cartão
+"módulo não contratado", sem "Devolver à atendente" e o perfil que guarda a permissão escondida) e com o módulo de novo.
+Os outros testes da atendente ligam o módulo (`KLISTOCCH_MODULOS=atendente`); o da base roda sem ele.
+
 ## Colocar no ar (piloto)
 
 1. No painel da Meta para desenvolvedores: app do tipo Empresa com o produto WhatsApp (o número de teste vem pronto;
@@ -302,7 +342,7 @@ inteira (decidir a visita, abrir a conversa, Assumir, responder, Encerrar, celul
 3. No painel da Meta, em Webhook, cole o endereço e o token de verificação mostrados na tela e assine `messages`.
 4. Marque "Receber as mensagens deste número", salve, use "Conferir na Meta" e "Enviar teste".
 5. Para o número real: conta Meta Business verificada com o CNPJ e token permanente de um usuário do sistema.
-6. Atendente: ponha `KLISTOCCH_CLAUDE_CHAVE` (console da Anthropic) e, para os áudios, `KLISTOCCH_TRANSCRICAO_CHAVE`
-   (OpenAI) no `.env` e religue o contêiner. Preencha a identificação da conta (WABA) em Configurações › WhatsApp, toque
+6. Atendente (módulo vendido à parte): ponha `KLISTOCCH_MODULOS=atendente`, `KLISTOCCH_CLAUDE_CHAVE` (console da
+   Anthropic) e, para os áudios, `KLISTOCCH_TRANSCRICAO_CHAVE` (OpenAI) no `.env` e religue o contêiner. Preencha a identificação da conta (WABA) em Configurações › WhatsApp, toque
    em "Gerar código" e mande "configurar" e o código do seu WhatsApp para o número da atendente: o questionário preenche
    tudo e, no fim, pergunta se pode ligar a atendente. (Dá também para preencher pela tela e marcar "Ligar a atendente".)

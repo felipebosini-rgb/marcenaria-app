@@ -954,8 +954,13 @@ window.klPermsMudaram=function(){S.perms=null;S.permsPedido=false;permsCarregar(
 // aba Financeiro: some para quem não tem nenhuma permissão do financeiro (só depois de ler as permissões, sem piscar)
 function finNoMenu(){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return true}return S.perms.some(function(x){return x.indexOf('fin.')===0})}
 function podeAgenda(){return !window.KL_CAMPO&&S.canWrite&&temPerm('agenda.editar')}
+// módulos vendidos à parte que o fornecedor ligou nesta instalação (KLISTOCCH_MODULOS; vem em /api/sessao)
+function temModulo(m){return !!S.modulos&&S.modulos.indexOf(m)>=0}
+// permissões que só existem com um módulo: somem da tela de perfis sem ele, mas o que estava marcado fica guardado
+var PERM_MODULO={'whatsapp.aprovar':'atendente'};
+function permVisivel(id){return !PERM_MODULO[id]||temModulo(PERM_MODULO[id])}
 function temPerm(x){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return false}return S.perms.indexOf(x)>=0}
-function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.finRes=null;S.precif=null;renderControls();render()}else S.permsPedido=false},function(){S.permsPedido=false})}
+function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.modulos=Array.isArray(r.json.modulos)?r.json.modulos:[];S.finRes=null;S.precif=null;renderControls();render()}else S.permsPedido=false},function(){S.permsPedido=false})}
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
@@ -1635,7 +1640,7 @@ function viewConfig(){
     mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Boletos pelo Asaas ou direto no Sicredi (configure abaixo). Sicoob: A implementar.')+
     mod('agenda','Agenda e cronograma da fábrica','Agenda da semana com produção, instalações e entregas, cronograma da fábrica em semanas e fila de produção. Monta o cronograma de cada cliente.')+
     (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel por um provedor (Focus NFe ou Nuvem Fiscal), para empresa de qualquer estado, com DANFE, cancelamento e carta de correção. Os padrões fiscais são sugestões: confirme com o contador.'))+
-    mod('whatsapp','Avisos pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
+    mod('whatsapp','Mensagens prontas pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
   if(m.gcal)h+=gcalCfgHTML();
   if(!window.KL_CAMPO){
@@ -1759,7 +1764,7 @@ function acessoCarregar(){
     var pfNome=function(u){var p=PF[u.perfil];return p?(p.nome+(p.personalizado?' (personalizado)':'')):(u.perfilNome||'Sem perfil')};
     S.acUsuarios=us;
     var nAj=function(u){return (u.permsMais||[]).length+(u.permsMenos||[]).length};
-    var pfPerms=function(u){var p=PF[u.perfil],L=u.permsNomes||(p?p.permsNomes:[]);if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão.'};
+    var pfPerms=function(u){var p=PF[u.perfil],ids=u.permsNomes?(u.perms||[]):(p?p.perms||[]:[]),L=(u.permsNomes||(p?p.permsNomes:[])||[]).filter(function(n,i){return permVisivel(ids[i])});if(u.perfil==='admin')return 'Tudo, inclusive as configurações (banco, certificado, nota fiscal, backup e usuários).';return L.length?L.join(' · '):'Nenhuma permissão.'};
     var pfOpts=function(u){return pfs.map(function(p){return opt(p.id,p.nome+(p.personalizado?' (personalizado)':''),u.perfil===p.id)}).join('')};
     b.innerHTML='<div class="two"><div><h3>Celulares da obra</h3>'+(adm?'<p class="small">Endereço: <b>'+esc(inf.endereco||'')+'</b><br>Chave: <b style="font-size:16px">'+esc(inf.chaveCampo||'')+'</b></p>':'<p class="small muted">A chave dos celulares fica com o administrador.</p>')+'</div>'+
       '<div><h3>Você</h3><p class="small">Entrou como <b>'+esc(eu.nome||eu.usuario)+'</b> ('+esc(eu.usuario)+') · perfil '+esc(eu.perfilNome||PAPEL[eu.papel]||'')+'.</p><div class="actions"><button type="button" class="btn" data-action="ac-sair">Sair deste computador</button></div></div></div>'+
@@ -1780,7 +1785,8 @@ function perfisHTML(pfs){
   return '<h3 style="margin-top:16px">Perfis</h3><p class="hint">Cada perfil reúne as permissões de quem o usa. Administrador tem sempre tudo. Financeiro e Escritório vêm prontos e podem ser ajustados. A mudança vale na próxima ação de quem usa o perfil, sem precisar entrar de novo.</p><div class="small">'+
     pfs.map(function(p){
       var tag=p.id==='admin'?'':p.personalizado?' (personalizado)':p.alterado?' (alterado)':'';
-      var pode=p.id==='admin'?'Tudo, inclusive as configurações.':(p.permsNomes&&p.permsNomes.length?p.permsNomes.join(' · '):'Nenhuma permissão.');
+      var nomes=(p.permsNomes||[]).filter(function(n,i){return permVisivel((p.perms||[])[i])});
+      var pode=p.id==='admin'?'Tudo, inclusive as configurações.':(nomes.length?nomes.join(' · '):'Nenhuma permissão.');
       var bt=p.id==='admin'?'':'<button type="button" class="btn sm" data-action="pf-edita" data-p="'+esc(p.id)+'">Editar</button>'+
         (p.pronto&&p.alterado?'<button type="button" class="btn sm" data-action="pf-padrao" data-p="'+esc(p.id)+'">Voltar ao padrão</button>':'')+
         (p.personalizado?'<button type="button" class="btn sm" data-action="pf-apaga" data-p="'+esc(p.id)+'">Excluir</button>':'');
@@ -1796,6 +1802,7 @@ function modalPerfil(id){
   (S.acPermissoes||[]).forEach(function(x){(grupos[x.grupo]=grupos[x.grupo]||[]).push(x)});
   var caixas=Object.keys(grupos).map(function(g){
     return '<fieldset class="pf-grupo"><legend>'+esc(g)+'</legend>'+grupos[g].map(function(x){
+      if(!permVisivel(x.id))return tem.indexOf(x.id)>=0?'<input type="hidden" name="perm" value="'+esc(x.id)+'">':'';
       return '<label><input type="checkbox" name="perm" value="'+esc(x.id)+'"'+(tem.indexOf(x.id)>=0?' checked':'')+'><span>'+esc(x.nome)+'</span></label>';
     }).join('')+'</fieldset>';
   }).join('');
@@ -1855,6 +1862,7 @@ function modalPermsUsuario(usuario){
   var caixas=Object.keys(grupos).map(function(g){
     return '<fieldset class="pf-grupo"><legend>'+esc(g)+'</legend>'+grupos[g].map(function(x){
       var doPerfil=base.indexOf(x.id)>=0,marca=tem.indexOf(x.id)>=0;
+      if(!permVisivel(x.id))return marca?'<input type="hidden" name="perm" value="'+esc(x.id)+'">':'';
       var tag=doPerfil?(marca?'do perfil':'tirada desta pessoa'):(marca?'a mais para esta pessoa':'');
       return '<label><input type="checkbox" name="perm" value="'+esc(x.id)+'"'+(marca?' checked':'')+'><span>'+esc(x.nome)+(tag?' <span class="muted">('+esc(tag)+')</span>':'')+'</span></label>';
     }).join('')+'</fieldset>';
@@ -1893,7 +1901,7 @@ function subWaUsuario(f){
 }
 /* ---------- WhatsApp oficial (Cloud API da Meta): número, chaves e teste. Só na nuvem. ---------- */
 function waApiCfgHTML(){
-  return '<h2>WhatsApp oficial (atendente)</h2><div class="banner"><span>Número próprio da empresa na API oficial do WhatsApp (Meta). Com a atendente ligada (mais abaixo), ela responde com IA; desligada, o sistema só recebe e guarda as mensagens. '+esc(ondeSenhas())+'</span></div>'+
+  return '<h2>WhatsApp oficial</h2><div class="banner"><span>Número próprio da empresa na API oficial do WhatsApp (Meta). As mensagens chegam na aba WhatsApp e a equipe responde por lá. Com a atendente com IA ligada (módulo à parte, mais abaixo), ela responde primeiro. '+esc(ondeSenhas())+'</span></div>'+
     '<div id="wa-api-box"><div class="loading">Carregando…</div></div>';
 }
 function waApiPreenche(r){
@@ -1918,7 +1926,7 @@ function waApiPreenche(r){
     '<div class="actions"><button type="button" class="btn" data-action="wa-api-conferir"'+(r.temToken?'':' disabled')+'>Conferir na Meta</button><span class="sp"></span><button type="button" class="btn primary" data-action="wa-api-salvar">Salvar WhatsApp</button></div>'+
     '<h3 style="margin-top:14px">Mensagem de teste</h3><p class="hint">Manda o modelo de teste da Meta (hello_world, em inglês) para o número que você digitar. Com o número de teste da Meta, só chega a quem estiver cadastrado como destinatário no painel.</p>'+
     '<div class="two">'+fld('wa-api-teste-num','Mandar para','<input id="wa-api-teste-num" type="tel" inputmode="tel" maxlength="25" placeholder="(41) 99876-5432">')+'<div class="fld" style="align-self:end"><button type="button" class="btn" data-action="wa-api-testar"'+(r.pronto&&r.ligado?'':' disabled')+'>Enviar teste</button></div></div>'+
-    waQHTML(r)+waAtHTML(r.atendente||{},r.modeloAviso);
+    (r.moduloAtendente===false?waSemModuloHTML():waQHTML(r)+waAtHTML(r.atendente||{},r.modeloAviso));
 }
 // questionário de primeiro uso (bloco C): o administrador gera um código e manda "configurar 123456" do WhatsApp dele
 function waQHTML(r){
@@ -1943,10 +1951,14 @@ function waQCodigo(el){
 }
 // atendente com IA (bloco B): nome, base de respostas, limite de gasto, horário. No bloco C o questionário do WhatsApp preenche o mesmo.
 var DIAS_WA=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+// sem o módulo "Atendente de WhatsApp": o WhatsApp oficial continua recebendo e a equipe responde pela aba WhatsApp
+function waSemModuloHTML(){
+  return '<h3 style="margin-top:18px">Atendente (IA)</h3><div class="banner"><span><b>Atendente com IA: módulo não contratado.</b> Fale com o fornecedor. Sem ele, as mensagens continuam chegando e a equipe responde pela aba WhatsApp.</span></div>';
+}
 function waAtHTML(a,mod){
   var h=a.horario||null,dias=h?h.dias:[1,2,3,4,5];
   var st=a.pronta?'<b>Atendente ligada.</b> Ela responde às conversas novas e às que estão com ela.':a.ligada?'<b>Atendente ligada, mas parada:</b> '+(!a.chaveClaude?'falta a chave da API do Claude no servidor.':'o WhatsApp acima está desligado ou incompleto.'):'<b>Atendente desligada.</b> As mensagens ficam guardadas para uma pessoa responder.';
-  var gasto='Gasto de hoje: US$ '+Number(a.gastoHoje||0).toFixed(2).replace('.',',')+' de US$ '+Number(a.limiteDia||2).toFixed(2).replace('.',',')+(a.pedidosHoje?' ('+a.pedidosHoje+' resposta'+(a.pedidosHoje===1?'':'s')+' da IA)':'')+'.';
+  var gasto='Gasto de hoje: US$ '+Number(a.gastoHoje||0).toFixed(2).replace('.',',')+' de US$ '+Number(a.limiteDia||2).toFixed(2).replace('.',',')+(a.pedidosHoje?' ('+a.pedidosHoje+' resposta'+(a.pedidosHoje===1?'':'s')+' da IA)':'')+(a.transcricoesHoje?' ('+a.transcricoesHoje+' áudio'+(a.transcricoesHoje===1?'':'s')+' transcrito'+(a.transcricoesHoje===1?'':'s')+')':'')+'. Gasto do mês: US$ '+Number(a.gastoMes||0).toFixed(2).replace('.',',')+'.';
   return '<h3 style="margin-top:18px">Atendente (IA)</h3>'+
     (a.ligada?'<div class="actions" style="margin:4px 0"><button type="button" class="btn danger sm" data-action="wa-at-desligar">Desligar atendente</button><span class="small muted">Na hora: as conversas passam a ficar só com a equipe.</span></div>':'')+
     '<p class="small">'+st+' '+esc(gasto)+(a.chaveClaude?'':' <span class="muted">Chave do Claude: não configurada (KLISTOCCH_CLAUDE_CHAVE).</span>')+(a.transcricao?'':' <span class="muted">Áudios: sem transcrição configurada (KLISTOCCH_TRANSCRICAO_CHAVE); ela pede para a pessoa escrever.</span>')+'</p>'+
@@ -3918,11 +3930,11 @@ function nfeSalvar(el){
 
 /* ---------- WhatsApp: conversas e decisões (bloco E) ---------- */
 // aparece na nuvem para quem atende as conversas ou responde aos pedidos de aprovação da atendente
-function waNoMenu(){return !window.KL_CAMPO&&!!window.KL_NUVEM&&(temPerm('whatsapp.atender')||temPerm('whatsapp.aprovar'))}
+function waNoMenu(){return !window.KL_CAMPO&&!!window.KL_NUVEM&&(temPerm('whatsapp.atender')||(temModulo('atendente')&&temPerm('whatsapp.aprovar')))}
 function waPendentes(){return (S.aprovacoes||[]).filter(function(a){return a.status==='pendente'}).sort(function(a,b){return String(a.criadaEm).localeCompare(String(b.criadaEm))})}
 function waContagem(){
   var n=temPerm('whatsapp.atender')?(S.conversas||[]).reduce(function(t,c){return t+(c.estado!=='encerrada'&&c.naoLidas>0?1:0)},0):0;
-  return n+(temPerm('whatsapp.aprovar')?waPendentes().length:0);
+  return n+(temModulo('atendente')&&temPerm('whatsapp.aprovar')?waPendentes().length:0);
 }
 var WA_ESTADO={ia:['Atendente','fin'],humano:['Equipe','warn'],encerrada:['Encerrada','']};
 var WA_SOL={nova:'Novo',aguardando_info:'Esperando informação',visita_marcada:'Visita marcada',virou_projeto:'Virou projeto',descartada:'Descartado'};
@@ -3933,7 +3945,7 @@ function waQuando(v){if(!v)return '';var d=new Date(v),h=new Date();return d.toD
 function waUsuario(u){return u||''}
 function viewWhatsapp(){
   var h='';
-  if(temPerm('whatsapp.aprovar'))h+=waDecisoesHTML();
+  if(temModulo('atendente')&&temPerm('whatsapp.aprovar'))h+=waDecisoesHTML();
   if(temPerm('whatsapp.atender'))h+=waConversasHTML();
   return h||'<div class="sec-empty">Seu perfil não atende o WhatsApp.</div>';
 }
@@ -3987,7 +3999,7 @@ function waConversaHTML(c){
   var k=waContato(c),e=WA_ESTADO[c.estado]||[c.estado||'',''],d=(S.waMsgs||{})[c.id];
   var bt=function(est,t,cls){return '<button type="button" class="btn sm'+(cls?' '+cls:'')+'" data-action="wa-estado" data-id="'+esc(c.id)+'" data-e="'+est+'">'+t+'</button>'};
   var h='<div class="wa-cab"><div><button type="button" class="btn sm wa-volta" data-action="wa-voltar" aria-label="Voltar para a lista">‹</button> <b>'+esc(waNome(c))+'</b> <span class="small muted">'+esc(waFone(c.numero))+(k.tipo==='equipe'?' · equipe':k.tipo==='cliente'?' · cliente':' · número novo')+'</span> <span class="badge '+e[1]+'">'+esc(e[0])+'</span></div><div class="actions" style="margin:0">'+
-    (c.estado==='ia'?bt('humano','Assumir','primary'):'')+(c.estado!=='ia'?bt('ia','Devolver à atendente'):'')+(c.estado!=='encerrada'?bt('encerrada','Encerrar'):'')+'</div></div>';
+    (c.estado==='ia'?bt('humano','Assumir','primary'):'')+(c.estado!=='ia'&&temModulo('atendente')?bt('ia','Devolver à atendente'):'')+(c.estado!=='encerrada'?bt('encerrada','Encerrar'):'')+'</div></div>';
   if(c.estado==='humano'&&c.passadaMotivo)h+='<p class="small" style="margin:0 0 6px"><span class="badge warn">Com a equipe</span> '+esc(c.passadaMotivo)+'</p>';
   h+=waGravouHTML(c,k);
   h+='<div class="wa-msgs" id="wa-msgs">'+(!d?'<div class="loading">Carregando…</div>':d.erro?'<div class="sec-empty">'+esc(d.erro)+'</div>':d.mensagens.length?d.mensagens.map(waMsgHTML).join(''):'<div class="sec-empty">Sem mensagens guardadas.</div>')+'</div>';
@@ -4000,7 +4012,7 @@ function waGravouHTML(c,k){
   var L=[],cls=(k.clienteIds||[]).map(function(id){return S.clientes.find(function(x){return x.id===id})}).filter(Boolean);
   if(cls.length)L.push('<b>Cadastro:</b> '+cls.map(function(x){return '<a href="#" data-action="abrir-cliente" data-id="'+esc(x.id)+'">'+esc(x.nome)+'</a>'+(x.origem==='whatsapp'?' (cadastrado pela atendente)':'')}).join(', '));
   if(k.resumo)L.push('<b>Memória:</b> '+esc(k.resumo));
-  var so=(S.solicitacoes||[]).filter(function(x){return x.contatoId===c.contatoId});
+  var so=temModulo('atendente')?(S.solicitacoes||[]).filter(function(x){return x.contatoId===c.contatoId}):[];
   if(so.length)L.push('<b>Pedidos:</b> '+so.map(function(x){return esc(String(x.descricao||'').slice(0,80))+' ('+esc(WA_SOL[x.status]||x.status)+')'}).join('; '));
   var ids={};(k.clienteIds||[]).forEach(function(id){ids[id]=1});
   var vs=(S.compromissos||[]).filter(function(x){return x.tipo==='visita_tecnica'&&(ids[x.clienteId]||x.origemNumero===c.numero)});

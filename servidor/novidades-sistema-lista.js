@@ -11,6 +11,7 @@
  *      marceneiro). Se o texto muda conforme quem lê, faça duas entradas.
  *   5. titulo: até 60 letras. texto: até 280 letras, em português simples, dizendo o que a pessoa ganha.
  *      Nada de termos técnicos, nome de arquivo ou número de PR.
+ *   6. modulo (só se for de um módulo vendido à parte, ex.: 'atendente'): aparece só onde o módulo está ligado.
  * Mudança só de bastidor (servidor, backup, instalação) não entra aqui.
  * Quem acabou de ganhar acesso só vê as novidades do dia em que a conta foi criada em diante.
  * O teste `node tools/teste-novidades-sistema.js` confere esta lista (ids em ordem, datas, tamanhos).
@@ -30,14 +31,14 @@ module.exports = [
     texto: 'No celular a página não escorrega mais para o lado: tabelas e cronograma rolam dentro do próprio quadro.' },
   { id: 7, data: '2026-11-24', para: 'escritorio', titulo: 'Ver a senha digitada',
     texto: 'O botão de olho ao lado da senha mostra ou esconde o que você digitou, ao entrar e ao trocar a senha.' },
-  { id: 8, data: '2026-11-27', para: 'escritorio', titulo: 'Atendente do WhatsApp',
+  { id: 8, data: '2026-11-27', para: 'escritorio', modulo: 'atendente', titulo: 'Atendente do WhatsApp',
     texto: 'Uma atendente com inteligência artificial responde os clientes no WhatsApp, registra pedidos de orçamento e propõe visitas técnicas, que só entram na agenda depois de aprovadas pela equipe.' },
   { id: 9, data: '2026-11-30', para: 'todos', titulo: 'Agenda em calendário do mês',
     texto: 'A agenda agora mostra o mês inteiro, com pontinhos coloridos nos dias que têm produção, instalação ou compromisso. Clique ou toque num dia para ver o que tem nele. Logo abaixo ficam os próximos 30 dias, em lista.' },
   { id: 10, data: '2026-11-30', para: 'todos', titulo: 'Novidades do sistema',
     texto: 'Toda melhoria ou correção nova vai aparecer nesta caixa, uma vez, quando você entrar.' },
   { id: 11, data: '2026-11-30', para: 'escritorio', titulo: 'Conversas do WhatsApp no sistema',
-    texto: 'No sistema na nuvem, a aba WhatsApp mostra as conversas da atendente, com fotos e áudios já escritos. Você assume, responde pelo sistema e decide ali mesmo as visitas que ela pediu.' },
+    texto: 'No sistema na nuvem, a aba WhatsApp mostra as conversas do WhatsApp da empresa, com fotos e áudios. Você assume a conversa, responde pelo sistema e encerra quando terminar.' },
   { id: 12, data: '2026-11-30', para: 'todos', titulo: 'Nova tela de abertura',
     texto: 'Ao abrir o sistema aparece a tela de abertura do Marceneiro.App enquanto tudo carrega. Ela some sozinha em um ou dois segundos.' },
   { id: 13, data: '2026-11-30', para: 'admin', titulo: 'Logo do Marceneiro.App no menu',

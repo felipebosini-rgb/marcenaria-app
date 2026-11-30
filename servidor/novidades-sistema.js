@@ -12,6 +12,8 @@
  *    guarda o que já viu (a tela cuida disso).
  * Para quem: 'todos', 'escritorio' (quem usa o escritório, administradores inclusive), 'admin' (só administradores) ou
  * 'campo' (só o celular do marceneiro).
+ * modulo (opcional): nome de um módulo vendido à parte (modulos.js, ex.: 'atendente'). A novidade só aparece onde o
+ * módulo está ligado. Ligado depois, as novidades dele mais antigas que o "Entendi" da pessoa não voltam.
  */
 const PARA = new Set(['todos', 'escritorio', 'admin', 'campo']);
 const MAX_TITULO = 60, MAX_TEXTO = 280;
@@ -39,17 +41,19 @@ function conferir(lista) {
     if (!PARA.has(x.para)) throw new Error(onde + ': "para" precisa ser todos, escritorio, admin ou campo');
     if (!x.titulo || String(x.titulo).length > MAX_TITULO) throw new Error(onde + ': título vazio ou com mais de ' + MAX_TITULO + ' letras');
     if (!x.texto || String(x.texto).length > MAX_TEXTO) throw new Error(onde + ': texto vazio ou com mais de ' + MAX_TEXTO + ' letras');
+    if (x.modulo !== undefined && !/^[a-z]+$/.test(String(x.modulo))) throw new Error(onde + ': "modulo" é o nome de um módulo (letras minúsculas)');
   }
   return lista;
 }
 
-// opcoes: { lista, cols: () => db.cols }
+// opcoes: { lista, cols: () => db.cols, modulo?: (nome) => bool }
 function criar(opcoes) {
   const lista = conferir(opcoes.lista);
   const vistas = () => (opcoes.cols()[COL] || {});
   const ultimo = lista.length ? lista[lista.length - 1].id : 0;
   // papel: 'admin', 'escritorio' ou 'campo'
-  const doPapel = (papel) => lista.filter((x) => x.para === 'todos' || x.para === papel || (x.para === 'escritorio' && papel === 'admin'));
+  const temModulo = (x) => !x.modulo || !!(opcoes.modulo && opcoes.modulo(x.modulo));
+  const doPapel = (papel) => lista.filter((x) => temModulo(x) && (x.para === 'todos' || x.para === papel || (x.para === 'escritorio' && papel === 'admin')));
   const publico = (x) => ({ id: x.id, data: x.data, titulo: x.titulo, texto: x.texto });
 
   // até qual id esta pessoa já viu

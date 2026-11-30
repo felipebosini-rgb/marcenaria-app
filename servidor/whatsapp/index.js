@@ -43,16 +43,24 @@ const previa = (m) => String(m.texto || (m.tipo === 'audio' ? '[áudio]' : m.tip
 
 /*
  * ctx: { cfg, salvarConfig, db, aplicarVarios, dados, arquivos, segredo, acesso, avisar, empresa: () => nome,
- *        chaves: { claude, transcricao } (variáveis da implantação), teste? }
+ *        chaves: { claude, transcricao } (variáveis da implantação), modulo: (nome) => bool (modulos.js), teste? }
+ * Módulo "atendente" (vendido à parte, /planos/atendente-modulo.md): sem ele, o WhatsApp oficial só recebe, guarda e a
+ * equipe responde pela tela. A IA, a transcrição, o questionário, as aprovações e os lembretes só rodam com ele.
  *   teste: { base, claude, transcricao, esperaMs } endereços da Meta, do Claude e da transcrição simulados (testes)
  */
 const LIMITE_DIA_PADRAO = 2; // US$ por dia, até a empresa mudar em Configurações
+// áudio maior que isso não vai para a transcrição (nota de voz do WhatsApp ≈ 120 kB por minuto: cerca de 10 minutos e
+// mais, nas gravações de qualidade maior); a atendente pede para a pessoa escrever ou passa para a equipe ouvir
+const MAX_AUDIO_TRANSCREVER = 10 * 120000; // 10 minutos de nota de voz (≈ 120 kB por minuto, ver transcricao.js)
+const SEM_MODULO = 'O módulo Atendente de WhatsApp não está ativo nesta instalação. Fale com o fornecedor.';
 const BASE_Q = ['regiao', 'prazo', 'materiais', 'pagamento', 'endereco', 'avaliacao'];
 function criar(ctx) {
   const msgs = mensagensMod.criar(path.join(ctx.dados, 'whatsapp'));
   const c = () => (ctx.cfg.whatsapp && typeof ctx.cfg.whatsapp === 'object' ? ctx.cfg.whatsapp : {});
   const confAt = () => (c().atendente && typeof c().atendente === 'object' ? c().atendente : {});
   const teste = ctx.teste || {};
+  const modOn = () => !!(ctx.modulo && ctx.modulo('atendente'));
+  const exigeModulo = () => { if (!modOn()) throw new ErroCobranca('sem_modulo', SEM_MODULO, 403); };
   const chaves = ctx.chaves || {};
   const claude = claudeMod.criar({ chave: chaves.claude || '', base: teste.claude, dir: msgs.dir, limiteDia: () => (confAt().limiteDia > 0 ? confAt().limiteDia : LIMITE_DIA_PADRAO), esperaMs: teste.esperaMs });
   const transcricao = transcricaoMod.criar({ chave: chaves.transcricao || '', base: teste.transcricao, esperaMs: teste.esperaMs });
@@ -99,7 +107,7 @@ function criar(ctx) {
           else {
             try { msgs.status({ metaId: it.metaId, status: 'midia_erro', erro: { texto: String(e.message || e).slice(0, 300) } }); } catch (e2) { console.error('WhatsApp: não consegui registrar a falha da mídia:', e2.message); }
             mexeu([it.idV]);
-            if (it.tipo === 'audio') fimAudio(it, null, 'não baixou');
+            if (it.tipo === 'audio' && modOn()) fimAudio(it, null, 'não baixou');
           }
         }
       }
@@ -107,8 +115,11 @@ function criar(ctx) {
   }
   // áudio: transcreve e só então a atendente olha a conversa (o texto entra na hora da transcrição)
   async function transcrever(it, buffer) {
+    if (!modOn()) return; // sem o módulo: o áudio só fica para tocar na tela
     if (!transcricao.pronto()) return fimAudio(it, null, 'sem transcrição configurada');
-    try { fimAudio(it, await transcricao.transcrever(buffer, it.mime, it.arquivo), null); }
+    if (buffer.length > MAX_AUDIO_TRANSCREVER) return fimAudio(it, null, 'áudio longo demais para transcrever (mais de 10 minutos)');
+    if (claude.estourou()) return fimAudio(it, null, 'limite de gasto do dia');
+    try { const r = await transcricao.transcrever(buffer, it.mime, it.arquivo); claude.somarTranscricao(r.usd); fimAudio(it, r.texto, null); }
     catch (e) { console.error('WhatsApp: transcrição falhou:', e.message); fimAudio(it, null, String(e.message).slice(0, 200)); }
   }
   function fimAudio(it, texto, erro) {
@@ -153,8 +164,8 @@ function criar(ctx) {
       const midia = m.midia ? { id: m.midia.id, mime: m.midia.mime, nome: m.midia.nome, arquivo: nomeMidia(m.id, m.midia.mime) } : undefined;
       // configuração pelo WhatsApp: decide aqui (antes de gravar) para a atendente não ver nem responder essa mensagem
       let doQuestionario = false, daAprovacao = false;
-      try { doQuestionario = questionario.quer(numero, m, quem); } catch (e) { console.error('Questionário: erro ao conferir a mensagem:', e.message); }
-      if (!doQuestionario) { try { daAprovacao = aprovacoes.quer(numero, m, quem); } catch (e) { console.error('Aprovações: erro ao conferir a mensagem:', e.message); } }
+      try { doQuestionario = modOn() && questionario.quer(numero, m, quem); } catch (e) { console.error('Questionário: erro ao conferir a mensagem:', e.message); }
+      if (!doQuestionario && modOn()) { try { daAprovacao = aprovacoes.quer(numero, m, quem); } catch (e) { console.error('Aprovações: erro ao conferir a mensagem:', e.message); } }
       // primeiro o arquivo (com fsync), depois o banco. O id só passa a contar como visto depois do banco: se o banco
       // falhar, a Meta reenvia e a mensagem entra de novo (no arquivo pode ficar uma linha repetida, nunca uma perdida)
       // o código de "configurar" e "confirmar" não fica no arquivo nem na prévia (quem atende lê os dois)
@@ -174,7 +185,7 @@ function criar(ctx) {
       if (doQuestionario) paraQuestionario.push({ numero, m, quem });
       else if (daAprovacao) paraAprovacao.push({ numero, m, quem });
       else if (m.tipo !== 'audio') responder.add(idV); // áudio: depois da transcrição
-      if (quem.tipo === 'equipe') equipeEscreveu.set(numero, quem);
+      if (quem.tipo === 'equipe' && modOn()) equipeEscreveu.set(numero, quem);
       novas++;
     }
     const comStatus = [];
@@ -240,16 +251,16 @@ function criar(ctx) {
       tokenVerificacao: w.tokenVerificacao || '', numeroExibido: w.numeroExibido || '', nomeVerificado: w.nomeVerificado || '', conferidoEm: w.conferidoEm || '',
       ultimoAviso: avisoEm || w.ultimoAviso || '', ultimoErro: w.ultimoErro || null, versaoApi: meta.VERSAO,
       contatos: Object.keys(ctx.db.cols.contatosWhatsapp || {}).length, conversas: Object.keys(ctx.db.cols.conversas || {}).length,
-      atendente: resumoAtendente(), modeloAviso: w.modeloAviso || null,
+      moduloAtendente: modOn(), atendente: resumoAtendente(), modeloAviso: w.modeloAviso || null,
       questionario: questionario.resumo(), aprovacao: w.aprovacao || null, cobranca: w.cobranca || null, modelos: (w.modelos || []).map((x) => ({ nome: x.nome, status: x.status, erro: x.erro || '' })),
     };
   }
   function resumoAtendente() {
-    const a = confAt(), g = claude.gastoHoje();
+    const a = confAt(), g = claude.gastoHoje(), mes = claude.gastoMeses()[g.dia.slice(0, 7)] || { usd: 0 };
     return {
       ligada: !!a.ligada, pronta: atendente.pronta(), nome: a.nome || '', empresa: a.empresa || '', empresaPadrao: ctx.empresa ? ctx.empresa() : '', emojis: a.emojis !== false, base: a.base || '', baseQ: a.baseQ || {},
       limiteDia: a.limiteDia > 0 ? a.limiteDia : LIMITE_DIA_PADRAO, horario: a.horario || null,
-      chaveClaude: claude.pronto(), transcricao: transcricao.pronto(), gastoHoje: g.usd, pedidosHoje: g.pedidos,
+      chaveClaude: claude.pronto(), transcricao: transcricao.pronto(), gastoHoje: g.usd, pedidosHoje: g.pedidos, transcricoesHoje: g.transcricoes, gastoMes: mes.usd,
       modelos: { atendimento: claudeMod.MODELO_ATENDIMENTO, equipe: claudeMod.MODELO_EQUIPE },
     };
   }
@@ -290,6 +301,9 @@ function criar(ctx) {
   function salvar(m) {
     m = m && typeof m === 'object' ? m : {};
     const dig = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+    // sem o módulo, a parte da atendente não muda (desligar ela continua valendo)
+    const soDesliga = m.atendente && typeof m.atendente === 'object' && Object.keys(m.atendente).length === 1 && m.atendente.ligada === false;
+    if (!modOn() && ((m.atendente != null && !soDesliga) || m.aprovacao !== undefined)) return SEM_MODULO;
     if (m.numeroId != null && m.numeroId !== '' && !/^\d{8,20}$/.test(dig(m.numeroId))) return 'A identificação do número (Phone number ID) tem só números, de 8 a 20 dígitos.';
     if (m.wabaId != null && m.wabaId !== '' && !/^\d{8,20}$/.test(dig(m.wabaId))) return 'A identificação da conta (WhatsApp Business Account ID) tem só números, de 8 a 20 dígitos.';
     if (m.token != null && m.token !== '' && !/^[A-Za-z0-9_-]{20,1000}$/.test(String(m.token).trim())) return 'O token da Meta parece incompleto. Copie de novo do painel da Meta.';
@@ -361,6 +375,7 @@ function criar(ctx) {
     const conv = ctx.db.cols.conversas[conversaId];
     if (!conv) throw new ErroCobranca('nao_encontrado', 'Conversa não encontrada.', 404);
     if (!['ia', 'humano', 'encerrada'].includes(estado)) throw new ErroCobranca('estado', 'Estado inválido.', 422);
+    if (estado === 'ia') exigeModulo();
     if (estado === 'ia' && !atendente.pronta()) throw new ErroCobranca('desligada', 'A atendente está desligada em Configurações › WhatsApp.', 409);
     const agora = new Date().toISOString();
     const data = estado === 'humano' ? { estado, assumidaPor: usuario || '', assumidaEm: agora } : estado === 'ia' ? { estado, devolvidaPor: usuario || '', devolvidaEm: agora } : { estado, encerradaPor: usuario || '', encerradaEm: agora, naoLidas: 0 };
@@ -406,7 +421,7 @@ function criar(ctx) {
   atendente = atendenteMod.criar({
     get db() { return ctx.db; }, aplicarVarios: ctx.aplicarVarios, enviar, msgs, conf: confAt, empresa: () => (ctx.empresa ? ctx.empresa() : ''),
     claude, acesso: ctx.acesso, avisar: ctx.avisar, modeloAviso: () => c().modeloAviso || null, esperaMs: teste.esperaMs,
-    whatsappLigado: ligado, // a atendente só trabalha com o WhatsApp ligado
+    whatsappLigado: () => ligado() && modOn(), // a atendente só trabalha com o WhatsApp ligado e o módulo contratado
     visitas: () => aprovacoes,
   });
   // grava uma mudança em cfg.whatsapp (numa cópia); se o disco falhar, nada muda. Devolve true se gravou.
@@ -428,12 +443,22 @@ function criar(ctx) {
     modeloAviso: () => c().modeloAviso || null, idConversa, minutoMs: teste.minutoMs, horaLembrete: teste.horaLembrete, horaFimLembrete: teste.horaFimLembrete,
   });
   // agendador: prazos dos pedidos, lembrete de véspera e "virar projeto?" (só com o WhatsApp ligado)
-  const agendador = setInterval(() => { if (ligado()) aprovacoes.tick(); }, teste.tickMs || 60000);
+  const agendador = setInterval(() => { if (ligado() && modOn()) aprovacoes.tick(); }, teste.tickMs || 60000);
   agendador.unref();
   // ao ligar: o que ficou sem resposta (servidor religado no meio) volta para a fila
+  // sem o módulo: as conversas que estavam com a atendente passam para a equipe (ninguém fica esperando resposta dela)
+  const semModuloParaEquipe = () => {
+    if (modOn()) return 0;
+    const agora = new Date().toISOString();
+    const ops = Object.entries(ctx.db.cols.conversas || {}).filter(([, cv]) => cv && cv.estado === 'ia')
+      .map(([id]) => ({ op: 'update', coll: 'conversas', id, data: { estado: 'humano', passadaEm: agora, passadaMotivo: 'A atendente com IA não está ativa nesta instalação.', passadaArea: 'geral' } }));
+    if (ops.length) ctx.aplicarVarios(ops);
+    return ops.length;
+  };
+  setTimeout(() => { try { const n = semModuloParaEquipe(); if (n) console.log('WhatsApp: ' + n + ' conversa(s) passada(s) para a equipe (sem o módulo da atendente).'); } catch (e) { console.error('WhatsApp: não consegui passar as conversas para a equipe:', e.message); } }, teste.esperaMs != null ? 200 : 4000).unref();
   setTimeout(() => { try { const n = atendente.retomar(); if (n) console.log('Atendente: ' + n + ' conversa(s) conferida(s) ao ligar.'); } catch (e) { console.error('Atendente: não consegui retomar as conversas:', e.message); } }, teste.esperaMs != null ? 300 : 5000).unref();
 
-  return { receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, conversaApp, responderApp, arquivoMidia, atendente, questionario, aprovacoes, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
+  return { moduloAtendente: modOn, exigeModulo, receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, conversaApp, responderApp, arquivoMidia, atendente, questionario, aprovacoes, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
 }
 
 module.exports = { criar, idContato, idConversa, extDe, JANELA };

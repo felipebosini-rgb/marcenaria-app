@@ -28,6 +28,8 @@ const acessoMod = require('./acesso');
 const backupNuvem = require('./backup-nuvem');
 const diarioMod = require('./diario');
 const whatsappMod = require('./whatsapp');
+// módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
+const modulos = require('./modulos').criar(process.env);
 const { gravarArquivoSeguro, lerJson } = require('./arquivo');
 const NUVEM = amb.NUVEM;
 if (NUVEM && amb.problemasNuvem().length) {
@@ -590,15 +592,17 @@ function permsDe(req, papel) {
   if (NUVEM) return new Set((req.usuario && req.usuario.perms) || []);
   return TODAS_PERMS;
 }
-const { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER, CAMPOS_CUSTO } = require('./vista').criar(() => db.cols);
+const { vista, vistaCols, opVista, colVisivel, regraVista, sem, CAMPOS_RECEBER, CAMPOS_CUSTO } = require('./vista').criar(() => db.cols, modulos.tem);
 // novidades do SISTEMA (melhorias e correções): lista no repositório, uma vez por pessoa (servidor/novidades-sistema.js).
 // KLISTOCCH_NOVIDADES troca a lista por um arquivo JSON (os testes de tela usam uma lista vazia).
 const novidades = novidadesMod.criar({
+  modulo: modulos.tem,
   lista: require(process.env.KLISTOCCH_NOVIDADES ? path.resolve(process.env.KLISTOCCH_NOVIDADES) : './novidades-sistema-lista'),
   cols: () => db.cols,
 });
 // assinatura do recorte: a tela guarda; quando muda (perfil trocado), pede a lista inteira e larga o que não vê mais
-const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.from(perms).sort().join(',')).digest('hex').slice(0, 8);
+// (com os módulos ligados: ligar ou desligar um módulo muda o que a tela recebe)
+const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.from(perms).sort().join(',') + '|' + modulos.lista().join(',')).digest('hex').slice(0, 8);
 // versão das telas servidas (§13.7): muda quando o programa é atualizado; a tela aberta recarrega sozinha
 const VERSAO_TELA = (() => {
   const h = crypto.createHash('sha256');
@@ -838,6 +842,7 @@ const whatsapp = NUVEM ? whatsappMod.criar({
   empresa: () => empresa.nomeExibicao(cfg),
   // chaves da implantação (.env): API do Claude e transcrição de áudio da atendente; nunca no config.json nem no log
   chaves: { claude: process.env.KLISTOCCH_CLAUDE_CHAVE || '', transcricao: process.env.KLISTOCCH_TRANSCRICAO_CHAVE || '' },
+  modulo: modulos.tem,
   // Meta, Claude e transcrição simulados, só nos testes automáticos (tools/teste-whatsapp-*.js); nunca defina em produção
   teste: (() => { try { return process.env.KLISTOCCH_WHATSAPP_TESTE ? JSON.parse(process.env.KLISTOCCH_WHATSAPP_TESTE) : null; } catch (e) { console.error('KLISTOCCH_WHATSAPP_TESTE inválido: ignorado.'); return null; } })(),
 }) : null;
@@ -942,7 +947,7 @@ const server = http.createServer(async (req, res) => {
       // ---------- usuários do escritório (nuvem) ----------
       if (NUVEM && !campo && (p === '/api/sessao' || p === '/api/usuarios' || p.startsWith('/api/usuarios/') || p === '/api/senha' || p === '/api/perfis' || p.startsWith('/api/perfis/'))) {
         try {
-          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin, perfil: req.usuario.perfil, perfilNome: req.usuario.perfilNome, perms: req.usuario.perms, ajustado: !!req.usuario.ajustado });
+          if (p === '/api/sessao' && req.method === 'GET') return json(res, 200, { usuario: req.usuario.usuario, nome: req.usuario.nome, papel: req.usuario.papel, admin: req.usuario.admin, perfil: req.usuario.perfil, perfilNome: req.usuario.perfilNome, perms: req.usuario.perms, ajustado: !!req.usuario.ajustado, modulos: modulos.lista() });
           // o detalhe do ajuste de cada pessoa (dado, tirado, do perfil) só para o administrador
           if (p === '/api/usuarios' && req.method === 'GET') return json(res, 200, { usuarios: req.usuario.admin ? acesso.lista() : acesso.lista().map((x) => { const o = Object.assign({}, x); delete o.permsMais; delete o.permsMenos; delete o.permsPerfil; delete o.telefone; return o; }), perfis: acesso.listaPerfis() });
           if (p === '/api/usuarios' && req.method === 'POST') return json(res, 200, { usuarios: acesso.adicionar(JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'), req.usuario.usuario) });
@@ -1112,6 +1117,7 @@ const server = http.createServer(async (req, res) => {
         if ((p === '/api/whatsapp/aprovacao' || p === '/api/whatsapp/solicitacao') && req.method === 'POST') {
           if (!perms.has('whatsapp.aprovar')) return semPermissao('Seu perfil não responde aos pedidos de aprovação da atendente.');
           try {
+            whatsapp.exigeModulo();
             const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
             const quem = req.usuario ? req.usuario.usuario : 'escritorio';
             if (p === '/api/whatsapp/solicitacao') return json(res, 200, Object.assign({ ok: true }, whatsapp.aprovacoes.solicitacaoApp(String(m.id || ''), String(m.acao || ''), quem)));
@@ -1133,6 +1139,7 @@ const server = http.createServer(async (req, res) => {
           // questionário de primeiro uso: código de 6 números para o administrador mandar "configurar 123456" do WhatsApp
           // dele (liga o número ao usuário dele). Só administrador: o questionário mexe em usuários e áreas.
           if (p === '/api/whatsapp/questionario/codigo' && req.method === 'POST') {
+            whatsapp.exigeModulo();
             if (!(req.usuario && req.usuario.admin)) return json(res, 403, { erro: 'so_admin', mensagem: 'Só um administrador configura a atendente pelo WhatsApp.' });
             if (!whatsapp.ligado()) return json(res, 409, { erro: 'desligado', mensagem: 'Ligue e salve o WhatsApp antes de gerar o código.' });
             return json(res, 200, Object.assign(whatsapp.questionario.gerarCodigo(req.usuario.usuario), { numeroExibido: whatsapp.resumo().numeroExibido }));

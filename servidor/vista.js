@@ -27,7 +27,10 @@ function notaSemPreco(d) {
   return o;
 }
 
-function criar(cols) {
+// modulo: (nome) => bool (modulos.js). Sem o módulo "atendente", os pedidos de orçamento e as aprovações da atendente
+// não vão para a tela (ficam guardados no servidor e voltam quando o módulo for ligado).
+function criar(cols, modulo) {
+  const atendente = () => !modulo || modulo('atendente');
   const REGRAS = {
     // chave de operação → resposta guardada: nunca sai do servidor
     chavesOp: () => false,
@@ -56,8 +59,8 @@ function criar(cols) {
     // WhatsApp: quem escreveu e o resumo de cada conversa, só para quem atende
     contatosWhatsapp: (p) => p.has('whatsapp.atender'),
     conversas: (p) => p.has('whatsapp.atender'),
-    solicitacoes: (p) => p.has('whatsapp.atender') || p.has('whatsapp.aprovar'),
-    aprovacoes: (p) => p.has('whatsapp.aprovar'),
+    solicitacoes: (p) => atendente() && (p.has('whatsapp.atender') || p.has('whatsapp.aprovar')),
+    aprovacoes: (p) => atendente() && p.has('whatsapp.aprovar'),
   };
   const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;

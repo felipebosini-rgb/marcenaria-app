@@ -14,6 +14,19 @@ const { ErroCobranca } = require('../cobranca-erro');
 
 const MODELO = 'gpt-4o-mini-transcribe';
 const MAX = 25 * 1024 * 1024;
+// US$ por milhão de tokens (tabela da OpenAI para o gpt-4o-mini-transcribe; conferir no piloto). Cerca de US$ 0,003 por
+// minuto de áudio. Sem o uso na resposta: estimativa pelo tamanho (nota de voz do WhatsApp ≈ 120 kB por minuto).
+const PRECO = { audio: 3, texto: 1.25, sai: 5 };
+const POR_MINUTO = 0.003, BYTES_MINUTO = 120000;
+function custo(uso, bytes) {
+  if (uso && uso.type === 'tokens') {
+    const det = uso.input_token_details || {};
+    const audio = det.audio_tokens != null ? det.audio_tokens : (uso.input_tokens || 0), texto = det.text_tokens || 0;
+    return (audio * PRECO.audio + texto * PRECO.texto + (uso.output_tokens || 0) * PRECO.sai) / 1e6;
+  }
+  if (uso && uso.type === 'duration' && uso.seconds > 0) return uso.seconds / 60 * POR_MINUTO;
+  return Math.max(bytes / BYTES_MINUTO, 0.1) * POR_MINUTO;
+}
 
 // corpo multipart/form-data montado à mão (sem pacote)
 function multipart(campos, arquivo) {
@@ -28,10 +41,10 @@ function multipart(campos, arquivo) {
 // o: { chave, base (só nos testes) }
 function criar(o) {
   const pronto = () => !!o.chave;
-  // devolve o texto transcrito (pode ser '')
+  // devolve { texto (pode ser ''), usd }
   async function transcrever(buffer, mime, nome) {
     if (!o.chave) throw new ErroCobranca('sem_chave', 'A transcrição de áudio não está configurada no servidor (KLISTOCCH_TRANSCRICAO_CHAVE).', 503);
-    if (!buffer || !buffer.length) return '';
+    if (!buffer || !buffer.length) return { texto: '', usd: 0 };
     if (buffer.length > MAX) throw new ErroCobranca('grande', 'Áudio grande demais para transcrever.', 413);
     const m = multipart({ model: MODELO, language: 'pt', response_format: 'json' }, { buffer, mime: String(mime || 'audio/ogg').split(';')[0], nome: nome || 'audio.ogg' });
     // uma tentativa a mais quando o serviço está ocupado ou fora (429, 5xx ou rede)
@@ -39,7 +52,7 @@ function criar(o) {
       let r;
       try { r = await pedir({ url: (o.base || 'https://api.openai.com') + '/v1/audio/transcriptions', metodo: 'POST', cabecalhos: { authorization: 'Bearer ' + o.chave }, corpo: m.corpo, tipo: m.tipo, tempoMs: 120000, nome: 'o serviço de transcrição' }); }
       catch (e) { if (t < 2) { await new Promise((ok) => setTimeout(ok, o.esperaMs != null ? o.esperaMs : 3000)); continue; } throw e; }
-      if (r.status === 200 && r.json && typeof r.json.text === 'string') return r.json.text.trim().slice(0, 4000);
+      if (r.status === 200 && r.json && typeof r.json.text === 'string') return { texto: r.json.text.trim().slice(0, 4000), usd: custo(r.json.usage, buffer.length) };
       if (t < 2 && (r.status === 429 || r.status >= 500)) { await new Promise((ok) => setTimeout(ok, o.esperaMs != null ? o.esperaMs : 3000)); continue; }
       throw new ErroCobranca('transcricao', 'A transcrição falhou (' + r.status + ').', 502);
     }
@@ -47,4 +60,4 @@ function criar(o) {
   return { transcrever, pronto };
 }
 
-module.exports = { criar, MODELO };
+module.exports = { criar, MODELO, custo };
