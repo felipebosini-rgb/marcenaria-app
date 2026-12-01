@@ -41,12 +41,19 @@ function custo(modelo, uso) {
  */
 function criar(o) {
   const arqGasto = path.join(o.dir, 'gasto.json');
-  let gasto = { dia: '', usd: 0, pedidos: 0 };
+  // gasto do dia (o limite vale para ele) e de cada mês (para o fornecedor cobrar o excedente; guarda 24 meses).
+  // A transcrição dos áudios (OpenAI) conta no mesmo limite e no mesmo mês (módulo da atendente, 30/11/2026).
+  let gasto = { dia: '', usd: 0, pedidos: 0, transcricoes: 0, meses: {} };
   try { gasto = Object.assign(gasto, JSON.parse(fs.readFileSync(arqGasto, 'utf8'))); } catch (e) { /* primeiro uso */ }
-  const hoje = () => { const d = diaBrasilia(); if (gasto.dia !== d) gasto = { dia: d, usd: 0, pedidos: 0 }; return gasto; };
-  function somar(usd) {
-    const g = hoje();
-    g.usd = Math.round((g.usd + usd) * 1e6) / 1e6; g.pedidos++;
+  if (!gasto.meses || typeof gasto.meses !== 'object') gasto.meses = {};
+  const hoje = () => { const d = diaBrasilia(); if (gasto.dia !== d) Object.assign(gasto, { dia: d, usd: 0, pedidos: 0, transcricoes: 0 }); return gasto; };
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  function somar(usd, transcricao) {
+    const g = hoje(), mes = g.dia.slice(0, 7);
+    const m = g.meses[mes] || (g.meses[mes] = { usd: 0, pedidos: 0, transcricoes: 0, usdTranscricao: 0 });
+    g.usd = r6(g.usd + usd); m.usd = r6(m.usd + usd);
+    if (transcricao) { g.transcricoes++; m.transcricoes++; m.usdTranscricao = r6(m.usdTranscricao + usd); } else { g.pedidos++; m.pedidos++; }
+    for (const k of Object.keys(g.meses).sort().slice(0, -24)) delete g.meses[k];
     try { fs.writeFileSync(arqGasto + '.tmp', JSON.stringify(g)); fs.renameSync(arqGasto + '.tmp', arqGasto); } catch (e) { console.error('Atendente: não consegui gravar o gasto do dia:', e.message); }
   }
   const pronto = () => !!o.chave;
@@ -80,7 +87,9 @@ function criar(o) {
     }
     throw ultimo;
   }
-  return { perguntar, pronto, estourou, gastoHoje: () => Object.assign({ limite: limite() }, hoje()) };
+  const gastoHoje = () => { const g = hoje(); return { limite: limite(), dia: g.dia, usd: g.usd, pedidos: g.pedidos, transcricoes: g.transcricoes }; };
+  const gastoMeses = () => { hoje(); return JSON.parse(JSON.stringify(gasto.meses)); };
+  return { perguntar, pronto, estourou, gastoHoje, gastoMeses, somarTranscricao: (usd) => somar(Number(usd) > 0 ? Number(usd) : 0, true) };
 }
 
 function esperar(o, tentativa, retryAfter) {

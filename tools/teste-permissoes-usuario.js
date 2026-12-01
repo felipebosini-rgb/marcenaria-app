@@ -225,7 +225,7 @@ async function testesTela(s) {
     confere('tela: janela marca o que vem do perfil e o que foi tirado, com "Voltar ao perfil"', await A.page.evaluate(() => {
       const f = document.querySelector('form[data-form="ac-perms"]'), t = f.textContent;
       const rec = f.querySelector('input[value="fin.receber"]'), ag = f.querySelector('input[value="agenda.editar"]');
-      return rec && !rec.checked && ag && ag.checked && /tirada desta pessoa/.test(t) && /do perfil/.test(t) && !!f.querySelector('[data-action="ac-perms-perfil"]') && f.querySelectorAll('input[name=perm]').length === 11;
+      return rec && !rec.checked && ag && ag.checked && /tirada desta pessoa/.test(t) && /do perfil/.test(t) && !!f.querySelector('[data-action="ac-perms-perfil"]') && f.querySelectorAll('input[type=checkbox][name=perm]').length === 10; // sem o módulo da atendente, a de aprovar fica escondida
     }));
     await A.page.screenshot({ path: path.join(process.env.KL_PRINTS || os.tmpdir(), 'permissoes-usuario.png') });
     await A.page.check('form[data-form="ac-perms"] input[value="fin.receber"]');

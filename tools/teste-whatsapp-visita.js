@@ -105,7 +105,7 @@ async function ligaNuvem(simPorta) {
     KLISTOCCH_NUVEM: '1', KLISTOCCH_DOMINIO: DOM, KLISTOCCH_CHAVE_MESTRA: 'chave-mestra-de-teste-com-mais-de-32-caracteres', KLISTOCCH_DADOS: dados, KLISTOCCH_CONFIAR_PROXY: '1',
     KLISTOCCH_ADMIN_USUARIO: 'felipe', KLISTOCCH_ADMIN_SENHA: 'senha-forte-123', KLISTOCCH_BACKUP_DESTINO: 'nenhum',
     KLISTOCCH_SEM_NAVEGADOR: '1', KLISTOCCH_TRAVA_ESPERA_S: '3', KLISTOCCH_PORTA: String(porta),
-    KLISTOCCH_CLAUDE_CHAVE: CHAVE_CLAUDE, KLISTOCCH_TRANSCRICAO_CHAVE: CHAVE_TR,
+    KLISTOCCH_CLAUDE_CHAVE: CHAVE_CLAUDE, KLISTOCCH_TRANSCRICAO_CHAVE: CHAVE_TR, KLISTOCCH_MODULOS: 'atendente',
     KLISTOCCH_WHATSAPP_TESTE: JSON.stringify({ base: sim, claude: sim, transcricao: sim, esperaMs: 150, tickMs: 200, minutoMs: 1000, horaLembrete: '00:00', horaFimLembrete: '24:00' }),
   });
   const proc = spawn(process.execPath, [path.join(RAIZ, 'servidor', 'server.js')], { env });
