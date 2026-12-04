@@ -1,0 +1,2 @@
+# Cópia byte a byte do ouro do CAD (CRLF): sem troca de fim de linha.
+tools/fixtures/axiordos-orcamento.csv -text
