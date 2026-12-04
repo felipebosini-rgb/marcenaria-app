@@ -51,8 +51,8 @@ const m3 = (v) => arred(v, 3);
     assert.ok(texto.indexOf('Dobradiça caneco 35') >= 0, 'acentos quebrados na decodificação');
   });
 
-  ok('linhas: 12 linhas lidas (9 de peça + 3 de ferragem), sem erro de cabeçalho', () => {
-    assert.strictEqual(r.linhas, 12);
+  ok('linhas: 14 linhas lidas (9 de peça + 5 de ferragem), sem erro de cabeçalho', () => {
+    assert.strictEqual(r.linhas, 14);
   });
 
   ok('número: o grupo de peças iguais traz todos os números separados por espaço (A-01-04 A-01-05) e o app não usa a coluna Número', () => {
@@ -65,8 +65,8 @@ const m3 = (v) => arred(v, 3);
     const chapas = r.grupos.filter((g) => g.tipo === 'chapa').map((g) => g.desc).sort();
     assert.deepStrictEqual(Array.from(chapas), ['MDF Branco 15 · 15 mm', 'MDF Branco 18 · 18 mm', 'MDF Carvalho 18 · 18 mm']);
     assert.deepStrictEqual(Array.from(r.grupos.filter((g) => g.tipo === 'fita').map((g) => g.nome).sort()), ['Fita Branca 045', 'Fita Branca 1', 'Fita Carvalho 1']);
-    assert.deepStrictEqual(Array.from(r.grupos.filter((g) => g.tipo === 'ferragem').map((g) => g.nome).sort()), ['Dobradiça caneco 35', 'Minifix', 'Puxador barra']);
-    assert.strictEqual(r.grupos.length, 9);
+    assert.deepStrictEqual(Array.from(r.grupos.filter((g) => g.tipo === 'ferragem').map((g) => g.nome).sort()), ['Corrediça telescópica 350', 'Corrediça telescópica 450', 'Dobradiça caneco 35', 'Minifix', 'Puxador barra']);
+    assert.strictEqual(r.grupos.length, 11);
   });
 
   ok('espessura lida da coluna Espessura (18, 15, 18)', () => {
@@ -127,6 +127,18 @@ const m3 = (v) => arred(v, 3);
     assert.ok(f.every((g) => g.desc === g.nome), 'ferragem não leva espessura no nome');
   });
 
+  ok('ferragem em par: duas corrediças de comprimentos nominais diferentes são dois itens, em PARES (unidade de compra): 350 = 1 par, 450 = 2 pares, no Quarto', () => {
+    const c = ['Corrediça telescópica 350', 'Corrediça telescópica 450'].map(G);
+    assert.ok(c.every((g) => g && g.tipo === 'ferragem' && g.area === 0 && g.metros === 0), 'corrediça deveria ser ferragem sem área/metros');
+    // o CAD já converte as aplicadas (2 por par) em pares: 2 aplicadas = 1 par; 4 aplicadas = 2 pares
+    assert.deepStrictEqual(c.map((g) => g.pecas), [1, 2]);
+    assert.ok(c.every((g) => g.desc === g.nome), 'ferragem não leva espessura no nome');
+    c.forEach((g) => assert.deepStrictEqual(Object.keys(g.amb), ['Quarto']));
+    assert.deepStrictEqual(c.map((g) => g.amb.Quarto.pecas), [1, 2]);
+    // no arquivo, a quantidade da linha é a de pares, não a de peças físicas
+    assert.ok(texto.indexOf('\n;Corrediça telescópica 350;1;') >= 0 && texto.indexOf('\n;Corrediça telescópica 450;2;') >= 0);
+  });
+
   ok('ambiente (coluna Etiquetas): só Cozinha e Quarto; Móvel (Balcão, Aéreo, Cômoda) não vira ambiente', () => {
     const nomes = new Set();
     r.grupos.forEach((g) => g.amb && Object.keys(g.amb).forEach((n) => nomes.add(n)));
@@ -147,7 +159,7 @@ const m3 = (v) => arred(v, 3);
     assert.deepStrictEqual(Object.keys(G('Fita Branca 1').amb), ['Cozinha']);
   });
 
-  ok('rateio por ambiente nas ferragens: Dobradiça 2 e Minifix 4 na Cozinha; Puxador 1 no Quarto', () => {
+  ok('rateio por ambiente nas ferragens: Dobradiça 2 e Minifix 4 na Cozinha; Puxador 1 e corrediças (1 + 2 pares) no Quarto', () => {
     assert.deepStrictEqual(Object.keys(G('Dobradiça caneco 35').amb), ['Cozinha']);
     assert.strictEqual(G('Dobradiça caneco 35').amb.Cozinha.pecas, 2);
     assert.strictEqual(G('Minifix').amb.Cozinha.pecas, 4);
@@ -162,6 +174,7 @@ const m3 = (v) => arred(v, 3);
       { id: 'e', nome: 'Fita Branca 045', unidade: 'm', preco: 2 }, { id: 'f', nome: 'Fita Carvalho 1', unidade: 'm', preco: 3 },
       { id: 'g', nome: 'Dobradiça caneco 35', unidade: 'un', preco: 12 }, { id: 'h', nome: 'Minifix', unidade: 'un', preco: 1.5 },
       { id: 'i', nome: 'Puxador barra', unidade: 'un', preco: 20 },
+      { id: 'j', nome: 'Corrediça telescópica 350', unidade: 'un', preco: 30 }, { id: 'k', nome: 'Corrediça telescópica 450', unidade: 'un', preco: 40 },
     ];
     const k2 = carregar(mats, null);
     const lido = k2.lerOpenCutList(texto);
@@ -172,10 +185,10 @@ const m3 = (v) => arred(v, 3);
     const L = k2.custoPorAmbiente(k);
     assert.deepStrictEqual(Array.from(L, (x) => x.nome), ['Cozinha', 'Quarto']);
     assert.strictEqual(Math.round(L.reduce((t, x) => t + x.custo, 0) * 100), Math.round(k.total * 100));
-    // só ferragens: Cozinha = 2×12 + 4×1,5 = 30; Quarto = 1×20 = 20
+    // só ferragens: Cozinha = 2×12 + 4×1,5 = 30; Quarto = 1×20 + 1 par×30 + 2 pares×40 = 130
     const kf = { perda: 0, folga: 0, itens: lido.grupos.filter((g) => g.tipo === 'ferragem').map(mk) };
     k2.custoCalc(kf);
-    assert.deepStrictEqual(Array.from(k2.custoPorAmbiente(kf), (x) => [x.nome, x.custo]), [['Cozinha', 30], ['Quarto', 20]]);
+    assert.deepStrictEqual(Array.from(k2.custoPorAmbiente(kf), (x) => [x.nome, x.custo]), [['Cozinha', 30], ['Quarto', 130]]);
   });
 
   console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Contrato Axiordos: tudo certo (' + passou + ' testes).');
