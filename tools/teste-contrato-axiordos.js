@@ -51,8 +51,14 @@ const m3 = (v) => arred(v, 3);
     assert.ok(texto.indexOf('Dobradiça caneco 35') >= 0, 'acentos quebrados na decodificação');
   });
 
-  ok('linhas: 12 linhas lidas (9 de peça + 3 de ferragem; o ouro pula o A-01-05), sem erro de cabeçalho', () => {
+  ok('linhas: 12 linhas lidas (9 de peça + 3 de ferragem), sem erro de cabeçalho', () => {
     assert.strictEqual(r.linhas, 12);
+  });
+
+  ok('número: o grupo de peças iguais traz todos os números separados por espaço (A-01-04 A-01-05) e o app não usa a coluna Número', () => {
+    assert.ok(texto.indexOf('\nA-01-04 A-01-05;Prateleira;2;') >= 0, 'a linha da Prateleira deveria listar os dois números');
+    assert.ok(texto.indexOf('\nA-01-05;') < 0, 'o A-01-05 não tem linha própria: está no grupo');
+    assert.strictEqual(G('MDF Branco 18').pecas, 6, 'a quantidade não depende da coluna Número');
   });
 
   ok('grupos de material por espessura: MDF Branco 18, MDF Branco 15 e MDF Carvalho 18 como chapa; sem grupos de sobra', () => {
