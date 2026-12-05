@@ -49,6 +49,11 @@ function fim(codigo) {
   const tM = atendente.sistemaFixo({}), tE = atendente.sistemaFixo({ segmentos: ['estofaria'] }), tA = atendente.sistemaFixo({ segmentos: ['marcenaria', 'estofaria'] });
   ok('atendente sem segmento continua de marcenaria, com o mesmo pedido de orçamento',
     /da nossa marcenaria, uma marcenaria de móveis planejados,/.test(tM) && /o ambiente, as medidas aproximadas, se tem fotos ou projeto/.test(tM));
+  // texto inteiro da atendente de marcenaria igual ao de antes do segmento (sha256 do texto da main em 05/12/2026)
+  const sha = (t) => require('crypto').createHash('sha256').update(t).digest('hex');
+  ok('atendente de marcenaria: texto inteiro igual ao de antes (sem e com marcação)',
+    sha(tM) === 'bc776392339c6ff78efe4e0c73866e4f420680f550042edd6d64307ea19bbb24' && atendente.sistemaFixo({ segmentos: ['marcenaria'] }) === tM &&
+    sha(atendente.sistemaFixo({ nome: 'Bia', empresa: 'X', emojis: false, base: 'b' })) === 'be631776e35db9958bd74086ceac48cd5d40171f92ab6cafa53f4e2bc46acade');
   ok('atendente de estofaria se apresenta como estofaria e pergunta tecido e cor',
     /da nossa estofaria, uma estofaria/.test(tE) && /o tecido e a cor/.test(tE) && !/marcenaria/.test(tE));
   ok('atendente com os dois pergunta se é planejado ou estofado', /móveis planejados e estofados/.test(tA) && /se é móvel planejado ou estofado/.test(tA));

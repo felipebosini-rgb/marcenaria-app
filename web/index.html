@@ -655,7 +655,13 @@ var SEG_TXT={
   estofaria:{material:'Tecido / revestimento',matEx:'Ex.: Linho cinza',projEx:'Ex.: Sofá retrátil 3 lugares',
     materiais:['Linho','Suede','Veludo','Chenille','Couro natural','Couro sintético (courino)','Bouclê','Sarja']}
 };
-function segsEmpresa(){var l=(S.marca&&S.marca.segmentos)||[];l=Object.keys(SEGMENTOS).filter(function(k){return l.indexOf(k)>=0});return l.length?l:['marcenaria']}
+// mesma regra do servidor (segmento.js): minúsculas, sem espaços; vazio ou com algo que não é segmento → marcenaria
+function segsEmpresa(){
+  var l=(S.marca&&S.marca.segmentos);if(!Array.isArray(l)||!l.length)return ['marcenaria'];
+  l=l.map(function(x){return String(x==null?'':x).trim().toLowerCase()});
+  if(l.some(function(x){return !SEGMENTOS[x]}))return ['marcenaria'];
+  return Object.keys(SEGMENTOS).filter(function(k){return l.indexOf(k)>=0});
+}
 function temSeg(k){return segsEmpresa().indexOf(k)>=0}
 function doisSegs(){return segsEmpresa().length>1}
 function segDoProjeto(p){if(p&&SEGMENTOS[p.segmento])return p.segmento;var l=segsEmpresa();return l.length===1?l[0]:'marcenaria'}
@@ -1639,10 +1645,13 @@ S.marca={nome:'',site:'',rodape:'',logo:'',segmentos:['marcenaria']};
 var LOGO_PADRAO='<span class="logo-pad" role="img" aria-label="Marceneiro.App"><svg viewBox="0 0 64 56" aria-hidden="true"><polygon points="4,4 14,4 14,42 60,42 60,52 4,52" fill="#3B3128" stroke="#3B3128" stroke-width="3" stroke-linejoin="round"/><path d="M18 38h10" stroke="#F5886C" stroke-width="3.5"/><path d="M28 38h10" stroke="#D7CC75" stroke-width="3.5"/><path d="M38 38h10" stroke="#5CC6D0" stroke-width="3.5"/><path d="M48 38h10" stroke="#A98F71" stroke-width="3.5"/><path fill="none" stroke="#fff" stroke-width="1.6" d="M20 42v4M28 42v6M36 42v4M44 42v6M52 42v4M14 34h-4M14 26h-6M14 18h-4M14 10h-6"/></svg><span>Marceneiro<em>.App</em></span></span>';
 try{var mk=JSON.parse(localStorage.getItem('kl_marca')||'null');if(mk&&typeof mk==='object')S.marca=mk}catch(e){}
 // nome curto que identifica os compromissos na agenda e no CSV
-function prefixoAgenda(){return S.marca.nome||'Marcenaria'}
+function prefixoAgenda(){return S.marca.nome||(doisSegs()?'Empresa':temSeg('estofaria')?'Estofaria':'Marcenaria')}
 function marcaAplicar(m){
+  var segAntes=segsEmpresa().join();
   S.marca={nome:String(m&&m.nome||''),site:String(m&&m.site||''),rodape:String(m&&m.rodape||''),logo:String(m&&m.logo||''),
     segmentos:m&&Array.isArray(m.segmentos)?m.segmentos.map(String):['marcenaria']};
+  // o segmento chegou ou mudou depois de a tela abrir: redesenha (rótulos, NCM do estofado nas Configurações)
+  if(segsEmpresa().join()!==segAntes&&!S.booting)setTimeout(render,0);
   try{localStorage.setItem('kl_marca',JSON.stringify(S.marca))}catch(e){}
   var a=$('#marca-logo');
   if(a){
@@ -1717,7 +1726,7 @@ function empresaCfgHTML(){
     '<div class="two">'+t('emp-cpl','Complemento','maxlength="60"')+t('emp-bai','Bairro','maxlength="60"')+'</div>'+
     '<div class="two">'+t('emp-mun','Cidade','maxlength="60"')+fld('emp-uf','UF','<select id="emp-uf">'+opt('','Escolha')+UFS.map(function(u){return opt(u,u)}).join('')+'</select>')+'</div>'+
     '<div class="two">'+t('emp-cmun','Código IBGE da cidade','inputmode="numeric" maxlength="7"','7 números. "Buscar CEP" preenche sozinho.')+fld('emp-crt','Regime tributário','<input id="emp-crt" type="text" value="Simples Nacional" disabled>')+'</div>'+
-    '<p class="hint" id="emp-st"></p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="emp-salvar">Salvar empresa</button></div></div>';
+    '<p class="hint" id="emp-st"></p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="emp-salvar" id="emp-salvar" disabled>Salvar empresa</button></div></div>';
 }
 function empresaPreenche(r){
   if(!$('#emp-box'))return;
@@ -1730,6 +1739,7 @@ function empresaPreenche(r){
   var pub=r.publico||{},pv=$('#emp-prev');
   if(pv)pv.innerHTML=pub.logo?'<img src="'+esc(pub.logo)+'" alt="Logo atual">':LOGO_PADRAO;
   var rem=$('#emp-logo-rem');if(rem)rem.hidden=!pub.logo;
+  var bs=$('#emp-salvar');if(bs)bs.disabled=false; // só salva depois de ler o cadastro (senão gravaria o formulário em branco)
   $('#emp-st').textContent=(!e.razaoSocial||!e.cnpj)?'Preencha razão social e CNPJ: a nota fiscal sai com esses dados.':'';
   marcaAplicar(pub);
 }
@@ -3361,7 +3371,7 @@ function fillTpl(t,v){
   return t.replace(/\{(\w+)\}/g,function(m,k){return v[k]!=null?v[k]:''}).replace(/[ \t]+\n/g,'\n').replace(/ {2,}/g,' ').trim();
 }
 function waVars(c,p,x){
-  var v={cliente:String(c.nome||'').split(' ')[0],empresa:S.cfg.wa.empresa||S.marca.nome||'nossa marcenaria',projeto:p?p.nome:'',valor:p?money(p.valor):'',prazo:'',instalacao:'data a combinar',garantia:'',fimGarantia:'',parcela:'',vencimento:'',cronograma:''};
+  var v={cliente:String(c.nome||'').split(' ')[0],empresa:S.cfg.wa.empresa||S.marca.nome||('nossa '+oNegocio().slice(2)),projeto:p?p.nome:'',valor:p?money(p.valor):'',prazo:'',instalacao:'data a combinar',garantia:'',fimGarantia:'',parcela:'',vencimento:'',cronograma:''};
   if(p){
     if(p.previsao)v.prazo='Previsão de entrega: '+fmtDate(p.previsao)+'.';
     if(p.instalacaoEm)v.instalacao=fmtDate(p.instalacaoEm)+(p.instalacaoHora?' às '+p.instalacaoHora:'');
