@@ -647,6 +647,26 @@ var ADV={orcamento:'Aprovado: iniciar produção',producao:'Enviar para instala�
 var CAUSA={apurar:'A apurar',defeito:'Defeito',mau_uso:'Mau uso'};
 var CAUSA_CLS={apurar:'neutral',defeito:'bad',mau_uso:'warn'};
 var MATERIAIS=['MDF Branco TX','MDF Amadeirado','MDF Laqueado','MDP','Compensado naval','Madeira maciça (Freijó)','Madeira maciça (Cumaru)','Madeira maciça (Peroba)'];
+/* segmento da empresa (Configurações → Empresa): marcenaria, estofaria ou os dois. Sem marcação, marcenaria.
+   Com os dois, cada projeto diz o seu (p.segmento); projeto sem o campo é marcenaria. Igual a servidor/segmento.js. */
+var SEGMENTOS={marcenaria:'Marcenaria',estofaria:'Estofaria'};
+var SEG_TXT={
+  marcenaria:{material:'Material dos móveis',matEx:'Ex.: MDF Amadeirado',projEx:'Ex.: Cozinha planejada',materiais:MATERIAIS},
+  estofaria:{material:'Tecido / revestimento',matEx:'Ex.: Linho cinza',projEx:'Ex.: Sofá retrátil 3 lugares',
+    materiais:['Linho','Suede','Veludo','Chenille','Couro natural','Couro sintético (courino)','Bouclê','Sarja']}
+};
+// mesma regra do servidor (segmento.js): minúsculas, sem espaços; vazio ou com algo que não é segmento → marcenaria
+function segsEmpresa(){
+  var l=(S.marca&&S.marca.segmentos);if(!Array.isArray(l)||!l.length)return ['marcenaria'];
+  l=l.map(function(x){return String(x==null?'':x).trim().toLowerCase()});
+  if(l.some(function(x){return !SEGMENTOS[x]}))return ['marcenaria'];
+  return Object.keys(SEGMENTOS).filter(function(k){return l.indexOf(k)>=0});
+}
+function temSeg(k){return segsEmpresa().indexOf(k)>=0}
+function doisSegs(){return segsEmpresa().length>1}
+function segDoProjeto(p){if(p&&SEGMENTOS[p.segmento])return p.segmento;var l=segsEmpresa();return l.length===1?l[0]:'marcenaria'}
+// "a marcenaria", "a estofaria" ou "a empresa" (com os dois), para os textos da tela
+function oNegocio(){return doisSegs()?'a empresa':temSeg('estofaria')?'a estofaria':'a marcenaria'}
 
 var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],ready:{clientes:false,projetos:false,ocorrencias:false},
   tab:'inicio',filtro:'todos',busca:'',buscaP:'',clienteId:null,verTodosFin:false,canWrite:true,assets:null,
@@ -1091,11 +1111,12 @@ function modalProjeto(id,clienteId,statusIni){
   var p=id?projById(id):null,v=p||{status:statusIni||'orcamento',garantiaMeses:12,clienteId:clienteId};
   if(!S.clientes.length){openModal('<h2>Novo projeto</h2><p class="lead">Cadastre um cliente antes de criar o projeto.</p><div class="actions"><span class="sp"></span><button class="btn" data-action="close-modal">Fechar</button></div>');return}
   var cs=S.clientes.slice().sort(function(a,b){return a.nome.localeCompare(b.nome,'pt-BR')});
-  var st=v.status||'orcamento';
+  var st=v.status||'orcamento',sg=segDoProjeto(v),tx=SEG_TXT[sg];
   openModal('<form data-form="projeto" data-id="'+esc(id||'')+'"><h2>'+(p?'Editar projeto':'Novo projeto')+'</h2>'+
+    (doisSegs()?fld('f-seg','Segmento','<select id="f-seg" name="segmento">'+Object.keys(SEGMENTOS).map(function(k){return opt(k,SEGMENTOS[k],k===sg)}).join('')+'</select>'):'')+
     fld('f-cli','Cliente','<select id="f-cli" name="clienteId" required><option value="">Selecione…</option>'+cs.map(function(c){return opt(c.id,c.nome,c.id===v.clienteId)}).join('')+'</select>')+
-    fld('f-pnome','Projeto','<input id="f-pnome" name="nome" type="text" required placeholder="Ex.: Cozinha planejada" value="'+esc(v.nome)+'">')+
-    fld('f-mat','Material dos móveis','<input id="f-mat" name="material" type="text" list="l-mat" placeholder="Ex.: MDF Amadeirado" value="'+esc(v.material)+'"><datalist id="l-mat">'+MATERIAIS.map(function(m){return '<option value="'+esc(m)+'">'}).join('')+'</datalist>')+
+    fld('f-pnome','Projeto','<input id="f-pnome" name="nome" type="text" required placeholder="'+esc(tx.projEx)+'" value="'+esc(v.nome)+'">')+
+    fld('f-mat',tx.material,'<input id="f-mat" name="material" type="text" list="l-mat" placeholder="'+esc(tx.matEx)+'" value="'+esc(v.material)+'"><datalist id="l-mat">'+matOpcoes(sg)+'</datalist>')+
     '<div class="two">'+fld('f-val','Valor (R$)','<input id="f-val" name="valor" type="number" min="0" step="0.01" inputmode="decimal" value="'+(typeof v.valor==='number'?v.valor:'')+'">')+
     fld('f-st','Etapa','<select id="f-st" name="status">'+STATUS.map(function(s){return opt(s,LABEL[s],s===st)}).join('')+'</select>')+'</div>'+
     '<div id="w-fech" class="two"'+(st==='orcamento'?' hidden':'')+'>'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" value="'+esc(v.fechouEm||'')+'">')+
@@ -1104,6 +1125,12 @@ function modalProjeto(id,clienteId,statusIni){
     fld('f-gar','Garantia (meses)','<input id="f-gar" name="garantia" type="number" min="0" step="1" inputmode="numeric" value="'+(typeof v.garantiaMeses==='number'?v.garantiaMeses:12)+'">','A garantia conta a partir da data da entrega. Use 0 para sem garantia.')+
     fld('f-pobs','Observações','<textarea id="f-pobs" name="obs" rows="3">'+esc(v.obs)+'</textarea>')+
     actions(p?'<button type="button" class="btn danger" data-action="del" data-kind="projeto" data-id="'+esc(id)+'">Excluir projeto</button>':'')+'</form>');
+}
+function matOpcoes(sg){return SEG_TXT[sg].materiais.map(function(m){return '<option value="'+esc(m)+'">'}).join('')}
+// troca o segmento no formulário do projeto: rótulo, exemplos e sugestões do material acompanham
+function projSegTroca(sg){
+  var tx=SEG_TXT[sg]||SEG_TXT.marcenaria,lb=document.querySelector('label[for="f-mat"]'),m=$('#f-mat'),dl=$('#l-mat'),n=$('#f-pnome');
+  if(lb)lb.textContent=tx.material;if(m)m.placeholder=tx.matEx;if(dl)dl.innerHTML=matOpcoes(sg);if(n)n.placeholder=tx.projEx;
 }
 function modalAprovar(id){
   var p=projById(id);if(!p)return;
@@ -1238,6 +1265,8 @@ async function subProjeto(f){
   var fd=formObj(f),id=f.dataset.id,old=id?projById(id):null,status=String(fd.get('status')||'orcamento');
   var data={clienteId:String(fd.get('clienteId')),nome:String(fd.get('nome')).trim(),material:String(fd.get('material')||'').trim(),valor:num(fd.get('valor')),
     status:status,previsao:fd.get('previsao')||null,garantiaMeses:num(fd.get('garantia')),obs:String(fd.get('obs')||'').trim()};
+  // segmento: o escolhido (empresa com os dois) ou o da empresa; editar sem o campo mantém o que o projeto já tinha
+  var sgF=String(fd.get('segmento')||'');data.segmento=SEGMENTOS[sgF]?sgF:(old&&SEGMENTOS[old.segmento]?old.segmento:segDoProjeto(null));
   if(data.garantiaMeses==null)data.garantiaMeses=12;
   if(!data.clienteId||!data.nome)return false;
   data.fechouEm=status==='orcamento'?null:(fd.get('fechouEm')||(old&&old.fechouEm)||todayISO());
@@ -1530,6 +1559,7 @@ document.addEventListener('change',function(e){
   if(t.id==='nf-op'){nfRecalc();return}
   if(t.id==='nf-imp-in'){var fi=t.files[0],pi=t.dataset.p;t.value='';if(fi)nfImportar(pi,fi);return}
   if(t.id==='f-inad')$('#w-inad').hidden=!t.checked;
+  if(t.id==='f-seg'){projSegTroca(t.value);return}
   if(t.id==='f-st'){
     $('#w-fech').hidden=t.value==='orcamento';
     $('#w-ent').hidden=t.value!=='finalizado';
@@ -1610,18 +1640,22 @@ function saveCfg(patch,ok){
   return save(function(){return S.cfgDoc?db.doc('config/geral').update(patch):db.doc('config/geral').set(patch)},ok);
 }
 /* ---------- marca da empresa (cadastro em Configurações → Empresa): logo, nome, rodapé e site ---------- */
-S.marca={nome:'',site:'',rodape:'',logo:''};
+S.marca={nome:'',site:'',rodape:'',logo:'',segmentos:['marcenaria']};
 // logo padrão do Marceneiro.App (esquadro com a linha nas 4 cores): aparece enquanto a empresa não envia a dela
 var LOGO_PADRAO='<span class="logo-pad" role="img" aria-label="Marceneiro.App"><svg viewBox="0 0 64 56" aria-hidden="true"><polygon points="4,4 14,4 14,42 60,42 60,52 4,52" fill="#3B3128" stroke="#3B3128" stroke-width="3" stroke-linejoin="round"/><path d="M18 38h10" stroke="#F5886C" stroke-width="3.5"/><path d="M28 38h10" stroke="#D7CC75" stroke-width="3.5"/><path d="M38 38h10" stroke="#5CC6D0" stroke-width="3.5"/><path d="M48 38h10" stroke="#A98F71" stroke-width="3.5"/><path fill="none" stroke="#fff" stroke-width="1.6" d="M20 42v4M28 42v6M36 42v4M44 42v6M52 42v4M14 34h-4M14 26h-6M14 18h-4M14 10h-6"/></svg><span>Marceneiro<em>.App</em></span></span>';
 try{var mk=JSON.parse(localStorage.getItem('kl_marca')||'null');if(mk&&typeof mk==='object')S.marca=mk}catch(e){}
 // nome curto que identifica os compromissos na agenda e no CSV
-function prefixoAgenda(){return S.marca.nome||'Marcenaria'}
+function prefixoAgenda(){return S.marca.nome||(doisSegs()?'Empresa':temSeg('estofaria')?'Estofaria':'Marcenaria')}
 function marcaAplicar(m){
-  S.marca={nome:String(m&&m.nome||''),site:String(m&&m.site||''),rodape:String(m&&m.rodape||''),logo:String(m&&m.logo||'')};
+  var segAntes=segsEmpresa().join();
+  S.marca={nome:String(m&&m.nome||''),site:String(m&&m.site||''),rodape:String(m&&m.rodape||''),logo:String(m&&m.logo||''),
+    segmentos:m&&Array.isArray(m.segmentos)?m.segmentos.map(String):['marcenaria']};
+  // o segmento chegou ou mudou depois de a tela abrir: redesenha (rótulos, NCM do estofado nas Configurações)
+  if(segsEmpresa().join()!==segAntes&&!S.booting)setTimeout(render,0);
   try{localStorage.setItem('kl_marca',JSON.stringify(S.marca))}catch(e){}
   var a=$('#marca-logo');
   if(a){
-    var nome=S.marca.nome||'Sua marcenaria',site=/^https?:\/\//.test(S.marca.site)?S.marca.site:'';
+    var nome=S.marca.nome||('Sua '+oNegocio().slice(2)),site=/^https?:\/\//.test(S.marca.site)?S.marca.site:'';
     if(site){a.href=site;a.setAttribute('aria-label',nome+', abrir o site')}else{a.removeAttribute('href');a.removeAttribute('aria-label')}
     a.innerHTML=S.marca.logo?'<img src="'+esc(S.marca.logo)+'" alt="'+esc(nome)+'">':LOGO_PADRAO;
     var r=$('#marca-rodape');if(r)r.textContent=S.marca.rodape;
@@ -1636,7 +1670,7 @@ function marcaCarregar(){
 function viewConfig(){
   var m=S.cfg.mod,dis=S.canWrite?'':' disabled';
   function mod(k,t,d){return '<div class="mod"><div><h3>'+t+'</h3><p>'+d+'</p></div><label class="sw"><input type="checkbox" data-mod="'+k+'" aria-label="'+esc(t)+'"'+(m[k]?' checked':'')+dis+'><span class="knob"></span></label></div>'}
-  var h='<div class="cfg">'+(!window.KL_CAMPO&&!(naNuvem()&&S.euAdmin===false)?empresaCfgHTML():'')+'<h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que a marcenaria vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
+  var h='<div class="cfg">'+(!window.KL_CAMPO&&!(naNuvem()&&S.euAdmin===false)?empresaCfgHTML():'')+'<h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que '+oNegocio()+' vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
     mod('financeiro','Financeiro: entrada, parcelas e inadimplência','Lança entrada e parcelas por projeto. Quem tem parcela vencida e não paga aparece como inadimplente sozinho. Boletos pelo Asaas ou direto no Sicredi (configure abaixo). Sicoob: A implementar.')+
     mod('agenda','Agenda e cronograma da fábrica','Agenda da semana com produção, instalações e entregas, cronograma da fábrica em semanas e fila de produção. Monta o cronograma de cada cliente.')+
     (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel por um provedor (Focus NFe ou Nuvem Fiscal), para empresa de qualquer estado, com DANFE, cancelamento e carta de correção. Os padrões fiscais são sugestões: confirme com o contador.'))+
@@ -1676,8 +1710,11 @@ function liberarBoleto(el){
 var UFS=['AC','AL','AM','AP','BA','CE','DF','ES','GO','MA','MG','MS','MT','PA','PB','PE','PI','PR','RJ','RN','RO','RR','RS','SC','SE','SP','TO'];
 function empresaCfgHTML(){
   var t=function(id,l,attr,hint){return fld(id,l,'<input id="'+id+'" type="text" '+(attr||'')+'>',hint)};
-  return '<h2>Empresa</h2><div class="banner"><span>Dados da marcenaria: aparecem na tela, nas mensagens e na nota fiscal. Regime tributário: Simples Nacional. '+(naNuvem()?'Só um administrador muda.':'Configure pelo computador do servidor.')+'</span></div>'+
-    '<div id="emp-box"><h3>Marca</h3><div class="emp-logo"><div class="logo" id="emp-prev">'+LOGO_PADRAO+'</div>'+
+  return '<h2>Empresa</h2><div class="banner"><span>Dados da empresa: aparecem na tela, nas mensagens e na nota fiscal. Regime tributário: Simples Nacional. '+(naNuvem()?'Só um administrador muda.':'Configure pelo computador do servidor.')+'</span></div>'+
+    '<div id="emp-box"><h3>Segmento</h3>'+
+    fld('emp-seg','O que a empresa faz','<select id="emp-seg">'+opt('marcenaria','Marcenaria (móveis planejados e sob medida)')+opt('estofaria','Estofaria (sofás, poltronas e estofados)')+opt('ambos','Os dois: marcenaria e estofaria')+'</select>',
+      'Define o que o sistema mostra e usa: textos, sugestões de material, NCM padrão da nota e o jeito da atendente do WhatsApp. Com os dois, cada projeto diz de qual segmento é.')+
+    '<h3>Marca</h3><div class="emp-logo"><div class="logo" id="emp-prev">'+LOGO_PADRAO+'</div>'+
     '<div>'+fld('emp-arq','Logo (PNG, JPG ou WebP, até 1 MB)','<input id="emp-arq" type="file" accept="image/png,image/jpeg,image/webp">','Fundo branco ou transparente fica melhor. Aparece no alto do menu, no lugar da logo do Marceneiro.App.')+
     '<div class="card-actions"><button type="button" class="btn sm" data-action="emp-logo-enviar">Enviar logo</button><button type="button" class="btn sm" data-action="emp-logo-remover" id="emp-logo-rem" hidden>Remover logo</button></div></div></div>'+
     '<div class="two">'+t('emp-nome','Nome na tela e nas mensagens','maxlength="60"','Em branco, usa o nome fantasia.')+t('emp-rodape','Texto do rodapé','maxlength="120"','Em branco: nome · cidade/UF.')+'</div>'+
@@ -1689,11 +1726,12 @@ function empresaCfgHTML(){
     '<div class="two">'+t('emp-cpl','Complemento','maxlength="60"')+t('emp-bai','Bairro','maxlength="60"')+'</div>'+
     '<div class="two">'+t('emp-mun','Cidade','maxlength="60"')+fld('emp-uf','UF','<select id="emp-uf">'+opt('','Escolha')+UFS.map(function(u){return opt(u,u)}).join('')+'</select>')+'</div>'+
     '<div class="two">'+t('emp-cmun','Código IBGE da cidade','inputmode="numeric" maxlength="7"','7 números. "Buscar CEP" preenche sozinho.')+fld('emp-crt','Regime tributário','<input id="emp-crt" type="text" value="Simples Nacional" disabled>')+'</div>'+
-    '<p class="hint" id="emp-st"></p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="emp-salvar">Salvar empresa</button></div></div>';
+    '<p class="hint" id="emp-st"></p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="emp-salvar" id="emp-salvar" disabled>Salvar empresa</button></div></div>';
 }
 function empresaPreenche(r){
   if(!$('#emp-box'))return;
   var e=r.emitente||{},en=e.endereco||{},v=function(id,x){var el=$('#'+id);if(el)el.value=x==null?'':x};
+  var sg=Array.isArray(r.segmentos)?r.segmentos:['marcenaria'];v('emp-seg',sg.length>1?'ambos':sg[0]||'marcenaria');
   v('emp-nome',r.nome);v('emp-rodape',r.rodape);v('emp-site',r.site);v('emp-email',r.email);
   v('emp-rs',e.razaoSocial);v('emp-fan',e.fantasia);v('emp-cnpj',e.cnpj?fmtDoc(e.cnpj):'');v('emp-ie',e.ie);
   v('emp-cep',en.cep);v('emp-fone',en.fone);v('emp-lgr',en.logradouro);v('emp-nro',en.numero);v('emp-cpl',en.complemento);v('emp-bai',en.bairro);
@@ -1701,6 +1739,7 @@ function empresaPreenche(r){
   var pub=r.publico||{},pv=$('#emp-prev');
   if(pv)pv.innerHTML=pub.logo?'<img src="'+esc(pub.logo)+'" alt="Logo atual">':LOGO_PADRAO;
   var rem=$('#emp-logo-rem');if(rem)rem.hidden=!pub.logo;
+  var bs=$('#emp-salvar');if(bs)bs.disabled=false; // só salva depois de ler o cadastro (senão gravaria o formulário em branco)
   $('#emp-st').textContent=(!e.razaoSocial||!e.cnpj)?'Preencha razão social e CNPJ: a nota fiscal sai com esses dados.':'';
   marcaAplicar(pub);
 }
@@ -1715,7 +1754,9 @@ function empresaDados(){
   var g=function(id){var el=$('#'+id);return el?el.value.trim():''},d=function(id){return g(id).replace(/\D/g,'')};
   // dados fiscais todos em branco: não manda (o emissor preencheria cidade e UF padrão sozinho)
   var semFiscal=!['emp-rs','emp-fan','emp-cnpj','emp-ie','emp-lgr','emp-bai','emp-mun','emp-cep','emp-cmun'].some(g);
+  var sg=g('emp-seg');
   return {nome:g('emp-nome'),rodape:g('emp-rodape'),site:g('emp-site'),email:g('emp-email'),
+    segmentos:sg==='ambos'?['marcenaria','estofaria']:sg?[sg]:undefined,
     emitente:semFiscal?undefined:{razaoSocial:g('emp-rs'),fantasia:g('emp-fan'),cnpj:g('emp-cnpj').toUpperCase().replace(/[^0-9A-Z]/g,''),ie:g('emp-ie'),crt:1,
       endereco:{logradouro:g('emp-lgr'),numero:g('emp-nro'),complemento:g('emp-cpl'),bairro:g('emp-bai'),codMunicipio:d('emp-cmun'),municipio:g('emp-mun'),uf:g('emp-uf'),cep:d('emp-cep'),fone:d('emp-fone')}}};
 }
@@ -2409,7 +2450,8 @@ function nfDesenha(pid,r){
     (r.operacao&&r.operacao.sinal?'<div class="fc-chk s-'+r.operacao.sinal+'"><span class="fc-sinal s-'+r.operacao.sinal+'"></span>Operação <b>'+esc(r.operacao.nome)+'</b>: '+esc(FC_SINAL[r.operacao.sinal]||'')+(r.operacao.sinal==='vermelho'?' (o que falta está em "Antes de emitir")':'')+'.'+(r.operacao.observacao?'<div class="small">'+esc(r.operacao.observacao)+'</div>':'')+((r.operacao.avisos||[]).length?'<ul>'+r.operacao.avisos.map(function(x){return '<li>'+esc(x)+'</li>'}).join('')+'</ul>':'')+'</div>':'')+
     '<h3 style="margin:14px 0 6px">Itens</h3><div class="tbl-wrap"><table class="tbl tbl-ed"><thead><tr><th>Descrição</th><th>NCM</th><th class="r">Qtd.</th><th class="r">Valor unitário (R$)</th><th></th></tr></thead><tbody id="nf-its">'+L2.map(function(x,i){return nfItRow(x,i)}).join('')+'</tbody></table></div>'+
     '<div class="card-actions"><button type="button" class="btn sm" data-action="nf-it-add">+ Item</button></div>'+
-    '<p class="hint">9403.40.00 cozinha · 9403.50.00 dormitório · 9403.60.00 demais. Para dividir o projeto (cozinha, dormitório…), acrescente itens: a soma vira o valor da nota.</p>'+
+    (segDoProjeto(projById(pid))==='estofaria'?'<p class="hint">Estofado: NCM padrão de Configurações → Nota fiscal eletrônica (sugestão 9401.61.00, armação de madeira; 9401.71.00 armação de metal; 9401.41.00 sofá-cama). Para dividir o pedido, acrescente itens: a soma vira o valor da nota.</p>':
+    '<p class="hint">9403.40.00 cozinha · 9403.50.00 dormitório · 9403.60.00 demais. Para dividir o projeto (cozinha, dormitório…), acrescente itens: a soma vira o valor da nota.</p>')+
     '<div class="two">'+fld('nf-desc-v','Desconto na nota (R$)','<input id="nf-desc-v" name="desconto" type="number" min="0" step="0.01" inputmode="decimal" value="'+esc(r.desconto||'')+'">')+fld('nf-frete','Frete cobrado na nota (R$)','<input id="nf-frete" name="frete" type="number" min="0" step="0.01" inputmode="decimal" value="'+esc(r.frete||'')+'">','Divididos entre os itens pelo valor de cada um; o último fica com os centavos que sobram.')+'</div>'+
     '<div class="two">'+fld('nf-cfop','CFOP','<input id="nf-cfop" name="cfop" type="text" inputmode="numeric" maxlength="4" data-auto="'+esc(cf.automatico||cf.cfop||'')+'" value="'+esc(cf.cfop||'')+'">',esc(cf.motivo||''))+
     fld('nf-csosn','Impostos (regra da tabela)','<input id="nf-csosn" type="text" value="'+esc(lin?'CSOSN '+lin.csosn+(lin.csosn==='101'?' · crédito '+String(lin.creditoAliq).replace('.',',')+'%':'')+' · PIS/COFINS '+lin.pisCofinsCst:'Sem regra vigente')+'" disabled>',lin?'Linha "'+esc(lin.nome||lin.id)+'". Mude em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.':'Cadastre uma regra em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.')+'</div>'+
@@ -2496,7 +2538,7 @@ function fiscalCfgHTML(){
     '<h3>Emissão</h3><div class="two">'+fld('fc-amb','Ambiente','<select id="fc-amb">'+opt('2','Homologação (teste, sem valor fiscal)')+opt('1','Produção (notas reais)')+'</select>')+'</div>'+
     '<div class="two">'+t('fc-serie','Série','inputmode="numeric" maxlength="3"')+t('fc-num','Próximo número','inputmode="numeric"','Só mude se já emitia NF-e em outro sistema.')+'</div>'+
     '<h3>NCM por tipo de móvel</h3><div class="two">'+t('fc-ncm-c','NCM cozinha','inputmode="numeric" maxlength="10"')+t('fc-ncm-d','NCM dormitório','inputmode="numeric" maxlength="10"')+'</div>'+
-    '<div class="two">'+t('fc-ncm-o','NCM demais móveis','inputmode="numeric" maxlength="10"','O tipo sai do nome do projeto (cozinha, dormitório, quarto, closet…).')+'<span></span></div>'+
+    '<div class="two">'+t('fc-ncm-o','NCM demais móveis','inputmode="numeric" maxlength="10"','O tipo sai do nome do projeto (cozinha, dormitório, quarto, closet…).')+(temSeg('estofaria')?t('fc-ncm-e','NCM estofados','inputmode="numeric" maxlength="10"','Projetos de estofaria. Sugestão: 9401.61.00 (armação de madeira). Confirme com o contador.'):'<span></span>')+'</div>'+
     '<h3>Simples Nacional em 2027 (reforma tributária)</h3><p class="hint">De 01/01/2027 o PIS e a COFINS acabam, mas o provedor ainda pede o código deles em cada item. O 49 deixa de ir sozinho: o contador diz qual código usar. Vale o código próprio da operação (aba PIS/COFINS de cada pasta) e, sem ele, o padrão abaixo. Sem nenhum dos dois, a nota de 2027 não sai.</p>'+
     '<div class="two">'+fld('fc-pc27','CST do PIS/COFINS em 2027 (padrão das operações)','<select id="fc-pc27"></select>','Em branco: cada operação precisa do código próprio.')+'<span></span></div>'+
     '<div class="fc-s27"><b>Nota do Simples em 2027: liberação</b><p class="hint">Em produção, a nota do Simples de 2027 fica bloqueada até o provedor receber os campos novos do Simples (NT 2026.005). Em homologação ela sai, com aviso. Só libere a produção com a orientação do contador: a nota pode ser rejeitada ou sair sem o crédito de IBS e CBS que o cliente espera.</p>'+
@@ -2528,7 +2570,7 @@ function fiscalPreenche(r){
   var e=r.emitente||{},en=e.endereco||{},pd=r.padroes||{},rt=r.responsavelTecnico||{},v=function(id,x){var el=$('#'+id);if(el)el.value=x==null?'':x};
   var fe=$('#fc-emit');if(fe)fe.textContent=e.razaoSocial?e.razaoSocial+' · CNPJ '+fmtDoc(e.cnpj||'')+' · IE '+(e.ie||'—')+' · '+[en.logradouro,en.numero].filter(Boolean).join(', ')+(en.municipio?' · '+en.municipio+'/'+(en.uf||''):''):'Os dados da empresa que vão na nota (razão social, CNPJ, IE e endereço) ficam em Configurações → Empresa, no alto desta página. Ainda não foram preenchidos.';
   v('fc-amb',String(r.ambiente||2));v('fc-serie',r.serie);v('fc-num',r.proximoSeguro||r.proximoNumero);
-  v('fc-ncm-c',(pd.ncm||{}).cozinha);v('fc-ncm-d',(pd.ncm||{}).dormitorio);v('fc-ncm-o',(pd.ncm||{}).outros);v('fc-inf',r.informacoesComplementares);
+  v('fc-ncm-c',(pd.ncm||{}).cozinha);v('fc-ncm-d',(pd.ncm||{}).dormitorio);v('fc-ncm-o',(pd.ncm||{}).outros);v('fc-ncm-e',(pd.ncm||{}).estofado);v('fc-inf',r.informacoesComplementares);
   var p27=$('#fc-pc27');if(p27){p27.innerHTML=fcPis27Lista('Em branco (sem padrão)').map(function(x){return opt(x[0],x[1])}).join('');p27.value=r.pisCofinsCst2027||''}
   var lib=r.simples2027Liberacao,cb=$('#fc-s27-lib');if(cb)cb.checked=!!(lib&&lib.liberar);v('fc-s27-just',lib?lib.justificativa:'');
   var s27=$('#fc-s27-st');if(s27)s27.textContent=lib&&lib.liberar?'Liberada por '+(lib.por||'?')+(lib.em?' em '+fmtDate(String(lib.em).slice(0,10)):'')+'.':(r.simples2027&&r.simples2027.focusTemCampos?'O provedor já recebe os campos novos: não há bloqueio.':'Sem liberação: em produção a nota de 2027 não sai.');
@@ -2554,7 +2596,7 @@ function fiscalDados(){
   var dn=function(id){return g(id).toUpperCase().replace(/[^0-9A-Z]/g,'')};
   // os dados do emitente vêm do cadastro da empresa (empresaDados), não desta seção
   return {ambiente:Number(g('fc-amb')||2),serie:Number(g('fc-serie')||1),proximoNumero:Number(g('fc-num')||1),
-    padroes:{ncm:{cozinha:d('fc-ncm-c'),dormitorio:d('fc-ncm-d'),outros:d('fc-ncm-o')}},operacoes:fcLe().ops,linhas:S.fcLinhas,
+    padroes:{ncm:{cozinha:d('fc-ncm-c'),dormitorio:d('fc-ncm-d'),outros:d('fc-ncm-o'),estofado:$('#fc-ncm-e')?d('fc-ncm-e'):undefined}},operacoes:fcLe().ops,linhas:S.fcLinhas,
     pisCofinsCst2027:g('fc-pc27'),simples2027Liberacao:$('#fc-s27-lib')&&$('#fc-s27-lib').checked?{liberar:true,justificativa:g('fc-s27-just')}:null,
     informacoesComplementares:g('fc-inf'),responsavelTecnico:{cnpj:dn('fc-rt-cnpj'),contato:g('fc-rt-cont'),email:g('fc-rt-mail'),fone:d('fc-rt-fone')},
     provedor:g('fc-prov'),api:{focus:{tokenHomologacao:g('fc-fo-h'),tokenProducao:g('fc-fo-p'),webhookSegredo:g('fc-fo-w')},nuvemfiscal:{clientId:g('fc-nf-id'),clientSecret:g('fc-nf-sec')}}};
@@ -3329,7 +3371,7 @@ function fillTpl(t,v){
   return t.replace(/\{(\w+)\}/g,function(m,k){return v[k]!=null?v[k]:''}).replace(/[ \t]+\n/g,'\n').replace(/ {2,}/g,' ').trim();
 }
 function waVars(c,p,x){
-  var v={cliente:String(c.nome||'').split(' ')[0],empresa:S.cfg.wa.empresa||S.marca.nome||'nossa marcenaria',projeto:p?p.nome:'',valor:p?money(p.valor):'',prazo:'',instalacao:'data a combinar',garantia:'',fimGarantia:'',parcela:'',vencimento:'',cronograma:''};
+  var v={cliente:String(c.nome||'').split(' ')[0],empresa:S.cfg.wa.empresa||S.marca.nome||('nossa '+oNegocio().slice(2)),projeto:p?p.nome:'',valor:p?money(p.valor):'',prazo:'',instalacao:'data a combinar',garantia:'',fimGarantia:'',parcela:'',vencimento:'',cronograma:''};
   if(p){
     if(p.previsao)v.prazo='Previsão de entrega: '+fmtDate(p.previsao)+'.';
     if(p.instalacaoEm)v.instalacao=fmtDate(p.instalacaoEm)+(p.instalacaoHora?' às '+p.instalacaoHora:'');
@@ -3415,7 +3457,7 @@ function viewMateriais(){
   }
   var mats=S.materiais.filter(function(m){return !q||normaliza([m.nome,m.fornecedor,(m.nomesSketchup||[]).join(' ')].join(' ')).indexOf(q)>=0}).sort(porNome);
   h+='<section class="p-sec"><h3>Matérias-primas</h3>';
-  if(!S.materiais.length)h+='<div class="sec-empty">Cadastre as chapas, fitas de borda e ferragens que a marcenaria compra. O preço de cada uma vem das notas fiscais de compra.</div>';
+  if(!S.materiais.length)h+='<div class="sec-empty">'+(temSeg('estofaria')&&!temSeg('marcenaria')?'Cadastre os tecidos, espumas, percintas e demais matérias-primas que a estofaria compra.':'Cadastre as chapas, fitas de borda e ferragens que '+oNegocio()+' compra.')+' O preço de cada uma vem das notas fiscais de compra.</div>';
   else if(!mats.length)h+='<div class="sec-empty">Nada encontrado para essa busca.</div>';
   else h+='<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Matéria-prima</th><th class="r">Preço atual</th><th>Atualizado</th><th>Fornecedor</th></tr></thead><tbody>'+
     mats.map(function(m){

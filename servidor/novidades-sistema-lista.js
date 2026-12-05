@@ -43,4 +43,6 @@ module.exports = [
     texto: 'Ao abrir o sistema aparece a tela de abertura do Marceneiro.App enquanto tudo carrega. Ela some sozinha em um ou dois segundos.' },
   { id: 13, data: '2026-11-30', para: 'admin', titulo: 'Logo do Marceneiro.App no menu',
     texto: 'Enquanto a sua marcenaria não envia a própria logo em Configurações → Empresa, o alto do menu mostra a logo do Marceneiro.App. Enviou a logo, ela toma o lugar.' },
+  { id: 14, data: '2026-12-05', para: 'admin', titulo: 'Marcenaria, estofaria ou os dois',
+    texto: 'Em Configurações → Empresa você marca o que a empresa faz: marcenaria, estofaria ou os dois. Na estofaria, a tela sugere tecidos, a nota usa o NCM de estofado e a atendente do WhatsApp pergunta modelo, tecido e cor.' },
 ];

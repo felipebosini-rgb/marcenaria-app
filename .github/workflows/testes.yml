@@ -47,6 +47,7 @@ jobs:
           node tools/teste-agenda.js servidor
           node tools/teste-novidades-sistema.js
           node tools/teste-empresa.js servidor
+          node tools/teste-segmento.js
           node tools/teste-permissoes-usuario.js
           node tools/teste-whatsapp-base.js
           node tools/teste-whatsapp-atendente.js

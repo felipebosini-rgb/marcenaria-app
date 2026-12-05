@@ -6,6 +6,7 @@
  *  - identificação fiscal (razão social, fantasia, CNPJ, IE, endereço, telefone): cfg.fiscal.emitente, a mesma que a NF-e usa.
  *    Quem valida e grava é emissor.salvar(ctx, { emitente }); aqui só se lê.
  *  - contato e marca (nome na tela, e-mail, site, rodapé, logo): cfg.empresa, deste arquivo.
+ *  - segmento (marcenaria, estofaria ou os dois): cfg.empresa.segmentos; as regras ficam em segmento.js.
  * Regime: só Simples Nacional (crt 1) por enquanto. As cores da tela são fixas (não fazem parte do cadastro).
  *
  * A logo é um arquivo em dados/arquivos/<16 hex>.<png|jpg|webp> (entra no backup junto com os arquivos dos projetos).
@@ -16,6 +17,7 @@ const TIPOS_LOGO = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
 
 const fs = require('fs');
 const path = require('path');
+const segmento = require('./segmento');
 const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
 
 // tipo da imagem pelos primeiros bytes (PNG, JPEG ou WebP); '' para o resto
@@ -29,7 +31,7 @@ function tipoImagem(buf) {
 
 function dados(cfg) {
   const e = cfg.empresa || {};
-  return { nome: e.nome || '', email: e.email || '', site: e.site || '', rodape: e.rodape || '', logo: e.logo || '' };
+  return { nome: e.nome || '', email: e.email || '', site: e.site || '', rodape: e.rodape || '', logo: e.logo || '', segmentos: segmento.daEmpresa(e.segmentos) };
 }
 
 // site como o usuário digitou → endereço com https:// (ou '' se não parece um endereço)
@@ -51,7 +53,13 @@ function salvar(cfg, m) {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'E-mail da empresa inválido.';
   const site = normalizarSite(m.site);
   if (site === null) return 'Site inválido. Use algo como www.suamarcenaria.com.br.';
-  cfg.empresa = Object.assign({}, cfg.empresa, { nome: t(m.nome, 60), email, site, rodape: t(m.rodape, 120), logo: atual.logo });
+  // segmento: só muda quando vem (telas antigas não mandam)
+  let segmentos = atual.segmentos;
+  if (m.segmentos !== undefined) {
+    segmentos = segmento.normalizar(m.segmentos);
+    if (!segmentos) return 'Escolha o segmento da empresa: marcenaria, estofaria ou os dois.';
+  }
+  cfg.empresa = Object.assign({}, cfg.empresa, { nome: t(m.nome, 60), email, site, rodape: t(m.rodape, 120), logo: atual.logo, segmentos });
   return '';
 }
 
@@ -68,7 +76,7 @@ function publico(cfg, pasta) {
   const nome = nomeExibicao(cfg);
   const cidade = en.municipio ? en.municipio + (en.uf ? '/' + en.uf : '') : '';
   return {
-    nome, site: e.site,
+    nome, site: e.site, segmentos: e.segmentos,
     rodape: e.rodape || [nome, cidade].filter(Boolean).join(' · '),
     logo: e.logo && (!pasta || fs.existsSync(path.join(pasta, e.logo))) ? '/marca?v=' + e.logo.split('.')[0] : '',
   };
