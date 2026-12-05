@@ -4,9 +4,16 @@ name: Testes
 # Roda em ARM64, o mesmo processador do servidor de verdade (Oracle Cloud Ampere).
 on:
   pull_request:
+    paths-ignore: ['**.md']
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   workflow_dispatch:
+
+# Um envio novo na mesma ramificação cancela a rodada anterior (poupa minutos do Actions).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,6 +21,7 @@ permissions:
 jobs:
   servidor:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,6 +66,7 @@ jobs:
 
   nuvem:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Imagem Docker (linux/arm64), Caddyfile, compose e contêiner ligado
