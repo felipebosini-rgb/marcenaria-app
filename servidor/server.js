@@ -512,7 +512,7 @@ const podeConfigurar = (req, papel) => (NUVEM ? papel === 'admin' && !!(req.usua
 
 // o que o celular da obra pode ver: clientes só com nome, telefone e endereço; projetos só em produção ou instalação
 const CAMPO_CLIENTE = ['nome', 'telefone', 'endereco', 'complemento', 'bairro', 'cidade', 'uf', 'cep'];
-const CAMPO_PROJETO = ['clienteId', 'nome', 'material', 'status', 'fotos', 'obs', 'inicioProducao', 'fimProducao', 'instalacaoEm', 'instalacaoHora', 'instalacaoDias', 'previsao', 'garantiaMeses', 'entregueEm', 'fechouEm', 'criadoEm', 'arquivos'];
+const CAMPO_PROJETO = ['clienteId', 'nome', 'material', 'status', 'fotos', 'obs', 'inicioProducao', 'fimProducao', 'instalacaoEm', 'instalacaoHora', 'instalacaoDias', 'previsao', 'garantiaMeses', 'entregueEm', 'fechouEm', 'criadoEm', 'arquivos', 'segmento'];
 const CAMPO_STATUS = ['producao', 'instalacao'];
 // o celular não apaga fotos: "fotos" vindo dele vale como acréscimo (apps antigos mandam a lista inteira)
 const CAMPO_EDITA = ['status', 'fechouEm', 'entregueEm', 'garantiaMeses', 'fotos', 'fotosAdd'];
@@ -840,6 +840,7 @@ const bkNuvem = NUVEM ? backupNuvem.criar({
 const whatsapp = NUVEM ? whatsappMod.criar({
   cfg, salvarConfig, get db() { return db; }, aplicarVarios, dados: DADOS, arquivos: ARQUIVOS, segredo, acesso, avisar,
   empresa: () => empresa.nomeExibicao(cfg),
+  segmentos: () => empresa.dados(cfg).segmentos, // marcenaria, estofaria ou os dois: muda o jeito da atendente se apresentar
   // chaves da implantação (.env): API do Claude e transcrição de áudio da atendente; nunca no config.json nem no log
   chaves: { claude: process.env.KLISTOCCH_CLAUDE_CHAVE || '', transcricao: process.env.KLISTOCCH_TRANSCRICAO_CHAVE || '' },
   modulo: modulos.tem,

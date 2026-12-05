@@ -26,6 +26,7 @@ const { ErroCobranca } = require('./cobranca-erro');
 const sefaz = require('./sefaz');
 const api = require('./emissao-api');
 const regras = require('./fiscal-regras');
+const segmento = require('./segmento');
 
 const erro = (codigo, mensagem, status) => new ErroCobranca(codigo, mensagem, status || 422);
 const r2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
@@ -64,7 +65,8 @@ function padrao() {
     serie: 1, proximoNumero: 1, ambiente: 2, certificado: '', provedor: '', api: {},
     responsavelTecnico: { cnpj: '', contato: '', email: '', fone: '' },
     padroes: { cfop: '5101', csosn: '102', pisCofinsCst: '49', presenca: 1, naturezaOperacao: 'Venda de moveis de fabricacao propria',
-      ncm: { cozinha: '94034000', dormitorio: '94035000', outros: '94036000' } },
+      // estofado: 9401.61.00 (assento estofado com armação de madeira), sugestão para a estofaria; o contador confirma
+      ncm: { cozinha: '94034000', dormitorio: '94035000', outros: '94036000', estofado: '94016100' } },
     informacoesComplementares: 'Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI.',
     inutilizadas: [],
   };
@@ -241,7 +243,7 @@ function salvar(ctx, m, segredo, quem) {
     const p = m.padroes, ncm = p.ncm || {};
     // CFOP e natureza "padrão" (telas antigas) mudam a operação padrão; CSOSN e PIS/COFINS agora ficam na tabela de impostos
     if (p.cfop != null && !/^5\d{3}$/.test(String(p.cfop))) return 'O CFOP de venda dentro do estado começa com 5 (padrão 5101).';
-    for (const k of ['cozinha', 'dormitorio', 'outros']) if (ncm[k] != null && dig(ncm[k]).length !== 8) return 'O NCM tem 8 números (ex.: 9403.40.00).';
+    for (const k of ['cozinha', 'dormitorio', 'outros', 'estofado']) if (ncm[k] != null && dig(ncm[k]).length !== 8) return 'O NCM tem 8 números (ex.: 9403.40.00).';
     const pad = ops.find((o) => o.padrao);
     if (pad && (p.cfop != null || p.naturezaOperacao)) {
       ops = ops.map((o) => (o === pad ? Object.assign({}, o, p.cfop != null ? { cfopInterna: String(p.cfop) } : {}, p.naturezaOperacao ? { naturezaOperacao: String(p.naturezaOperacao).replace(/\s+/g, ' ').trim().slice(0, 60) } : {}) : o));
@@ -250,7 +252,8 @@ function salvar(ctx, m, segredo, quem) {
       cfop: p.cfop != null ? String(p.cfop) : atual.padroes.cfop,
       presenca: [0, 1, 2, 3, 4, 5, 9].includes(Number(p.presenca)) ? Number(p.presenca) : atual.padroes.presenca,
       naturezaOperacao: String(p.naturezaOperacao || atual.padroes.naturezaOperacao).trim().slice(0, 60),
-      ncm: { cozinha: dig(ncm.cozinha) || atual.padroes.ncm.cozinha, dormitorio: dig(ncm.dormitorio) || atual.padroes.ncm.dormitorio, outros: dig(ncm.outros) || atual.padroes.ncm.outros },
+      ncm: { cozinha: dig(ncm.cozinha) || atual.padroes.ncm.cozinha, dormitorio: dig(ncm.dormitorio) || atual.padroes.ncm.dormitorio, outros: dig(ncm.outros) || atual.padroes.ncm.outros,
+        estofado: dig(ncm.estofado) || atual.padroes.ncm.estofado },
     });
   }
   if (m.linhas != null) {
@@ -340,7 +343,9 @@ function salvar(ctx, m, segredo, quem) {
 }
 
 // ---------- dados da nota ----------
-function tipoMovel(nome) {
+// seg: segmento do projeto (segmento.js). Projeto de estofaria usa o NCM de estofado em todos os itens
+function tipoMovel(nome, seg) {
+  if (seg === 'estofaria') return 'estofado';
   const n = semAcento(nome);
   if (/cozinha/.test(n)) return 'cozinha';
   if (/dormit|quarto|closet|guarda.?roupa|cama|cabeceira/.test(n)) return 'dormitorio';
@@ -435,12 +440,13 @@ function rascunho(ctx, projetoId, ajustes) {
       : 'Nenhuma regra de impostos vale para esta venda (' + (uf || 'UF?') + ', ' + regras.DESTINOS[destino].toLowerCase() + '). Cadastre uma regra em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos.');
   }
   // itens: o projeto inteiro em um item (padrão) ou a lista ajustada na nota
-  const tipo = tipoMovel(p.nome);
+  const seg = segmento.doProjeto(p, ((ctx.cfg || {}).empresa || {}).segmentos);
+  const tipo = tipoMovel(p.nome, seg);
   const limpaDesc = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   let itensE;
   if (Array.isArray(ajustes.itens) && ajustes.itens.length) {
     itensE = ajustes.itens.slice(0, 990).map((x, i) => {
-      const d = limpaDesc(x.descricao), t = tipoMovel(d) !== 'outros' ? tipoMovel(d) : tipo;
+      const d = limpaDesc(x.descricao), t = tipoMovel(d, seg) !== 'outros' ? tipoMovel(d, seg) : tipo;
       return { codigo: (String(projetoId).slice(0, 55) + (i ? '-' + (i + 1) : '')), descricao: d, ncm: dig(x.ncm) || f.padroes.ncm[t], quantidade: x.quantidade == null || x.quantidade === '' ? 1 : Number(x.quantidade),
         valorUnitario: r2(x.valorUnitario != null && x.valorUnitario !== '' ? x.valorUnitario : x.valor), tipo: t };
     });

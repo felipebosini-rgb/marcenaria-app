@@ -43,6 +43,7 @@ const previa = (m) => String(m.texto || (m.tipo === 'audio' ? '[áudio]' : m.tip
 
 /*
  * ctx: { cfg, salvarConfig, db, aplicarVarios, dados, arquivos, segredo, acesso, avisar, empresa: () => nome,
+ *        segmentos: () => ['marcenaria'|'estofaria', ...] (segmento.js; sem ele, marcenaria),
  *        chaves: { claude, transcricao } (variáveis da implantação), modulo: (nome) => bool (modulos.js), teste? }
  * Módulo "atendente" (vendido à parte, /planos/atendente-modulo.md): sem ele, o WhatsApp oficial só recebe, guarda e a
  * equipe responde pela tela. A IA, a transcrição, o questionário, as aprovações e os lembretes só rodam com ele.
@@ -420,6 +421,7 @@ function criar(ctx) {
 
   atendente = atendenteMod.criar({
     get db() { return ctx.db; }, aplicarVarios: ctx.aplicarVarios, enviar, msgs, conf: confAt, empresa: () => (ctx.empresa ? ctx.empresa() : ''),
+    segmentos: () => (ctx.segmentos ? ctx.segmentos() : ['marcenaria']),
     claude, acesso: ctx.acesso, avisar: ctx.avisar, modeloAviso: () => c().modeloAviso || null, esperaMs: teste.esperaMs,
     whatsappLigado: () => ligado() && modOn(), // a atendente só trabalha com o WhatsApp ligado e o módulo contratado
     visitas: () => aprovacoes,
