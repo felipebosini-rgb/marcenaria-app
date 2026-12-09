@@ -191,6 +191,26 @@ const m3 = (v) => arred(v, 3);
     assert.deepStrictEqual(Array.from(k2.custoPorAmbiente(kf), (x) => [x.nome, x.custo]), [['Cozinha', 30], ['Quarto', 130]]);
   });
 
+  ok('borda inclinada (canto diagonal): a fita e o comprimento das colunas novas somam à fita daquele nome, metros × quantidade; linha com só a fita não soma', () => {
+    // Base B 322 × 900 com a hipotenusa de 322·√2 = 455,4 mm, em 2 peças: 2 × 0,4554 m = 0,9108 m de fita. Tampo B (1 peça) tem a fita mas não o comprimento: não soma.
+    const cab = texto.split(/\r?\n/)[0];
+    assert.strictEqual(cab.split(';').length, 20, 'o cabeçalho do orçamento tem 20 colunas');
+    const linha = (campos) => { const v = Array(20).fill(''); Object.entries(campos).forEach(([i, x]) => { v[Number(i)] = x; }); return v.join(';'); };
+    const csv = '\ufeff' + [
+      cab,
+      linha({ 0: 'A-00-10', 1: 'Base B', 2: '2', 3: '322', 4: '900', 5: '18', 6: '322', 7: '900', 8: 'MDF Carvalho 18', 9: 'Chapa', 10: 'Cozinha', 16: 'Balcão', 18: 'Fita branca 22 × 1', 19: '455,4' }),
+      linha({ 0: 'A-00-11', 1: 'Tampo B', 2: '1', 3: '322', 4: '900', 5: '18', 6: '322', 7: '900', 8: 'MDF Carvalho 18', 9: 'Chapa', 10: 'Quarto', 16: 'Cômoda', 18: 'Fita branca 22 × 1' }),
+    ].join('\r\n') + '\r\n';
+    const r2 = c.lerOpenCutList(csv);
+    const fita = r2.grupos.find((g) => g.nome === 'Fita branca 22 × 1');
+    assert.ok(fita && fita.tipo === 'fita', 'a fita inclinada devia virar um grupo de fita');
+    assert.strictEqual(arred(fita.metros, 4), arred(2 * 0.4554, 4), 'metros da fita');
+    assert.strictEqual(arred(fita.amb.Cozinha.metros, 4), 0.9108, 'o rateio por ambiente leva a Cozinha');
+    assert.strictEqual(fita.amb.Quarto, undefined, 'o Tampo B não tem comprimento: não entra no Quarto');
+    // o detector de bordas não pega as colunas novas como borda de comprimento ou largura
+    assert.strictEqual(r2.grupos.filter((g) => g.tipo === 'fita').length, 1);
+  });
+
   console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Contrato Axiordos: tudo certo (' + passou + ' testes).');
   process.exit(falhas ? 1 : 0);
 })();

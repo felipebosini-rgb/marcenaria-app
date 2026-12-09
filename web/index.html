@@ -3613,6 +3613,8 @@ function lerOpenCutList(texto){
   // ambiente (cozinha, dormitório…): etiqueta, camada ou módulo da peça no SketchUp; com várias, vale a primeira
   var iAmb=acha(/^(tag|tags|etiqueta|etiquetas|camada|camadas|layer|layers|ambiente|ambientes|modulo|modulos|module|modules)$/);
   var bordas=[];H.forEach(function(h,i){if(/borda|edge|chant|fita/.test(h)){var lado=/ymin|ymax|frente|fren|tras|front|back|avant|arriere/.test(h)?'comp':/xmin|xmax|esquerd|direit|left|right|gauche|droite/.test(h)?'larg':null;if(lado)bordas.push({i:i,lado:lado})}});
+  // borda inclinada do canto diagonal (CAD): a fita e o comprimento dela, na mesma linha; cada linha com as duas soma à fita daquele nome
+  var iFitaInc=acha(/^fita da borda inclinada$/),iCompInc=acha(/^comprimento da borda inclinada$/);
   var grupos=Object.create(null),fitas=Object.create(null),ambNome=Object.create(null),linhas=0;
   L.slice(1).forEach(function(r){
     var mat=String(r[iMat]||'').trim();if(!mat)return;
@@ -3630,6 +3632,7 @@ function lerOpenCutList(texto){
     g.pecas+=q;if(!ferr){g.area+=c*w/1e6*q;g.metros+=c/1000*q}
     noAmb(g,ferr?0:c*w/1e6*q,ferr?0:c/1000*q,q);
     bordas.forEach(function(b){var v=String(r[b.i]||'').trim();if(!v||v==='-'||v==='0')return;var f=fitas[v]||(fitas[v]={nome:v,desc:'Fita: '+v,tipo:'fita',metros:0});var mf=(b.lado==='comp'?c:w)/1000*q;f.metros+=mf;noAmb(f,0,mf,0)});
+    if(iFitaInc>=0&&iCompInc>=0){var nomeInc=String(r[iFitaInc]||'').trim(),lenInc=emMM(r[iCompInc]);if(nomeInc&&lenInc>0){var fi=fitas[nomeInc]||(fitas[nomeInc]={nome:nomeInc,desc:'Fita: '+nomeInc,tipo:'fita',metros:0}),mi=lenInc/1000*q;fi.metros+=mi;noAmb(fi,0,mi,0)}}
     linhas++;
   });
   return {grupos:Object.values(grupos).concat(Object.values(fitas)),linhas:linhas};
