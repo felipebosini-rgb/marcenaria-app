@@ -63,6 +63,11 @@ jobs:
           node tools/teste-whatsapp-visita.js
           node tools/teste-whatsapp-telas.js
           node tools/teste-whatsapp-modulo.js
+          node tools/teste-regressao-cobranca.js
+          node tools/teste-regressao-notas.js
+          node tools/teste-regressao-sefaz.js
+          node tools/teste-regressao-segredo.js
+          node tools/teste-regressao-servidor-notas.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm
