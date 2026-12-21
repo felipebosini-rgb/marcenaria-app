@@ -9,3 +9,4 @@ servidor/config.json
 node_modules/
 web/fonts/
 nuvem/.env
+nuvem/publicado/

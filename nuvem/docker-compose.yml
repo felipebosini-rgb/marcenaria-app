@@ -30,9 +30,11 @@ services:
     environment:                    # só o que o Caddy usa (a chave mestra e as do S3 não vão para ele)
       KLISTOCCH_DOMINIO: ${KLISTOCCH_DOMINIO:?defina KLISTOCCH_DOMINIO no .env}
       KLISTOCCH_EMAIL_TLS: ${KLISTOCCH_EMAIL_TLS:-}
+      AXIORDOS_ARQ_DOMINIO: ${AXIORDOS_ARQ_DOMINIO:-arq.marceneiro.app}  # vazio derrubaria o Caddy: o padrão vale quando não se define
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./publicado:/srv/publicado:ro  # App do iPad (publicar-arq.sh troca publicado/arq); monta o pai, que não muda de nome
       - caddy:/data                 # certificados do HTTPS
     depends_on: [klistocch]
 
