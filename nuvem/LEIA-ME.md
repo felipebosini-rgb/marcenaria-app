@@ -140,6 +140,24 @@ e ligue: `docker compose up -d`. A pasta restaurada já conhece os backups do de
 
 Com o Docker Desktop: `cd nuvem/teste-local && docker compose up --build` e abra `http://localhost:8090` (usuário `teste`, senha `teste-local-123`). Sem HTTPS e sem backup externo: só para ver funcionando.
 
+## App do iPad (Axiordos Arq)
+
+O PWA do iPad fica no mesmo servidor, em endereço próprio (`https://arq.marceneiro.app`). O Caddy serve a pasta `nuvem/publicado/arq`, que o `publicar-arq.sh` gera a partir do repositório privado `moveis-cad` (pasta `crates/web`). Essa pasta é ignorada pelo git.
+
+1. **DNS**: no domínio, registro **A** `arq` apontando para o mesmo IP do servidor. Enquanto o certificado não sai, deixe a nuvem da Cloudflare cinza (sem proxy).
+2. **`.env`**: acrescente `AXIORDOS_ARQ_DOMINIO=arq.marceneiro.app`. Sem a linha, o padrão é esse mesmo endereço.
+3. **Código**: clone o moveis-cad uma vez, `git clone https://github.com/felipebosini-rgb/moveis-cad.git ~/moveis-cad`.
+4. **Publicar** (antes do `docker compose up`, para a pasta `publicado` ser criada com o seu usuário): em `nuvem/`, rode `sh publicar-arq.sh`. Ele atualiza o moveis-cad, gera o PWA num contêiner `rust:1.97-bookworm` (não precisa de Rust no servidor) e troca `publicado/arq`. Num servidor Intel/AMD: `KLISTOCCH_PLATAFORMA=linux/amd64 sh publicar-arq.sh`.
+5. **Ligar o endereço**: `docker compose up -d`. Isso recria só o Caddy, que ganhou o bloco novo; o klistocch não reinicia, porque nada mudou nele.
+6. **Conferir** (troque `NOME.wasm` pelo arquivo que está em `publicado/arq`, que você lista com `ls publicado/arq/*.wasm`):
+   ```
+   curl -sI https://arq.marceneiro.app/ | head -n 1                             # HTTP/2 200
+   curl -sI https://arq.marceneiro.app/sw.js | grep -i cache-control            # no-cache
+   curl -sI https://arq.marceneiro.app/manifest.webmanifest | grep -i content-type   # application/manifest+json
+   curl -sI https://arq.marceneiro.app/NOME.wasm | grep -i content-type        # application/wasm
+   ```
+7. **Atualizar**: só `sh publicar-arq.sh`. O Caddy lê a pasta a cada pedido, então não precisa reiniciar. Se a troca falhar, a versão anterior continua no ar.
+
 ## Mais de uma empresa
 
 Uma instalação por empresa: copie a pasta `nuvem/` (ou use outro `name:` no compose) com outro `.env`, outro domínio (ex.: `outra.marceneiro.app`, com o seu registro A) e outra `KLISTOCCH_INSTANCIA`. Cada empresa tem o seu link de marceneiro (`https://<domínio dela>/?campo`) e a sua chave de 12 números; não há APK nem instalador por empresa. Sem SGPC, num servidor só, o Caddy de uma instalação ocupa as portas 80/443: para a segunda empresa no mesmo servidor, acrescente o domínio dela ao Caddyfile da primeira apontando para o contêiner da segunda, ou espere o porteiro (vários processos, um por empresa, desenhado em `docs/PROJETO-FINANCEIRO-MULTIEMPRESA.md` §8), que fica para quando houver mais clientes.

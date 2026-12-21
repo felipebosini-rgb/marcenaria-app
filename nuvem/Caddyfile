@@ -34,3 +34,31 @@
 	#   }
 	# senão todo mundo aparece com o IP da Cloudflare e o limite de senhas erradas trava o escritório inteiro.
 }
+
+# App do iPad (Axiordos Arq): o PWA estático que publicar-arq.sh põe em nuvem/publicado/arq (ver LEIA-ME, "App do iPad").
+# O endereço vem de AXIORDOS_ARQ_DOMINIO (docker-compose.yml põe o padrão arq.marceneiro.app quando a variável
+# não existe). Vazio não pode: um endereço vazio faz o Caddy recusar o arquivo inteiro, e o Klistocch cai junto.
+{$AXIORDOS_ARQ_DOMINIO:arq.marceneiro.app} {
+	# o .wasm (vários MB) também é comprimido: o padrão do Caddy não comprime application/wasm
+	@wasm path /*.wasm
+	encode @wasm gzip zstd {
+		match {
+			header Content-Type application/wasm
+		}
+	}
+	encode gzip zstd
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	root * /srv/publicado/arq
+	file_server
+	# a casca (index.html e a raiz) e o service worker (sw.js) são sempre buscados de novo: o iPad pega a versão nova
+	@casca path / /index.html /sw.js
+	header @casca Cache-Control "no-cache"
+	# o .wasm e o .js com hash no nome mudam de nome a cada build: podem ficar no cache para sempre
+	@comhash path /*.wasm /web-*.js
+	header @comhash Cache-Control "public, max-age=31536000, immutable"
+	@manifesto path /manifest.webmanifest
+	header @manifesto Content-Type "application/manifest+json"
+}
