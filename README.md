@@ -9,10 +9,10 @@ Nasceu do Klistocch (github.com/felipebosini-rgb/klistocch), o sistema da Klisto
 - `nuvem/` — Docker Compose + Caddy (HTTPS) para rodar na nuvem. Passo a passo em [`nuvem/LEIA-ME.md`](nuvem/LEIA-ME.md).
 - `tools/` — testes e ferramentas (inclusive `tools/demo.js`, que gera a demonstração em `demo/`).
 - `docs/` — planos herdados do Klistocch: fiscal e financeiro, emissão por API e o desenho multiempresa (`PROJETO-FINANCEIRO-MULTIEMPRESA.md`).
-- `.claude/` — agentes e regras do modelo de trabalho (plano e aprovação antes de cada alteração, revisão independente).
+- `CLAUDE.md` e `.claude/` — regras do projeto, comandos de teste e papéis da equipe.
 
 **Nota fiscal**: a NF-e sai sempre por um provedor (Focus NFe ou Nuvem Fiscal), para empresa de qualquer UF. Impostos do Simples, como funciona e o que confirmar na homologação: [`docs/EMISSAO-POR-API.md`](docs/EMISSAO-POR-API.md).
 
 **Novidades do sistema**: ao entrar, cada pessoa vê uma vez, numa caixa, o que melhorou ou foi corrigido desde a última vez. **A cada PR com melhoria ou correção que alguém vá notar, acrescente uma entrada** em [`servidor/novidades-sistema-lista.js`](servidor/novidades-sistema-lista.js) (instruções no topo do arquivo; `node tools/teste-novidades-sistema.js` confere a lista). Mudança só de bastidor não entra.
 
-Testes (rodam no CI em ARM64, `ubuntu-24.04-arm`): a lista completa está em [`.github/workflows/testes.yml`](.github/workflows/testes.yml); a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.
+Testes (feitos para o CI em ARM64, `ubuntu-24.04-arm`; enquanto ele estiver parado, rodam localmente, ver `CLAUDE.md`): a lista completa está em [`.github/workflows/testes.yml`](.github/workflows/testes.yml); a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.

@@ -10,7 +10,7 @@ PLATAFORMA=${KLISTOCCH_PLATAFORMA:-linux/arm64}   # Oracle Ampere; num servidor 
 IMAGEM=rust:1.97-bookworm
 TRUNK=0.22.3
 
-# a) código do moveis-cad (repositório privado; o clone é feito uma vez, à mão)
+# a) código do moveis-cad (repositório público; o clone é feito uma vez, à mão)
 if [ ! -d "$MOVEIS_CAD" ]; then
   echo "publicar-arq: não achei o moveis-cad em $MOVEIS_CAD." >&2
   echo "Clone-o uma vez:  git clone https://github.com/felipebosini-rgb/moveis-cad.git ~/moveis-cad" >&2
