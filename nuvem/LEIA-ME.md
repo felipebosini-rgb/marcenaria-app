@@ -142,7 +142,7 @@ Com o Docker Desktop: `cd nuvem/teste-local && docker compose up --build` e abra
 
 ## App do iPad (Axiordos Arq)
 
-O PWA do iPad fica no mesmo servidor, em endereço próprio (`https://arq.marceneiro.app`). O Caddy serve a pasta `nuvem/publicado/arq`, que o `publicar-arq.sh` gera a partir do repositório privado `moveis-cad` (pasta `crates/web`). Essa pasta é ignorada pelo git.
+O PWA do iPad fica no mesmo servidor, em endereço próprio (`https://arq.marceneiro.app`). O Caddy serve a pasta `nuvem/publicado/arq`, que o `publicar-arq.sh` gera a partir do repositório `moveis-cad` (pasta `crates/web`). Essa pasta é ignorada pelo git.
 
 1. **DNS**: no domínio, registro **A** `arq` apontando para o mesmo IP do servidor. Enquanto o certificado não sai, deixe a nuvem da Cloudflare cinza (sem proxy).
 2. **`.env`**: acrescente `AXIORDOS_ARQ_DOMINIO=arq.marceneiro.app`. Sem a linha, o padrão é esse mesmo endereço.
