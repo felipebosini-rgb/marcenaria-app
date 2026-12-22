@@ -15,6 +15,7 @@ const http = require('http');
 const crypto = require('crypto');
 
 const RAIZ = path.join(__dirname, '..');
+const { PERMISSOES } = require(path.join(RAIZ, 'servidor', 'acesso.js'));
 const esp = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const falhas = [];
 function confere(nome, ok, detalhe) {
@@ -299,6 +300,18 @@ async function testesTela(s, idVendas) {
     confere('tela: "Mensagens prontas pelo WhatsApp" no lugar de "Avisos pelo WhatsApp"', /Mensagens prontas pelo WhatsApp/.test(cfg.t) && !/Avisos pelo WhatsApp/.test(cfg.t), '');
 
     await p.waitForSelector('[data-action="pf-edita"][data-p="' + idVendas + '"]', { timeout: 10000 });
+    // "Novo perfil" sem o módulo: nenhuma caixa de whatsapp.aprovar, visível ou escondida (o perfil Vendas abaixo não cobre isso)
+    await p.click('[data-action="pf-novo"]');
+    await p.waitForSelector('form[data-form="perfil"]', { timeout: 5000 });
+    const novoCaixas = await p.$$eval('form[data-form="perfil"] input[name=perm]', (l) => l.map((x) => ({ tipo: x.type, id: x.value, visivel: x.getClientRects().length > 0 })));
+    const visiveis = novoCaixas.filter((x) => x.tipo === 'checkbox' && x.visivel).map((x) => x.id).sort();
+    const esperadas = PERMISSOES.filter((x) => x !== 'whatsapp.aprovar').sort();
+    confere('tela sem o módulo: novo perfil mostra as caixas do servidor menos "whatsapp.aprovar"', JSON.stringify(visiveis) === JSON.stringify(esperadas), visiveis.join(','));
+    confere('tela sem o módulo: novo perfil sem campo escondido com "whatsapp.aprovar"', !novoCaixas.some((x) => x.id === 'whatsapp.aprovar'), JSON.stringify(novoCaixas.filter((x) => x.id === 'whatsapp.aprovar')));
+    await p.click('form[data-form="perfil"] [data-action="close-modal"]');
+    const fechou = await p.waitForFunction(() => !document.querySelector('form[data-form="perfil"]'), null, { timeout: 5000 }).then(() => true, () => false);
+    confere('tela sem o módulo: "Cancelar" fecha o novo perfil', fechou, '');
+
     await p.click('[data-action="pf-edita"][data-p="' + idVendas + '"]');
     await p.waitForSelector('form[data-form="perfil"]', { timeout: 5000 });
     const caixas = await p.$$eval('form[data-form="perfil"] input[type=checkbox][name=perm]', (l) => l.map((x) => x.value));
