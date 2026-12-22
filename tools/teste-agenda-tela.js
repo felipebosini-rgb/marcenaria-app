@@ -15,6 +15,8 @@ const http = require('http');
 let playwright = null;
 try { playwright = require('playwright'); } catch (e) { console.log('NÃO EXECUTADO: Playwright não instalado.'); process.exit(0); }
 const RAIZ = path.join(__dirname, '..');
+// a lista de permissões vem do próprio servidor: permissão nova num grupo que já existe entra na conferência sozinha
+const { PERMISSOES, GRUPO_PERMISSAO } = require(path.join(RAIZ, 'servidor', 'acesso.js'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let falhas = 0;
 const ok = (n, c, x) => { if (!c) falhas++; console.log((c ? 'PASSOU ' : 'FALHOU ') + n + (!c && x ? ' → ' + String(x).slice(0, 400) : '')); };
@@ -198,6 +200,8 @@ async function nuvem() {
   const srv = liga({
     KLISTOCCH_NUVEM: '1', KLISTOCCH_DOMINIO: DOM, KLISTOCCH_CHAVE_MESTRA: 'chave-mestra-de-teste-com-mais-de-32-caracteres', KLISTOCCH_DADOS: DADOS, KLISTOCCH_CONFIAR_PROXY: '1',
     KLISTOCCH_ADMIN_USUARIO: 'felipe', KLISTOCCH_ADMIN_SENHA: 'senha-forte-123', KLISTOCCH_BACKUP_DESTINO: 'nenhum', KLISTOCCH_TRAVA_ESPERA_S: '3', KLISTOCCH_PORTA: String(PORTA),
+    // com o módulo atendente ligado a tela mostra todas as permissões (sem ele, whatsapp.aprovar some de propósito)
+    KLISTOCCH_MODULOS: 'atendente',
   });
   const base = { host: DOM, origin: 'https://' + DOM, 'x-forwarded-proto': 'https', 'x-real-ip': '192.0.2.10' };
   let r = { s: 0 };
@@ -239,11 +243,17 @@ async function nuvem() {
   ok('administrador vê a seção Perfis com os três prontos', await A.page.evaluate(() => { const t = document.querySelector('#ac-box').textContent; return /Perfis/.test(t) && /Administrador/.test(t) && /Financeiro/.test(t) && /Escritório/.test(t); }));
   await A.page.click('[data-action="pf-novo"]');
   await A.page.waitForSelector('form[data-form="perfil"]');
-  ok('novo perfil: caixas agrupadas (Agenda, Financeiro, Projetos) e agenda já marcada', await A.page.evaluate(() => {
-    const g = [...document.querySelectorAll('.pf-grupo legend')].map((x) => x.textContent);
-    const ag = document.querySelector('input[name=perm][value="agenda.editar"]');
-    return g.join(',') === 'Agenda,Financeiro,Projetos' && ag && ag.checked && document.querySelectorAll('input[name=perm]').length === 8;
-  }));
+  const caixasTela = await A.page.evaluate(() => [...document.querySelectorAll('form[data-form="perfil"] fieldset.pf-grupo')].map((f) => ({
+    grupo: f.querySelector('legend').textContent,
+    caixas: [...f.querySelectorAll('input[name=perm]')].map((i) => ({ id: i.value, marcada: i.checked })),
+  })));
+  const legendas = caixasTela.map((g) => g.grupo);
+  const todas = caixasTela.flatMap((g) => g.caixas);
+  const idsTela = todas.map((c) => c.id);
+  ok('novo perfil: as legendas são Agenda, Financeiro, Projetos e WhatsApp, nesta ordem', legendas.join(',') === 'Agenda,Financeiro,Projetos,WhatsApp', legendas.join(','));
+  ok('novo perfil: as caixas são exatamente as permissões do servidor (mesmo conjunto e quantidade)', idsTela.length === PERMISSOES.length && PERMISSOES.every((p) => idsTela.includes(p)) && new Set(idsTela).size === idsTela.length, idsTela.join(','));
+  ok('novo perfil: cada caixa está no grupo certo (GRUPO_PERMISSAO)', caixasTela.every((g) => g.caixas.every((c) => GRUPO_PERMISSAO[c.id] === g.grupo)), JSON.stringify(caixasTela));
+  ok('novo perfil: só "agenda.editar" vem marcada', todas.filter((c) => c.marcada).map((c) => c.id).join(',') === 'agenda.editar', JSON.stringify(todas.filter((c) => c.marcada)));
   await A.page.screenshot({ path: path.join(process.env.KL_PRINTS || os.tmpdir(), 'perfil-novo.png') });
   await A.page.fill('#f-pfn', 'Montador');
   await A.page.click('form[data-form="perfil"] button[type=submit]');
