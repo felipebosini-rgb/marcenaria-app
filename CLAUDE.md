@@ -5,16 +5,15 @@ Gestão para marcenarias: clientes, projetos, agenda, materiais, custo, financei
 ## Como o trabalho anda
 
 - Equipe e papéis: `.claude/rules/hierarchy.md`. Contrato de cada tarefa: `.claude/rules/contrato-de-tarefa.md`. Exceção que o Felipe der para uma frente específica vale sobre a tabela; cite a mensagem e a data.
-- Dentro do plano ou do pedido que o Felipe aprovou, a thread cria a branch, edita, faz commit e push e abre o PR sem perguntar de novo. Isso é a aprovação que o `security.md` pede.
-- **Mescla: só com o ok do Felipe**, depois da revisão do Opus e dos testes.
-- Sempre com o ok dele: colocar no ar, mexer em dado de produção, dependência nova e mudar o escopo combinado. Pergunte por card de decisão, porque ele acompanha pelo celular.
+- **Mescla (liberada pelo Felipe em 22/12/2026, igual ao `moveis-cad`, inclusive dinheiro e fiscal):** dentro do plano ou do pedido que ele aprovou, a thread cria a branch, edita, faz commit e push, abre o PR e o mescla (squash) sem perguntar, quando o Opus já revisou, as correções foram aplicadas e os testes locais passaram. Depois, avise que mesclou. É a aprovação que o `security.md` pede. PR que diz "só com o ok do Felipe" espera o ok.
+- Continuam precisando do ok dele: o plano de funcionalidade nova, antes de programar; colocar no ar; mexer em dado de produção; dependência nova; permissões; mudar o escopo; e tudo o que esta página não libera. Pergunte por card de decisão, porque ele acompanha pelo celular.
 - PR com melhoria ou correção que alguém vá notar acrescenta uma entrada em `servidor/novidades-sistema-lista.js` (instruções no topo do arquivo). Bastidor não entra.
 
 ## Testar
 
 Node 22.18 ou mais novo, sem instalar pacote nenhum. No Linux, instale `libxml2-utils`, `zip` e `openssl`.
 
-O GitHub Actions deste repositório está parado por cobrança desde 05/12/2026. Por isso, antes de pedir a mescla, rode aqui todos os comandos do job `servidor` de `.github/workflows/testes.yml` e escreva no PR o resultado. Mexeu em `nuvem/`: rode também `bash tools/fumaca-nuvem.sh` (precisa de Docker; em máquina Intel/AMD, com `KLISTOCCH_PLATAFORMA=linux/amd64` na frente), ou diga que não rodou. Mexeu em `web/`: rode também os `tools/teste-*-tela.js`, que não estão no job. Eles e o `teste-whatsapp-telas.js` precisam do Playwright: sem ele escrevem NÃO EXECUTADO e saem com 0, então leia a saída.
+O GitHub Actions deste repositório está parado por cobrança desde 05/12/2026. Por isso, antes de mesclar, rode aqui todos os comandos do job `servidor` de `.github/workflows/testes.yml` e escreva no PR o resultado. Mexeu em `nuvem/`: rode também `bash tools/fumaca-nuvem.sh` (precisa de Docker; em máquina Intel/AMD, com `KLISTOCCH_PLATAFORMA=linux/amd64` na frente), ou diga que não rodou. Mexeu em `web/`: rode também os `tools/teste-*-tela.js`, que não estão no job. Eles e o `teste-whatsapp-telas.js` precisam do Playwright: sem ele escrevem NÃO EXECUTADO e saem com 0, então leia a saída.
 
 Nunca apague, ignore ou afrouxe um teste para ele passar.
 
