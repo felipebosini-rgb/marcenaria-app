@@ -27,6 +27,7 @@ const amb = require('./ambiente');
 const acessoMod = require('./acesso');
 const backupNuvem = require('./backup-nuvem');
 const diarioMod = require('./diario');
+const axiordos = require('./axiordos');
 const whatsappMod = require('./whatsapp');
 // módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
 const modulos = require('./modulos').criar(process.env);
@@ -46,7 +47,7 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // novidadesVistas: até qual novidade do sistema cada pessoa já viu (novidades-sistema.js); nunca vai à tela (vista).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
@@ -54,7 +55,8 @@ const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'not
 // solicitacoes: pedidos de orçamento que a atendente registra (whatsapp/ferramentas.js); a tela só lê, com whatsapp.atender.
 // aprovacoes: pedidos de aprovação da atendente (visita, desmarcar, virar projeto; whatsapp/aprovacoes.js); a tela lê
 // com whatsapp.aprovar e decide por /api/whatsapp/aprovacao.
-const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas'];
+// axiordosProjetos: o .axarq do Axiordos por projeto, com as versões (axiordos.js); grava só por /api/axiordos.
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -139,7 +141,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {}, axiordosProjetos: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -397,8 +399,7 @@ async function copiarNovos(origem, destino, padrao) {
 // foto ou arquivo excluído vai para a lixeira (some depois de 30 dias), nunca direto para o nada
 function paraLixeira(pasta, nome) {
   const lix = path.join(pasta, 'lixeira');
-  fs.mkdirSync(lix, { recursive: true });
-  try { fs.renameSync(path.join(pasta, nome), path.join(lix, nome)); const agora = new Date(); fs.utimesSync(path.join(lix, nome), agora, agora); } catch (e) { /* já não existe */ }
+  try { fs.mkdirSync(lix, { recursive: true }); fs.renameSync(path.join(pasta, nome), path.join(lix, nome)); const agora = new Date(); fs.utimesSync(path.join(lix, nome), agora, agora); } catch (e) { /* já não existe, ou a lixeira não abriu: a operação segue */ }
 }
 function limparLixeira() {
   for (const pasta of [FOTOS, ARQUIVOS]) {
@@ -411,8 +412,9 @@ function limparLixeira() {
     } catch (e) { /* sem lixeira */ }
   }
 }
-// algum projeto ainda usa esta foto ou este arquivo?
+// algum projeto ainda usa esta foto ou este arquivo? (as versões do .axarq do Axiordos também seguram o arquivo)
 function emUso(campo, id) {
+  if (campo === 'arquivos' && Object.values(db.cols.axiordosProjetos).some((d) => d && Array.isArray(d.versoes) && d.versoes.some((v) => v && v.id === id))) return true;
   return Object.values(db.cols.projetos).some((p) => (campo === 'fotos' ? (p.fotos || []).includes(id) : (p.arquivos || []).some((a) => a && a.id === id)));
 }
 function backup() { backupLocal(); backupExterno(); limparLixeira(); }
@@ -659,26 +661,49 @@ const EXT_ARQUIVO = ['skp', 'layout', 'pdf', 'jpg', 'jpeg', 'png', 'webp', 'dwg'
 const TIPO_ARQUIVO = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', csv: 'text/csv; charset=utf-8',
   skp: 'application/vnd.sketchup.skp', zip: 'application/zip', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 const MAX_ARQUIVO = 400 * 1024 * 1024;
+// erro de disco na gravação: nada foi guardado; o pedido sai com 503 (507 se o disco está cheio) e o servidor segue de pé
+function erroGravacao(e) {
+  const cod = (e && e.code) || 'desconhecido';
+  return Object.assign(new Error('Não consegui gravar o arquivo no disco do servidor (' + cod + '). Nada foi guardado: tente de novo.'), { status: cod === 'ENOSPC' ? 507 : 503, codigo: 'gravacao' });
+}
 // grava o corpo do pedido direto no disco (arquivos do SketchUp podem ser grandes)
 function gravarCorpo(req, destino, max) {
   return new Promise((ok, falha) => {
     if (grandeDemais(req, max)) { falha(erroGrande()); return; }
     const tmp = destino + '.parcial';
     const out = fs.createWriteStream(tmp);
-    let n = 0, erro = null, terminou = false;
-    const parar = (e) => { if (erro || terminou) return; erro = e; req.unpipe(out); out.destroy(); req.destroy(); };
+    let n = 0, erro = null, disco = null, terminou = false, feito = false;
+    // a promessa resolve ou rejeita uma vez só
+    const fecha = (f, v) => { if (feito) return; feito = true; clearTimeout(parado); f(v); };
+    const parar = (e) => { if (erro || disco || terminou || feito) return; erro = e; req.unpipe(out); out.destroy(); req.destroy(); };
     // 60 s sem chegar nada, ou envio cortado no meio: apaga o pedaço recebido
     let parado = setTimeout(() => parar(Object.assign(new Error('parado'), { status: 408 })), 60000);
     req.on('data', (c) => {
+      if (disco || feito) return; // a gravação já falhou: o resto do pedido só é descartado
       clearTimeout(parado); parado = setTimeout(() => parar(Object.assign(new Error('parado'), { status: 408 })), 60000);
       n += c.length; if (n > max) parar(erroGrande());
     });
     req.on('end', () => { terminou = true; clearTimeout(parado); });
     req.on('close', () => { clearTimeout(parado); if (!terminou && !erro) parar(Object.assign(new Error('cortado'), { status: 400 })); });
-    req.pipe(out);
-    out.on('finish', () => { if (erro) return; if (!n) { fs.unlink(tmp, () => ok(0)); return; } fs.rename(tmp, destino, (e) => e ? falha(e) : ok(n)); });
-    out.on('close', () => { if (erro) fs.unlink(tmp, () => falha(erro)); });
     req.on('error', (e) => { parar(e); });
+    req.pipe(out);
+    // erro do disco (cheio, pasta sumida, antivírus): para de receber e responde 503 depois de apagar o pedaço
+    out.on('error', (e) => {
+      if (erro || disco || feito) return;
+      disco = e; req.unpipe(out); req.resume(); clearTimeout(parado);
+    });
+    out.on('finish', () => {
+      if (erro || disco) return;
+      if (!n) { fs.unlink(tmp, () => fecha(ok, 0)); return; }
+      fs.rename(tmp, destino, (e) => {
+        if (!e) return fecha(ok, n);
+        fs.unlink(tmp, () => fecha(falha, erroGravacao(e)));
+      });
+    });
+    out.on('close', () => {
+      if (erro) fs.unlink(tmp, () => fecha(falha, erro));
+      else if (disco) fs.unlink(tmp, () => fecha(falha, erroGravacao(disco)));
+    });
   });
 }
 
@@ -966,7 +991,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
-      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/axiordos') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // ---------- novidades do sistema (caixa ao entrar) ----------
       // na nuvem, por login; no computador (sem login), um registro só para o escritório; no celular do marceneiro, o
@@ -1227,6 +1252,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/arquivo' && req.method === 'POST') {
         const nome = String(url.searchParams.get('nome') || 'arquivo').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
         const ext = (path.extname(nome).slice(1) || '').toLowerCase();
+        if (ext === 'axarq') return json(res, 415, { erro: 'tipo', mensagem: 'Para o projeto do Axiordos, use o quadro "Projeto do Axiordos" nos arquivos do projeto.' });
         if (!EXT_ARQUIVO.includes(ext)) return json(res, 415, { erro: 'tipo', mensagem: 'Tipo de arquivo não aceito. Use: ' + EXT_ARQUIVO.join(', ') + '.' });
         const id = crypto.randomBytes(8).toString('hex') + '.' + ext;
         const tamanho = await gravarCorpo(req, path.join(ARQUIVOS, id), MAX_ARQUIVO);
@@ -1242,6 +1268,8 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true });
       }
       if (ma && req.method === 'POST' && ma[2]) {
+        // o .axarq não abre daqui: abriria o arquivo guardado dentro da pasta de dados (baixe e abra pelo Axiordos)
+        if (ma[1].endsWith('.axarq')) return json(res, 409, { erro: 'axiordos', mensagem: 'Baixe o projeto do Axiordos para abrir.' });
         // abre o arquivo no programa do Windows (SketchUp para .skp). Só no computador do servidor.
         if (NUVEM) return json(res, 409, msgNaNuvem({ mensagem: 'Na nuvem, baixe o arquivo e abra no SketchUp do seu computador.' }));
         if (!local(req)) return json(res, 403, { erro: 'so_neste_computador', mensagem: 'Abrir direto no programa só funciona no computador do servidor. Baixe o arquivo neste computador.' });
@@ -1253,6 +1281,8 @@ const server = http.createServer(async (req, res) => {
       }
       ma = p.match(/^\/arquivo\/([a-f0-9]{16}\.[a-z0-9]{2,6})$/);
       if (ma && req.method === 'GET') {
+        // o celular da obra não recebe o projeto do Axiordos (só o escritório)
+        if (campo && ma[1].endsWith('.axarq')) return json(res, 403, { erro: 'so_escritorio' });
         const arq = path.join(ARQUIVOS, ma[1]);
         if (!fs.existsSync(arq)) { res.writeHead(404); return res.end(); }
         const nome = String(url.searchParams.get('nome') || ma[1]).replace(/["\r\n]/g, '');
@@ -1264,6 +1294,57 @@ const server = http.createServer(async (req, res) => {
           'Cache-Control': cacheArquivo('private, max-age=86400'), ETag: '"' + ma[1] + '"',
         });
         return fs.createReadStream(arq).pipe(res);
+      }
+
+      // ---------- projeto do Axiordos (.axarq) com histórico de versões (axiordos.js) ----------
+      // o escritório envia por aqui (não pelo quadro de arquivos): o servidor confere, guarda e decide qual versão vale
+      if (p === '/api/axiordos/versao' && req.method === 'POST') {
+        const projetoId = url.searchParams.get('projetoId') || '';
+        const base = url.searchParams.get('base');
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(projetoId) || base === null || (base !== '' && !axiordos.versaoOk(base))) return json(res, 400, { erro: 'pedido' });
+        if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+        const id = crypto.randomBytes(8).toString('hex') + '.axarq';
+        const tmp = path.join(ARQUIVOS, id + '.tmp'); // o .tmp no fim faz o backup pular o arquivo enquanto ele é recebido
+        try {
+          const tamanho = await gravarCorpo(req, tmp, MAX_ARQUIVO);
+          if (!tamanho) return json(res, 400, { erro: 'vazio' });
+          const man = await axiordos.lerManifesto(tmp);
+          const sha256 = await axiordos.sha256Arquivo(tmp);
+          const fh = await fs.promises.open(tmp, 'r+');
+          try { await fh.sync(); } finally { await fh.close(); }
+          // daqui até a gravação não há await: dois envios chegando juntos não se atropelam
+          if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+          const doc = Object.hasOwn(db.cols.axiordosProjetos, projetoId) ? db.cols.axiordosProjetos[projetoId] : null;
+          const por = NUVEM ? (req.usuario.nome || req.usuario.usuario) : (local(req) ? 'Computador do sistema' : 'Outro computador');
+          const r = axiordos.enviar(doc, { id, idProjeto: man.idProjeto, idGravacao: man.idGravacao, gravadoEm: man.gravadoEm, tamanho, sha256,
+            formato: man.formato, programa: man.programa, enviadoEm: new Date().toISOString(), por, via: 'tela' },
+          { base, substituir: url.searchParams.get('substituir') === '1' });
+          if (r.situacao !== 'ja_guardada') {
+            // no Windows o antivírus pode segurar o arquivo um instante: tenta de novo antes de desistir (sem await)
+            for (let t = 1; ; t++) {
+              try { fs.renameSync(tmp, path.join(ARQUIVOS, id)); break; }
+              catch (e) { if (t >= 5) throw erroGravacao(e); dormir(100); }
+            }
+            diarioMod.fsyncPasta(ARQUIVOS);
+            try { aplicarVarios([{ op: 'set', coll: 'axiordosProjetos', id: projetoId, data: r.doc }]); }
+            catch (e) { try { fs.unlinkSync(path.join(ARQUIVOS, id)); } catch (x) { /* já não existe */ } throw e; }
+            for (const x of r.removidas) paraLixeira(ARQUIVOS, x);
+          }
+          return json(res, 200, { situacao: r.situacao, versao: r.versao, projeto: db.cols.axiordosProjetos[projetoId] });
+        } finally {
+          try { fs.unlinkSync(tmp); } catch (e) { /* já foi para o lugar certo ou nunca chegou */ }
+        }
+      }
+      if (p === '/api/axiordos/escolher' && req.method === 'POST') {
+        const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
+        if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.projetoId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(m.projetoId) ||
+          !axiordos.versaoOk(m.versao) || typeof m.atualVista !== 'string' || (m.atualVista !== '' && !axiordos.versaoOk(m.atualVista)) ||
+          !Array.isArray(m.paralelasVistas) || m.paralelasVistas.length > 1000 || !m.paralelasVistas.every((x) => axiordos.versaoOk(x))) return json(res, 400, { erro: 'pedido' });
+        if (!Object.hasOwn(db.cols.projetos, m.projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+        const doc = Object.hasOwn(db.cols.axiordosProjetos, m.projetoId) ? db.cols.axiordosProjetos[m.projetoId] : null;
+        const novo = axiordos.escolher(doc, { versao: m.versao, atualVista: m.atualVista, paralelasVistas: m.paralelasVistas });
+        aplicarVarios([{ op: 'set', coll: 'axiordosProjetos', id: m.projetoId, data: novo }]);
+        return json(res, 200, { ok: true, projeto: db.cols.axiordosProjetos[m.projetoId] });
       }
 
       // ---------- notas de compra e matérias-primas ----------
@@ -1537,7 +1618,13 @@ const server = http.createServer(async (req, res) => {
           }
         }
         const resposta = (seq) => ({ seq, v: m.op === 'delete' ? 0 : seq });
-        const seq = aplicarVarios([{ op: m.op, coll: m.coll, id, data: m.data }], chave ? { chave, alvo, resposta } : null);
+        // projeto apagado: o histórico do Axiordos sai no mesmo lote (a chave de operação continua a mesma)
+        const axDoc = m.coll === 'projetos' && m.op === 'delete' && Object.hasOwn(db.cols.axiordosProjetos, id) ? db.cols.axiordosProjetos[id] : null;
+        const lote = [{ op: m.op, coll: m.coll, id, data: m.data }];
+        if (axDoc) lote.push({ op: 'delete', coll: 'axiordosProjetos', id });
+        const seq = aplicarVarios(lote, chave ? { chave, alvo, resposta } : null);
+        // os arquivos das versões vão para a lixeira depois de gravado (a lixeira guarda 30 dias)
+        if (axDoc) for (const v of Array.isArray(axDoc.versoes) ? axDoc.versoes : []) if (v && axiordos.versaoOk(v.id)) paraLixeira(ARQUIVOS, v.id);
         return json(res, 200, resposta(seq));
       }
       if (p === '/api/foto' && req.method === 'POST') {
@@ -1650,6 +1737,13 @@ async function iniciar() {
   server.listen(PORTA, '0.0.0.0', aoLigar);
 }
 function aoLigar() {
+  // sobras de um envio cortado por queda (.tmp e .parcial na pasta arquivos): só a cópia que conseguiu ouvir a porta apaga
+  let nomes = [];
+  try { nomes = fs.readdirSync(ARQUIVOS); } catch (e) { /* pasta sumiu: segue */ }
+  for (const f of nomes) {
+    if (!/^[a-f0-9]{16}\.[a-z0-9]{2,6}(\.tmp)?\.parcial$/.test(f) && !/^[a-f0-9]{16}\.axarq\.tmp$/.test(f)) continue;
+    try { fs.unlinkSync(path.join(ARQUIVOS, f)); } catch (e) { /* já não existe */ }
+  }
   if (NUVEM) {
     console.log('Klistocch na nuvem ligado: https://' + amb.DOMINIOS.join(', https://') + ' (porta interna ' + PORTA + ', dados em ' + DADOS + ').');
     console.log('Backup: ' + (bkNuvem.resumo().destino === 'nenhum' ? 'DESLIGADO (KLISTOCCH_BACKUP_DESTINO=nenhum)' : bkNuvem.resumo().destino + ' ' + bkNuvem.resumo().onde) + '.');

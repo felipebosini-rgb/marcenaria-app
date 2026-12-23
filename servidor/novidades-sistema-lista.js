@@ -45,4 +45,6 @@ module.exports = [
     texto: 'Enquanto a sua marcenaria não envia a própria logo em Configurações → Empresa, o alto do menu mostra a logo do Marceneiro.App. Enviou a logo, ela toma o lugar.' },
   { id: 14, data: '2026-12-05', para: 'admin', titulo: 'Marcenaria, estofaria ou os dois',
     texto: 'Em Configurações → Empresa você marca o que a empresa faz: marcenaria, estofaria ou os dois. Na estofaria, a tela sugere tecidos, a nota usa o NCM de estofado e a atendente do WhatsApp pergunta modelo, tecido e cor.' },
+  { id: 15, data: '2026-12-23', para: 'escritorio', titulo: 'Projeto do Axiordos guardado aqui',
+    texto: 'Em Arquivos do projeto você guarda o desenho do Axiordos. Cada envio vira uma versão, e as 10 últimas ficam guardadas. Se duas pessoas enviarem ao mesmo tempo, nada se perde: a tela pede para escolher qual vale.' },
 ];
