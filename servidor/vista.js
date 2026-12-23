@@ -61,6 +61,9 @@ function criar(cols, modulo) {
     conversas: (p) => p.has('whatsapp.atender'),
     solicitacoes: (p) => atendente() && (p.has('whatsapp.atender') || p.has('whatsapp.aprovar')),
     aprovacoes: (p) => atendente() && p.has('whatsapp.aprovar'),
+    // o .axarq do Axiordos por projeto (axiordos.js): quem vê o projeto vê as versões do desenho; não há dinheiro, só nome e
+    // data. O celular da obra não recebe (colsCampo, e o campo não entra em /api/changes).
+    axiordosProjetos: () => true,
   };
   const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;

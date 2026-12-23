@@ -8,10 +8,10 @@
   'use strict';
   var APP = !!window.KlApp;                  // dentro do app Android
   // WhatsApp (só na nuvem; o servidor manda só o que o perfil vê): contatos, conversas, pedidos de orçamento e aprovações
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'axiordosProjetos'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -78,6 +78,8 @@
     api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); },
     // envia um arquivo do projeto (SketchUp, PDF, imagem) direto para o servidor
     enviar: function (arquivo) { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); },
+    // envia o projeto do Axiordos (.axarq) como versão nova: o servidor guarda, confere a base e decide (contrato M1-B)
+    enviarAxiordos: function (arquivo, projetoId, base, substituir) { return net('POST', '/api/axiordos/versao?projetoId=' + encodeURIComponent(projetoId) + '&base=' + encodeURIComponent(base || '') + (substituir ? '&substituir=1' : ''), arquivo, 'application/octet-stream', 30 * 60000); },
     texto: function (caminho, txt, tipo) { return net('POST', caminho, txt, tipo || 'text/plain', 60000); },
     // endereço de um GET do servidor aberto em outra aba (DANFE, XML): leva a chave do escritório quando não é o próprio servidor
     url: function (p) { var k = APP ? '' : chavePc(); return p + (k ? (p.indexOf('?') < 0 ? '?' : '&') + 'k=' + encodeURIComponent(k) : ''); },
@@ -618,7 +620,9 @@
     var e = await idbGet('kv', 'estado');
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
-      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = e.seq || 0; st.recorte = e.recorte || ''; st.temCache = true;
+      // cache de antes da atualização (falta alguma coleção nova): pede a lista de novo, senão o servidor não manda o que falta
+      var faltaColecao = COLS.some(function (c) { return !e.cache[c]; });
+      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = faltaColecao ? 0 : (e.seq || 0); st.recorte = e.recorte || ''; st.temCache = true;
       for (var i = 0; i < st.queue.length; i++) {
         var q = st.queue[i];
         if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }

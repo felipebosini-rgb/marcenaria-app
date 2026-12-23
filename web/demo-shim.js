@@ -8,7 +8,7 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos'];
   var CHAVE = 'kl_demo_v4';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
@@ -519,6 +519,7 @@
     ultimaRodada: { em: new Date(Date.now() - 50 * 60000).toISOString() }, proxima: new Date(Date.now() + 10 * 60000).toISOString(), aguardandoXml: 1, errosCiencia: [], assinaturaDisponivel: true };
   window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api, url: function (p) { return p; }, danfe: danfeDemo,
     enviar: function (arq) { var ext = (String(arq.name).split('.').pop() || '').toLowerCase(), id = 'demo-' + novoId() + '.' + ext; fotosNovas[id] = URL.createObjectURL(arq); return resp(200, { id: id, nome: arq.name, tipo: ext, tamanho: arq.size, enviadoEm: dia(0) }); },
+    enviarAxiordos: function () { return resp(409, { erro: 'demo', mensagem: 'Na demonstração não dá para guardar o projeto do Axiordos. No sistema instalado, cada envio vira uma versão guardada.' }); },
     texto: function () { return resp(422, { erro: 'demo', mensagem: 'Na demonstração as notas já vêm prontas. No sistema instalado, o XML é lido e os itens entram na hora.' }); },
     arquivo: function () { } };
 
