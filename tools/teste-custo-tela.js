@@ -51,6 +51,13 @@ const mes = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()
   ];
   await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p1', data: { clienteId: 'c1', nome: 'Cozinha e dormitório', valor: 2000, status: 'orcamento', custo: { itens, perda: 0, folga: 0, mult: 2.2, total: 210 } } });
   await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p0', data: { clienteId: 'c1', nome: 'Antigo', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'Puxador', origem: 'manual', materialId: null, qtd: 3, precoManual: 40 }], perda: 15, folga: 10, mult: 2.2, total: 120 } } });
+  // p2: o custo guardou a foto do MDF a R$ 90 (m²); o cadastro está em R$ 100. p3: custo antigo, sem foto, com o MDF a R$ 90
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p2', data: { clienteId: 'c1', nome: 'MDF guardado a 90', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 }, precoSalvo: { materialId: 'm1', nome: 'MDF Branco TX', preco: 90, unidade: 'm2', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 180 } } });
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p3', data: { clienteId: 'c1', nome: 'Antigo com MDF mudado', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 } }], perda: 0, folga: 0, mult: 2.2, atualizadoEm: '2026-11-02', total: 180 } } });
+  // p4 (manter) e p6 (reimportar): MDF guardado a R$ 90 com o cadastro a R$ 100; p5: matéria-prima excluída (mx)
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p4', data: { clienteId: 'c1', nome: 'Mantém o preço', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 }, precoSalvo: { materialId: 'm1', nome: 'MDF Branco TX', preco: 90, unidade: 'm2', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 180 } } });
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p5', data: { clienteId: 'c1', nome: 'Puxador excluído', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'Puxador Inox', origem: 'ocl', tipo: 'ferragem', materialId: 'mx', qtd: 3, base: { pecas: 3 }, precoSalvo: { materialId: 'mx', nome: 'Puxador Inox', preco: 12, unidade: 'un', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 36 } } });
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p6', data: { clienteId: 'c1', nome: 'Reimportar CSV', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 }, precoSalvo: { materialId: 'm1', nome: 'MDF Branco TX', preco: 90, unidade: 'm2', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 180 } } });
   r = await pedido('POST', '/api/financeiro/config', { precificacao: { margem: 0.2, comissao: 0.05, frete: 0, valorHora: 50 } });
   ok('preparo: valor da hora e margem gravados', r.s === 200 && r.j.precificacao.valorHora === 50, r.t);
 
@@ -104,6 +111,88 @@ const mes = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()
   r = await pedido('GET', '/api/all');
   const g = r.j && r.j.cols.projetos.p1.custo;
   ok('gravado: horas com o valor da hora usado, RT, materiais e total com a mão de obra', g && g.horas && g.horas.producao === 4 && g.horas.montagem === 2 && g.horas.valorHora === 50 && g.rt === 0.1 && g.materiais === 210 && g.total === 510, JSON.stringify(g));
+  // preços salvos: o custo do p2 não muda sozinho quando o cadastro muda
+  await abrir('p2');
+  ok('preços salvos: aviso visível e o custo mostrado é o salvo (R$ 180,00); diferença de R$ 200,00 em texto', await page.evaluate(() => {
+    const a = document.querySelector('#custo-precos');
+    return !!a && a.offsetParent !== null && cents(document.querySelector('.custo-res div:nth-child(1) b').textContent) === 18000 && /O preço de MDF Branco TX mudou/.test(a.textContent) && /R\$\s?90,00 por m² → R\$\s?100,00 por m²/.test(a.textContent) && /200,00/.test(a.textContent) && document.documentElement.scrollWidth <= window.innerWidth;
+  }));
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g2 = r.j && r.j.cols.projetos.p2.custo;
+  ok('salvar sem atualizar: mesmo total (R$ 180,00), mesma foto salva e a data dos preços guardados', g2 && g2.total === 180 && g2.itens[0].precoSalvo.preco === 90 && g2.precosEm === '2026-12-01', JSON.stringify(g2));
+  await abrir('p2');
+  ok('abre de novo: o aviso continua', await page.evaluate(() => !!document.querySelector('#custo-precos')));
+  await page.evaluate(() => document.querySelector('#custo-box [data-action="custo-precos"]').click());
+  await sleep(300);
+  ok('atualizar preços: total vai a R$ 200,00 e o aviso some', await page.evaluate(() => cents(document.querySelector('.custo-res div:nth-child(1) b').textContent) === 20000 && !document.querySelector('#custo-precos')));
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g3 = r.j && r.j.cols.projetos.p2.custo;
+  ok('salva a atualização: total R$ 200,00 e foto nova (R$ 100,00)', g3 && g3.total === 200 && g3.itens[0].precoSalvo.preco === 100, JSON.stringify(g3));
+
+  // projeto antigo: o aviso mostra os dois números; recusar a confirmação não grava; aceitar grava
+  await abrir('p3');
+  ok('projeto antigo: o aviso mostra o salvo (R$ 180,00) e o de hoje (R$ 200,00)', await page.evaluate(() => {
+    const a = document.querySelector('#custo-precos');
+    return !!a && /Custo salvo em 02\/11\/2026/.test(a.textContent) && /180,00/.test(a.textContent) && /200,00/.test(a.textContent);
+  }));
+  let msg = '';
+  page.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g4 = r.j && r.j.cols.projetos.p3.custo;
+  ok('projeto antigo: recusar a confirmação não grava (segue R$ 180,00, sem data nova)', /180,00/.test(msg) && /200,00/.test(msg) && g4.total === 180 && !g4.precosEm, msg + ' ' + JSON.stringify(g4));
+  await page.evaluate(() => document.querySelector('#custo-form [data-action="close-modal"]').click());
+  await sleep(300);
+  await abrir('p3');
+  page.once('dialog', (d) => d.accept());
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g5 = r.j && r.j.cols.projetos.p3.custo;
+  ok('projeto antigo: aceitar a confirmação grava o custo de hoje (R$ 200,00) com a data dos preços', g5 && g5.total === 200 && /^\d{4}-\d{2}-\d{2}$/.test(g5.precosEm || ''), JSON.stringify(g5));
+
+  // (a) manter esconde o aviso, deixa o link "Atualizar preços" e não muda o custo
+  await abrir('p4');
+  ok('manter: o aviso aparece antes de clicar', await page.evaluate(() => !!document.querySelector('#custo-precos')));
+  await page.evaluate(() => document.querySelector('#custo-box [data-action="custo-manter"]').click());
+  await sleep(300);
+  ok('manter: o aviso some, aparece o link "Atualizar preços" e o custo segue R$ 180,00', await page.evaluate(() => {
+    const em = document.querySelector('#custo-precos-em');
+    return !document.querySelector('#custo-precos') && !!em && !!em.querySelector('button[data-action="custo-precos"]') && cents(document.querySelector('.custo-res div:nth-child(1) b').textContent) === 18000;
+  }));
+  await page.evaluate(() => document.querySelector('#custo-form [data-action="close-modal"]').click());
+  await sleep(300);
+
+  // (b) matéria-prima excluída: abre com a marca, salva sem mudar o total nem o materialId
+  await abrir('p5');
+  ok('excluída: a tabela marca "matéria-prima excluída" e o custo segue R$ 36,00', await page.evaluate(() => /matéria-prima excluída/.test(document.querySelector('#custo-box .custo-t').textContent) && cents(document.querySelector('.custo-res div:nth-child(1) b').textContent) === 3600));
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g6 = r.j && r.j.cols.projetos.p5.custo;
+  ok('excluída: salvar mantém o total (R$ 36,00), o materialId e o preço salvo', g6 && g6.total === 36 && g6.itens[0].materialId === 'mx' && g6.itens[0].precoSalvo.preco === 12, JSON.stringify(g6));
+
+  // (c) reimportar o CSV pela tela mantém o preço salvo da matéria-prima que continua
+  const csv = path.join(DADOS, 'reimporta.csv');
+  fs.writeFileSync(csv, 'Número;Nome;Quantidade;Comprimento de corte;Largura de corte;Material;Tipo de material\nA-01-01;Lateral;1;2750;1850;MDF Branco TX;Chapa\n');
+  await abrir('p6');
+  await page.setInputFiles('#ocl-in', csv);
+  await sleep(800);
+  ok('reimportar: a linha do MDF segue a R$ 90,00 (preço salvo), não a R$ 100,00 de hoje', await page.evaluate(() => {
+    const linha = document.querySelector('.custo-t tbody tr');
+    return !!linha && /R\$\s?90,00/.test(linha.children[3].textContent) && !/100,00/.test(linha.children[3].textContent);
+  }));
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g7 = r.j && r.j.cols.projetos.p6.custo;
+  ok('reimportar: salvar guarda o preço salvo (R$ 90,00) e o total é a quantidade × R$ 90,00', g7 && g7.itens.length === 1 && g7.itens[0].precoSalvo.preco === 90 && g7.total === Math.round(g7.itens[0].qtd * 90 * 100) / 100, JSON.stringify(g7));
+
   ok('sem erros de JavaScript na página', erros.length === 0, erros.join(' | '));
   console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.\n' + log.slice(-800) : 'Tela do custo: tudo certo (' + passou + ' testes).');
   return fim(falhas ? 1 : 0);

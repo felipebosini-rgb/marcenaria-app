@@ -1439,6 +1439,8 @@ async function act(a,el,e){
     case 'custo-del':if(S.custo){custoLe();S.custo.c.itens.splice(Number(el.dataset.i),1);custoDesenha()}break;
     case 'custo-vh-padrao':if(S.custo){custoLe();var vhp=num(($('#cs-vh')||{}).value);if(vhp==null||vhp<0)toast('Digite o valor da hora.',true);else precifSalvar({valorHora:vhp})}break;
     case 'custo-auto':if(S.custo){custoLe();var ia=S.custo.c.itens[Number(el.dataset.i)];if(ia)delete ia.qtdManual;custoDesenha()}break;
+    case 'custo-precos':if(S.custo){custoLe();var uma=custoNomesUnidade(S.custo.c);custoAtualizaPrecos(S.custo.c);S.custo.manter=false;custoDesenha();if(uma)toast('Preços atualizados. A unidade de '+uma+' mudou: confira a quantidade digitada.',true);else toast('Preços atualizados. Salve para valer.')}break;
+    case 'custo-manter':if(S.custo){custoLe();S.custo.manter=true;custoDesenha()}break;
     case 'arquivos':modalArquivos(id);break;
     case 'arq-abrir-pc':arqAbrirPc(el);break;
     case 'arq-del':arqDel(el);break;
@@ -3652,12 +3654,30 @@ function qtdCusto(it,m,perda,folga){
   if(un==='m')return Math.round((b.metros||0)*(1+sobra/100)*10)/10;
   return b.pecas||0;
 }
+// foto da matéria-prima usada na conta: preço, unidade e tamanho da chapa de hoje (o que o custo guarda em precoSalvo)
+function fotoPreco(m,id){
+  if(!m)return {materialId:id,nome:'',preco:null,unidade:null,em:todayISO()};
+  var f={materialId:id,nome:m.nome||'',preco:typeof m.preco==='number'?m.preco:null,unidade:m.unidade||null,em:todayISO()};
+  if(m.unidade==='chapa'){f.comprimentoChapa=Number(m.comprimentoChapa)||2750;f.larguraChapa=Number(m.larguraChapa)||1850}
+  return f;
+}
+// a conta usa a foto salva em cada item: dentro de um custo, cada matéria-prima tem um preço só (o guardado em c.guardados, só em memória)
 function custoCalc(c){
-  var tot=0;
+  var tot=0,g=c.guardados||(c.guardados=Object.create(null));
   c.itens.forEach(function(it){
-    var m=it.materialId?matById(it.materialId):null;
+    if(!it.materialId||!it.precoSalvo||it.precoSalvo.materialId!==it.materialId)return;
+    if(!g[it.materialId])g[it.materialId]=it.precoSalvo;
+    it.precoSalvo=g[it.materialId];
+  });
+  c.itens.forEach(function(it){
+    if(!it.materialId){delete it.precoSalvo;return}
+    if(it.precoSalvo&&it.precoSalvo.materialId===it.materialId)return;
+    it.precoSalvo=g[it.materialId]||(g[it.materialId]=fotoPreco(matById(it.materialId),it.materialId));
+  });
+  c.itens.forEach(function(it){
+    var m=it.precoSalvo&&it.precoSalvo.unidade?it.precoSalvo:null;
     it.qtd=qtdCusto(it,m,c.perda,c.folga);
-    it.preco=m&&typeof m.preco==='number'?m.preco:(Number(it.precoManual)||0);
+    it.preco=it.precoSalvo&&typeof it.precoSalvo.preco==='number'?it.precoSalvo.preco:(Number(it.precoManual)||0);
     it.un=m?(UNIDADES[m.unidade]||m.unidade):(it.un||'');
     it.unBase=m?m.unidade:null;
     it.total=Math.round(it.qtd*it.preco*100)/100;tot+=it.total;
@@ -3668,6 +3688,15 @@ function custoCalc(c){
   var vh=hs.valorHora!=null?pos(hs.valorHora):(S.precif&&S.precif.valorHora!=null?pos(S.precif.valorHora):0);
   c.valorHora=vh;c.horasTot=pos(hs.producao)+pos(hs.montagem);c.maoObra=Math.round(c.horasTot*vh*100)/100;
   c.total=Math.round((c.materiais+c.maoObra)*100)/100;return c;
+}
+// quantas matérias-primas distintas entram como R$ 0,00 por falta de preço (chamar depois de custoCalc): sem preço na foto e sem precoManual > 0 em algum item dela
+function custoSemPreco(c){
+  var vistos=Object.create(null),n=0;
+  c.itens.forEach(function(it){
+    if(!it.materialId||vistos[it.materialId])return;
+    if(!(it.precoSalvo&&typeof it.precoSalvo.preco==='number')&&!(Number(it.precoManual)>0)){vistos[it.materialId]=true;n++}
+  });
+  return n;
 }
 // rateio de centavos pelo maior resto: as partes somam exatamente o total
 function rateioPesos(totalC,pesos){
@@ -3713,13 +3742,71 @@ function custoPorAmbiente(c){
   if(c.maoObra)soma('Geral',Math.round(c.maoObra*100));
   return ordem.sort(function(a,b){return (a==='Geral')-(b==='Geral')}).map(function(a){return {nome:a,custo:por[a]/100}});
 }
+// cada matéria-prima do custo comparada com o cadastro de agora (não altera c): 'excluida', 'semPreco' ou 'mudou'
+function custoCompara(c){
+  var vistos=Object.create(null),L=[];
+  c.itens.forEach(function(it){
+    var id=it.materialId,f=it.precoSalvo;
+    if(!id||!f||vistos[id])return;
+    vistos[id]=true;
+    var m=matById(id),fp=typeof f.preco==='number'?f.preco:null;
+    if(!m){
+      // zerado: sem preço na foto e nenhum item dela com preço digitado à mão
+      var zerado=fp===null&&c.itens.some(function(i){return i.materialId===id&&!(Number(i.precoManual)>0)});
+      L.push({materialId:id,nome:f.nome||'Matéria-prima excluída',tipo:'excluida',antes:fp,agora:null,unAntes:f.unidade||null,unAgora:null,unidadeMudou:false,zerado:zerado});return}
+    var hoje=fotoPreco(m,id),tipo=null;
+    if(typeof m.preco!=='number'){if(fp!==null)tipo='semPreco'}
+    else if(fp!==hoje.preco||f.unidade!==hoje.unidade||(hoje.unidade==='chapa'&&(f.comprimentoChapa!==hoje.comprimentoChapa||f.larguraChapa!==hoje.larguraChapa)))tipo='mudou';
+    if(tipo)L.push({materialId:id,nome:m.nome||f.nome||'',tipo:tipo,antes:fp,agora:hoje.preco,unAntes:f.unidade||null,unAgora:hoje.unidade,unidadeMudou:f.unidade!==hoje.unidade});
+  });
+  return L;
+}
+// o que mudou desde o que está salvo: a lista, o total com os preços de hoje e a diferença (em centavos). Não altera c.
+function custoMudancas(c){
+  var L=custoCompara(c),cp=JSON.parse(JSON.stringify(c));
+  delete cp.guardados;
+  var total=custoAtualizaPrecos(cp).total;
+  return {lista:L,total:total,diferenca:Math.round((total-c.total)*100)/100};
+}
+// renova a foto (preço, unidade, tamanho e data) de toda matéria-prima que existe e tem preço hoje; excluída e sem preço mantêm a foto e a data antigas
+function custoAtualizaPrecos(c){
+  var feitos=Object.create(null);
+  c.itens.forEach(function(it){
+    var id=it.materialId,m=id?matById(id):null;
+    if(!m||typeof m.preco!=='number'||feitos[id])return;
+    feitos[id]=true;
+    c.itens.forEach(function(j){if(j.materialId===id)j.precoSalvo=fotoPreco(m,id)});
+    if(c.guardados)delete c.guardados[id];
+  });
+  return custoCalc(c);
+}
+// projeto salvo antes de o custo guardar a foto dos preços: devolve o salvo e o total com os preços de hoje, se diferem
+function custoLegado(custo){
+  if(!custo||typeof custo.total!=='number'||custo.precosEm||!(custo.itens||[]).some(function(i){return i.materialId}))return null;
+  var cp=JSON.parse(JSON.stringify(custo));
+  if(cp.perda==null)cp.perda=15;if(cp.folga==null)cp.folga=10;
+  cp.itens.forEach(function(i){delete i.precoSalvo});
+  var hoje=custoCalc(cp).total;
+  return Math.round(hoje*100)!==Math.round(custo.total*100)?{salvo:custo.total,hoje:hoje,em:custo.atualizadoEm||null,semPreco:custoSemPreco(cp)}:null;
+}
+// a data mais antiga e a mais nova entre as fotos dos itens (ou null, sem matéria-prima)
+function custoDatasPrecos(c){
+  var ds=[];c.itens.forEach(function(it){if(it.materialId&&it.precoSalvo&&it.precoSalvo.em)ds.push(it.precoSalvo.em)});
+  ds.sort();return ds.length?{de:ds[0],ate:ds[ds.length-1]}:null;
+}
+function custoPrecosEm(c){var d=custoDatasPrecos(c);return d?d.de:todayISO()}
+// matérias-primas que mudaram de unidade e estão em item digitado à mão ou sem base: nomes separados por vírgula ('' se nenhuma)
+function custoNomesUnidade(c){
+  var nomes=custoCompara(c).filter(function(x){return x.tipo==='mudou'&&x.unidadeMudou&&c.itens.some(function(i){return i.materialId===x.materialId&&(i.qtdManual||!i.base)})}).map(function(x){return x.nome});
+  return nomes.join(', ');
+}
 /*@@CUSTO-FIM@@*/
 function modalCusto(pid){
   var p=projById(pid);if(!p)return;
   var c=JSON.parse(JSON.stringify(p.custo||{itens:[],perda:15,folga:10,mult:2.2}));
   if(c.perda==null)c.perda=15;if(c.folga==null)c.folga=10;if(!c.mult)c.mult=2.2;
   var hs=c.horas||{};
-  S.custo={pid:pid,c:c};
+  S.custo={pid:pid,c:c,legado:p.custo?custoLegado(p.custo):null,manter:false};
   openModal('<form data-form="custo" id="custo-form" class="custo"><h2>Custo do projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p>'+
     '<div class="banner"><span>No SketchUp, exporte a lista de corte do OpenCutList em CSV e importe aqui. Os preços vêm das matérias-primas (notas de compra).</span>'+
     '<label class="btn sm">Importar CSV do OpenCutList<input type="file" id="ocl-in" accept=".csv,.txt,text/csv" hidden></label></div>'+
@@ -3737,14 +3824,17 @@ function custoDesenha(){
   var box=$('#custo-box');if(!box||!S.custo)return;
   var c=custoCalc(S.custo.c),p=projById(S.custo.pid)||{},ms=S.materiais.slice().sort(porNome);
   var semMat=c.itens.filter(function(i){return i.origem==='ocl'&&!i.materialId}).length;
-  var h='';
+  var h=precosHTML(c);
   if(!c.itens.length)h+='<div class="sec-empty">Nenhum item ainda. Importe o CSV do OpenCutList ou adicione itens.</div>';
   else{
     h+='<div class="tbl-wrap"><table class="tbl custo-t"><thead><tr><th>Item</th><th>Matéria-prima</th><th class="r">Qtd</th><th class="r">Preço</th><th class="r">Total</th><th></th></tr></thead><tbody>';
     c.itens.forEach(function(it,i){
       var base=it.base?(it.tipo==='madeira'?n2(it.base.metros||0,1)+' m · '+n2(it.base.area||0,2)+' m²':it.base.area?n2(it.base.area,2)+' m² de peças':it.base.metros?n2(it.base.metros,1)+' m de borda':n2(it.base.pecas,0)+' un'):'';
-      h+='<tr data-i="'+i+'"><td>'+(it.origem==='ocl'?'<b>'+esc(it.desc)+'</b><div class="small muted">'+base+'</div>':'<input class="cs-desc" type="text" value="'+esc(it.desc||'')+'" placeholder="Descrição" aria-label="Descrição">')+'</td>'+
-        '<td><select class="cs-mat" aria-label="Matéria-prima"><option value="">'+(it.origem==='ocl'?'Escolha…':'Sem matéria-prima (valor à mão)')+'</option>'+ms.map(function(m){return opt(m.id,m.nome,m.id===it.materialId)}).join('')+'</select></td>'+
+      var mt=it.materialId?matById(it.materialId):null,exc=it.materialId&&!mt,semHoje=mt&&typeof mt.preco!=='number';
+      var marca=exc?'<div class="small" style="color:var(--bad)">matéria-prima excluída</div>':semHoje?'<div class="small" style="color:var(--bad)">sem preço hoje</div>':'';
+      var optExc=exc?'<option value="'+esc(it.materialId)+'" selected>'+esc(it.precoSalvo&&it.precoSalvo.nome?it.precoSalvo.nome+' (excluída)':'Matéria-prima excluída')+'</option>':'';
+      h+='<tr data-i="'+i+'"><td>'+(it.origem==='ocl'?'<b>'+esc(it.desc)+'</b><div class="small muted">'+base+'</div>':'<input class="cs-desc" type="text" value="'+esc(it.desc||'')+'" placeholder="Descrição" aria-label="Descrição">')+marca+'</td>'+
+        '<td><select class="cs-mat" aria-label="Matéria-prima"><option value="">'+(it.origem==='ocl'?'Escolha…':'Sem matéria-prima (valor à mão)')+'</option>'+optExc+ms.map(function(m){return opt(m.id,m.nome,m.id===it.materialId)}).join('')+'</select></td>'+
         '<td class="r"><input class="cs-qtd num" type="number" min="0" step="any" value="'+(Math.round(it.qtd*100)/100)+'" aria-label="Quantidade"><div class="small muted">'+esc(it.un||'')+(it.qtdManual&&it.base?' · <button type="button" class="lnk" data-action="custo-auto" data-i="'+i+'">automático</button>':'')+'</div></td>'+
         '<td class="r">'+(it.materialId?'<span class="num">'+money(it.preco)+'</span>':'<input class="cs-preco num" type="number" min="0" step="0.01" value="'+(it.precoManual||'')+'" aria-label="Preço">')+'</td>'+
         '<td class="r num"><b>'+money(it.total)+'</b></td><td><button type="button" class="btn sm" data-action="custo-del" data-i="'+i+'" aria-label="Remover item">×</button></td></tr>';
@@ -3763,6 +3853,36 @@ function custoDesenha(){
     precoSugeridoHTML(c,comp)+'</div>';
   if(comp)h+=composicaoHTML(comp);
   box.innerHTML=h;
+}
+// quantas matérias-primas sem preço ou excluídas entram como R$ 0,00 (singular e plural)
+function semPrecoTxt(n){return n===1?'1 matéria-prima sem preço ou excluída entra como R$ 0,00.':n+' matérias-primas sem preço ou excluídas entram como R$ 0,00.'}
+// preço unitário com até 4 casas (0,8433 não pode parecer 0,8441 em 2 casas)
+function precoTxt(v){return Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:4})}
+function precoUnTxt(v,u){var un=u?(UNIDADES[u]||u):'';return (v==null?'sem preço':precoTxt(v))+(un&&v!=null?' por '+esc(un):'')}
+// uma linha do aviso: o que mudou em cada matéria-prima do custo
+function custoLinhaMudanca(x){
+  var aviso=x.unidadeMudou?' A unidade mudou: confira a quantidade.':'',t;
+  if(x.tipo==='excluida')t=x.antes==null?(x.zerado?'matéria-prima excluída do cadastro e sem preço salvo: está em R$ 0,00. Escolha outra.':'matéria-prima excluída do cadastro. O item usa o preço digitado à mão.'):'matéria-prima excluída do cadastro. O preço salvo foi mantido.';
+  else if(x.tipo==='semPreco')t='sem preço hoje. O preço salvo foi mantido.';
+  else if(x.antes!==x.agora)t=precoUnTxt(x.antes,x.unAntes)+' → '+precoUnTxt(x.agora,x.unAgora)+'.'+aviso;
+  else if(x.unidadeMudou)t='a unidade mudou: confira a quantidade.';
+  else t='o tamanho da chapa mudou.';
+  return '<li>'+esc(x.nome)+': '+t+'</li>';
+}
+// avisos no alto do custo: projeto antigo, preços que mudaram no cadastro e a data dos preços guardados
+function precosHTML(c){
+  var SC=S.custo||{},lg=SC.legado;
+  if(lg)return '<div class="banner warn" id="custo-precos"><span>Custo salvo'+(lg.em?' em '+esc(fmtDate(lg.em)):'')+': <b class="num">'+money(lg.salvo)+'</b>. Com os preços de hoje: <b class="num">'+money(lg.hoje)+'</b>. Este projeto foi salvo antes de o sistema guardar o preço de cada item, por isso a tabela mostra os preços de hoje. '+(lg.semPreco?semPrecoTxt(lg.semPreco)+' ':'')+'Nada muda se você não salvar.</span></div>';
+  var mu=custoMudancas(c),L=mu.lista,temMudou=L.some(function(x){return x.tipo==='mudou'}),h='';
+  if(L.length&&!SC.manter){
+    var um=L.length===1&&L[0].tipo==='mudou'&&L[0].antes!==L[0].agora,titulo=L.length===1?(um?'O preço de '+esc(L[0].nome)+' mudou.':esc(L[0].nome)+' mudou no cadastro.'):L.length+' matérias-primas mudaram.';
+    h+='<div class="banner warn" id="custo-precos"><div style="flex-basis:100%"><b>'+titulo+'</b><ul class="small">'+L.map(custoLinhaMudanca).join('')+'</ul>';
+    if(temMudou)h+='<p class="small">Custo com os preços guardados: <b class="num">'+money(c.total)+'</b>. Com os preços de hoje: <b class="num">'+money(mu.total)+'</b> ('+(mu.diferenca>=0?'+':'')+money(mu.diferenca)+').</p><div class="actions"><button type="button" class="btn sm" data-action="custo-precos">Atualizar preços</button><button type="button" class="btn sm" data-action="custo-manter">Manter</button></div>';
+    return h+'</div></div>';
+  }
+  var d=custoDatasPrecos(c);
+  if(d)h+='<p class="small muted" id="custo-precos-em">Preços de '+esc(fmtDate(d.de))+(d.de!==d.ate?' a '+esc(fmtDate(d.ate)):'')+'.'+(temMudou&&SC.manter?' <button type="button" class="lnk" data-action="custo-precos">Atualizar preços</button>':'')+'</p>';
+  return h;
 }
 function numCampo(v){var n=Number(v);return v==null||v===''||!isFinite(n)?'':String(n)}
 function rtDoProjeto(c){return c.rt!=null?Number(c.rt)||0:0}
@@ -3840,8 +3960,11 @@ async function subCusto(f){
   custoLe();
   var c=custoCalc(S.custo.c),pid=S.custo.pid;
   if(c.horasTot>0&&!c.valorHora){toast('Há horas de mão de obra sem valor da hora. Digite o valor da hora'+(S.precif?'':' ou espere o padrão da empresa carregar')+'.',true);return false}
-  var guarda={itens:c.itens.map(function(i){var o={desc:i.desc,origem:i.origem,materialId:i.materialId||null,qtd:i.qtd,tipo:i.tipo||null};if(i.base)o.base=i.base;if(i.qtdManual)o.qtdManual=true;if(i.precoManual)o.precoManual=i.precoManual;if(i.nomeSk)o.nomeSk=i.nomeSk;return o}),
-    perda:c.perda,folga:c.folga,mult:c.mult,total:c.total,atualizadoEm:todayISO(),arquivo:c.arquivo||null};
+  // projeto salvo antes dos preços guardados: salvar troca o custo salvo pelo de hoje, e a pessoa confirma
+  var lg=S.custo.legado,semAgora=custoSemPreco(c);
+  if(lg&&Math.round(c.total*100)!==Math.round(lg.salvo*100)&&!window.confirm('O custo salvo deste projeto é '+money(lg.salvo)+'. Salvar agora muda para '+money(c.total)+', com os preços de hoje. '+(semAgora?semPrecoTxt(semAgora)+' ':'')+'Salvar?'))return false;
+  var guarda={itens:c.itens.map(function(i){var o={desc:i.desc,origem:i.origem,materialId:i.materialId||null,qtd:i.qtd,tipo:i.tipo||null};if(i.base)o.base=i.base;if(i.qtdManual)o.qtdManual=true;if(i.precoManual)o.precoManual=i.precoManual;if(i.nomeSk)o.nomeSk=i.nomeSk;if(i.precoSalvo)o.precoSalvo=i.precoSalvo;return o}),
+    perda:c.perda,folga:c.folga,mult:c.mult,total:c.total,atualizadoEm:todayISO(),precosEm:custoPrecosEm(c),arquivo:c.arquivo||null};
   // mão de obra com o valor da hora usado (mudar o padrão da empresa depois não mexe neste projeto); RT do projeto
   if(c.horas)guarda.horas={producao:c.horas.producao||0,montagem:c.horas.montagem||0,valorHora:c.valorHora||0};
   if(c.horas||c.maoObra)guarda.materiais=c.materiais;

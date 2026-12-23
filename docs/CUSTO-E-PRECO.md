@@ -6,12 +6,32 @@ empresa em `servidor/financeiro.js` (`precificacao`), gravados em `cfg.fiscal.pr
 
 ## Custo
 - **Materiais**: lista de corte do OpenCutList (CSV): chapa por m² ou chapa inteira com a perda do corte, fita com a
-  folga, ferragem por unidade; preço da matéria-prima vindo das notas de compra. Itens à mão (frete, instalação, outros).
+  folga, ferragem por unidade. O preço vem da foto salva em cada item (ver "Preços salvos"); a matéria-prima nova no custo
+  usa o preço das notas de compra de hoje. Itens à mão (frete, instalação, outros).
 - **Mão de obra**: (horas de produção + horas de montagem) × valor da hora. O valor da hora é o do projeto ou, em branco,
   o padrão da empresa (botão "Usar este como padrão", só para quem tem `fin.config`). Ao salvar, o projeto guarda o valor
   usado: mudar o padrão depois não mexe nos projetos já salvos. Com horas e sem valor da hora (nem o padrão carregado),
   o custo não é salvo.
 - Projeto antigo (sem horas) abre com o mesmo custo de antes.
+
+## Preços salvos
+- **O que é guardado**: em cada item com matéria-prima, `precoSalvo` (matéria-prima, nome, preço, unidade, tamanho da
+  chapa e a data `em`). No custo, `precosEm` é a data mais antiga entre os itens (sem nenhum, a data de hoje). Preço
+  em reais, como os demais valores do projeto.
+- **Regra única**: dentro de um custo, cada matéria-prima tem um preço só. A que entra pela primeira vez usa o de hoje;
+  as outras usam a foto salva. Trocar um item para outra matéria-prima e voltar devolve o salvo; reimportar o CSV
+  mantém os preços salvos.
+- **Abrir e salvar não muda o valor**: quando o cadastro mudou (preço, unidade ou tamanho da chapa), a tela mostra um
+  aviso com o que mudou e os dois totais. Só "Atualizar preços" leva o preço de hoje; "Manter" esconde o aviso. Salvar
+  sem atualizar grava o custo como estava. "Atualizar preços" renova a data da foto de toda matéria-prima que tem
+  preço hoje; excluída e sem preço mantêm a foto e a data antiga.
+- **Excluída e sem preço hoje**: o item mantém a foto salva e aparece marcado ("matéria-prima excluída", "sem preço
+  hoje"). Atualizar preços não apaga esses preços nem renova a data deles.
+- **Projeto antigo** (salvo antes da foto, sem `precosEm`): a tela mostra o total salvo e o total com os preços de hoje.
+  Salvar troca o total salvo pelo de hoje e pede confirmação; recusar não grava nada. Matéria-prima excluída ou sem
+  preço entra como R$ 0,00 no total de hoje; a tela e a confirmação dizem quantas.
+- **Versão anterior da tela**: não conhece `precoSalvo` nem `precosEm`. Ao abrir e salvar um custo novo, ela regrava
+  o custo com os preços de hoje, como antes deste recurso. Reverter o PR basta.
 
 ## Preço sugerido ("preço por dentro")
 Com o módulo fiscal ligado e a alíquota do Simples conhecida:

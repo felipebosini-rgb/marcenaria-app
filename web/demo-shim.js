@@ -166,7 +166,15 @@
           { desc: 'Fita: Fita Amadeirada', nomeSk: 'Fita Amadeirada', origem: 'ocl', tipo: 'fita', materialId: 'fa22', base: { metros: 31.2 } },
           { desc: 'Mão de obra (montagem e instalação)', origem: 'manual', materialId: null, qtd: 1, precoManual: 3800 },
           { desc: 'Frete e descarte', origem: 'manual', materialId: null, qtd: 1, precoManual: 350 }] };
-      proj.p1.custo.total = 7809.17;
+      // cada item com matéria-prima guarda a foto dos preços de 18 dias atrás (historico[2]): o cadastro de hoje tem outros preços
+      proj.p1.custo.itens.forEach(function (i) {
+        var m = i.materialId && mats[i.materialId];
+        if (!m) return;
+        i.precoSalvo = { materialId: i.materialId, nome: m.nome, preco: m.historico[2].preco, unidade: m.unidade, em: dia(-18) };
+        if (m.unidade === 'chapa') { i.precoSalvo.comprimentoChapa = m.comprimentoChapa; i.precoSalvo.larguraChapa = m.larguraChapa; }
+      });
+      proj.p1.custo.precosEm = dia(-18);
+      proj.p1.custo.total = 7635.67;
       proj.p1.arquivos = [{ id: 'ex-cozinha.png', nome: 'Cozinha Mariana - perspectiva.png', tipo: 'png', tamanho: 412000, enviadoEm: dia(-19) },
         { id: 'ex-planta.pdf', nome: 'Cozinha Mariana - LayOut.pdf', tipo: 'pdf', tamanho: 1830000, enviadoEm: dia(-19) },
         { id: 'ex-sketch.skp', nome: 'Cozinha Mariana v4.skp', tipo: 'skp', tamanho: 18400000, enviadoEm: dia(-19) }];
