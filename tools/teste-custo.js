@@ -11,8 +11,11 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'u
 const i = html.indexOf('/*@@CUSTO-INICIO@@'), j = html.indexOf('/*@@CUSTO-FIM@@*/');
 if (i < 0 || j < i) { console.error('FALHOU: marcadores do custo não achados em web/index.html'); process.exit(1); }
 
+const HOJE = '2026-12-23';
+
 function carregar(materiais, precif) {
   const ctx = {
+    todayISO: () => HOJE,
     S: { materiais: materiais || [], precif: precif || null },
     UNIDADES: { chapa: 'chapa', m2: 'm²', m: 'metro', un: 'unidade' },
     normaliza: (t) => String(t == null ? '' : t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(),
@@ -159,6 +162,211 @@ ok('etiquetas com nome de propriedade do JavaScript (constructor, __proto__, toS
   assert.deepStrictEqual(Array.from(L, (a) => a.custo), [100, 100, 100, 200]);
   assert.strictEqual(vm.runInContext('({}).area', vm.createContext({})), undefined);
   assert.strictEqual(vm.runInContext('typeof ({}).area', c), 'undefined');
+});
+
+// ---- preços salvos: cada item guarda a foto do cadastro usada na conta (o custo salvo não muda sozinho) ----
+const copia = (x) => JSON.parse(JSON.stringify(x));
+function cadastro() {
+  return [
+    { id: 'mdf', nome: 'MDF Branco TX', unidade: 'chapa', preco: 318, comprimentoChapa: 2750, larguraChapa: 1850 },
+    { id: 'fita', nome: 'Fita de borda', unidade: 'm', preco: 0.84 },
+    { id: 'dob', nome: 'Dobradiça 35 mm', unidade: 'un', preco: 8.9 },
+  ];
+}
+// base: MDF 25,5 m² com perda 15% (6 chapas), fita 109,1 m com folga 10% (120 m), 40 dobradiças, 20 h a R$ 45 = 3.264,80
+function projetoBase() {
+  return { perda: 15, folga: 10, horas: { producao: 20, montagem: 0, valorHora: 45 }, itens: [
+    { desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'mdf', base: { area: 25.5, pecas: 20 } },
+    { desc: 'Fita: Fita de borda', origem: 'ocl', tipo: 'fita', materialId: 'fita', base: { metros: 109.1 } },
+    { desc: 'Dobradiça 35 mm', origem: 'ocl', tipo: 'ferragem', materialId: 'dob', base: { pecas: 40 } },
+  ] };
+}
+
+ok('preços salvos 1: salva com o MDF a 318; muda o MDF para 349,80 e recalcula: total 3.264,80 e item 1.908,00; custoMudancas: 1 item, total 3.455,60, diferença 190,80, e o custo não muda', () => {
+  const mats = cadastro();
+  const c = carregar(mats, Q);
+  const k = projetoBase(); c.custoCalc(k);
+  const gravado = copia(k);
+  mats[0].preco = 349.8;
+  const vivo = copia(gravado); c.custoCalc(vivo);
+  assert.strictEqual(cent(vivo.total), 326480, JSON.stringify(vivo));
+  assert.strictEqual(cent(vivo.itens[0].total), 190800);
+  const antes = copia(vivo);
+  const r = c.custoMudancas(vivo);
+  assert.strictEqual(r.lista.length, 1);
+  assert.strictEqual(r.lista[0].tipo, 'mudou');
+  assert.strictEqual(r.lista[0].materialId, 'mdf');
+  assert.strictEqual(cent(r.total), 345560);
+  assert.strictEqual(cent(r.diferenca), 19080);
+  assert.deepStrictEqual(copia(vivo), antes);
+});
+
+ok('preços salvos 2: custoAtualizaPrecos leva o total a 3.455,60; depois não há mais mudança', () => {
+  const mats = cadastro();
+  const c = carregar(mats, Q);
+  const k = projetoBase(); c.custoCalc(k);
+  const gravado = copia(k);
+  mats[0].preco = 349.8;
+  const vivo = copia(gravado); c.custoCalc(vivo);
+  assert.strictEqual(cent(c.custoAtualizaPrecos(vivo).total), 345560);
+  assert.strictEqual(c.custoMudancas(vivo).lista.length, 0);
+});
+
+ok('preços salvos 3: unidade do MDF passa de chapa para m², ou o tamanho da chapa muda: o total fica e aparece em custoMudancas', () => {
+  let mats = cadastro(), c = carregar(mats, Q), k = projetoBase(); c.custoCalc(k);
+  let g = copia(k);
+  mats[0].unidade = 'm2';
+  let vivo = copia(g); c.custoCalc(vivo);
+  assert.strictEqual(cent(vivo.total), 326480);
+  let r = c.custoMudancas(vivo);
+  assert.deepStrictEqual(Array.from(r.lista, (x) => [x.materialId, x.tipo, x.unidadeMudou]), [['mdf', 'mudou', true]]);
+  mats = cadastro(); c = carregar(mats, Q); k = projetoBase(); c.custoCalc(k); g = copia(k);
+  mats[0].comprimentoChapa = 2440; mats[0].larguraChapa = 1220;
+  vivo = copia(g); c.custoCalc(vivo);
+  assert.strictEqual(cent(vivo.total), 326480);
+  r = c.custoMudancas(vivo);
+  assert.deepStrictEqual(Array.from(r.lista, (x) => [x.materialId, x.tipo, x.unidadeMudou]), [['mdf', 'mudou', false]]);
+  // com a unidade m² a R$ 62,50: a quantidade é a área com a perda, e o total do item é quantidade × preço
+  const mats2 = cadastro(), c2 = carregar(mats2, Q), k2 = projetoBase(); c2.custoCalc(k2);
+  const g2 = copia(k2);
+  mats2[0].unidade = 'm2'; mats2[0].preco = 62.5;
+  const v2 = copia(g2); c2.custoAtualizaPrecos(v2);
+  assert.strictEqual(v2.itens[0].unBase, 'm2');
+  assert.strictEqual(v2.itens[0].qtd, Math.round(25.5 * 1.15 * 100) / 100);
+  assert.strictEqual(cent(v2.itens[0].total), cent(v2.itens[0].qtd * 62.5));
+  // chapa 2440 × 1220: 25,5 m² com 15% de perda dão 29,325 ÷ 2,9768 = 9,85, então 10 chapas a R$ 318,00
+  const mats3 = cadastro(), c3 = carregar(mats3, Q), k3 = projetoBase(); c3.custoCalc(k3);
+  const g3 = copia(k3);
+  mats3[0].comprimentoChapa = 2440; mats3[0].larguraChapa = 1220;
+  const v3 = copia(g3); c3.custoAtualizaPrecos(v3);
+  assert.strictEqual(v3.itens[0].qtd, 10);
+  assert.strictEqual(cent(v3.itens[0].total), cent(10 * 318));
+});
+
+ok('preços salvos 4: MDF excluído ou sem preço hoje: item fica com a foto salva, aparece em custoMudancas e atualizar mantém', () => {
+  let mats = cadastro(), c = carregar(mats, Q), k = projetoBase(); c.custoCalc(k);
+  let g = copia(k);
+  mats.splice(0, 1);
+  let vivo = copia(g); c.custoCalc(vivo);
+  assert.strictEqual(cent(vivo.itens[0].total), 190800);
+  let r = c.custoMudancas(vivo);
+  assert.deepStrictEqual(Array.from(r.lista, (x) => [x.tipo, x.nome]), [['excluida', 'MDF Branco TX']]);
+  assert.strictEqual(cent(c.custoAtualizaPrecos(vivo).total), 326480);
+  mats = cadastro();
+  c = carregar(mats, Q); k = projetoBase(); c.custoCalc(k); g = copia(k);
+  delete mats[0].preco;
+  vivo = copia(g); c.custoCalc(vivo);
+  assert.strictEqual(cent(vivo.itens[0].total), 190800);
+  r = c.custoMudancas(vivo);
+  assert.deepStrictEqual(Array.from(r.lista, (x) => [x.tipo, x.nome]), [['semPreco', 'MDF Branco TX']]);
+  assert.strictEqual(cent(c.custoAtualizaPrecos(vivo).total), 326480);
+});
+
+ok('preços salvos 5: projeto antigo (sem foto, sem precosEm): custoLegado devolve salvo e hoje; preço igual, custo novo ou só itens à mão: null', () => {
+  const mats = cadastro(); mats[0].preco = 349.8;
+  const c = carregar(mats, Q);
+  const antigo = projetoBase(); antigo.total = 3264.8; antigo.atualizadoEm = '2026-11-02';
+  const L = c.custoLegado(antigo);
+  assert.strictEqual(L.salvo, 3264.8);
+  assert.strictEqual(cent(L.hoje), 345560);
+  assert.strictEqual(L.em, '2026-11-02');
+  const igual = cadastro(); const c2 = carregar(igual, Q);
+  const antigo2 = projetoBase(); antigo2.total = 3264.8;
+  assert.strictEqual(c2.custoLegado(antigo2), null);
+  const novo = projetoBase(); novo.total = 3264.8; novo.precosEm = '2026-11-02';
+  assert.strictEqual(c.custoLegado(novo), null);
+  const amao = { perda: 0, folga: 0, total: 150, itens: [{ desc: 'Frete', origem: 'manual', materialId: null, qtd: 1, precoManual: 150 }] };
+  assert.strictEqual(c.custoLegado(amao), null);
+});
+
+ok('preços salvos 6: trocar a matéria-prima de um item usa o de hoje só nele; voltar devolve o salvo; item novo com a mesma matéria-prima usa o salvo', () => {
+  const mats = cadastro(); mats.push({ id: 'freijo', nome: 'MDF Freijó', unidade: 'chapa', preco: 400, comprimentoChapa: 2750, larguraChapa: 1850 });
+  const c = carregar(mats, Q);
+  const k = projetoBase(); k.itens.push({ desc: 'MDF Branco TX · 18 mm (peça)', origem: 'ocl', tipo: 'chapa', materialId: 'mdf', base: { area: 1, pecas: 1 } });
+  c.custoCalc(k);
+  const gravado = copia(k);
+  mats[0].preco = 349.8;
+  const vivo = copia(gravado); c.custoCalc(vivo);
+  assert.strictEqual(vivo.itens[0].preco, 318);
+  assert.strictEqual(vivo.itens[3].preco, 318);
+  vivo.itens[0].materialId = 'freijo'; c.custoCalc(vivo);
+  assert.strictEqual(vivo.itens[0].preco, 400);
+  assert.strictEqual(vivo.itens[3].preco, 318, 'o outro item com MDF continua com o preço salvo');
+  vivo.itens[0].materialId = 'mdf'; c.custoCalc(vivo);
+  assert.strictEqual(vivo.itens[0].preco, 318, 'voltou: preço salvo');
+  vivo.itens.push({ desc: 'MDF Branco TX · nova', origem: 'ocl', tipo: 'chapa', materialId: 'mdf', base: { area: 1, pecas: 1 } });
+  c.custoCalc(vivo);
+  assert.strictEqual(vivo.itens[4].preco, 318, 'item novo (reimportação): preço salvo');
+});
+
+ok('preços salvos 7: fita 0,8433 → 0,8441 aparece como mudança', () => {
+  const mats = cadastro(); mats[1].preco = 0.8433;
+  const c = carregar(mats, Q);
+  const k = projetoBase(); c.custoCalc(k);
+  const gravado = copia(k);
+  mats[1].preco = 0.8441;
+  const vivo = copia(gravado); c.custoCalc(vivo);
+  assert.deepStrictEqual(Array.from(c.custoMudancas(vivo).lista, (x) => [x.materialId, x.tipo, x.antes, x.agora]), [['fita', 'mudou', 0.8433, 0.8441]]);
+});
+
+ok('precosEm: a data mais antiga entre os itens; sem matéria-prima no custo, hoje', () => {
+  const c = carregar(cadastro(), Q);
+  const k = projetoBase();
+  k.itens[0].precoSalvo = { materialId: 'mdf', nome: 'MDF', preco: 318, unidade: 'chapa', comprimentoChapa: 2750, larguraChapa: 1850, em: '2026-11-20' };
+  k.itens[1].precoSalvo = { materialId: 'fita', nome: 'Fita', preco: 0.84, unidade: 'm', em: '2026-11-02' };
+  c.custoCalc(k);
+  assert.strictEqual(c.custoPrecosEm(k), '2026-11-02');
+  assert.strictEqual(c.custoPrecosEm({ itens: [{ desc: 'Frete', origem: 'manual', materialId: null, qtd: 1, precoManual: 150 }] }), HOJE);
+});
+
+ok('preços salvos 8: projeto antigo com MDF excluída, ou MDF sem preço: semPreco 1 e hoje 1.356,80', () => {
+  let mats = cadastro(); mats.splice(0, 1);
+  let c = carregar(mats, Q);
+  let antigo = projetoBase(); antigo.total = 3264.8;
+  let L = c.custoLegado(antigo);
+  assert.strictEqual(L.semPreco, 1);
+  assert.strictEqual(cent(L.hoje), 135680);
+  mats = cadastro(); delete mats[0].preco;
+  c = carregar(mats, Q);
+  antigo = projetoBase(); antigo.total = 3264.8;
+  L = c.custoLegado(antigo);
+  assert.strictEqual(L.semPreco, 1);
+  assert.strictEqual(cent(L.hoje), 135680);
+});
+
+ok('preços salvos 9: atualizar renova a data das fotos que têm preço hoje; com tudo igual, a data mostrada é a de hoje', () => {
+  const mats = cadastro();
+  const c = carregar(mats, Q);
+  const k = projetoBase(); c.custoCalc(k);
+  k.itens.forEach((it) => { it.precoSalvo.em = '2026-11-02'; });
+  const gravado = copia(k);
+  mats[0].preco = 349.8;
+  const vivo = copia(gravado); c.custoCalc(vivo);
+  assert.deepStrictEqual(copia(c.custoDatasPrecos(vivo)), { de: '2026-11-02', ate: '2026-11-02' });
+  c.custoAtualizaPrecos(vivo);
+  assert.deepStrictEqual(copia(c.custoDatasPrecos(vivo)), { de: HOJE, ate: HOJE });
+});
+
+ok('preços salvos 10: custoSemPreco: MDF excluída em projeto antigo conta 1; trocada para outra matéria-prima com preço e recalculada, 0', () => {
+  const mats = cadastro(); mats.splice(0, 1);
+  mats.push({ id: 'freijo', nome: 'MDF Freijó', unidade: 'chapa', preco: 400, comprimentoChapa: 2750, larguraChapa: 1850 });
+  const c = carregar(mats, Q);
+  const k = projetoBase(); c.custoCalc(k);
+  assert.strictEqual(c.custoSemPreco(k), 1);
+  k.itens[0].materialId = 'freijo'; c.custoCalc(k);
+  assert.strictEqual(k.itens[0].preco, 400);
+  assert.strictEqual(c.custoSemPreco(k), 0);
+});
+
+ok('preços salvos 11: MDF excluída com precoManual 50 no item: custoSemPreco 0 e zerado false; sem precoManual: zerado true', () => {
+  const mats = cadastro(); mats.splice(0, 1);
+  const c = carregar(mats, Q);
+  const k = projetoBase(); k.itens[0].precoManual = 50; c.custoCalc(k);
+  assert.strictEqual(c.custoSemPreco(k), 0);
+  assert.deepStrictEqual(Array.from(c.custoCompara(k), (x) => [x.tipo, x.zerado]), [['excluida', false]]);
+  const k2 = projetoBase(); c.custoCalc(k2);
+  assert.strictEqual(c.custoSemPreco(k2), 1);
+  assert.deepStrictEqual(Array.from(c.custoCompara(k2), (x) => [x.tipo, x.zerado]), [['excluida', true]]);
 });
 
 console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Custo do móvel: tudo certo (' + passou + ' testes).');

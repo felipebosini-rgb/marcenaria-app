@@ -18,6 +18,7 @@ function carregar(materiais, precif) {
   const ctx = {
     S: { materiais: materiais || [], precif: precif || null },
     UNIDADES: { chapa: 'chapa', m2: 'm²', m: 'metro', un: 'unidade' },
+    todayISO: () => '2026-12-23',
     normaliza: (t) => String(t == null ? '' : t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(),
     areaChapa: (m) => (Number(m && m.comprimentoChapa) || 2750) * (Number(m && m.larguraChapa) || 1850) / 1e6,
     TextDecoder,

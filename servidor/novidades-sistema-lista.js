@@ -47,4 +47,6 @@ module.exports = [
     texto: 'Em Configurações → Empresa você marca o que a empresa faz: marcenaria, estofaria ou os dois. Na estofaria, a tela sugere tecidos, a nota usa o NCM de estofado e a atendente do WhatsApp pergunta modelo, tecido e cor.' },
   { id: 15, data: '2026-12-23', para: 'escritorio', titulo: 'Projeto do Axiordos guardado aqui',
     texto: 'Em Arquivos do projeto você guarda o desenho do Axiordos. Cada envio vira uma versão, e as 10 últimas ficam guardadas. Se duas pessoas enviarem ao mesmo tempo, nada se perde: a tela pede para escolher qual vale.' },
+  { id: 16, data: '2026-12-23', para: 'escritorio', titulo: 'Custo salvo não muda sozinho',
+    texto: 'Quando chega uma nota de compra nova, o custo salvo do projeto continua com os preços que estavam guardados. A tela avisa o que mudou, e você decide se atualiza.' },
 ];
