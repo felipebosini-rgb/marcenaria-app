@@ -1435,7 +1435,9 @@ async function act(a,el,e){
     case 'del-material':if(window.confirm('Excluir esta matéria-prima?')){await save(function(){return db.doc('materiais/'+id).delete()},'Matéria-prima excluída.');closeModal()}break;
     case 'ligar-item':modalLigar(el.dataset.ch,Number(el.dataset.n));break;
     case 'custo':if(temPerm('proj.custo'))modalCusto(id);break;
-    case 'custo-add':if(S.custo){custoLe();S.custo.c.itens.push({desc:'',origem:'manual',materialId:null,qtd:1});custoDesenha()}break;
+    case 'custo-add':if(S.custo){if(S.custo.troca){custoAvisoTroca();break}custoLe();S.custo.c.itens.push({desc:'',origem:'manual',materialId:null,qtd:1});custoDesenha()}break;
+    case 'custo-troca-sim':if(S.custo&&S.custo.troca)custoTroca();break;
+    case 'custo-troca-nao':if(S.custo&&S.custo.troca)custoCancelaTroca();break;
     case 'custo-del':if(S.custo){custoLe();S.custo.c.itens.splice(Number(el.dataset.i),1);custoDesenha()}break;
     case 'custo-vh-padrao':if(S.custo){custoLe();var vhp=num(($('#cs-vh')||{}).value);if(vhp==null||vhp<0)toast('Digite o valor da hora.',true);else precifSalvar({valorHora:vhp})}break;
     case 'custo-auto':if(S.custo){custoLe();var ia=S.custo.c.itens[Number(el.dataset.i)];if(ia)delete ia.qtdManual;custoDesenha()}break;
@@ -3800,6 +3802,82 @@ function custoNomesUnidade(c){
   var nomes=custoCompara(c).filter(function(x){return x.tipo==='mudou'&&x.unidadeMudou&&c.itens.some(function(i){return i.materialId===x.materialId&&(i.qtdManual||!i.base)})}).map(function(x){return x.nome});
   return nomes.join(', ');
 }
+// itens da lista do OpenCutList lidos do CSV: a matéria-prima casa pelo nome (com a espessura, na chapa e na madeira)
+// com o custo atual (c), a escolha que a pessoa já fez continua: a matéria-prima do item de mesma descrição (a foto da
+// excluída está em c.guardados) e, sem ela, o preço digitado à mão
+function oclItens(r,c){
+  var antes=(c&&c.itens||[]).filter(function(i){return i.origem==='ocl'});
+  return r.grupos.map(function(g){
+    // chapa e madeira casam pelo nome COM a espessura ("MDF Branco TX · 18 mm"): o MDF de 6 mm não pode cair na chapa de 18
+    var nomeSk=g.esp&&g.tipo!=='ferragem'?g.desc:g.nome;
+    var velho=antes.find(function(i){return normaliza(i.desc)===normaliza(g.desc)}),vid=velho&&velho.materialId;
+    // a escolha antiga vale se a matéria-prima ainda existe ou se tem preço (salvo ou digitado); senão, acha pelo nome
+    var mantem=vid&&(matById(vid)||(velho.precoSalvo&&typeof velho.precoSalvo.preco==='number')||Number(velho.precoManual)>0);
+    var m=mantem?{id:vid}:achaMaterial(nomeSk)||(g.esp?achaMaterial(g.nome+' '+g.esp+'mm')||achaMaterial(g.nome+' '+g.esp+' mm'):null)||(g.esp?null:achaMaterial(g.nome))||(vid?{id:vid}:null);
+    var base={area:Math.round((g.area||0)*1000)/1000,metros:g.metros?Math.round(g.metros*100)/100:0,pecas:g.pecas};
+    if(g.amb)base.amb=g.amb;
+    var it={desc:g.desc,nomeSk:nomeSk,origem:'ocl',tipo:g.tipo,materialId:m?m.id:null,base:base};
+    // o preço digitado à mão continua quando a matéria-prima do item é a mesma (ou quando não há nenhuma)
+    if(velho&&velho.precoManual&&(it.materialId||null)===(vid||null))it.precoManual=velho.precoManual;
+    return it;
+  });
+}
+// o custo com os itens do OpenCutList trocados por `novos` (c não muda): os itens à mão e a mão de obra são os mesmos,
+// e a matéria-prima que continua mantém o preço guardado (cp.guardados)
+function custoComItens(c,novos){
+  var cp=JSON.parse(JSON.stringify(c));delete cp.guardados;
+  cp.itens=cp.itens.filter(function(i){return i.origem!=='ocl'}).concat(JSON.parse(JSON.stringify(novos)));
+  cp.guardados=Object.create(null);
+  if(c.guardados)Object.keys(c.guardados).forEach(function(k){cp.guardados[k]=c.guardados[k]});
+  return custoCalc(cp);
+}
+function arred3(x){return Math.round(x*1000)/1000}
+// itens do OpenCutList de um custo juntados por matéria-prima (ou pela descrição, sem ela); quantidade e total em centavos
+// os preços unitários de cada linha ficam em `precos` (o do primeiro item é precos[0]); os itens, em `itens`
+function oclGrupos(itens){
+  var mapa=Object.create(null),ordem=[];
+  itens.forEach(function(it){
+    if(it.origem!=='ocl')return;
+    var k=it.materialId?'mat:'+it.materialId:'desc:'+normaliza(it.desc);
+    if(!mapa[k]){mapa[k]={nome:(it.precoSalvo&&it.precoSalvo.nome)||it.desc||'',un:it.un||'',qtd:0,total:0,semPreco:false,precos:[],itens:[]};ordem.push(k)}
+    var g=mapa[k],p=Number(it.preco)||0;
+    g.qtd+=Number(it.qtd)||0;g.total+=Math.round((Number(it.total)||0)*100);
+    if(!(Number(it.preco)>0))g.semPreco=true;
+    if(g.precos.indexOf(p)<0)g.precos.push(p);
+    g.itens.push(it);
+  });
+  return {mapa:mapa,ordem:ordem};
+}
+// preço unitário de referência de uma linha do custo atual: o preço, se os itens dela têm o mesmo; com preços diferentes,
+// total ÷ quantidade; sem quantidade, o preço do primeiro item
+function precoDaLinha(g){
+  if(g.precos.length===1)return g.precos[0];
+  return g.qtd>0?g.total/100/g.qtd:g.precos[0];
+}
+// o que muda no custo se o orçamento for trocado pelos itens `novos` (não altera c). Em centavos, porQtd + porPreco = diferença:
+// item que existe dos dois lados: parte por quantidade = quantidade nova × preço antes − total antes, e o resto é por preço;
+// item que entra ou sai: tudo por quantidade.
+function custoComparaImporta(c,novos){
+  var d=custoComItens(c,novos),A=oclGrupos(c.itens),D=oclGrupos(d.itens),
+    r={antes:c.total,depois:d.total,diferenca:0,porQtd:0,porPreco:0,entraram:[],sairam:[],mudaram:[],iguais:0,qtdManual:0},
+    cQtd=0,cPreco=0,chaves=A.ordem.concat(D.ordem.filter(function(k){return !A.mapa[k]}));
+  chaves.forEach(function(k){
+    var a=A.mapa[k],b=D.mapa[k],qa=a?a.qtd:0,qb=b?b.qtd:0,ta=a?a.total:0,tb=b?b.total:0,
+      L={nome:(b||a).nome,un:(b||a).un,qtdAntes:arred3(qa),qtdDepois:arred3(qb),totalAntes:ta/100,totalDepois:tb/100,semPreco:!!(b&&b.semPreco)};
+    if(a&&b){
+      // a conta por preço usa o preço unitário de antes, item a item do lado novo (como o custoCalc): preço igual, porPreco 0
+      var pa=precoDaLinha(a),ref=0;
+      b.itens.forEach(function(it){ref+=Math.round((Number(it.qtd)||0)*pa*100)});
+      cQtd+=ref-ta;cPreco+=tb-ref;
+      if(Math.round(qa*1000)!==Math.round(qb*1000)||ta!==tb)r.mudaram.push(L);else r.iguais++;
+    }else if(b){cQtd+=tb;r.entraram.push(L)}
+    else{cQtd-=ta;L.semPreco=false;r.sairam.push(L)}
+  });
+  r.qtdManual=c.itens.filter(function(i){return i.origem==='ocl'&&i.qtdManual}).length;
+  r.diferenca=(Math.round(d.total*100)-Math.round(c.total*100))/100;
+  r.porQtd=cQtd/100;r.porPreco=cPreco/100;
+  return r;
+}
 /*@@CUSTO-FIM@@*/
 function modalCusto(pid){
   var p=projById(pid);if(!p)return;
@@ -3825,6 +3903,8 @@ function custoDesenha(){
   var c=custoCalc(S.custo.c),p=projById(S.custo.pid)||{},ms=S.materiais.slice().sort(porNome);
   var semMat=c.itens.filter(function(i){return i.origem==='ocl'&&!i.materialId}).length;
   var h=precosHTML(c);
+  // troca pendente: o painel no lugar da tabela, dos ambientes, do resultado e da composição
+  if(S.custo.troca){box.innerHTML=h+trocaHTML(c);return}
   if(!c.itens.length)h+='<div class="sec-empty">Nenhum item ainda. Importe o CSV do OpenCutList ou adicione itens.</div>';
   else{
     h+='<div class="tbl-wrap"><table class="tbl custo-t"><thead><tr><th>Item</th><th>Matéria-prima</th><th class="r">Qtd</th><th class="r">Preço</th><th class="r">Total</th><th></th></tr></thead><tbody>';
@@ -3872,7 +3952,7 @@ function custoLinhaMudanca(x){
 // avisos no alto do custo: projeto antigo, preços que mudaram no cadastro e a data dos preços guardados
 function precosHTML(c){
   var SC=S.custo||{},lg=SC.legado;
-  if(lg)return '<div class="banner warn" id="custo-precos"><span>Custo salvo'+(lg.em?' em '+esc(fmtDate(lg.em)):'')+': <b class="num">'+money(lg.salvo)+'</b>. Com os preços de hoje: <b class="num">'+money(lg.hoje)+'</b>. Este projeto foi salvo antes de o sistema guardar o preço de cada item, por isso a tabela mostra os preços de hoje. '+(lg.semPreco?semPrecoTxt(lg.semPreco)+' ':'')+'Nada muda se você não salvar.</span></div>';
+  if(lg)return '<div class="banner warn" id="custo-precos"><span>Custo salvo'+(lg.em?' em '+esc(fmtDate(lg.em)):'')+': <b class="num">'+money(lg.salvo)+'</b>. Com os preços de hoje, na tela agora: <b class="num">'+money(c.total)+'</b>. Este projeto foi salvo antes de o sistema guardar o preço de cada item, por isso a tabela mostra os preços de hoje. '+(custoSemPreco(c)?semPrecoTxt(custoSemPreco(c))+' ':'')+'Nada muda se você não salvar.</span></div>';
   var mu=custoMudancas(c),L=mu.lista,temMudou=L.some(function(x){return x.tipo==='mudou'}),h='';
   if(L.length&&!SC.manter){
     var um=L.length===1&&L[0].tipo==='mudou'&&L[0].antes!==L[0].agora,titulo=L.length===1?(um?'O preço de '+esc(L[0].nome)+' mudou.':esc(L[0].nome)+' mudou no cadastro.'):L.length+' matérias-primas mudaram.';
@@ -3957,6 +4037,7 @@ function custoLe(){
 }
 async function subCusto(f){
   if(!S.custo)return false;
+  if(S.custo.troca){custoAvisoTroca();return false}
   custoLe();
   var c=custoCalc(S.custo.c),pid=S.custo.pid;
   if(c.horasTot>0&&!c.valorHora){toast('Há horas de mão de obra sem valor da hora. Digite o valor da hora'+(S.precif?'':' ou espere o padrão da empresa carregar')+'.',true);return false}
@@ -3981,19 +4062,54 @@ async function subCusto(f){
 }
 async function oclImporta(file){
   try{
-    var r=lerOpenCutList(await textoDoArquivo(file)),c=S.custo.c;
-    c.itens=c.itens.filter(function(i){return i.origem!=='ocl'}).concat(r.grupos.map(function(g){
-      // chapa e madeira casam pelo nome COM a espessura ("MDF Branco TX · 18 mm"): o MDF de 6 mm não pode cair na chapa de 18
-      var nomeSk=g.esp&&g.tipo!=='ferragem'?g.desc:g.nome;
-      var m=achaMaterial(nomeSk)||(g.esp?achaMaterial(g.nome+' '+g.esp+'mm')||achaMaterial(g.nome+' '+g.esp+' mm'):null)||(g.esp?null:achaMaterial(g.nome));
-      var base={area:Math.round(g.area*1000)/1000,metros:g.metros?Math.round(g.metros*100)/100:0,pecas:g.pecas};
-      if(g.amb)base.amb=g.amb;
-      return {desc:g.desc,nomeSk:nomeSk,origem:'ocl',tipo:g.tipo,materialId:m?m.id:null,base:base};
-    }));
-    c.arquivo={nome:file.name,em:todayISO(),linhas:r.linhas};
-    custoDesenha();toast(r.linhas+' peças lidas, '+r.grupos.length+' materiais.');
+    var r=lerOpenCutList(await textoDoArquivo(file)),c=S.custo.c,novos=oclItens(r,c),arq={nome:file.name,em:todayISO(),linhas:r.linhas};
+    if(!c.itens.some(function(i){return i.origem==='ocl'})){
+      // o custo não tem itens do OpenCutList: entra direto, como antes
+      S.custo.troca=null;
+      c.itens=c.itens.filter(function(i){return i.origem!=='ocl'}).concat(novos);
+      c.arquivo=arq;
+      custoDesenha();toast(r.linhas+' peças lidas, '+r.grupos.length+' materiais.');
+      return;
+    }
+    // o custo já tem itens do OpenCutList: o painel mostra o que muda; só Trocar aplica (outro CSV substitui este)
+    S.custo.troca={itens:novos,arquivo:arq};
+    custoLe();custoDesenha();
+    var box=$('#custo-troca');if(box)box.scrollIntoView({block:'nearest'});
   }catch(e){toast(e.message||'Não consegui ler o CSV.',true)}
 }
+// painel "Trocar o orçamento importado?": o que muda antes de confirmar (na tela, no lugar da tabela)
+function trocaUnPl(un,q){var p={chapa:'chapas',unidade:'unidades',metro:'metros',par:'pares',caixa:'caixas',litro:'litros'};return q===1||!p[un]?un:p[un]}
+function trocaQtdTxt(q,un){return n2(q,Math.round(q)===q?0:2)+(un?' '+esc(trocaUnPl(un,q)):'')}
+function trocaSinal(v){return (v>=0?'+':'-')+money(Math.abs(v))}
+function trocaHTML(c){
+  var t=S.custo.troca,m=custoComparaImporta(c,t.itens),ab=c.arquivo&&c.arquivo.nome,lg=S.custo.legado,
+    lista=function(tit,L,f){return L.length?'<p class="small"><b>'+tit+'</b></p><ul class="small">'+L.map(function(x){return '<li>'+f(x)+'</li>'}).join('')+'</ul>':''},
+    sp=function(x){return x.semPreco?' · sem preço: entra como R$ 0,00':''};
+  return '<div class="banner warn" id="custo-troca" style="overflow-wrap:anywhere"><div style="flex-basis:100%"><b>Trocar o orçamento importado?</b>'+
+    '<p class="small">'+(ab?'Arquivo atual: <b>'+esc(ab)+'</b>. ':'Ainda sem arquivo. ')+'Novo: <b>'+esc(t.arquivo.nome)+'</b> ('+t.arquivo.linhas+(t.arquivo.linhas===1?' peça lida':' peças lidas')+').</p>'+
+    (lg?'<p>Custo na tela, com os preços de hoje: <b class="num">'+money(m.antes)+'</b> → <b class="num">'+money(m.depois)+'</b> ('+trocaSinal(m.diferenca)+')</p>'+
+      '<p class="small">Custo salvo deste projeto: <b class="num">'+money(lg.salvo)+'</b>.</p>':
+      '<p>Custo antes <b class="num">'+money(m.antes)+'</b> → depois <b class="num">'+money(m.depois)+'</b> ('+trocaSinal(m.diferenca)+')</p>')+
+    '<p class="small">Diferença por quantidade: <b class="num">'+trocaSinal(m.porQtd)+'</b></p>'+
+    '<p class="small">Diferença por preço: <b class="num">'+trocaSinal(m.porPreco)+'</b>'+(m.porPreco===0&&!lg&&c.precosEm?' (os preços guardados foram mantidos)':'')+'</p>'+
+    lista('Entraram',m.entraram,function(x){return esc(x.nome)+': '+trocaQtdTxt(x.qtdDepois,x.un)+', '+trocaSinal(x.totalDepois)+sp(x)})+
+    lista('Saíram',m.sairam,function(x){return esc(x.nome)+': '+trocaQtdTxt(x.qtdAntes,x.un)+', '+trocaSinal(-x.totalAntes)})+
+    lista('Mudaram',m.mudaram,function(x){var q=x.qtdAntes===x.qtdDepois?trocaQtdTxt(x.qtdDepois,x.un):trocaQtdTxt(x.qtdAntes,x.un)+' → '+trocaQtdTxt(x.qtdDepois,x.un);return esc(x.nome)+': '+q+', '+trocaSinal(x.totalDepois-x.totalAntes)+sp(x)})+
+    (m.iguais?'<p class="small muted">'+m.iguais+(m.iguais===1?' material sem mudança.':' materiais sem mudança.')+'</p>':'')+
+    (m.qtdManual?'<p class="small">'+(m.qtdManual===1?'1 quantidade digitada à mão será descartada.':m.qtdManual+' quantidades digitadas à mão serão descartadas.')+'</p>':'')+
+    '<p class="small muted">Itens à mão e mão de obra não mudam.</p>'+
+    '<div class="actions"><button type="button" class="btn primary" id="custo-troca-sim" data-action="custo-troca-sim">Trocar</button><button type="button" class="btn" id="custo-troca-nao" data-action="custo-troca-nao">Manter o atual</button></div>'+
+    '</div></div>';
+}
+// com a troca pendente, nada é salvo nem acrescentado: o aviso some sozinho e a tela vai até o painel
+function custoAvisoTroca(){toast('Primeiro escolha: Trocar ou Manter o atual.');var b=$('#custo-troca');if(b)b.scrollIntoView({block:'nearest'})}
+// Trocar: os itens do arquivo novo entram no lugar dos do OpenCutList; o custo só é gravado ao salvar
+function custoTroca(){
+  var t=S.custo.troca;custoLe();
+  var c=S.custo.c;c.itens=c.itens.filter(function(i){return i.origem!=='ocl'}).concat(t.itens);c.arquivo=t.arquivo;
+  S.custo.troca=null;custoDesenha();toast(t.arquivo.linhas+' peças lidas, '+t.itens.length+' materiais.');
+}
+function custoCancelaTroca(){S.custo.troca=null;custoDesenha();toast('Nada foi trocado.')}
 
 /* ----- arquivos do projeto ----- */
 var ICONE={skp:'SketchUp',layout:'LayOut',pdf:'PDF',jpg:'Imagem',jpeg:'Imagem',png:'Imagem',webp:'Imagem',dwg:'DWG',dxf:'DXF',obj:'3D',dae:'3D',csv:'Planilha',xlsx:'Planilha',zip:'ZIP'};

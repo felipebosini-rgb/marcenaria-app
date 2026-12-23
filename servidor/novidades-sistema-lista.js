@@ -49,4 +49,6 @@ module.exports = [
     texto: 'Em Arquivos do projeto você guarda o desenho do Axiordos. Cada envio vira uma versão, e as 10 últimas ficam guardadas. Se duas pessoas enviarem ao mesmo tempo, nada se perde: a tela pede para escolher qual vale.' },
   { id: 16, data: '2026-12-23', para: 'escritorio', titulo: 'Custo salvo não muda sozinho',
     texto: 'Quando chega uma nota de compra nova, o custo salvo do projeto continua com os preços que estavam guardados. A tela avisa o que mudou, e você decide se atualiza.' },
+  { id: 17, data: '2026-12-23', para: 'escritorio', titulo: 'Troca do orçamento com antes e depois',
+    texto: 'Ao importar um orçamento novo num projeto que já tem um, a tela mostra o que vai mudar: o custo antes e depois, o que entrou, saiu ou mudou de quantidade. Nada é trocado até você clicar em Trocar.' },
 ];
