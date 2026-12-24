@@ -198,12 +198,12 @@ async function fechaPedido(pid, arqIds) {
   return rede('POST', '/api/aceite/fechar', { chave: chave(), projetoId: pid, arquivos: arqIds, versao: ax, semDesenho: !ax, mostraValor: true,
     pessoas: [], observacao: '', ultimoVisto: ult ? { id: ult.id, estado: ult.estado } : null, atualVista: ax, valorVisto: pr ? pr.valor : null });
 }
-// resposta do pedido de maior número, pela API (pessoa de fora da lista); tipo 'aprovado' ou 'mudanca'
+// resposta do pedido de maior número, pela API (o cliente da lista; com quem, alguém de fora); tipo 'aprovado' ou 'mudanca'
 async function respondeUltimo(pid, tipo, quem) {
   const d = await ultimo(pid);
   if (!d) throw new Error('sem pedido em ' + pid);
-  return rede('POST', '/api/aceite/resposta', { chave: chave(), id: d.id, v: d.v, tipo: tipo || 'aprovado', pessoa: 'outra', quem: quem || 'Bruno Souza', vinculo: 'conjuge',
-    canal: 'whatsapp', respondeuEm: new Date(Date.now() - 60000).toISOString(), textoCliente: 'Pode seguir', depoisDoEnvio: true, citaPedido: true });
+  return rede('POST', '/api/aceite/resposta', { chave: chave(), id: d.id, v: d.v, tipo: tipo || 'aprovado', ...(quem ? { pessoa: 'outra', quem, vinculo: 'conjuge' } : { pessoa: 0 }),
+    canal: 'whatsapp', respondeuEm: new Date(Date.now() - 60000).toISOString(), textoCliente: 'Pode seguir', depoisDoEnvio: true, citaPedido: true, semComprovante: 'Cliente respondeu em outro aparelho' });
 }
 // muda um campo do projeto pela API, com o resto como está
 async function mudaProjeto(pid, campos) {
@@ -1104,7 +1104,7 @@ async function semeiaNuvem(ck) {
   if (!par) throw new Error('pedido n1 não apareceu na nuvem');
   const quando = new Date(Date.now() - 60000).toISOString();
   const rs = await R('POST', '/api/aceite/resposta', { chave: chave(), id: par[0], v: par[1].v, tipo: 'aprovado', pessoa: 'outra', quem: 'Bruno Souza', vinculo: 'conjuge',
-    canal: 'whatsapp', respondeuEm: quando, textoCliente: 'Pode seguir', depoisDoEnvio: true, citaPedido: true });
+    canal: 'whatsapp', respondeuEm: quando, textoCliente: 'Pode seguir', depoisDoEnvio: true, citaPedido: true, semComprovante: 'Cliente respondeu em outro aparelho' });
   if (rs.s !== 200) throw new Error('resposta na nuvem: ' + rs.s + ' ' + rs.t.slice(0, 160));
   return { resposta: { respondeuEm: quando } };
 }

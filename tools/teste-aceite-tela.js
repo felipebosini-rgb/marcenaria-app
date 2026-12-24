@@ -24,6 +24,7 @@ const FIXTURE = path.join(__dirname, 'fixtures', 'axiordos-projeto.axarq');
 const CAPT = process.env.ACEITE_CAPTURAS || '';
 const GRUPOS = 3;
 const SEM_CONEXAO = 'Sem conexão com o servidor. Isto só funciona com conexão.';
+const MOTIVO_SEM_FOTO = 'Cliente respondeu em outro aparelho'; // WhatsApp exige foto da conversa ou este motivo (PR 4)
 const SEM_RESPOSTA = 'Sem resposta do servidor. Clique de novo: não fecha duas vezes.'; // Pedir aprovação
 const SEM_RESPOSTA_GRAVA = 'Sem resposta do servidor. Clique de novo: não grava duas vezes.'; // resposta, cancelar e anular
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -152,7 +153,7 @@ async function fechaAPI(pid, arqIds, ultimoVisto, pessoas) {
 // resposta pela API (cliente aprovou, pessoa de fora da lista)
 function respondeAPI(d, tipo) {
   return rede('POST', '/api/aceite/resposta', { chave: chave(), id: d.id, v: d.v, tipo: tipo || 'aprovado', pessoa: 'outra', quem: 'Bruno Souza', vinculo: 'conjuge',
-    canal: 'whatsapp', respondeuEm: new Date(Date.now() - 60000).toISOString(), textoCliente: 'Pode seguir', depoisDoEnvio: true, citaPedido: true });
+    canal: 'whatsapp', semComprovante: MOTIVO_SEM_FOTO, respondeuEm: new Date(Date.now() - 60000).toISOString(), textoCliente: 'Pode seguir', depoisDoEnvio: true, citaPedido: true });
 }
 
 // ---------- navegador ----------
@@ -263,6 +264,7 @@ async function registraOutra(page, o) {
   await page.fill('#ar-quem', o.quem || 'Bruno Souza');
   await page.selectOption('#ar-vinc', o.vinculo || 'conjuge');
   await page.selectOption('#ar-canal', o.canal || 'whatsapp');
+  if ((o.canal || 'whatsapp') === 'whatsapp') await page.fill('#ar-semfoto', MOTIVO_SEM_FOTO); // sem foto, o WhatsApp pede o motivo
   if (o.texto !== undefined) await page.fill('#ar-texto', o.texto); else await page.fill('#ar-texto', 'Pode seguir, aprovado.');
   await page.check('#ar-c1'); await page.check('#ar-c2');
   await page.click('#ar-enviar');
@@ -399,6 +401,7 @@ async function casos() {
     await page.check('input[name=ar-tipo][value=aprovado]');
     await page.check('input[name=ar-pessoa][value="0"]');
     await page.selectOption('#ar-canal', 'whatsapp');
+    await page.fill('#ar-semfoto', MOTIVO_SEM_FOTO);
     await page.fill('#ar-texto', 'Pode seguir, aprovado.');
     await page.check('#ar-c1'); await page.check('#ar-c2');
     await page.click('#ar-enviar');
@@ -426,6 +429,7 @@ async function casos() {
     // sem o tipo
     await page.check('input[name=ar-pessoa][value="0"]');
     await page.selectOption('#ar-canal', 'whatsapp');
+    await page.fill('#ar-semfoto', MOTIVO_SEM_FOTO);
     await page.fill('#ar-texto', 'Pode seguir, aprovado.');
     await page.check('#ar-c1'); await page.check('#ar-c2');
     await page.click('#ar-enviar');

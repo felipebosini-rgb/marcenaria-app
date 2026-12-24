@@ -348,6 +348,32 @@ ok('o trecho puro não tem travessão nem DOM', () => {
   assert.ok(!/document\.|\$\(/.test(trecho), 'DOM no trecho');
 });
 
+ok('quem respondeu fora da lista: a primeira linha da aprovação ganha a frase, sem mudar cor nem selo', () => {
+  const r = sit([pedido({ resposta: { respondeuEm: L(2026, 12, 21), foraDaLista: true } })], { id: 'p1' }, doc('v1', [v1]));
+  assert.deepStrictEqual(r.linhas, [{ id: 'aceite', txt: 'Aprovado pelo cliente em 21/12, pedido nº 1. O desenho é o mesmo. Quem respondeu não estava na lista do pedido.', ok: true }]);
+  assert.deepStrictEqual(r.selo, { cor: 'ok', txt: 'Aprovado pelo cliente' });
+});
+
+ok('foraDaLista com desenho diferente: a frase vai na linha do desenho (primeira), a de valor fica como está', () => {
+  const r = sit([pedido({ valor: 18500, resposta: { respondeuEm: L(2026, 12, 21), foraDaLista: true } })], { id: 'p1', valor: 19200 }, doc('v2', [v1, v2]));
+  assert.strictEqual(r.linhas[0].id, 'aceite');
+  assert.ok(r.linhas[0].txt.endsWith(' Quem respondeu não estava na lista do pedido.'), r.linhas[0].txt);
+  assert.deepStrictEqual(linha(r, 'aceite-valor'), [{ id: 'aceite-valor', txt: 'O cliente aprovou R$ 18.500,00 e o projeto está em R$ 19.200,00.', ok: false }]);
+  assert.strictEqual(r.selo.cor, 'warn');
+});
+
+ok('foraDaLista ausente ou false: texto de hoje, letra por letra', () => {
+  const sem = sit([pedido()], { id: 'p1' }, doc('v1', [v1]));
+  assert.deepStrictEqual(sem.linhas, [{ id: 'aceite', txt: 'Aprovado pelo cliente em 21/12, pedido nº 1. O desenho é o mesmo.', ok: true }]);
+  const falso = sit([pedido({ resposta: { respondeuEm: L(2026, 12, 21), foraDaLista: false } })], { id: 'p1' }, doc('v1', [v1]));
+  assert.deepStrictEqual(falso.linhas, sem.linhas);
+});
+
+ok('foraDaLista numa mudança de pedido: sem a frase (só a aprovação ganha)', () => {
+  const r = sit([pedido({ n: 1, estado: 'mudanca', resposta: { respondeuEm: L(2026, 12, 21), foraDaLista: true } })], { id: 'p1' }, null);
+  assert.deepStrictEqual(txts(r), ['O cliente pediu mudança no pedido nº 1. Não há pedido aprovado.']);
+});
+
 console.log('\n' + passou + ' passou, ' + falhas + ' falhou.');
 if (falhas) { console.log('FALHOU'); process.exit(1); }
 console.log('OK: avisos da aprovação conferidos.');
