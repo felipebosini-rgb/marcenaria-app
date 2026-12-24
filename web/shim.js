@@ -88,6 +88,9 @@
     novaChave: novaChave,
     // há alteração deste registro ainda na fila, sem resposta do servidor (o fechar do custo espera)
     pendente: function (c, id) { return temPendente(c, id); },
+    naFila: function () { return st.queue.length; },
+    // quantas alterações deste documento o servidor recusou desde a data iso (a faixa da medição avisa); sessão vencida: 0
+    recusadasDesde: function (colecao, id, iso) { if (st.esconde) return 0; return st.recusados.filter(function (r) { return r.coll === colecao && r.id === id && r.em >= iso; }).length; },
     // sair (nuvem): encerra a sessão e apaga a cópia dos dados guardada neste navegador
     sair: async function () {
       if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;

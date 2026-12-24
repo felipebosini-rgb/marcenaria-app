@@ -9,7 +9,7 @@
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos', 'custosPrevistos', 'medicoes', 'aceitesCliente'];
-  var CHAVE = 'kl_demo_v5'; // v5: entrou o pedido de aprovação de exemplo (aceitesCliente)
+  var CHAVE = 'kl_demo_v7'; // v7: fotos de exemplo na medição (medicoes)
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -51,6 +51,16 @@
   }
 
   // ---------- dados fictícios ----------
+  // medição de exemplo: o cômodo Cozinha, do projeto em produção, com as quatro paredes e uma altura
+  function medicoesEx() {
+    return {
+      cozinhamed1: { projetoId: 'p1', nome: 'Cozinha', ordem: 1, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'acabado' }, estado: 'nao_conferida',
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 },
+        i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 },
+        i_altura01: { t: 'altura', comp: 2598 },
+        i_foto0001: { t: 'foto', foto: 'ex-cozinha', legenda: 'Vista geral' }, i_foto0002: { t: 'foto', foto: 'ex-cozinha', legenda: 'Parede A', parede: 'A' } }
+    };
+  }
   function semente() {
     var cli = {
       c1: { tipoPessoa: 'PF', cpfCnpj: '52998224725', nome: 'Mariana Kowalski', telefone: '(41) 99812-4471', email: 'mariana.k@exemplo.com', cep: '80240210', endereco: 'Rua Carlos de Carvalho, 1180, ap. 902', bairro: 'Batel', cidade: 'Curitiba', uf: 'PR', indicacao: true, indicadoPor: 'Arq. Paula Zanin', criadoEm: dia(-60) },
@@ -98,7 +108,7 @@
       k2: { titulo: 'Visita ao fornecedor de ferragens', data: dia(3), hora: '14:30', criadoEm: dia(-1) },
       k3: { titulo: 'Fábrica fechada (manutenção da seccionadora)', data: dia(8), dias: 2, criadoEm: dia(-3) }
     };
-    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, notasFiscais: notasFiscaisEx(), contasPagar: contasEx(compras.notas), compromissos: comp, aceitesCliente: aceitesEx(proj),
+    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, notasFiscais: notasFiscaisEx(), contasPagar: contasEx(compras.notas), compromissos: comp, aceitesCliente: aceitesEx(proj), medicoes: medicoesEx(),
       config: { geral: { mod: { fiscal: true }, wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
   }
 
@@ -572,9 +582,28 @@
     }
     return data;
   }
+  // medição (demo): junta um nível dentro de cada item (e acabamento); null apaga o campo; valor novo em item apagado tira o apagado
+  function juntaMed(atual, data) {
+    var out = Object.assign({}, atual || {});
+    Object.keys(data || {}).forEach(function (k) {
+      var v = data[k];
+      if (v === null || v === undefined) { delete out[k]; return; }
+      if (k.indexOf('i_') === 0 && typeof v === 'object' && !Array.isArray(v)) {
+        var novo = Object.assign({}, out[k] && typeof out[k] === 'object' ? out[k] : {});
+        Object.keys(v).forEach(function (f) { if (v[f] === null || v[f] === undefined) delete novo[f]; else novo[f] = v[f]; });
+        var mandou = Object.keys(v).some(function (f) { return f !== 'apagado' && f !== 't' && f !== 'rot' && v[f] !== null && v[f] !== undefined && v[f] !== false; });
+        if (v.apagado === undefined && mandou) delete novo.apagado;
+        out[k] = novo; return;
+      }
+      if (k === 'acabamento' && typeof v === 'object' && !Array.isArray(v)) { out[k] = Object.assign({}, out[k] || {}, v); return; }
+      out[k] = v;
+    });
+    return out;
+  }
   function escrever(op, c, id, data) {
     if (op === 'delete') delete cache[c][id];
     else if (op === 'set') cache[c][id] = regras({}, data);
+    else if (c === 'medicoes') cache[c][id] = juntaMed(cache[c][id], data);
     else cache[c][id] = Object.assign({}, cache[c][id] || {}, regras(cache[c][id], data));
     guarda(); notificar([c]);
     return Promise.resolve();
@@ -603,7 +632,7 @@
     if (/\.pdf$/.test(id)) return fotosEx['ex-cozinha'] || '';
     return '#';
   };
-  window.blobUrl = function (id) { id = String(id || ''); return fotosNovas[id] || fotosEx[id] || fotosEx['ex-cozinha'] || ''; };
+  window.blobUrl = function (id) { id = String(id || ''); if (id.indexOf('demo-') === 0 && !fotosNovas[id]) return ''; return fotosNovas[id] || fotosEx[id] || fotosEx['ex-cozinha'] || ''; };
 
   // ---------- respostas simuladas do servidor (boleto, banco, certificado, backup) ----------
   function resp(status, json) { return new Promise(function (ok) { setTimeout(function () { ok({ status: status, json: json }); }, 450); }); }
@@ -859,7 +888,7 @@
   var nfeDemo = { ligado: true, cnpj: '11222333000181', uf: 'PR', ambiente: 'producao', certificado: 'sicoob-klistocch', ultimo: { xMotivo: 'Documento localizado' },
     ultimaRodada: { em: new Date(Date.now() - 50 * 60000).toISOString() }, proxima: new Date(Date.now() + 10 * 60000).toISOString(), aguardandoXml: 1, errosCiencia: [], assinaturaDisponivel: true };
   window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api, url: function (p) { return p; }, danfe: danfeDemo,
-    online: function () { return true; }, novaChave: function () { return 'demo' + novoId() + novoId(); }, pendente: function () { return false; },
+    online: function () { return true; }, novaChave: function () { return 'demo' + novoId() + novoId(); }, pendente: function () { return false; }, naFila: function () { return 0; },
     enviar: function (arq) { var ext = (String(arq.name).split('.').pop() || '').toLowerCase(), id = 'demo-' + novoId() + '.' + ext; fotosNovas[id] = URL.createObjectURL(arq); return resp(200, { id: id, nome: arq.name, tipo: ext, tamanho: arq.size, enviadoEm: dia(0) }); },
     enviarAxiordos: function () { return resp(409, { erro: 'demo', mensagem: 'Na demonstração não dá para guardar o projeto do Axiordos. No sistema instalado, cada envio vira uma versão guardada.' }); },
     texto: function () { return resp(422, { erro: 'demo', mensagem: 'Na demonstração as notas já vêm prontas. No sistema instalado, o XML é lido e os itens entram na hora.' }); },

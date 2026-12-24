@@ -2,7 +2,7 @@
 
 A ficha de medição guarda, por cômodo, as medidas tiradas na obra: paredes, alturas, vãos, pontos (água, esgoto, tomada), obstáculos, fotos e notas. Com as medidas, o sistema faz as contas que pegam erro de trena antes do corte: o esquadro do cômodo, o vão mínimo, o pé-direito mínimo e a soma dos trechos de cada parede.
 
-**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **Ainda não há tela:** a tela da obra e a do escritório vêm nos PRs seguintes.
+**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela de medir existe** (no sistema do escritório, também no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as alturas do piso ao teto (até 3), escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Ainda não estão na tela: diagonais, vãos, pontos, obstáculos, conferir, excluir cômodo e imprimir. A tela do escritório para conferir vem depois.
 
 ## Servidor: como a ficha chega e o que o servidor faz
 
@@ -70,7 +70,7 @@ Para conferir, a ficha precisa de pelo menos uma altura e das paredes necessári
 
 Dois aparelhos podem medir o mesmo item sem rede. Cada gravação leva a revisão que a tela viu e um número do aparelho. O conflito é **por campo**: cada campo guarda quem gravou o valor atual dele (aparelho, quem, quando). Se uma gravação atrasada, de outro aparelho, muda um campo que já tinha valor, o valor novo vale e o anterior vai para a lista `antes` do item, com o nome do campo, o valor antigo, quem e quando o gravou. Cada campo guarda no máximo 5 valores anteriores, os mais recentes.
 
-Preencher campo vazio não é conflito. Gravar o mesmo valor não muda nada. Duas gravações seguidas do mesmo aparelho, com a mesma revisão vista, também não são conflito. Uma linha de `antes` com o mesmo valor que o campo tem hoje também não é conflito: não aparece como conflito, mas continua guardada. A gravação nunca é recusada por conflito: a tela mostra os dois valores, com quem e quando de cada um, para a pessoa escolher, e a escolha tira a linha de `antes`.
+Preencher campo vazio não é conflito. Gravar o mesmo valor não muda nada. Duas gravações seguidas do mesmo aparelho, com a mesma revisão vista, também não são conflito. Uma linha de `antes` com o mesmo valor que o campo tem hoje também não é conflito: não aparece como conflito, mas continua guardada. A gravação nunca é recusada por conflito. Ainda falta: a tela mostrar os dois valores, com quem e quando de cada um, para a pessoa escolher, e a escolha tirar a linha de `antes`. O `tools/teste-medicao-tela.js` confere só que o valor do outro aparelho fica em `antes`.
 
 Quando um apagar chega atrasado e o item tem medida que quem apagou não viu (um campo mudou por outro aparelho depois da revisão vista, ou há linha de `antes` mais nova que ela, que não seja de apagado), o item continua vivo e o apagar vai para `antes`. Se o apagar já está lá, não se põe outro. Apagar com a revisão atual apaga de verdade. Quando uma medida atrasada chega em item que outro aparelho apagou, o item volta e o apagado vai para `antes`. Foto apagada não volta, nem quando chega legenda nova.
 
@@ -79,6 +79,7 @@ Quando um apagar chega atrasado e o item tem medida que quem apagou não viu (um
 ## Limites
 
 - A tela para em **200 itens** e **40 fotos** por cômodo, e mostra um aviso.
+- A tela para em **20 cômodos** por projeto e avisa que ele já tem 20 (o servidor aceita 40).
 - O servidor só recusa quando entra item novo (o total de itens cresce) e a ficha passa do dobro: mais de 400 itens não apagados, mais de 80 fotos não apagadas ou mais de 1000 itens contando os apagados. Para os 400 itens e as 80 fotos, a recusa só vale quando o item novo entra vivo (no caso da foto, quando é foto viva): um item novo que já nasce apagado é aceito mesmo com 400 vivos, e uma parede nova é aceita numa ficha que já tem 81 fotos. Medir de novo um item apagado não é recusado por isso, mesmo com 400 itens vivos.
 - Um projeto aceita até 40 cômodos; acima disso, a criação é recusada.
 - Gravação que só edita item existente nunca é recusada por limite.
