@@ -55,4 +55,8 @@ module.exports = [
     texto: 'Na tela Custo você fecha o custo previsto do projeto. Ele fica guardado com a data, quem fechou e o total, e o cartão do projeto mostra esse número. Se o custo mudar depois, a tela avisa, e você pode fechar um novo previsto com motivo.' },
   { id: 19, data: '2026-12-24', para: 'escritorio', titulo: 'Fotos de projeto excluído',
     texto: 'Ao excluir um projeto, as fotos dele ficam guardadas por 30 dias e depois são apagadas.' },
+  { id: 20, data: '2026-12-24', para: 'escritorio', titulo: 'Lista de compras do projeto',
+    texto: 'Com o custo previsto fechado, o projeto ganha a lista do que comprar, por fornecedor ou por tipo. Você copia, imprime ou manda no WhatsApp. Os preços só aparecem se você marcar Mostrar preços.' },
+  { id: 21, data: '2026-12-24', para: 'escritorio', titulo: 'Aviso ao aprovar sem custo previsto fechado',
+    texto: 'Ao aprovar um orçamento ou iniciar a produção, a tela avisa se o custo previsto não foi fechado ou ficou velho, porque sem ele não há lista de compras. Você pode continuar mesmo assim.' },
 ];

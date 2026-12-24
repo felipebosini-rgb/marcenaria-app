@@ -137,3 +137,87 @@ Só o servidor grava o custo previsto. A tela só chama a rota `/api/custo/fecha
 
 ### Desfazer
 - Ao reverter esta entrega, manter a regra de `custosPrevistos` em `servidor/vista.js` e o módulo `servidor/custo-previsto.js`, porque coleção sem regra é entregue inteira a todos os perfis, com os preços.
+
+## Aviso ao aprovar o orçamento
+
+Quando alguém tira o projeto de "orçamento", a tela avisa o que falta no custo antes de começar a produção. Não bloqueia: quem quiser segue mesmo assim.
+
+- Quem vê: só quem tem `proj.custo` e pode gravar. Sem essa permissão, a caixa não aparece e a aprovação segue como antes.
+- Os avisos: sem custo lançado, sem custo previsto fechado (com custo lançado) ou custo mudado depois do último previsto. Com previsto igual ao custo salvo, nada aparece.
+- Os dois caminhos: a janela "Orçamento aprovado" (botão Iniciar produção) mostra a caixa entre os campos e os botões. Na edição do projeto, ao escolher outra etapa que não seja Orçamento, a caixa aparece; voltar para Orçamento a esconde.
+- Projeto novo ou já fora de orçamento não recebe o aviso.
+- O botão "Abrir o Custo" pede confirmação se houver alteração não salva na janela; recusar mantém tudo como está.
+- "Voltar etapa" não avisa: voltar de instalação não é aprovação.
+- Teste: `tools/teste-aviso-producao-tela.js` (navegador, precisa de Playwright). Sem ele, escreve NÃO EXECUTADO e sai com 0, então leia a saída.
+
+## Lista de compras
+
+Lista do que comprar para um projeto, tirada do custo previsto fechado. Serve para imprimir, copiar e mandar no WhatsApp. Abre pelo botão "Lista de compras" no cartão do projeto e na faixa "Custo previsto" da tela Custo. Quem só lê o projeto também vê o botão.
+
+### De onde sai
+- A lista usa o previsto fechado atual, não o custo salvo. A conta roda na tela e não grava nada.
+- Se o custo mudou depois do fechamento, a janela avisa. A lista não mostra essas mudanças.
+- Se alguém fechar um previsto mais novo com a janela aberta, ela avisa e oferece "Atualizar lista". Até lá, a tabela, o texto e a folha continuam saindo todos do previsto antigo.
+- Sem previsto fechado, a tela pede para fechar o custo antes.
+- Aberta pela tela Custo com alterações não salvas, a tela pergunta antes, porque essas alterações se perdem. Sem alterações, não pergunta. Aberta pelo cartão, nunca pergunta.
+
+### O que entra e o que fica fora
+- Entram os itens marcados para compra no previsto. Item à mão ligado a matéria-prima também entra.
+- Ficam fora os itens à mão marcados como não compra (como frete) e a mão de obra. O rodapé diz quantos são.
+
+### Agrupamento
+- Por fornecedor (padrão) ou por tipo.
+- Por tipo, os grupos são "Chapas e madeiras", "Fitas de borda", "Ferragens" e "Outros", nessa ordem. Grupo vazio não aparece.
+- Por fornecedor, nomes que mudam só em maiúsculas, acento ou espaço formam um grupo só, com a primeira grafia. Os grupos saem em ordem alfabética. "Sem fornecedor conhecido" vem depois deles.
+- Itens sem matéria-prima ligada formam o grupo "Sem matéria-prima ligada", sempre por último.
+
+### Soma da mesma matéria-prima
+- Peças do desenho ligadas à mesma matéria-prima viram uma linha só, com quantidade e total somados. O nome é o da matéria-prima. A janela lista os outros nomes que essas peças têm no desenho.
+- "Pode sobrar uma chapa" só aparece quando a unidade do cadastro é chapa inteira. Não aparece para chapa vendida por m².
+- Sem matéria-prima, descrições iguais também viram uma linha só.
+
+### Unidade a conferir e quantidade zero
+- A quantidade sai da medida do desenho e da unidade do cadastro. Quando a unidade do cadastro não combina com a medida, a quantidade fica 0. Exemplo ilustrativo: fita de 120 metros ligada a um material cadastrado em "un" ou "cx", ou ferragem de 14 peças ligada a um material em "m".
+- A linha não some. Ela mostra a medida do desenho no lugar da quantidade, com a marca "confira a unidade no cadastro". O rodapé conta quantos materiais estão assim.
+- Se outra peça da mesma matéria-prima tem quantidade, a linha mostra a soma e a marca diz qual medida ficou de fora (por exemplo, "mais 120 metros de borda sem quantidade").
+- Quantidade 0 digitada à mão, ou peça com medida toda zero, fica fora da lista.
+- A quantidade aparece com até 3 casas decimais (0,125 kg).
+
+### Sem matéria-prima e medida bruta
+- Sem matéria-prima ligada, a linha mostra a medida que o desenho deu, sem a perda do corte. Exemplos de saída: "8,25 m² de peças" (chapa), "120 metros de borda" (fita), "12,5 metros, 1,2 m²" (madeira), "14 peças" (ferragem).
+- Se a quantidade foi digitada à mão, vale essa quantidade. Unidade em branco usa a do tipo: chapa em m², madeira e fita em metro, ferragem em unidade. Quantidade zero fica fora.
+- Com preço digitado à mão, a linha mostra só o total, sem "cada", porque a medida bruta não tem a perda do corte.
+- O rodapé avisa quantos materiais do desenho estão sem matéria-prima ligada.
+
+### Preços e quem vê
+- Os preços vêm do previsto, em reais: o preço de cada matéria-prima, o total da linha, o total do grupo e o total geral.
+- Quem tem `proj.custo` vê a caixa "Mostrar preços", desmarcada no começo. Com ela marcada, a janela, o texto e a folha mostram preço e total.
+- Quem não tem `proj.custo` recebe o previsto sem dinheiro. Nem a janela, nem o texto, nem o link, nem a folha trazem preço ou "R$".
+- Linha sem preço aparece como "sem preço", e o total fica marcado como incompleto. Preço zero no cadastro conta como sem preço.
+- Linha com unidade a conferir também deixa o total incompleto, porque a quantidade que falta não entra na soma. Exemplo: "Total: R$ 456,80 (incompleto: 1 sem preço, 1 com unidade a conferir)". Sem quantidade nenhuma, o total da linha aparece como "—".
+- Em telas até 560 px, preço e total ficam na mesma célula, um embaixo do outro.
+
+### Texto e link do WhatsApp
+- O texto é editável. O trecho pode ser "Tudo" ou um grupo. Começa com o nome do projeto e, se a empresa tem nome, com o nome da empresa. Não leva o nome do cliente.
+- Se o texto foi editado à mão, a tela pergunta antes de refazê-lo (agrupamento, preços, trecho ou "Atualizar lista"). Recusar mantém o texto e a escolha anterior.
+- O botão "Abrir no WhatsApp" monta o link com o texto da caixa, e o link muda a cada tecla. Abre em outra aba. Você escolhe o contato no WhatsApp.
+- Limite: 4.000 caracteres depois de codificado para o link. Espaço, quebra de linha e acento ocupam mais de um caractere, então o limite em letras é menor. Acima do limite, o botão copia o texto e avisa para colar na conversa, sem abrir o link.
+- O botão "Copiar" copia o texto da caixa, com ou sem limite.
+
+### Imprimir
+- O botão monta a folha fora da janela (empresa, projeto, cliente, data do previsto, um quadradinho por linha, preços só com a caixa marcada e as notas do rodapé) e chama a impressão do navegador. Na tela, a folha não aparece.
+- A folha sai no primeiro toque, clique ou tecla depois do fim da impressão, ao fechar a janela ou antes de montar outra. Nunca há duas folhas.
+- Por quê: o evento que avisa o fim da impressão (`afterprint`) pode disparar cedo, no iPad e no Android, antes de a caixa de impressão fechar. Se a folha sumisse nesse momento, a impressão poderia sair sem ela. Por isso a folha espera o próximo toque.
+- Se a impressão não abrir, a folha sai na hora e aparece um aviso.
+- A dica "cadastre como chapa" não sai no papel.
+
+### Testes
+- `tools/teste-lista-compras.js`: testa a conta sem navegador. Está no job `servidor` de `.github/workflows/testes.yml`.
+- `tools/teste-lista-compras-tela.js`: testa a janela, o texto, o link, a impressão e a permissão no navegador. Precisa do Playwright. Sem ele, escreve NÃO EXECUTADO e sai com 0, então leia a saída. Não está no job.
+- A conta fica entre `/*@@LISTA-INICIO@@*/` e `/*@@LISTA-FIM@@*/` em `web/index.html`, para o teste extrair. Mudou esse bloco, rode o teste sem navegador.
+
+### Limitações conhecidas
+- Trocar o agrupamento, a caixa de preços ou o trecho refaz o texto, e o que foi editado à mão se perde (a tela pergunta antes).
+- A correção da unidade, quando a quantidade deu 0, é feita no cadastro da matéria-prima, não na lista.
+- A lista usa os preços do previsto fechado. Preço novo no cadastro só entra no próximo previsto.
+- Os exemplos de texto e de medida desta seção são ilustrativos.
