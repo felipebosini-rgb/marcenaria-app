@@ -68,7 +68,7 @@ Para conferir, a ficha precisa de pelo menos uma altura e das paredes necessári
 
 Na tela, a seção **Medição conferida** da ficha do cômodo mostra quem conferiu e quando, ou a última vez que a conferência foi desfeita ou voltou, e tem o histórico. **Marcar como conferida** abre a janela: é preciso escrever uma ressalva, com pelo menos 10 letras, para cada aviso que pede ressalva. Conferir precisa de internet, de nenhuma medida do cômodo por salvar e de a ficha já ter subido. O selo mostra o estado: verde para conferida, amarelo para conferida com ressalva. **Desfazer a conferência** pede o motivo, que fica no histórico.
 
-Se a ficha mudar com a janela aberta, a janela avisa e refaz a lista de avisos, guardando o que já foi escrito. Se a resposta do servidor se perdeu no caminho, tentar de novo não conferir duas vezes: a chave da operação é a mesma e o servidor devolve a resposta guardada.
+Se a ficha mudar com a janela aberta, a janela lista o que mudou e pede **Vi a mudança** antes de deixar conferir. O texto já escrito fica. Se a resposta do servidor se perdeu no caminho, tentar de novo não conferir duas vezes: a chave da operação é a mesma e o servidor devolve a resposta guardada.
 
 ## Dois celulares sem rede
 
@@ -164,7 +164,7 @@ O botão **Apagar de vez** aparece só em **Cômodos excluídos**. Não aparece 
 
 Quando o pedido dá certo: o cômodo sai do sistema, com as medidas e os itens. As fotos vão para a lixeira (30 dias), se nenhum projeto nem outro cômodo as usa. Depois disso, as medidas não voltam.
 
-Respostas: se o cômodo mudou desde que a janela abriu (409), a janela fica aberta e pede para conferir de novo. Se a resposta se perdeu, tentar de novo com a mesma chave não apaga duas vezes: o servidor devolve a resposta guardada.
+Respostas: se o cômodo mudou desde que a janela abriu (409), a janela fecha e avisa; para apagar, abra de novo. Se a resposta se perdeu, tentar de novo com a mesma chave não apaga duas vezes: o servidor devolve a resposta guardada.
 
 A rota de apagar (`/api/medicao/apagar`) escreve no registro técnico do servidor o id, quem apagou, quantas fotos havia e a hora; a tela não mostra esse registro.
 

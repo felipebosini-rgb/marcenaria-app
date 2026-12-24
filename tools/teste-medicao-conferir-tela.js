@@ -1102,6 +1102,32 @@ async function conferePorRota(cid, ressalvas) {
       const abriu2 = await A.espera(() => p.evaluate(() => !!document.querySelector('#modal #med-conf-form')), 15000);
       A.ok('V20 segundo toque abre a janela de conferir', abriu2, JSON.stringify({ abriu2 }));
     });
+    // V20b (D2): o mesmo que o V20, com el.click() (o toque do iPhone), sem tirar o foco do campo; num segundo cômodo
+    const clicaConferir = (p, jeito) => (jeito === 'el'
+      ? p.evaluate(() => { const b = document.querySelector('#med-conferir [data-action="med-conferir"]'); if (b) b.click(); })
+      : p.click('#med-conferir [data-action="med-conferir"]'));
+    await A.bloco('V20b com el.click, sem tirar o foco, Beto acrescenta uma janela: aviso e janela nova; o segundo toque abre', async () => {
+      const cid = await A.semeiaComodo('Cozinha V20b', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V20b');
+      await A.esperaCampo(p, A.sel('i_altu0001', 'comp'));
+      await p.focus(A.sel('i_altu0001', 'comp'));
+      await A.escreveSemVer(cid, 'i_vaojan01', { t: 'vao', tipo: 'janela', parede: 'A', dist: 300, largura: 1200, altura: 1100 }, A.M.cookieBeto);
+      await A.doc(cid, (x) => !!x.i_vaojan01);
+      await A.sleep(2500);
+      const foco = await A.focado(p);
+      await clicaConferir(p, 'el');
+      const aviso = await A.espera(async () => (await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '')).indexOf('A ficha mudou. Olhe de novo antes de conferir.') >= 0, 10000);
+      const abriu1 = await p.evaluate(() => !!document.querySelector('#modal #med-conf-form'));
+      const janelaNova = await A.esperaCampo(p, A.sel('i_vaojan01', 'largura'));
+      const focoDepois = await A.focado(p);
+      A.ok('V20b o campo estava com o foco no momento do toque (el.click)', foco === 'med-i_altu0001-comp', JSON.stringify({ foco }));
+      console.log('   observação V20b: foco depois do toque e da janela nova = "' + focoDepois + '" (não é critério do contrato)');
+      A.ok('V20b primeiro toque: aviso, janela não abre e a janela nova aparece', aviso && !abriu1 && janelaNova, JSON.stringify({ foco, aviso, abriu1, janelaNova }));
+      await clicaConferir(p, 'el');
+      const abriu2 = await A.espera(() => p.evaluate(() => !!document.querySelector('#modal #med-conf-form')), 15000);
+      A.ok('V20b segundo toque abre a janela de conferir', abriu2, JSON.stringify({ abriu2 }));
+    });
     await A.bloco('V21 com /api/changes segurado, conferir muda o selo na hora', async () => {
       const cid = await A.semeiaComodo('Cozinha V21', A.projetoDaVez(), {}, ITENS_COZINHA());
       const p = (await A.aparelho(A.USUARIO)).page;
@@ -1121,7 +1147,7 @@ async function conferePorRota(cid, ressalvas) {
       const dd = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
       A.ok('V21 com /api/changes segurado, o selo vai de "Não conferida" a "Conferida" na hora', antes.trim() === 'Não conferida' && feito, JSON.stringify({ antes, depois, estadoNoServidor: dd && dd.estado }));
     });
-    await A.bloco('V22 sessão vencida com a janela aberta: a janela e a ressalva escrita continuam', async () => {
+    await A.bloco('V22 sessão vencida com a janela aberta: a janela e a ressalva continuam, "Sua sessão terminou" aparece, entrar de novo traz a ressalva de volta, e Cancelar deixa vazia', async () => {
       // conflito aberto (como o V4) pede ressalva com texto; a sessão vence com a janela aberta
       const cid = await A.semeiaComodo('Cozinha V22', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_c: { t: 'parede', rot: 'C', comp: 3250 } }));
       await A.escreveSemVer(cid, 'i_parede_c', { comp: 3520 }, A.M.cookieBeto);
@@ -1136,6 +1162,27 @@ async function conferePorRota(cid, ressalvas) {
       await A.sleep(4000);
       const ainda = await p.evaluate(() => { const f = document.querySelector('#modal #med-conf-form'); const t = f && f.querySelector('textarea[data-conta]'); return { janela: !!f, texto: t ? t.value : null }; });
       A.ok('V22 sessão vencida: a janela continua e a ressalva escrita está lá', ainda.janela && ainda.texto === 'Ressalva teste V22', JSON.stringify(ainda));
+      const avisou = await A.espera(async () => (await p.evaluate(() => { const t = document.getElementById('toast'); const m = document.querySelector('#modal'); return (t ? t.textContent : '') + ' ' + (m ? m.textContent : ''); })).indexOf('Sua sessão terminou') >= 0, 15000);
+      A.ok('V22 a mensagem "Sua sessão terminou" aparece na janela ou no aviso', avisou);
+      // entra de novo pela tela: recarrega a aba (a janela antiga some; a ressalva fica na sessão da aba, sessionStorage).
+      // Sem recarregar, a janela vencida fica aberta e não se pode fechá-la, porque fechar apagaria a ressalva.
+      await p.reload({ timeout: 20000, waitUntil: 'load' });
+      await A.entra(p, A.USUARIO, A.SENHA);
+      await A.aguardaTabs(p);
+      await A.abreComodo(p, 'Cozinha V22');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      const voltou = await A.espera(async () => (await formTexto(p)).indexOf('O texto escrito antes voltou.') >= 0, 15000);
+      const valor = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return t ? t.value : null; });
+      A.ok('V22 entrou de novo: a ressalva escrita voltou, com "O texto escrito antes voltou."', voltou && valor === 'Ressalva teste V22', JSON.stringify({ voltou, valor, janela: (await formTexto(p)).slice(0, 200) }));
+      await p.click('#modal button[data-action="close-modal"]');
+      await A.sleep(1000);
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      const vazia = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return !!t && t.value === ''; });
+      const semMsg = (await formTexto(p)).indexOf('O texto escrito antes voltou.') < 0;
+      A.ok('V22 Cancelar e abrir de novo: ressalva vazia', vazia && semMsg, JSON.stringify({ vazia, semMsg }));
     });
     await A.bloco('V23 toque duplo em Vi a mudança: nenhum pedido de conferir e a ficha segue não conferida', async () => {
       const cid = await A.semeiaComodo('Cozinha V23', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } }));
@@ -1226,6 +1273,94 @@ async function conferePorRota(cid, ressalvas) {
       const erro422 = A.M.ctl.rotas.slice(r0).some((x) => / 422$/.test(x));
       const d = await A.doc(cid, (x) => !!x[idF] && x[idF].legenda === 'Parede K');
       A.ok('K17 legenda "Parede K" voltada: sem 422, legenda no servidor e parede nula', !!doc0 && apareceu && !erro422 && !!d && d[idF].parede == null, JSON.stringify({ apareceu, erro422, legenda: d && d[idF] && d[idF].legenda, parede: d && d[idF] && d[idF].parede, chaveParede: !!d && 'parede' in d[idF], rotas: A.M.ctl.rotas.slice(r0) }));
+    });
+    // V24 (D2, M2): Ana com o foco na parede A (mostra 3520); Beto grava 3600 vendo a rev atual; o campo muda e o toque dá "Olhe de novo"
+    const escreveComRev = async (cid, id, dados, cookie, rev) => {
+      const r = await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: cid, data: { [id]: Object.assign({ revVista: rev }, dados) } }, { cookie: cookie, 'x-op': A.chaveOp() });
+      if (r.s !== 200) throw new Error('escrita de teste recusada: ' + r.s + ' ' + JSON.stringify(r.j).slice(0, 300));
+    };
+    const cenarioV24 = async (nome, jeito) => {
+      const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } }));
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, nome);
+      const campo = A.sel('i_parede_a', 'comp');
+      const mostra = await A.esperaValor(p, campo, '3520');
+      await p.focus(campo);
+      const rev = await A.revDe(p, campo);
+      await escreveComRev(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3600 }, A.M.cookieBeto, rev);
+      // a revisão do campo em foco não muda na tela (apoio, abaixo de revDe): espera o servidor e 2,5 s para a cópia, como o V20
+      const chegou = await A.doc(cid, (x) => !!x.i_parede_a && x.i_parede_a.comp === 3600);
+      await A.sleep(2500);
+      const foco = await A.focado(p);
+      await clicaConferir(p, jeito);
+      const aviso = await A.espera(async () => (await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '')).indexOf('Olhe de novo') >= 0, 10000);
+      const abriu1 = await p.evaluate(() => !!document.querySelector('#modal #med-conf-form'));
+      await clicaConferir(p, jeito);
+      const abriu2 = await A.espera(() => p.evaluate(() => !!document.querySelector('#modal #med-conf-form')), 15000);
+      const mudou = await A.esperaValor(p, campo, '3600');
+      return { mostra, rev, chegou, mudou, foco, aviso, abriu1, abriu2 };
+    };
+    await A.bloco('V24a M2 com el.click e foco na parede A: 3520 vira 3600, o toque dá "Olhe de novo" e não abre; o segundo abre', async () => {
+      const r = await cenarioV24('Cozinha V24a', 'el');
+      A.ok('V24a el.click: o foco continuou no campo da parede A', r.foco === 'med-i_parede_a-comp', JSON.stringify(r));
+      console.log('   observação V24a: o valor do campo depois do toque = ' + r.mudou + ' (não é critério do contrato)');
+      A.ok('V24a primeiro toque: aviso "Olhe de novo", janela não abre; o segundo abre', r.mostra && r.chegou && r.aviso && !r.abriu1 && r.abriu2, JSON.stringify(r));
+    });
+    await A.bloco('V24b M2 com p.click (tira o foco antes) e foco na parede A: o mesmo resultado', async () => {
+      const r = await cenarioV24('Cozinha V24b', 'p');
+      console.log('   observação V24b: o valor do campo depois do toque = ' + r.mudou + ' (não é critério do contrato)');
+      A.ok('V24b p.click: primeiro toque dá "Olhe de novo" e não abre; o segundo abre', r.mostra && r.chegou && r.aviso && !r.abriu1 && r.abriu2, JSON.stringify(r));
+    });
+    // V25 (D2, M3): parede C com conflito 3520/3250, janela aberta e ressalva escrita; um pedido atrasado remove a parede C sem ter visto a rev atual
+    await A.bloco('V25 M3 pedido atrasado remove a parede C com conflito e janela aberta: a janela diz que os valores diferem, pede Vi a mudança e guarda o texto', async () => {
+      // cômodo completo (como o V22): com só uma parede a conferência mostra a lista de faltas, sem o formulário
+      const cid = await A.semeiaComodo('Cozinha V25', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_c: { t: 'parede', rot: 'C', comp: 3250 } }));
+      await A.escreveSemVer(cid, 'i_parede_c', { comp: 3520 }, A.M.cookieBeto);
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V25');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      await p.fill('#med-conf-form textarea[data-conta]', 'Ressalva teste V25');
+      await escreveComRev(cid, 'i_parede_c', { t: 'parede', rot: 'C', apagado: true }, A.M.cookieBeto, 0);
+      const mostrou = await A.espera(async () => (await formTexto(p)).indexOf('Parede C: valores diferentes de dois celulares.') >= 0, 15000);
+      const viNoLugar = await p.evaluate(() => { const v = document.getElementById('med-conf-vi'); return !!v && v.style.display !== 'none'; });
+      A.ok('V25 a janela diz "Parede C: valores diferentes de dois celulares." e pede Vi a mudança', mostrou && viNoLugar, JSON.stringify({ mostrou, viNoLugar, janela: (await formTexto(p)).slice(0, 300) }));
+      const guardou = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return !!t && t.value === 'Ressalva teste V25'; });
+      A.ok('V25 o texto da ressalva escrita continua na janela', guardou, JSON.stringify({ guardou }));
+    });
+    // K18 (D2, A10): item de um campo só (parede C, obs) com conflito cujo valor mantido é "" (vazio, mas não nulo).
+    // Manter com "" não pode apagar o item: em medResolve, a condição upd[campo]===null impede o apagado.
+    await A.bloco('K18 Manter com valor vazio (não nulo) num item de um campo só: o item não some', async () => {
+      const cid = await A.semeiaComodo('Conflito K18', A.projetoDaVez(), {}, { i_parede_c: { t: 'parede', rot: 'C', obs: 'Rebaixo antigo' } });
+      await A.escreveSemVer(cid, 'i_parede_c', { obs: '' }, A.M.cookieBeto);
+      const gravou = await A.doc(cid, (x) => !!x.i_parede_c && x.i_parede_c.obs === '' && (x.i_parede_c.antes || []).some((l) => l && l.campo === 'obs' && l.valor === 'Rebaixo antigo'));
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Conflito K18');
+      await esperaTexto(p, 'tinha anotado Rebaixo antigo');
+      const prec = await A.espera(async () => (await botoes(p, 'i_parede_c')).indexOf('manter:""') >= 0, 15000);
+      A.ok('K18 precondição: o servidor tem obs "" com o antigo em antes, e o Manter oferece "" (não nulo)', !!gravou && prec, JSON.stringify({ gravou: !!gravou, bt: await botoes(p, 'i_parede_c') }));
+      const antes = A.opsDoItem('i_parede_c').length;
+      if (prec) await p.click(seletorAcao('manter', 'i_parede_c', 'obs'));
+      await A.sleep(3000);
+      const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+      const it = d && d.i_parede_c;
+      A.ok('K18 Manter com "" não apaga o item: a parede segue viva, sem apagado', prec && !!it && it.apagado !== true && it.obs === '', JSON.stringify({ it, pedidos: A.opsDoItem('i_parede_c').length - antes }));
+    });
+    // K18b (D2, A10): parede só com a letra e sem medida; o conflito é no rot; o valor mantido ("B") não é nulo nem vazio
+    await A.bloco('K18b Manter um valor não nulo num item de um campo só (rot, sem medida): o item não some', async () => {
+      const cid = await A.semeiaComodo('Conflito K18b', A.projetoDaVez(), {}, { i_parede_c: { t: 'parede', rot: 'C' } });
+      await A.escreveSemVer(cid, 'i_parede_c', { rot: 'B' }, A.M.cookieBeto);
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Conflito K18b');
+      const prec = await A.espera(async () => (await botoes(p, 'i_parede_c')).indexOf('manter:"B"') >= 0, 15000);
+      A.ok('K18b precondição: o Manter oferece "B" (não nulo) num item sem medida', prec, JSON.stringify({ bt: await botoes(p, 'i_parede_c') }));
+      const antes = A.opsDoItem('i_parede_c').length;
+      if (prec) await p.click(seletorAcao('manter', 'i_parede_c', 'rot'));
+      await A.sleep(3000);
+      const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+      const it = d && d.i_parede_c;
+      A.ok('K18b Manter com "B" não apaga o item: a parede segue viva, sem apagado', prec && !!it && it.apagado !== true && it.rot === 'B', JSON.stringify({ it, pedidos: A.opsDoItem('i_parede_c').length - antes }));
     });
   } catch (e) {
     A.falhaExecucao(e.message);

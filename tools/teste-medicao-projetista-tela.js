@@ -106,6 +106,8 @@ const esperaImpressao = (page, n, ms) => A.espera(async () => (await impressoes(
 const secao = (reg, nome) => reg.secs.find((s) => s.nome === nome) || null;
 const BOTAO_IMPRIME = '[data-action="med-imprimir"]:not([data-sem="1"])';
 const BOTAO_SEM = '[data-action="med-imprimir"][data-sem="1"]';
+// os botões de imprimir da janela da ficha: ligados e com o texto normal depois da impressão (correção D1, item 4)
+const botoesMed = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#modal [data-action="med-imprimir"]')).map((b) => ({ disabled: b.disabled, texto: b.textContent.trim(), sem: b.dataset.sem === '1' })));
 
 // abre a ficha do projeto e a janela de leitura "Ver ficha completa"
 const abreVista = async (page, pid) => {
@@ -163,7 +165,8 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const aberto = await ana.page.evaluate(() => !!document.getElementById('ax-quadro'));
       await ana.page.click('#ax-med [data-action="med-vista"]', { timeout: 10000 });
       const abriu = await A.espera(async () => ana.page.evaluate(() => !!document.getElementById('med-vista')), 15000);
-      A.ok('Q8 quadro: frases, linha muda com a conferência de Beto sem fechar o quadro, Abrir ficha abre', f1 && !!cartaoAntes && cartaoAntes.selo === '2 não conferidos' && c1.s === 200 && f2 && c2.s === 200 && f3 && aberto && abriu, JSON.stringify({ f1, cartaoAntes, c1: c1.s, f2, c2: c2.s, f3, aberto, abriu }));
+      const nomeNaVista = await ana.page.evaluate(() => { const v = document.getElementById('med-vista'); return !!v && v.textContent.indexOf('Cozinha Q8') >= 0; });
+      A.ok('Q8 quadro: frases, linha muda com a conferência de Beto sem fechar o quadro, Abrir ficha abre', f1 && !!cartaoAntes && cartaoAntes.selo === '2 não conferidos' && c1.s === 200 && f2 && c2.s === 200 && f3 && aberto && abriu && nomeNaVista, JSON.stringify({ f1, cartaoAntes, c1: c1.s, f2, c2: c2.s, f3, aberto, abriu, nomeNaVista }));
     });
 
     // Q9 (E5b): selo no cartão: "com ressalva" e "conferida"
@@ -410,7 +413,7 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
     // P15 (B1, B4): quatro paredes mostram A a D mesmo sem medida; vão mínimo sem número é "—"; o croqui tem o esquema das letras
     await A.bloco('P15 ficha: quatro paredes de A a D, vão mínimo "—", esquema no croqui', async () => {
       const pid = A.projetoDaVez();
-      await A.semeiaComodo('Cozinha P15', pid, {}, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } });
+      await A.semeiaComodo('Cozinha P15', pid, {}, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_e: { t: 'parede', rot: 'E', comp: 1200 } });
       await A.semeiaComodo('Outra P15', pid, { forma: 'outra' }, { i_parede_b: { t: 'parede', rot: 'B', obs: 'Tem tomada' } });
       await A.semeiaComodo('Croqui P15', pid, { paredes: 'croqui' }, { i_altu0001: { t: 'altura', comp: 2600 } });
       const ana = await A.aparelho(A.USUARIO);
@@ -421,12 +424,12 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
         const linhas = (n) => { const s = sec(n); return s ? Array.from(s.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((td) => td.textContent)).filter((l) => l.length === 6 && /^[A-H]$/.test(l[0])) : []; };
         const cz = linhas('Cozinha P15'), ou = linhas('Outra P15'), cr = sec('Croqui P15');
         return {
-          letrasQuatro: cz.map((l) => l[0]).join(''), vaoA: cz[0] ? cz[0][4] : null, vaoB: cz[1] ? cz[1][4] : null,
+          letrasQuatro: cz.map((l) => l[0]).join(''), vaoA: cz[0] ? cz[0][4] : null, vaoB: cz[1] ? cz[1][4] : null, vaoE: cz[4] ? cz[4][4] : null,
           letrasOutra: ou.map((l) => l[0]).join(''), vaoOutra: ou[0] ? ou[0][4] : null, obsOutra: ou[0] ? ou[0][5] : null,
           esquemaCroqui: !!cr && !!cr.querySelector('.med-esq-svg'), textoCroqui: !!cr && cr.textContent.indexOf('As medidas das paredes deste cômodo estão no desenho do Axiordos') >= 0,
         };
       });
-      A.ok('P15 quatro paredes A a D, vão mínimo "—" sem número, obs-só na outra forma, esquema no croqui', chegou && r.letrasQuatro === 'ABCD' && r.vaoA === '3520' && r.vaoB === '—' && r.letrasOutra === 'B' && r.vaoOutra === '—' && r.obsOutra === 'Tem tomada' && r.esquemaCroqui && r.textoCroqui, JSON.stringify({ chegou, ...r }));
+      A.ok('P15 quatro paredes A a D, vão mínimo "—" sem número, obs-só na outra forma, esquema no croqui', chegou && r.letrasQuatro === 'ABCDE' && r.vaoA === '3520' && r.vaoB === '—' && r.vaoE === '1200' && r.letrasOutra === 'B' && r.vaoOutra === '—' && r.obsOutra === 'Tem tomada' && r.esquemaCroqui && r.textoCroqui, JSON.stringify({ chegou, ...r }));
     });
 
     // P16 (B2): a rolagem lateral de uma tabela e a foto de um cômodo sobrevivem quando outro cômodo muda
@@ -469,6 +472,8 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const cz = r.length ? secao(r[0], 'Cozinha Q1') : null;
       const sl = r.length ? secao(r[0], 'Sala Q1') : null;
       A.ok('Q1 imprimir: uma chamada, com folha, selo, medidas, legendas e fotos carregadas', chegou && r.length === 1 && r[0].folha && r[0].h1 === 'Ficha de medição' && !!cz && cz.selo === 'Não conferida' && cz.texto.indexOf('3520') >= 0 && cz.texto.indexOf('Legenda Q1 A') >= 0 && cz.texto.indexOf('Legenda Q1 B') >= 0 && cz.imgs === 2 && cz.imgsOk && !!sl && sl.texto.indexOf('2650') >= 0, JSON.stringify({ n: r.length, cz: cz && { selo: cz.selo, imgs: cz.imgs, imgsOk: cz.imgsOk }, sl: !!sl }));
+      const botoesQ1 = await A.espera(async () => { const bs = await botoesMed(ana.page); return bs.length === 2 && bs.every((b) => !b.disabled && b.texto === (b.sem ? 'Imprimir sem fotos' : 'Imprimir')); }, 15000);
+      A.ok('Q1 depois de imprimir: os dois botões ligados e com o texto normal', botoesQ1, JSON.stringify(await botoesMed(ana.page)));
     });
 
     await A.bloco('Q2 impressão: só a folha aparece no papel', async () => {
@@ -498,6 +503,8 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const r = await impressoes(ana.page);
       const cz = r.length ? secao(r[0], 'Cozinha Q3') : null;
       A.ok('Q3 foto que dá 404: a folha sai com "Foto não abriu." e a legenda', chegou && r.length === 1 && !!cz && cz.imgs === 0 && cz.texto.indexOf('Foto não abriu.') >= 0 && cz.texto.indexOf('Legenda Q3') >= 0, JSON.stringify({ n: r.length, cz: cz && { imgs: cz.imgs, texto: cz.texto.slice(0, 120) } }));
+      const avisoQ3 = await A.espera(async () => ana.page.evaluate(() => { const x = document.getElementById('toast'); return !!x && x.textContent.indexOf('foto não abriu e saiu só com a legenda') >= 0; }), 5000);
+      A.ok('Q3 aviso depois da impressão: "1 foto não abriu e saiu só com a legenda."', avisoQ3, '');
     });
 
     await A.bloco('Q4 fechar a janela durante a espera: não imprime e não deixa folha', async () => {
@@ -597,6 +604,8 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const r = await impressoes(ana.page);
       const cz = r.length ? secao(r[0], 'Cozinha Q11') : null;
       A.ok('Q11 vinte fotos devagar: todas saem na folha', chegou && r.length === 1 && !!cz && cz.imgs === 20 && cz.imgsOk && cz.texto.indexOf('Foto não abriu.') < 0, JSON.stringify({ n: r.length, imgs: cz && cz.imgs, ok: cz && cz.imgsOk }));
+      const botoesQ11 = await A.espera(async () => { const bs = await botoesMed(ana.page); return bs.length === 2 && bs.every((b) => !b.disabled && b.texto === (b.sem ? 'Imprimir sem fotos' : 'Imprimir')); }, 15000);
+      A.ok('Q11 depois de imprimir: os dois botões ligados e com o texto normal', botoesQ11, JSON.stringify(await botoesMed(ana.page)));
     });
 
     await A.bloco('Q12 imprimir sem fotos: sai na hora, sem imagem, com as legendas em lista', async () => {
@@ -672,6 +681,17 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       await vaiConfig(p);
       const mostra = await A.espera(async () => (await p.inputValue('#f-medtol')) === '10', 8000);
       A.ok('T2 10 gravado como número (não texto) e a tela mostra 10 depois de recarregar', numero && !texto && mostra, JSON.stringify({ numero, texto, mostra }));
+      // salvar com Enter, e de novo o mesmo valor: nos dois o botão volta a Salvar tolerância, ligado (correção D1, item 6)
+      const botaoTol = (q) => q.evaluate(() => { const b = document.querySelector('form[data-form="med-tol"] button[type="submit"]'); return b ? { texto: b.textContent.trim(), ligado: !b.disabled } : null; });
+      const botaoVolta = async () => A.espera(async () => { const x = await botaoTol(p); return !!x && x.texto === 'Salvar tolerância' && x.ligado; }, 8000);
+      await p.fill('#f-medtol', '11');
+      await p.press('#f-medtol', 'Enter');
+      const enterGrava = await A.espera(async () => pedidos.some((c) => /"medicaoTolerancia":11[,}]/.test(c)), 8000);
+      const enterVolta = await botaoVolta();
+      await p.fill('#f-medtol', '11');
+      await enviaTol(p);
+      const mesmoVolta = await botaoVolta();
+      A.ok('T2 salvar com Enter e de novo o mesmo valor: o botão volta a Salvar tolerância, ligado', enterGrava && enterVolta && mesmoVolta, JSON.stringify({ enterGrava, enterVolta, mesmoVolta }));
       await cfgTol(5);
     });
 
@@ -727,6 +747,36 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
         const selo = await A.espera(async () => (await p.textContent('#med-conferir .badge')) === 'Conferida', 15000);
         A.ok('T6 conferida com 10 segue conferida com 5', c.s === 200 && selo, JSON.stringify({ conferir: c.s, selo }));
       } finally { await cfgTol(5); }
+    });
+
+    // P18 (correção D1, item 12): a seção que mudou mantém a rolagem lateral da sua tabela (390 px)
+    await A.bloco('P18 390 px: a seção que mudou mantém a rolagem lateral da sua tabela', async () => {
+      const pid = A.projetoDaVez();
+      const cid = await A.semeiaComodo('Cozinha P18', pid, {}, A.itensTodos());
+      const ana = await A.aparelho(A.USUARIO, { largura: 390 });
+      await abreVista(ana.page, pid);
+      const pegaW = 'Array.from(document.querySelectorAll("#med-vista .med-ficha-c")).find((x) => x.querySelector("h3") && x.querySelector("h3").textContent === "Cozinha P18")';
+      await ana.page.evaluate(new Function('return function(){var w=' + pegaW + '.querySelector(".tbl-wrap");if(w)w.scrollLeft=40}')());
+      const sec = () => ana.page.evaluate(new Function('return function(){var s=' + pegaW + ';var w=s&&s.querySelector(".tbl-wrap");return w?{ol:w.scrollLeft,max:w.scrollWidth-w.clientWidth}:null}')());
+      const antes = await sec();
+      const d = await A.doc(cid, (x) => !!x.i_parede_a);
+      const rev = d && d.i_parede_a ? d.i_parede_a.rev || 0 : 0;
+      await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: cid, data: { i_parede_a: { t: 'parede', rot: 'A', comp: 3610, revVista: rev } } }, { cookie: A.M.cookieBeto, 'x-op': A.chaveOp() });
+      const chegou = await A.espera(async () => ((await textoDe(ana.page, 'Cozinha P18')) || '').indexOf('3610') >= 0, 20000);
+      const depois = await sec();
+      A.ok('P18 390 px: a seção que mudou mantém a rolagem lateral da sua tabela', chegou && !!antes && antes.max > 40 && !!depois && Math.abs(depois.ol - 40) <= 2, JSON.stringify({ chegou, antes, depois }));
+    });
+
+    // P19 (correção D1, item 12): ressalva de paredes por acabar sai com o nome da conta
+    await A.bloco('P19 ressalva de paredes por acabar sai como "Ressalva (Paredes por acabar): ..."', async () => {
+      const pid = A.projetoDaVez();
+      const cid = await A.semeiaComodo('Cozinha P19', pid, { acabamento: { paredes: 'falta' } }, quatroParedes);
+      const d = await A.doc(cid, (x) => !!x.i_parede_a);
+      const c = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/conferir', { chave: A.chaveOp(), id: cid, v: d ? d.v : 0, ressalvas: [{ conta: 'paredes_acabadas', texto: 'Ressalva do P19' }] }, { cookie: A.M.cookie });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const com = await A.espera(async () => ((await textoDe(ana.page, 'Cozinha P19')) || '').indexOf('Ressalva (Paredes por acabar): Ressalva do P19') >= 0, 15000);
+      A.ok('P19 ressalva de paredes por acabar sai como "Ressalva (Paredes por acabar): ..."', c.s === 200 && com, JSON.stringify({ conferir: c.s, com }));
     });
 
     // P13 (os textos da conferência na ficha do cômodo) fica com o teste-medicao-contas-tela, rodado no aceite da E4b
