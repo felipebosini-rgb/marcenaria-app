@@ -2,7 +2,7 @@
 
 A ficha de medição guarda, por cômodo, as medidas tiradas na obra: paredes, alturas, vãos, pontos (água, esgoto, tomada), obstáculos, fotos e notas. Com as medidas, o sistema faz as contas que pegam erro de trena antes do corte: o esquadro do cômodo, o vão mínimo, o pé-direito mínimo e a soma dos trechos de cada parede.
 
-**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela de medir existe** (no sistema do escritório, também no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as alturas do piso ao teto (até 3), escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Ainda não estão na tela: diagonais, vãos, pontos, obstáculos, conferir, excluir cômodo e imprimir. A tela do escritório para conferir vem depois.
+**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela de medir existe** (no sistema do escritório, também no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as diagonais, as alturas do piso ao teto (até 3), os vãos (porta, janela ou vão livre), os pontos (água, esgoto, tomada) e os obstáculos, escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Ainda não estão na tela: conferir, excluir cômodo e imprimir. A tela do escritório para conferir vem depois.
 
 ## Servidor: como a ficha chega e o que o servidor faz
 
@@ -70,7 +70,7 @@ Para conferir, a ficha precisa de pelo menos uma altura e das paredes necessári
 
 Dois aparelhos podem medir o mesmo item sem rede. Cada gravação leva a revisão que a tela viu e um número do aparelho. O conflito é **por campo**: cada campo guarda quem gravou o valor atual dele (aparelho, quem, quando). Se uma gravação atrasada, de outro aparelho, muda um campo que já tinha valor, o valor novo vale e o anterior vai para a lista `antes` do item, com o nome do campo, o valor antigo, quem e quando o gravou. Cada campo guarda no máximo 5 valores anteriores, os mais recentes.
 
-Preencher campo vazio não é conflito. Gravar o mesmo valor não muda nada. Duas gravações seguidas do mesmo aparelho, com a mesma revisão vista, também não são conflito. Uma linha de `antes` com o mesmo valor que o campo tem hoje também não é conflito: não aparece como conflito, mas continua guardada. A gravação nunca é recusada por conflito. Ainda falta: a tela mostrar os dois valores, com quem e quando de cada um, para a pessoa escolher, e a escolha tirar a linha de `antes`. O `tools/teste-medicao-tela.js` confere só que o valor do outro aparelho fica em `antes`.
+Preencher campo vazio não é conflito. Gravar o mesmo valor não muda nada. Duas gravações seguidas do mesmo aparelho, com a mesma revisão vista, também não são conflito. Uma linha de `antes` com o mesmo valor que o campo tem hoje também não é conflito: não aparece como conflito, mas continua guardada. A gravação nunca é recusada por conflito. A tela mostra o valor que ficou e o do outro celular. Ainda falta dizer quem e quando, e o botão para escolher; a escolha tirar a linha de `antes` também ainda não existe. O `tools/teste-medicao-tela.js` confere só que o valor do outro aparelho fica em `antes`.
 
 Quando um apagar chega atrasado e o item tem medida que quem apagou não viu (um campo mudou por outro aparelho depois da revisão vista, ou há linha de `antes` mais nova que ela, que não seja de apagado), o item continua vivo e o apagar vai para `antes`. Se o apagar já está lá, não se põe outro. Apagar com a revisão atual apaga de verdade. Quando uma medida atrasada chega em item que outro aparelho apagou, o item volta e o apagado vai para `antes`. Foto apagada não volta, nem quando chega legenda nova.
 
@@ -107,6 +107,17 @@ Medida e foto feitas sem internet ficam na fila do aparelho (`web/shim.js`) até
 - **Aviso de espaço:** aparece uma vez por abertura da tela. Se o estado não grava, a foto fica no aparelho e sai na primeira gravação do estado que der certo. Sem banco nenhum, o aviso diz que o navegador não guarda dados.
 - **Buscar de novo:** o pedido de `/api/all` tem 60 s. Depois de falha, espera 30 s, 1 min e 5 min (teto) antes de tentar de novo; sucesso zera a espera.
 - **Limite:** foto apagada cuja resposta de envio se perdeu fica no servidor sem dono. O aparelho só sabe que ela foi apagada quando o envio responde, então o arquivo não vai para a lixeira nesse caso.
+
+## Conferência na tela e a cópia das contas
+
+A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mínima, esquadro pelas diagonais, fresta de canto e os avisos de trecho, de diagonal e de conflito. Quem conta é o servidor. A tela guarda uma cópia do trecho de `servidor/medicao.js` entre `@@MEDICAO-INICIO@@` e `@@MEDICAO-FIM@@`, dentro de `medContas` em `web/index.html`, byte a byte. A cópia nasce no servidor: quando mudar lá, copie para cá. `tools/teste-medicao.js` compara as duas (C1: o trecho é igual; C2: as duas dão o mesmo resultado em vários cômodos de exemplo).
+
+- O botão do topo, "N avisos de conferência", conta só diagonal que não fecha e trechos que não somam. Conflito entre dois celulares e o acabamento de paredes e piso são texto comum e não contam.
+- Com medidas de parede ou diagonal por salvar, a escolha "Onde estão as medidas das paredes?" fica travada até a pessoa resolver.
+- O esquema (A em cima, B à direita, C embaixo, D à esquerda, cantos 1 a 4, diagonais tracejadas) aparece só em cômodo de quatro paredes, inclusive no croqui.
+- No croqui (medidas no desenho do Axiordos) os campos de parede e de diagonal saem da ficha, mas as medidas já digitadas ficam guardadas e voltam se a pessoa trocar de novo.
+- Quando a diagonal não fecha, a tela não mostra o desvio de esquadro nem a fresta.
+- A tela lê a tolerância em `config/geral.medicaoTolerancia` (padrão 5 mm, de 1 a 30). Ainda não há tela de Configurações para mudá-la: isso é da próxima rodada.
 
 ## O que a ficha NÃO promete
 

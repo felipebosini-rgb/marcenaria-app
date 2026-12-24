@@ -1165,6 +1165,17 @@ async function casosCorrecoes4(browser, pagina) {
     const comum = await page.evaluate(() => { __toast('Aviso comum de teste.'); return getComputedStyle(document.getElementById('toast')).pointerEvents; });
     ok('correções 4 (A2). toast comum não engole toque (pointer-events none)', comum === 'none', comum);
     await page.evaluate(() => __toast('Aviso fixo de teste sobre a janela.', true));
+    // mudança de propósito (M4b, contrato M4b, ponto 19): a janela ganhou a pergunta "Onde estão as medidas das paredes?", e o botão
+    // "Criar cômodo" desceu para fora da faixa do toast. O teste rola a janela do cômodo (o elemento com rolagem de #modal) até o botão
+    // ficar atrás do toast no lugar natural dele, sem mudar a posição do toast por CSS, e só então confere a sobreposição
+    await page.evaluate(() => {
+      const bt = document.querySelector('#modal button[type=submit]');
+      let rol = bt.parentElement;
+      while (rol && !(rol.scrollHeight > rol.clientHeight + 1)) rol = rol.parentElement;
+      const t = document.getElementById('toast').getBoundingClientRect(), b = bt.getBoundingClientRect();
+      if (rol) rol.scrollTop += (b.top + b.height / 2) - (t.top + t.height / 2);
+    });
+    await sleep(200);
     const cobre = await page.evaluate(() => { const t = document.getElementById('toast').getBoundingClientRect(); const b = document.querySelector('#modal button[type=submit]').getBoundingClientRect(); return t.left < b.right && t.right > b.left && t.top < b.bottom && t.bottom > b.top; });
     ok('correções 4 (A2). o toast fixo cobre o botão de criar (é o caso do defeito)', cobre);
     const cruz = await page.evaluate(() => [getComputedStyle(document.getElementById('toast'), '::after').content, document.getElementById('toast').textContent]);
@@ -1286,6 +1297,25 @@ async function casosCorrecoes5(browser, pagina) {
     const guardado = await page.evaluate(() => sessionStorage.getItem('kl_med_perdido') || '');
     ok('correções 5 (a1). esvaziar a Parede A com cópia parcial: a limpeza não gravada fica guardada para o login', guardado.indexOf('a limpeza do campo não foi gravada.') >= 0, JSON.stringify(guardado));
     ok('correções 5 (a1). sem erro de JavaScript (cópia parcial)', erros.length === 0, erros.join(' | '));
+  });
+  // a1 com o vão (A4): cópia parcial e o select de tipo de uma janela que ainda não nasceu; a troca não gravada fica guardada para o login
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Copia Parcial Vao', 'quatro');
+    await page.click('#ficha-med [data-action="med-vao-mais"][data-tipo="janela"]');
+    const idV = await page.evaluate(() => document.activeElement.dataset.item);
+    await page.click('#ficha-med [data-action="med-mais"][data-chave="' + idV + '"]'); // o tipo fica em "Mais medidas"
+    await page.waitForSelector('#med-' + idV + '-tipo', { timeout: 5000 });
+    await page.evaluate(() => {
+      sessionStorage.removeItem('kl_med_perdido');
+      const e = __estado(), c = e.medicoes.find((x) => x.id === e.med.comodoId);
+      delete c.projetoId;
+      e.lida.medicoes = false;
+    });
+    await page.selectOption('#med-' + idV + '-tipo', 'porta');
+    await sleep(400);
+    const guardado = await page.evaluate(() => sessionStorage.getItem('kl_med_perdido') || '');
+    ok('correções 5 (a1, vão). trocar o tipo de uma janela com cópia parcial: "Janela 1, tipo" fica guardado para o login', guardado.indexOf('Janela 1, tipo') >= 0, JSON.stringify(guardado));
+    ok('correções 5 (a1, vão). sem erro de JavaScript (cópia parcial, tipo do vão)', erros.length === 0, erros.join(' | '));
   });
 
   // a2: o aviso do servidor volta a Início depois que outro toast o trocou; fechado com um toque, não volta

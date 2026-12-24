@@ -1364,6 +1364,81 @@ ok('2ª rodada 7: legenda atrasada em foto apagada: a foto continua apagada', ()
   assert.deepStrictEqual(fotosDaMedicao(r, false), []);
 });
 
+// ---------- M4b: a cópia da conta na tela (C1 e C2, contrato M4b, ponto 15) ----------
+const htmlTela = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
+const srvTrecho = fs.readFileSync(path.join(__dirname, '..', 'servidor', 'medicao.js'), 'utf8');
+const MARC_INI = '/*@@MEDICAO-INICIO@@*/', MARC_FIM = '/*@@MEDICAO-FIM@@*/';
+// cômodos para a comparação: exemplos fixos e 40 sorteados com semente fixa (a mesma em todo teste)
+function cenariosContas() {
+  let s = 20261224;
+  const sorteio = (a, b) => { s = (s * 16807) % 2147483647; return a + (s % (b - a + 1)); };
+  const escolhe = (lista) => lista[sorteio(0, lista.length - 1)];
+  const fixos = [
+    quad(null, { d13: 4410 }),
+    quad(null, { d13: 9000 }),
+    quad({ B: 2601 }, { d13: 4410, d24: 4348 }),
+    quad(null, { d13: 4410, d24: 4348 }),
+    doc({ i_parede_a: P('A', 3520) }),
+    doc({ i_parede_a: P('A', 3520) }, { acabamento: { paredes: 'falta', piso: 'falta' } }),
+    doc({ i_parede_a: P('A', 3520), i_parede_c: P('C', 3520) }, { paredes: 'croqui', forma: 'outra' }),
+    doc(itensNota(201)),
+    doc({ i_parede_a: P('A', 3520, { antes: [{ campo: 'comp', valor: 3300, rev: 2, em: AGORA, por: 'Maria' }] }) }),
+    doc({ i_parede_a: { t: 'parede', rot: 'A', comp: 'abc' }, i_vaoa0001: { t: 'vao', tipo: 'janela', parede: 'Z', dist: null, largura: 'x' } }),
+    doc({ i_parede_a: P('A', 3520, { compBaixo: 3500, compAlto: 3530 }), i_altu0001: { t: 'altura', comp: 2595 }, i_altu0002: { t: 'altura', comp: 2700 } }),
+  ];
+  const sorteados = [];
+  for (let i = 0; i < 40; i++) {
+    const itens = {};
+    'ABCD'.split('').forEach((L) => {
+      if (sorteio(0, 9) === 0) return;
+      const comp = sorteio(2400, 4500), it = { t: 'parede', rot: L, comp };
+      if (sorteio(0, 2) === 0) it.compBaixo = comp + sorteio(-20, 20);
+      if (sorteio(0, 3) === 0) it.antes = [{ campo: 'comp', valor: comp + sorteio(1, 30), rev: 1, em: AGORA, por: 'Maria' }];
+      itens['i_parede_' + L.toLowerCase()] = it;
+    });
+    if (sorteio(0, 2) > 0) itens.i_diagonal_1_3 = { t: 'diagonal', de: 1, ate: 3, comp: sorteio(3800, 5000) };
+    if (sorteio(0, 2) > 0) itens.i_diagonal_2_4 = { t: 'diagonal', de: 2, ate: 4, comp: sorteio(3800, 5000) };
+    for (let k = 1; k <= sorteio(0, 3); k++) itens['i_altu000' + k] = { t: 'altura', comp: sorteio(2300, 2800) };
+    for (let k = 1; k <= sorteio(0, 3); k++) {
+      const vao = { t: 'vao', tipo: escolhe(['porta', 'janela', 'vao']), parede: escolhe(['A', 'B', 'C', 'D', 'E']), dist: sorteio(0, 1500), largura: sorteio(500, 1400), resto: sorteio(0, 1500), altura: sorteio(1800, 2400) };
+      if (sorteio(0, 3) === 0) vao.antes = [{ campo: 'largura', valor: vao.largura + 50, rev: 1, em: AGORA, por: 'Maria' }];
+      if (sorteio(0, 5) === 0) vao.apagado = true;
+      itens['i_vaoa000' + k] = vao;
+    }
+    for (let k = 1; k <= sorteio(0, 2); k++) itens['i_pont000' + k] = { t: 'ponto', tipo: 'tomada', parede: 'B', dist: sorteio(0, 2000), altura: 300 };
+    for (let k = 1; k <= sorteio(0, 1); k++) itens['i_obst000' + k] = { t: 'obstaculo', desc: 'Viga', parede: 'C', dist: sorteio(0, 900), largura: 200, altura: 300 };
+    const over = {};
+    if (sorteio(0, 4) === 0) over.paredes = 'croqui';
+    if (sorteio(0, 3) === 0) over.forma = 'outra';
+    if (sorteio(0, 2) === 0) over.acabamento = { paredes: 'falta', piso: 'falta' };
+    sorteados.push(doc(itens, over));
+  }
+  return fixos.concat(sorteados);
+}
+ok('C1 o trecho da tela é igual, byte a byte, ao do servidor (marcadores incluídos)', () => {
+  const de = (x) => x.slice(x.indexOf(MARC_INI), x.indexOf(MARC_FIM) + MARC_FIM.length);
+  assert.strictEqual(htmlTela.split(MARC_INI).length, 2, 'a tela tem um marcador de início');
+  assert.strictEqual(htmlTela.split(MARC_FIM).length, 2, 'a tela tem um marcador de fim');
+  assert.ok(de(srvTrecho).length > 1000, 'o trecho do servidor existe');
+  assert.strictEqual(de(htmlTela), de(srvTrecho));
+});
+ok('C2 a conta da tela dá o mesmo resultado que a do servidor em 51 cômodos (exemplos, croqui, malformados, conflito, tolerâncias)', () => {
+  const abre = 'var medContas=(function(){', fecha = 'return contasDaMedicao})();';
+  const a = htmlTela.indexOf(abre);
+  assert.ok(a >= 0, 'a tela tem var medContas');
+  const b = htmlTela.indexOf(fecha, a);
+  assert.ok(b > a, 'a tela fecha medContas');
+  const sandboxTela = vm.createContext({});
+  vm.runInContext(htmlTela.slice(a, b + fecha.length), sandboxTela);
+  const casos = cenariosContas();
+  assert.ok(casos.length >= 30, 'pelo menos 30 cômodos');
+  const tols = [1, 5, 30, undefined, 'x', 0, 31];
+  casos.forEach((d, i) => {
+    const tol = tols[i % tols.length];
+    assert.strictEqual(JSON.stringify(sandboxTela.medContas(d, tol)), JSON.stringify(contasDaMedicao(d, tol)), 'cômodo ' + i + ' (tolerância ' + String(tol) + ')');
+  });
+});
+
 // ---------------- fechamento ----------------
 console.log(`\n${passou} passaram, ${falhas} falharam`);
 process.exit(falhas ? 1 : 0);
