@@ -408,6 +408,28 @@ function paraLixeira(pasta, nome) {
   const lix = path.join(pasta, 'lixeira');
   try { fs.mkdirSync(lix, { recursive: true }); fs.renameSync(path.join(pasta, nome), path.join(lix, nome)); const agora = new Date(); fs.utimesSync(path.join(lix, nome), agora, agora); } catch (e) { /* já não existe, ou a lixeira não abriu: a operação segue */ }
 }
+// foto nova: grava primeiro como <id>.tmp e só depois troca pelo nome definitivo. Assim, uma foto pela metade nunca
+// tem o nome que a repetição de uma chave de envio procura (M2a1). Erro: apaga o .tmp e sai como erro de gravação.
+function gravarFoto(id, corpo) {
+  const tmp = path.join(FOTOS, id + '.tmp');
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try {
+      fs.writeFileSync(fd, corpo);
+      // disco sem suporte a fsync (EINVAL/ENOTSUP) não recusa a foto: a mesma tolerância do diário
+      try { fs.fsyncSync(fd); } catch (e) { if (e.code !== 'EINVAL' && e.code !== 'ENOTSUP') throw e; }
+    } finally { fs.closeSync(fd); }
+    for (let t = 1; ; t++) {
+      try { fs.renameSync(tmp, path.join(FOTOS, id)); break; }
+      catch (e) { if (t >= 5) throw e; dormir(100); }
+    }
+    diarioMod.fsyncPasta(FOTOS);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (x) { /* não chegou a existir */ }
+    console.error('Erro ao gravar foto: ' + (e.code || e.message));
+    throw erroGravacao(e);
+  }
+}
 function limparLixeira() {
   for (const pasta of [FOTOS, ARQUIVOS]) {
     const lix = path.join(pasta, 'lixeira');
@@ -632,7 +654,7 @@ function pedidoParcela(m) {
   const id = /^[A-Za-z0-9_-]{1,64}$/;
   return id.test(String(m.projetoId)) && (m.parcelaId ? id.test(String(m.parcelaId)) : Number.isInteger(m.indice));
 }
-// fotos e arquivos nunca mudam (o nome é novo a cada envio). Na nuvem o navegador guarda, mas pergunta a cada uso
+// fotos e arquivos nunca mudam (o mesmo nome é sempre o mesmo conteúdo). Na nuvem o navegador guarda, mas pergunta a cada uso
 // (no-cache + ETag → 304): sem sessão não reaparecem num computador compartilhado depois de "Sair".
 const cacheArquivo = (local) => (NUVEM ? 'private, no-cache' : local);
 function naoMudou(req, res, id) {
@@ -1996,8 +2018,22 @@ const server = http.createServer(async (req, res) => {
         if (!ext) return json(res, 415, { erro: 'tipo' });
         const corpo = await lerCorpo(req, MAX_FOTO);
         if (!corpo.length) return json(res, 400, { erro: 'vazio' });
+        // chave de envio (x-op, ou ?xop= no app Android, como em /api/op): com chave, o nome sai dela, então a mesma
+        // chave acha a mesma foto. Daqui até a resposta não há await. Sem chave válida: nome sorteado, como antes.
+        const xop = String(req.headers['x-op'] || url.searchParams.get('xop') || '');
+        if (CHAVE_OP.test(xop)) {
+          const id = crypto.createHash('sha256').update('foto:' + xop).digest('hex').slice(0, 16) + '.' + ext;
+          const arq = path.join(FOTOS, id);
+          if (fs.existsSync(arq)) {
+            if (!fs.readFileSync(arq).equals(corpo)) return json(res, 409, { erro: 'chave_repetida', mensagem: 'Esta chave de envio já foi usada em outra foto. Nada foi gravado.' });
+            res.setHeader('X-Op-Repetida', '1');
+            return json(res, 200, { id });
+          }
+          gravarFoto(id, corpo);
+          return json(res, 200, { id });
+        }
         const id = crypto.randomBytes(8).toString('hex') + '.' + ext;
-        fs.writeFileSync(path.join(FOTOS, id), corpo);
+        gravarFoto(id, corpo);
         return json(res, 200, { id });
       }
       let m2 = p.match(/^\/api\/foto\/([a-f0-9]{16}\.(?:jpg|png|webp|gif))$/);

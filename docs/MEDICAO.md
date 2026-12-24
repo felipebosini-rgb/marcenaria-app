@@ -37,6 +37,7 @@ Corpo sempre com `chave` (formato de chave de operação) e `id` (letras, númer
 
 ## Fotos: apagar e limpeza
 
+- `POST /api/foto` aceita a chave de envio (`x-op` ou `?xop=`): a mesma chave dá o mesmo nome e a repetição devolve a foto já gravada (`X-Op-Repetida: 1`), sem gravar outra; chave usada com outro conteúdo dá 409 `chave_repetida`.
 - `DELETE /api/foto/<nome>` dá 409 enquanto a foto estiver em um projeto ou em um item de medição não apagado (inclusive de cômodo excluído).
 - Apagar um item de foto só marca o item e libera a foto. O arquivo só vai para a lixeira quando a tela pede `DELETE /api/foto`, ou quando o cômodo ou o projeto é apagado.
 - **Apagar de vez um cômodo** (`/api/medicao/apagar`): o documento sai e as fotos dele (inclusive as de itens apagados) vão para a lixeira, se nenhum projeto nem outro cômodo as usa. A lixeira guarda 30 dias.

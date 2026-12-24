@@ -50,6 +50,7 @@ jobs:
           node tools/teste-custo-previsto.js
           node tools/teste-custo-previsto-servidor.js servidor
           node tools/teste-fotos-projeto-excluido.js servidor
+          node tools/teste-foto-repetida.js servidor
           node tools/teste-lista-compras.js
           node tools/teste-contrato-axiordos.js
           node tools/teste-axiordos-versoes.js servidor
