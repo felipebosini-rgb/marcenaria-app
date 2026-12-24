@@ -63,6 +63,8 @@ module.exports = [
     texto: 'Em Arquivos do projeto você pede a aprovação do cliente: escolhe as imagens e a versão do desenho. Depois registra o que ele respondeu e vê tudo no histórico. Resposta errada? Um administrador anula.' },
   { id: 23, data: '2026-12-24', para: 'escritorio', titulo: 'Mensagem pronta para pedir a aprovação do cliente',
     texto: 'Depois de fechar o pedido, use Enviar ao cliente. A tela monta a mensagem e reúne os arquivos para você mandar pelo WhatsApp. Depois de mandar, marque ali que enviou.' },
-  { id: 24, data: '2026-12-24', para: 'escritorio', titulo: 'Abrir o sistema sem internet',
+  { id: 24, data: '2026-12-24', para: 'escritorio', titulo: 'Aviso de aprovação do cliente antes da produção',
+    texto: 'Ao iniciar a produção, a tela avisa se o cliente ainda não aprovou o projeto, se o desenho foi salvo de novo depois da aprovação ou se o valor não bate com o que ele aprovou. Nada é bloqueado: você decide. O cartão do projeto mostra essa situação.' },
+  { id: 25, data: '2026-12-24', para: 'escritorio', titulo: 'Abrir o sistema sem internet',
     texto: 'No sistema na nuvem, depois de abrir uma vez com internet, a tela abre e recarrega mesmo sem sinal, no celular, no tablet ou no computador. O que você alterar fica guardado no aparelho e é enviado quando a internet voltar.' },
 ];

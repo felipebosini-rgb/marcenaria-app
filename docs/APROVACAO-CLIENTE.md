@@ -1,6 +1,6 @@
 # Aprovação do cliente (pedido de aprovação nº N)
 
-Status: parte 1a (servidor), com a correção de resposta anulada, parte 1b (tela em Arquivos do projeto, descrita abaixo) e parte 2 (envio ao cliente pelo WhatsApp comum, janela "Enviar ao cliente"). O pedido nasce e muda pelas rotas `/api/aceite`; a tela só chama essas rotas.
+Status: parte 1a (servidor), com a correção de resposta anulada, parte 1b (tela em Arquivos do projeto, descrita abaixo), parte 2 (envio ao cliente pelo WhatsApp comum, janela "Enviar ao cliente") e parte 3 (avisos antes da produção, selo no cartão e banner no quadro do Axiordos, descritos em "Avisos antes da produção"). O pedido nasce e muda pelas rotas `/api/aceite`; a tela só chama essas rotas.
 
 ## O que é
 
@@ -25,7 +25,36 @@ Código: `servidor/aceite.js` (regras puras) e as rotas `/api/aceite/*` em `serv
 - Sem conexão: botões desligados e "Sem conexão com o servidor. Isto só funciona com conexão." Nada entra em fila.
 - Anexo que está em algum pedido não tem o "×" e mostra "No pedido nº N" (o maior).
 - Histórico: bloco "Histórico (N)", do pedido mais novo para o mais antigo, com quem respondeu, por onde, quando, cancelamento, anulação e respostas anuladas.
-- Ainda falta: avisos de produção e selo no cartão (PR 3); foto da conversa, cônjuge e arquiteto na lista (PR 4).
+- Ainda falta: foto da conversa, cônjuge e arquiteto na lista (PR 4).
+
+## Avisos antes da produção
+
+Código: `web/index.html`, trecho `/*@@ACEITE-INICIO@@ ... @@ACEITE-FIM@@*/` (função pura `aceiteSituacao`). Conferido por `node tools/teste-aceite-avisos.js` (rodar também com `TZ=America/Sao_Paulo` e `TZ=UTC`).
+
+- Caixa única "Antes de iniciar a produção", da janela "Orçamento aprovado" (também pelo botão de avançar) e do formulário do projeto quando a etapa sai de orçamento. Cada linha tem `data-aviso` (`custo`, `aceite`, `aceite-valor`, `aceite-paralelas`). A linha do custo só aparece para quem pode gravar e tem a permissão de custo; a da aprovação aparece para quem pode ver o projeto, desde que a lista de aprovações esteja carregada.
+- Nada bloqueia: a caixa avisa e a produção começa do mesmo jeito. Sem a lista carregada, a caixa não afirma "Não há aprovação". Enquanto este aparelho nunca recebeu a lista completa do servidor (primeira abertura, ou cópia antiga sem a coleção), a caixa e o selo não falam da aprovação. Sem conexão, com cópia completa, valem os dados da última vez que o aparelho conversou com o servidor.
+- Linhas, pelo pedido que vale (o de maior número que não foi cancelado nem anulado):
+  - sem pedido: "Não há aprovação do cliente registrada.";
+  - aberto: "O pedido nº N ainda não foi respondido.", com " O último aprovado é o nº M." se há aprovado antigo;
+  - mudança: "O cliente pediu mudança no pedido nº N.", com " O último aprovado é o nº M." ou " Não há pedido aprovado.";
+  - aprovado sem desenho: "Aprovado pelo cliente em DD/MM, pedido nº N, sem desenho do Axiordos. O sistema não consegue conferir a versão.";
+  - aprovado com o mesmo desenho: "✓ Aprovado pelo cliente em DD/MM, pedido nº N. O desenho é o mesmo." (linha verde, a caixa fica verde);
+  - aprovado com desenho diferente. As frases saem nesta ordem, e vale a primeira que se aplica (X é a data de envio do desenho aprovado e Y a do desenho atual; no mesmo dia, saem com a hora):
+    1. outro projeto: o `idProjeto` da versão aprovada e o da atual são diferentes, e os dois não estão vazios. "O desenho atual é outro projeto do Axiordos (aprovado: o de X; atual: o de Y). Confira qual vai para a produção.". Vale antes das outras;
+    2. o que vale hoje é mais antigo que o aprovado: "O desenho que vale hoje é mais antigo que o aprovado (aprovado: o de X; atual: o de Y). Confira qual vai para a produção.";
+    3. salvo de novo depois da aprovação: só se a versão atual foi enviada depois da resposta do cliente. "O desenho foi salvo de novo depois da aprovação (aprovado: o de X; atual: o de Y). Confira se algo que o cliente viu mudou.";
+    4. mais novo que o aprovado, mas enviado antes da resposta do cliente: "O desenho atual é mais novo que o aprovado (aprovado: o de X; atual: o de Y). Confira se algo que o cliente viu mudou.".
+    5. datas ausentes, inválidas ou iguais (enviadoEm empatado), sem cair em outra frase acima: "O desenho atual é diferente do aprovado. Confira qual vai para a produção.". "Mais antigo", "salvo de novo" e "mais novo" só saem com as duas datas válidas e diferentes (e, no "mais novo", a atual é a maior);
+    Sem versão atual no Axiordos: "O desenho aprovado não é mais o atual do projeto. Confira qual vai para a produção.".
+  - Valor: com o pedido que vale aprovado e o valor mostrado diferente do valor do projeto, "O cliente aprovou R$ X e o projeto está em R$ Y.". Pedido que não mostrou valor não gera a linha.
+  - Versões paralelas esperando escolha: "Há duas versões do desenho esperando escolha." (ou "Há N versões..."), com ou sem pedido.
+- "Mesmo desenho" quer dizer: a mesma versão atual, ou o mesmo `idGravacao`, ou o mesmo `sha256` (campo não vazio).
+- Botão "Abrir Arquivos" só na primeira linha da aprovação que não está verde. Ele abre a lista de arquivos do projeto e, havendo alteração não salva na janela, pergunta antes.
+- Selo no cartão do projeto (orçamento, produção e instalação; não aparece em finalizado nem no celular da obra): "Aguardando cliente", "Cliente pediu mudança", "Aprovado pelo cliente" (verde) ou "Aprovado pelo cliente: conferir" (quando o desenho ou o valor é outro).
+- Banner "warn" no quadro "Projeto do Axiordos" quando o pedido que vale está aprovado com desenho diferente: a mesma frase da caixa.
+- Dado novo de aprovação ou do Axiordos com a caixa na tela redesenha só a caixa e o quadro; o que foi digitado no formulário fica como está.
+- Caixa do formulário do projeto (`#w-avisos`): aparece com o projeto gravado em orçamento e a etapa escolhida fora de orçamento. As linhas usam o valor digitado no campo Valor (R$), lido como o `subProjeto` lê: campo vazio ou inválido não tem valor, e a linha do valor não aparece. Digitar no campo Valor redesenha a caixa (evento `input`, sem esperar o foco sair), para o botão Salvar não sair do lugar no meio do clique. Na janela "Orçamento aprovado", a caixa (`#w-avisos`) é desenhada ao abrir a janela e segue o mesmo redesenho. A caixa também volta quando chega dado novo de aprovação, de projetos ou de custos, mesmo que tenha ficado escondida e vazia. Voltar a etapa para orçamento esconde a caixa.
+- "Voltar etapa" (de produção para orçamento ou instalação para produção) não mostra esses avisos: a produção já foi iniciada.
 
 ## Estados
 

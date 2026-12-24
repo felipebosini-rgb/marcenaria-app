@@ -1,10 +1,11 @@
 // Aviso ao aprovar sem custo previsto fechado (contrato PR 6b, parte A), na tela de verdade, num Chromium sem janela (Playwright),
 // com dois servidores: o do computador (porta sorteada entre 20800 e 20899, com projetos de cada caso) e o da nuvem (a porta ao lado,
-// com um usuário do perfil Escritório, que não tem proj.custo). Cobre: os três textos e o caso sem aviso na janela de aprovar;
+// com um usuário do perfil Escritório, que não tem proj.custo). Cobre: os três textos e o caso sem linha do custo na janela de
+// aprovar (a linha da aprovação continua na caixa, data-aviso="aceite");
 // "Iniciar produção" com o aviso à vista (grava 'producao' em /api/all); o aviso no formulário do projeto (aparece ao escolher
 // Produção e some ao voltar a Orçamento; nunca em projeto já em produção ou novo); "Abrir o Custo" sem pergunta quando nada mudou
 // e com pergunta quando há alteração não salva (recusar mantém a janela e o valor digitado); <b> como texto; 390 px sem rolagem
-// de lado; e, na nuvem, nenhum aviso para quem não tem proj.custo, e essa pessoa consegue aprovar.
+// de lado; e, na nuvem, nenhuma linha do custo para quem não tem proj.custo (a da aprovação fica), e essa pessoa consegue aprovar.
 // Precisa do Playwright (não entra no CI): sem ele, diz NÃO EXECUTADO e sai com 0. Uso: NODE_PATH=$(npm root -g) node tools/teste-aviso-producao-tela.js
 'use strict';
 const { spawn } = require('child_process');
@@ -140,11 +141,20 @@ const caixa = (p) => p.evaluate(() => {
     cabe: r.left >= -1 && r.right <= window.innerWidth + 1,
   };
 });
-// a caixa tem o texto certo, o título em <b>, um botão "Abrir o Custo" do projeto e o rodapé
+// a caixa tem o texto certo, o título em <b>, um botão "Abrir o Custo" do projeto e o rodapé. Com a aprovação (contrato PR 3)
+// a caixa tem exatamente um botão "Abrir Arquivos" (aviso-aceite) do projeto, type=button; o do custo continua conferido igual
 const estruturaOk = (c, txt, pid) => !!c && c.texto.indexOf(txt) >= 0 && c.classe === 'banner warn' && c.role === 'status' &&
   c.titulo === 'Antes de iniciar a produção' && c.negritos === 1 && /Você pode continuar mesmo assim\.$/.test(c.texto) &&
-  c.botoes.length === 1 && c.botoes[0].acao === 'aviso-custo' && c.botoes[0].id === pid && c.botoes[0].tipo === 'button' &&
-  /btn sm/.test(c.botoes[0].classe) && c.botoes[0].rotulo === 'Abrir o Custo';
+  c.botoes.every((b) => b.acao === 'aviso-custo' || b.acao === 'aviso-aceite') &&
+  c.botoes.filter((b) => b.acao === 'aviso-custo').length === 1 &&
+  c.botoes.filter((b) => b.acao === 'aviso-custo').every((b) => b.id === pid && b.tipo === 'button' && /btn sm/.test(b.classe) && b.rotulo === 'Abrir o Custo') &&
+  c.botoes.filter((b) => b.acao === 'aviso-aceite').length === 1 &&
+  c.botoes.filter((b) => b.acao === 'aviso-aceite').every((b) => b.id === pid && b.tipo === 'button' && b.rotulo === 'Abrir Arquivos');
+// as linhas da caixa pelo data-aviso (custo, aceite, aceite-valor, aceite-paralelas); [] se não há caixa
+const linhasAviso = (p) => p.evaluate(() => {
+  const b = document.getElementById('avisos-produzir');
+  return b ? Array.from(b.querySelectorAll('[data-aviso]')).map((x) => x.getAttribute('data-aviso')) : [];
+});
 
 // ---------- teste no computador ----------
 async function computador(browser) {
@@ -167,6 +177,7 @@ async function computador(browser) {
   await abreAprovar(page, 'a1');
   let c = await caixa(page);
   ok('aprovar sem previsto e sem custo: texto 1, caixa de título em <b>, botão "Abrir o Custo" e o rodapé', estruturaOk(c, T1, 'a1'), JSON.stringify(c).slice(0, 400));
+  ok('aprovar sem previsto e sem custo: a linha da aprovação está na caixa (data-aviso="aceite")', (await linhasAviso(page)).includes('aceite'));
   const lead = await page.evaluate(() => { const m = document.querySelector('#modal'); const l = m.querySelector('.lead'); return { txt: l ? l.textContent : '', negritos: l ? l.querySelectorAll('b').length : -1 }; });
   ok('<b> no nome do projeto aparece como texto na janela de aprovar', lead.txt.indexOf('Armário <b>Teste</b>') >= 0 && lead.negritos === 0, JSON.stringify(lead));
   await fechaModal(page);
@@ -183,7 +194,9 @@ async function computador(browser) {
 
   await abreAprovar(page, 'a4');
   c = await caixa(page);
-  ok('aprovar com previsto igual ao custo: nenhuma caixa e nenhum "Antes de iniciar a produção"', c === null && !/Antes de iniciar a produção/.test(await txtModal(page)), JSON.stringify(c));
+  const linhas4 = await linhasAviso(page);
+  ok('aprovar com previsto igual ao custo: nenhuma linha do custo (data-aviso="custo")', !linhas4.includes('custo'), JSON.stringify(linhas4));
+  ok('aprovar com previsto igual ao custo: a linha da aprovação está na caixa (data-aviso="aceite")', linhas4.includes('aceite'), JSON.stringify(linhas4));
   await fechaModal(page);
 
   // ----- "Iniciar produção" com o aviso à vista: a produção vai em frente -----
@@ -201,6 +214,7 @@ async function computador(browser) {
   const apareceu = await page.waitForSelector('#w-avisos #avisos-produzir', { timeout: 5000 }).then(() => true, () => false);
   c = await caixa(page);
   ok('formulário do projeto: ao escolher Produção, a caixa aparece com o texto 1', apareceu && estruturaOk(c, T1, 'a1'), JSON.stringify(c).slice(0, 300));
+  ok('formulário do projeto: a linha da aprovação está na caixa (data-aviso="aceite")', (await linhasAviso(page)).includes('aceite'));
   await page.selectOption('#f-st', 'orcamento');
   const sumiu = await page.waitForFunction(() => { const w = document.getElementById('w-avisos'); return !!w && w.hidden && w.innerHTML === ''; }, null, { timeout: 5000 }).then(() => true, () => false);
   ok('formulário do projeto: ao voltar para Orçamento, a caixa some e o bloco fica escondido e vazio', sumiu);
@@ -328,13 +342,15 @@ async function nuvem(browser) {
   const { ctx, page, erros } = await abre('davi', 'davi-senha-boa-1');
   ok('nuvem (sem proj.custo): o botão de aprovar aparece no orçamento', (await page.$('[data-action="avancar"][data-id="a2"]')) !== null);
   await abreAprovar(page, 'a2');
-  ok('nuvem: a janela de aprovar não tem caixa, nem "Abrir o Custo", nem o título do aviso', (await caixa(page)) === null && (await page.$('[data-action="aviso-custo"]')) === null && !/Antes de iniciar a produção/.test(await txtModal(page)), (await txtModal(page)).slice(0, 200));
+  const linhasDavi = await linhasAviso(page);
+  ok('nuvem: a janela de aprovar não tem a linha do custo, nem "Abrir o Custo"; a linha da aprovação fica', !linhasDavi.includes('custo') && linhasDavi.includes('aceite') && (await page.$('[data-action="aviso-custo"]')) === null, JSON.stringify(linhasDavi) + ' ' + (await txtModal(page)).slice(0, 200));
   await fechaModal(page);
 
   await abreEditar(page, 'a1');
   await page.selectOption('#f-st', 'producao');
   await sleep(500);
-  ok('nuvem: no formulário do projeto, escolher Produção não mostra caixa', (await caixa(page)) === null);
+  const linhasForm = await linhasAviso(page);
+  ok('nuvem: no formulário do projeto, escolher Produção não mostra a linha do custo (a da aprovação fica)', !linhasForm.includes('custo') && linhasForm.includes('aceite'), JSON.stringify(linhasForm));
   await fechaModal(page);
 
   await abreAprovar(page, 'a2');

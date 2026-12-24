@@ -56,6 +56,7 @@ jobs:
           node tools/teste-contrato-axiordos.js
           node tools/teste-axiordos-versoes.js servidor
           node tools/teste-aceite.js
+          node tools/teste-aceite-avisos.js
           node tools/teste-aceite-servidor.js servidor
           node tools/teste-medicao.js
           node tools/teste-medicao-servidor.js servidor
