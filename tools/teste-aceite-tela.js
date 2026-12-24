@@ -143,11 +143,11 @@ function versaoNova(hex) {
     gravado_em: '2026-12-24T12:00:00Z', id_projeto: UUID('a1'), id_gravacao: UUID(hex) }));
 }
 // fechar pela API (outra pessoa, ou o próprio escritório fora da tela)
-async function fechaAPI(pid, arqIds, ultimoVisto) {
+async function fechaAPI(pid, arqIds, ultimoVisto, pessoas) {
   const pr = await colDe('projetos', pid);
   const ax = await atualDoDesenho(pid, 5);
   return rede('POST', '/api/aceite/fechar', { chave: chave(), projetoId: pid, arquivos: arqIds, versao: ax, semDesenho: !ax, mostraValor: true,
-    pessoas: [], observacao: '', ultimoVisto, atualVista: ax, valorVisto: pr ? pr.valor : null });
+    pessoas: pessoas || [], observacao: '', ultimoVisto, atualVista: ax, valorVisto: pr ? pr.valor : null });
 }
 // resposta pela API (cliente aprovou, pessoa de fora da lista)
 function respondeAPI(d, tipo) {
@@ -172,14 +172,16 @@ async function novaPagina(vp, dsf, preparo) {
   const page = await ctx.newPage();
   page.__reqs = [];   // URLs pedidas
   page.__resp = [];   // [URL, status] de cada resposta
-  page.__provocados = 0; // erros 500 de /api/aceite/ que o próprio teste provocou (cada um é descontado uma vez)
+  page.__provocados = 0; // erros 401 e 500 de /api/aceite/ que o próprio teste provocou (cada um é descontado uma vez)
+  page.__provocArq = 0; // erros 404 e 500 de /arquivo/ que o teste provoca na busca de compartilhamento (caso 43)
   page.on('request', (r) => { page.__reqs.push(r.url()); });
   page.on('response', (r) => { page.__resp.push([r.url(), r.status()]); });
   page.on('pageerror', (e) => erros.push('pageerror: ' + e.message));
   page.on('console', (m) => {
     if (m.type() !== 'error' || ignorado(m)) return;
     const u = (m.location() && m.location().url) || '';
-    if (page.__provocados > 0 && /status of 500/.test(m.text()) && u.indexOf('/api/aceite/') >= 0) { page.__provocados--; return; }
+    if (page.__provocados > 0 && /status of (401|500)/.test(m.text()) && u.indexOf('/api/aceite/') >= 0) { page.__provocados--; return; }
+    if (page.__provocArq > 0 && /status of (404|500)/.test(m.text()) && u.indexOf('/arquivo/') >= 0) { page.__provocArq--; return; }
     erros.push('console: ' + m.text());
   });
   if (preparo) await preparo(page);
@@ -280,6 +282,73 @@ function portao() {
   let solta = null;
   const promessa = new Promise((r) => { solta = r; });
   return { promessa, solta };
+}
+
+// ---------- janela Enviar ao cliente (contrato 2, casos 40 a 49; correções do PR 2, casos 50 a 61 e 48b) ----------
+const pad2 = (n) => String(n).padStart(2, '0');
+const dmy = (iso) => { const d = new Date(iso); return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear(); };
+const dm = (iso) => { const d = new Date(iso); return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1); };
+const hm = (iso) => { const d = new Date(iso); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
+// telefone como a tela mostra (fmtTel da tela, igual a formatar() do servidor)
+function fmtFone(n) { const d = String(n || '').replace(/\D/g, ''); const m = /^55([1-9]{2})(9?\d{4})(\d{4})$/.exec(d); return m ? '+55 (' + m[1] + ') ' + m[2] + '-' + m[3] : (d ? '+' + d : ''); }
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const porNome = (x, y) => (x.nome < y.nome ? -1 : x.nome > y.nome ? 1 : 0);
+// quantas linhas "Enviado a ..." há no texto (uma por envio)
+const linhasEnvio = (t) => t.split('Enviado a ').length - 1;
+// navigator.canShare e navigator.share simulados (o Chromium do Linux pode não ter). canShare aceita os arquivos se 'pode';
+// share segue window.__modo ('ok', 'abort' ou 'erro') e guarda o que recebeu e se veio de um clique
+function mockCompartilhar(pode) {
+  return (page) => page.addInitScript((p) => {
+    window.__modo = 'ok'; window.__share = []; window.__shareFim = 0; window.__podeChamadas = 0;
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: function (d) {
+      window.__podeChamadas++;
+      return !!p && !!d && Array.isArray(d.files) && d.files.length > 0;
+    } });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: function (d) {
+      const files = (d && d.files) || [];
+      window.__share.push({ clique: !!window.event && window.event.type === 'click', arquivos: files.map((f) => ({ nome: f.name, tipo: f.type, tamanho: f.size })) });
+      return new Promise((res, rej) => setTimeout(() => {
+        if (window.__modo === 'ok') res();
+        else if (window.__modo === 'abort') rej(new DOMException('cancelado pela pessoa', 'AbortError'));
+        else rej(new Error('falhou'));
+        window.__shareFim++;
+      }, 0));
+    } });
+  }, pode);
+}
+// sem Compartilhar: o navegador do teste não tem os recursos; a área de transferência fica liberada para o Copiar
+async function semCompartilhar(page) {
+  await page.addInitScript(() => {
+    try { delete Navigator.prototype.canShare; } catch (e) { /* já não existe */ }
+    try { delete Navigator.prototype.share; } catch (e) { /* já não existe */ }
+  });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:' + PORTA });
+}
+async function abreEnviar(page) {
+  await page.locator('#aceite-quadro [data-action="aceite-enviar"]').click();
+  await page.waitForSelector('#aceite-envio #av-titulo', { timeout: 15000 });
+}
+// os links de Baixar da janela: href e o atributo download de cada um
+const linksArq = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#av-arquivos a[download]')).map((a) => ({ href: a.getAttribute('href') || '', download: a.getAttribute('download') })));
+// desligado: desabilitado, aria-disabled ou link sem endereço
+const desligado = (page, sel) => page.evaluate((s) => { const e = document.querySelector(s); if (!e) return false; return !!e.disabled || e.getAttribute('aria-disabled') === 'true' || (e.tagName === 'A' && !e.getAttribute('href')); }, sel);
+// espera o servidor ter pelo menos n envios no primeiro pedido do projeto
+async function esperaEnvios(pid, n) {
+  for (let i = 0; i < 100; i++) { const d = (await pedidosDe(pid))[0] || {}; if ((d.envios || []).length >= n) return d; await sleep(100); }
+  return (await pedidosDe(pid))[0] || {};
+}
+// espera o botão ficar ligado (a pausa depois do 200 e o desligado do envio em curso passam)
+async function esperaLiga(page, sel) {
+  await page.waitForFunction((s) => { const e = document.querySelector(s); return !!e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }, sel, { timeout: 8000 });
+}
+// espera a área de transferência trazer o texto (tenta por um tempo curto; null se não chegar)
+async function esperaArea(page, texto) {
+  for (let i = 0; i < 50; i++) {
+    const t = await page.evaluate(() => navigator.clipboard.readText().catch(() => null));
+    if (t === texto) return t;
+    await sleep(100);
+  }
+  return null;
 }
 
 // ---------- casos ----------
@@ -1392,6 +1461,749 @@ async function casos() {
     ok('36 dois 409 ao todo, um por confirmação', n409 === 2, n409);
     const L = await pedidosDe(pid);
     ok('36 servidor: nº 2 segue aberto, nº 1 cancelado pela outra pessoa, nenhum pedido a mais', L.length === 2 && L[1].n === 2 && L[1].estado === 'aberto' && L[0].estado === 'cancelado', L.map((x) => x.n + ':' + x.estado).join(' '));
+    await ctx.close();
+  });
+
+  caso('40 sem navigator.canShare: não há Compartilhar; Baixar por arquivo; Copiar e Abrir WhatsApp com telefone e texto exatos', async () => {
+    const pid = 'p40';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina(null, 1, semCompartilhar);
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    const d = (await pedidosDe(pid))[0] || {};
+    ok('40 sem canShare: não há Compartilhar', (await page.locator('#av-compartilhar').count()) === 0);
+    const links = await linksArq(page);
+    ok('40 um Baixar por arquivo', links.length === 2, links.length);
+    for (const a of arqs) {
+      const l = links.find((x) => x.download === a.nome);
+      const u = l ? new URL(l.href, 'http://127.0.0.1:' + PORTA) : null;
+      ok('40 Baixar de ' + a.nome + ': arquivo certo, baixar=1 e nome certo', !!u && u.pathname === '/arquivo/' + a.id && u.searchParams.get('baixar') === '1' && u.searchParams.get('nome') === a.nome, l && l.href);
+    }
+    const tel = '5511999990000';
+    const pessoa0 = (d.pessoas || [])[0] || {};
+    ok('40 telefone do cliente no pedido: 55, DDD e número', pessoa0.telefone === tel, pessoa0.telefone);
+    const wa = await page.evaluate(() => { const e = document.querySelector('#av-wa'); return e ? { href: e.getAttribute('href') || '', target: e.getAttribute('target') || '', rel: e.getAttribute('rel') || '' } : null; });
+    ok('40 Abrir WhatsApp: wa.me com o telefone do pedido', !!wa && wa.href.indexOf('https://wa.me/' + tel + '?text=') === 0, wa && wa.href.slice(0, 60));
+    const textoWa = wa && wa.href.indexOf('?text=') >= 0 ? decodeURIComponent(wa.href.slice(wa.href.indexOf('?text=') + 6)) : null;
+    ok('40 Abrir WhatsApp: texto igual ao pedido.texto do servidor', !!d.texto && textoWa === d.texto, textoWa);
+    ok('40 Abrir WhatsApp: outra aba e noopener', !!wa && wa.target === '_blank' && wa.rel.indexOf('noopener') >= 0, wa && wa.target + ' ' + wa.rel);
+    const area = await page.evaluate(() => { const t = document.querySelector('#av-texto'); return t && t.tagName === 'TEXTAREA' ? { ro: t.readOnly, v: t.value } : null; });
+    ok('40 texto em textarea somente leitura, igual ao servidor', !!area && area.ro === true && area.v === d.texto);
+    await page.click('#av-copiar');
+    const copiado = await esperaArea(page, d.texto);
+    ok('40 Copiar: a área de transferência recebe o texto do servidor', !!d.texto && copiado === d.texto, copiado);
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('41 com canShare e share simulados: share recebe os arquivos certos no clique; AbortError é silêncio; outro erro mostra o aviso', async () => {
+    const pid = 'p41';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina(null, 1, mockCompartilhar(true));
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    // a busca dos arquivos fica segurada até o teste soltar: enquanto isso, o botão está desligado com "Preparando os arquivos…"
+    const segura = portao();
+    await page.route(/\/arquivo\//, async (route) => { await segura.promessa; await route.continue(); });
+    await abreEnviar(page);
+    ok('41 enquanto prepara: Compartilhar desligado com "Preparando os arquivos…"', (await page.locator('#av-compartilhar').count()) === 1 && (await desligado(page, '#av-compartilhar')) && (await textoDe(page, '#aceite-envio')).indexOf('Preparando os arquivos…') >= 0);
+    segura.solta();
+    await page.waitForFunction(() => { const b = document.querySelector('#av-compartilhar'); return !!b && !b.disabled; }, null, { timeout: 15000 });
+    const antes = await page.evaluate(() => window.__share.length);
+    await page.click('#av-compartilhar');
+    await page.waitForFunction((n) => window.__share.length > n, antes, { timeout: 10000 });
+    const s = await page.evaluate(() => window.__share);
+    ok('41 share chamado uma vez, no clique', s.length === 1 && s[0].clique === true, JSON.stringify(s).slice(0, 200));
+    const recebido = ((s[0] || {}).arquivos || []).slice().sort(porNome);
+    const esperado = arqs.map((a) => ({ nome: a.nome, tipo: 'image/png', tamanho: a.tamanho })).sort(porNome);
+    ok('41 share recebe os dois arquivos: nome, tipo e tamanho em bytes', JSON.stringify(recebido) === JSON.stringify(esperado), JSON.stringify(recebido));
+    // AbortError: a pessoa desistiu da janela de compartilhar; nada de erro na tela
+    await page.evaluate(() => { window.__modo = 'abort'; });
+    const fimAntes = await page.evaluate(() => window.__shareFim);
+    await page.click('#av-compartilhar');
+    await page.waitForFunction((n) => window.__shareFim > n, fimAntes, { timeout: 10000 });
+    ok('41 AbortError: sem mensagem na janela', (await textoDe(page, '#av-erro')).trim() === '', await textoDe(page, '#av-erro'));
+    ok('41 AbortError: sem toast de erro', (await textoDe(page, '#toast')).indexOf('Não deu para compartilhar') < 0);
+    // outro erro: toast com o caminho de baixar e anexar
+    await page.evaluate(() => { window.__modo = 'erro'; });
+    await page.click('#av-compartilhar');
+    await esperaToast(page, 'Não deu para compartilhar. Baixe os arquivos e anexe na conversa.');
+    ok('41 outro erro: a janela segue aberta', (await page.locator('#aceite-envio').count()) === 1);
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('42 canShare recusa os arquivos: sem Compartilhar; Baixar continua', async () => {
+    const pid = 'p42';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina(null, 1, mockCompartilhar(false));
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    // a janela só decide depois de ler os arquivos: espera o canShare ser perguntado
+    await page.waitForFunction(() => window.__podeChamadas >= 1, null, { timeout: 15000 });
+    ok('42 canShare recusou: sem Compartilhar', (await page.locator('#av-compartilhar').count()) === 0);
+    ok('42 Baixar continua nos dois arquivos', (await linksArq(page)).length === 2);
+    ok('42 sem a frase de falha da busca', (await textoDe(page, '#aceite-envio')).indexOf('Não deu para preparar o compartilhamento') < 0);
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('43 busca do arquivo falha (404 ou 500): sem Compartilhar e com a frase; Baixar continua', async () => {
+    const frase = 'Não deu para preparar o compartilhamento. Baixe os arquivos.';
+    const { ctx, page } = await novaPagina(null, 1, mockCompartilhar(true));
+    page.__provocArq = 2; // um 404 e um 500 que o teste provoca, um em cada projeto
+    for (const [pid, status] of [['p43a', 404], ['p43b', 500]]) {
+      const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+      await fechaAPI(pid, arqs.map((a) => a.id), null);
+      await page.route(new RegExp('/arquivo/' + escRe(arqs[0].id) + '(\\?|$)'), (route) => route.fulfill({ status, body: 'sem arquivo' }));
+      await abreArquivos(page, pid);
+      await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+      await abreEnviar(page);
+      ok('43 resposta ' + status + ': a frase aparece e não há Compartilhar', (await tem(page, '#aceite-envio', frase, 15000)) && (await page.locator('#av-compartilhar').count()) === 0);
+      ok('43 resposta ' + status + ': Baixar continua nos dois arquivos', (await linksArq(page)).length === 2);
+      await fechaJanela(page);
+    }
+    await ctx.close();
+  });
+
+  caso('44 marcar como enviado: o servidor grava autor, número e nome; linha e histórico mudam; o segundo envio vira segundo registro', async () => {
+    const pid = 'p44';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    const r = await fechaAPI(pid, arqs.map((a) => a.id), null, [{ nome: 'Bruno Souza', vinculo: 'conjuge', telefone: '(11) 98888-7777' }]);
+    ok('44 pedido com duas pessoas fechado', r.s === 200, r.t);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    ok('44 antes de marcar, a linha diz "Ainda não foi marcado como enviado."', await tem(page, '#aceite-quadro', 'Ainda não foi marcado como enviado.'));
+    await abreEnviar(page);
+    ok('44 duas pessoas: uma bolinha por pessoa', (await page.locator('input[name=av-pessoa]').count()) === 2);
+    await page.check('input[name=av-pessoa][value="0"]');
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    let d = await esperaEnvios(pid, 1);
+    const e1 = (d.envios || [])[0] || {};
+    const cliente = (d.pessoas || [])[0] || {};
+    ok('44 servidor: um envio, com autor, canal, número e nome', (d.envios || []).length === 1 && e1.por === 'Computador do sistema' && e1.canal === 'comum' && e1.numero === '5511999990000' && e1.nome === cliente.nome, JSON.stringify(d.envios));
+    ok('44 a janela continua aberta', (await page.locator('#aceite-envio').count()) === 1);
+    const esperado1 = 'Enviado a ' + cliente.nome + ' em ' + dmy(e1.em) + ' às ' + hm(e1.em) + ', por Computador do sistema, para ' + fmtFone(e1.numero);
+    ok('44 janela: histórico do envio com nome, data, hora, autor e telefone', (await textoDe(page, '#av-envios')).indexOf(esperado1) >= 0, await textoDe(page, '#av-envios'));
+    // a janela cobre a lista de arquivos, onde fica o quadro: o quadro só se lê com a janela fechada e a lista reaberta
+    await fechaJanela(page);
+    await abreArquivos(page, pid);
+    const linhaQuadro1 = 'Pedido nº 1 enviado em ' + dm(e1.em) + ' às ' + hm(e1.em) + ', aguardando resposta.';
+    ok('44 quadro: "Pedido nº 1 enviado em DD/MM às HH:MM, aguardando resposta."', await tem(page, '#aceite-quadro', linhaQuadro1), await textoDe(page, '#aceite-quadro'));
+    ok('44 quadro: o histórico traz o envio', await tem(page, '#aceite-quadro', esperado1), await textoDe(page, '#aceite-quadro'));
+    await abreEnviar(page);
+    ok('44 depois do envio, o botão diz "Marcar outro envio"', (await textoDe(page, '#av-marcar')).indexOf('Marcar outro envio') >= 0, await textoDe(page, '#av-marcar'));
+    await page.check('input[name=av-pessoa][value="1"]');
+    await page.click('#av-marcar');
+    d = await esperaEnvios(pid, 2);
+    const e2 = (d.envios || [])[1] || {};
+    ok('44 segundo envio: segundo registro para Bruno, com o telefone', (d.envios || []).length === 2 && e2.numero === '5511988887777' && e2.nome === 'Bruno Souza' && e2.canal === 'comum' && e2.por === 'Computador do sistema', JSON.stringify(d.envios));
+    const esperado2 = 'Enviado a Bruno Souza em ' + dmy(e2.em) + ' às ' + hm(e2.em) + ', por Computador do sistema, para ' + fmtFone(e2.numero);
+    await esperaTexto(page, '#av-envios', esperado2, 10000); // a janela redesenha depois do 200
+    ok('44 janela: uma linha por envio', linhasEnvio(await textoDe(page, '#av-envios')) === 2, linhasEnvio(await textoDe(page, '#av-envios')));
+    ok('44 janela: mostra o segundo envio', (await textoDe(page, '#av-envios')).indexOf(esperado2) >= 0);
+    const linhaQuadro2 = 'Pedido nº 1 enviado em ' + dm(e2.em) + ' às ' + hm(e2.em) + ', aguardando resposta.';
+    await fechaJanela(page);
+    await abreArquivos(page, pid);
+    ok('44 quadro: a linha usa o envio mais recente', await tem(page, '#aceite-quadro', linhaQuadro2), await textoDe(page, '#aceite-quadro'));
+    ok('44 quadro: o histórico traz os dois envios', (await tem(page, '#aceite-quadro', esperado1)) && (await tem(page, '#aceite-quadro', esperado2)), await textoDe(page, '#aceite-quadro'));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('45 resposta perdida ao marcar: o clique seguinte manda a mesma chave e o servidor não grava duas vezes', async () => {
+    const pid = 'p45';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    // o primeiro envio chega ao servidor, mas a resposta se perde no caminho
+    const chaves = [];
+    let perdas = 1;
+    await page.route('**/api/aceite/enviado', async (route) => {
+      chaves.push(route.request().postDataJSON().chave);
+      if (perdas > 0) { perdas--; await route.fetch(); return route.abort('failed'); }
+      return route.continue();
+    });
+    await page.click('#av-marcar');
+    ok('45 sem resposta: aviso "não grava duas vezes"', await tem(page, '#av-erro', SEM_RESPOSTA_GRAVA, 10000), await textoDe(page, '#av-erro'));
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    const d = await esperaEnvios(pid, 1);
+    ok('45 mesma chave nos dois cliques', chaves.length === 2 && chaves[0] === chaves[1], JSON.stringify(chaves));
+    ok('45 um envio só no servidor', (d.envios || []).length === 1, JSON.stringify(d.envios));
+    ok('45 janela: uma linha de envio', linhasEnvio(await textoDe(page, '#av-envios')) === 1, linhasEnvio(await textoDe(page, '#av-envios')));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('46 pedido cancelado ou respondido por outra pessoa com a janela aberta: aviso no alto e botões desligados', async () => {
+    const { ctx, page } = await novaPagina(null, 1, mockCompartilhar(true));
+    for (const [pid, acao, rotulo] of [['p46a', 'cancelar', 'cancelado'], ['p46b', 'responder', 'o cliente aprovou']]) {
+      const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+      await fechaAPI(pid, arqs.map((a) => a.id), null);
+      await abreArquivos(page, pid);
+      await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+      await page.evaluate(() => { window.__podeChamadas = 0; }); // esta janela precisa perguntar o canShare por conta própria
+      await abreEnviar(page);
+      await page.waitForFunction(() => window.__podeChamadas >= 1, null, { timeout: 15000 });
+      const d = (await pedidosDe(pid))[0] || {};
+      // a outra pessoa age pela API, com a janela aberta
+      const rr = acao === 'cancelar'
+        ? await rede('POST', '/api/aceite/cancelar', { chave: chave(), id: d.id, v: d.v, motivo: 'Cliente desistiu do projeto' })
+        : await respondeAPI(d, 'aprovado');
+      ok('46 ' + rotulo + ': a outra pessoa agiu pela API', rr.s === 200, rr.t);
+      ok('46 ' + rotulo + ': aviso no alto da janela', await tem(page, '#av-aviso', rotulo, 15000), await textoDe(page, '#av-aviso'));
+      ok('46 ' + rotulo + ': Compartilhar desligado', (await page.locator('#av-compartilhar').count()) === 1 && (await desligado(page, '#av-compartilhar')));
+      ok('46 ' + rotulo + ': Abrir WhatsApp desligado', await desligado(page, '#av-wa'));
+      ok('46 ' + rotulo + ': Marcar como enviado desligado', await desligado(page, '#av-marcar'));
+      await fechaJanela(page);
+    }
+    await ctx.close();
+  });
+
+  caso('47 cliente sem telefone: aviso, WhatsApp sem número e Marcar funciona; o histórico diz sem telefone', async () => {
+    const pid = 'p47';
+    const arqs = await criaProjeto(pid, 'c2', ['sala.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina(null, 1, semCompartilhar);
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    const d = (await pedidosDe(pid))[0] || {};
+    ok('47 aviso: sem telefone no pedido', await tem(page, '#aceite-envio', 'Sem telefone no pedido. O WhatsApp abre e você escolhe o contato.'));
+    const wa = await page.evaluate(() => { const e = document.querySelector('#av-wa'); return e ? e.getAttribute('href') || '' : null; });
+    ok('47 Abrir WhatsApp sem número: wa.me/?text=', wa !== null && wa.indexOf('https://wa.me/?text=') === 0, wa && wa.slice(0, 60));
+    const textoWa = wa && wa.indexOf('?text=') >= 0 ? decodeURIComponent(wa.slice(wa.indexOf('?text=') + 6)) : null;
+    ok('47 texto do WhatsApp igual ao pedido.texto do servidor', !!d.texto && textoWa === d.texto);
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    const e1 = ((await esperaEnvios(pid, 1)).envios || [])[0] || {};
+    const cliente = ((d.pessoas || [])[0]) || {};
+    ok('47 servidor: envio sem número, com o nome do cliente', e1.numero === '' && e1.nome === cliente.nome, JSON.stringify(e1));
+    const hist = await textoDe(page, '#av-envios');
+    ok('47 histórico: "Enviado a ..." com "sem telefone"', hist.indexOf('Enviado a ' + cliente.nome + ' em ') >= 0 && hist.indexOf('sem telefone') >= 0, hist);
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('48 390 e 1280 px sem rolagem lateral; foco dentro da janela; nome do projeto com HTML aparece como texto', async () => {
+    const NOME = '<i>Sala</i> & <img src=x> Cia';
+    for (const largura of [390, 1280]) {
+      let ctx = null;
+      try {
+        const pid = 'p48' + largura;
+        const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+        const gravado = await rede('POST', '/api/op', { coll: 'projetos', id: pid, op: 'set', data: { nome: NOME, clienteId: 'c1', valor: 18500, status: 'orcamento', arquivos: arqs } });
+        ok(largura + ' px: projeto com HTML no nome gravado', gravado.s === 200, gravado.t);
+        await fechaAPI(pid, arqs.map((a) => a.id), null);
+        const pag = await novaPagina({ width: largura, height: 844 }, CAPT ? 2 : 1, semCompartilhar);
+        ctx = pag.ctx;
+        const page = pag.page;
+        await abreArquivos(page, pid);
+        await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+        await abreEnviar(page);
+        ok(largura + ' px: janela sem rolagem lateral', await semRolagem(page, '#aceite-envio'));
+        await captura(page.locator('#aceite-envio'), 'enviar-' + largura + '.png');
+        ok(largura + ' px: foco dentro da janela ao abrir', await focoDentro(page, '#aceite-envio'));
+        const txt = await textoDe(page, '#aceite-envio');
+        ok(largura + ' px: o nome do projeto aparece como texto, sem virar elemento', txt.indexOf('<i>Sala</i>') >= 0 && txt.indexOf('<img src=x>') >= 0, txt.slice(0, 200));
+        ok(largura + ' px: sem travessão na janela', txt.indexOf('—') < 0 && txt.indexOf('–') < 0);
+      } catch (e) {
+        ok(largura + ' px (execução)', false, e && e.message ? e.message.split('\n')[0] : e);
+      } finally {
+        if (ctx) await ctx.close().catch(() => {});
+      }
+    }
+  });
+
+  caso('49 sem conexão: Marcar desligado com a frase de sempre; Copiar continua; volta e religa', async () => {
+    const pid = 'p49';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    await ctx.setOffline(true);
+    await page.waitForFunction(() => window.KlNet.online() === false, null, { timeout: 10000 });
+    ok('49 frase de sem conexão na janela', await tem(page, '#aceite-envio', SEM_CONEXAO, 8000));
+    ok('49 Marcar como enviado desligado', await desligado(page, '#av-marcar'));
+    ok('49 Copiar continua ligado', !(await desligado(page, '#av-copiar')));
+    await ctx.setOffline(false);
+    await page.waitForFunction(() => window.KlNet.online() === true, null, { timeout: 10000 });
+    await page.waitForFunction(() => { const e = document.querySelector('#aceite-envio'); return !!e && e.textContent.indexOf('Sem conexão com o servidor') < 0; }, null, { timeout: 10000 });
+    ok('49 volta: Marcar como enviado ligado de novo', !(await desligado(page, '#av-marcar')));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('50 dblclick em Marcar: 1 envio no servidor; um clique logo depois do 200 não grava outro', async () => {
+    const pid = 'p50';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    await page.dblclick('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    ok('50 logo depois do 200, Marcar fica desligado (pausa)', await desligado(page, '#av-marcar'));
+    // um clique a mais depois do 200: com a pausa o botão não responde (botão desligado não dispara o clique)
+    await page.evaluate(() => { const b = document.querySelector('#av-marcar'); if (b) b.click(); });
+    await esperaLiga(page, '#av-marcar');
+    const d = await esperaEnvios(pid, 1);
+    ok('50 servidor: 1 envio só', (d.envios || []).length === 1, JSON.stringify(d.envios).slice(0, 200));
+    ok('50 a tela mandou 1 pedido só', reqsAceite(page, 'enviado') === 1, reqsAceite(page, 'enviado'));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('51 item 2 inteiro: resposta perdida, sincroniza, clica: "já estava anotado", 1 envio; clica de novo: 2 envios', async () => {
+    const pid = 'p51';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    const chaves = [];
+    let perdas = 1;
+    await page.route('**/api/aceite/enviado', async (route) => {
+      chaves.push(route.request().postDataJSON().chave);
+      if (perdas > 0) { perdas--; await route.fetch(); return route.abort('failed'); } // o servidor grava, a resposta se perde
+      return route.continue();
+    });
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    await page.click('#av-marcar');
+    ok('51 resposta perdida: aviso "não grava duas vezes"', await tem(page, '#av-erro', SEM_RESPOSTA_GRAVA, 10000), await textoDe(page, '#av-erro'));
+    // a sincronização traz o envio que o servidor gravou
+    ok('51 a sincronização mostra o envio', await tem(page, '#av-envios', 'Enviado a ', 15000), await textoDe(page, '#av-envios'));
+    ok('51 com o envio visto, o erro vira "Há um envio novo na lista. Confira se é o seu."', await tem(page, '#av-erro', 'Há um envio novo na lista. Confira se é o seu.', 10000), await textoDe(page, '#av-erro'));
+    // clique com a chave velha: o servidor devolve a resposta guardada, nada novo é gravado e a tela não diz "Envio anotado."
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Este envio já estava anotado. Se mandou de novo, marque outra vez.');
+    ok('51 a chave é a mesma da resposta perdida', chaves.length === 2 && chaves[0] === chaves[1], JSON.stringify(chaves));
+    const L1 = await pedidosDe(pid);
+    ok('51 um envio só no servidor', ((L1[0] || {}).envios || []).length === 1, JSON.stringify((L1[0] || {}).envios).slice(0, 200));
+    ok('51 o clique do "já estava anotado" não diz "Envio anotado."', (await textoDe(page, '#toast')).indexOf('Envio anotado.') < 0, await textoDe(page, '#toast'));
+    // a chave foi zerada: o clique seguinte é um envio novo
+    await esperaLiga(page, '#av-marcar');
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    const L2 = await esperaEnvios(pid, 2);
+    ok('51 clica de novo: 2 envios', (L2.envios || []).length === 2, JSON.stringify(L2.envios).slice(0, 200));
+    ok('51 o clique de novo usa chave nova', chaves.length === 3 && chaves[2] !== chaves[1], JSON.stringify(chaves));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('52 klAlteracaoPendente(): verdadeiro durante o envio e depois de resposta perdida; falso com a janela parada', async () => {
+    const pid = 'p52';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    const pendente = () => page.evaluate(() => window.klAlteracaoPendente());
+    ok('52 janela parada: falso', (await pendente()) === false);
+    // a primeira tentativa fica presa e depois se perde (o servidor não recebe); a segunda passa
+    const segura = portao();
+    let n = 0;
+    await page.route('**/api/aceite/enviado', async (route) => {
+      if (n++ === 0) { await segura.promessa; return route.abort('failed'); }
+      return route.continue();
+    });
+    await page.click('#av-marcar');
+    ok('52 com o envio em curso: verdadeiro', (await esperaReq(page, '/api/aceite/enviado')) && (await pendente()) === true);
+    segura.solta();
+    ok('52 depois da resposta perdida: verdadeiro', (await tem(page, '#av-erro', SEM_RESPOSTA_GRAVA, 10000)) && (await pendente()) === true, await textoDe(page, '#av-erro'));
+    await esperaLiga(page, '#av-marcar');
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    ok('52 depois do envio confirmado: falso', (await pendente()) === false);
+    const L = await pedidosDe(pid);
+    ok('52 uma gravação só', ((L[0] || {}).envios || []).length === 1, JSON.stringify((L[0] || {}).envios).slice(0, 200));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('53 409 real: segura /api/changes, cancela pela API, clica Marcar: mensagem e botão desligado', async () => {
+    const pid = 'p53';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    // a sincronização fica presa: a tela não sabe que o pedido foi cancelado
+    const segura = portao();
+    await page.route('**/api/changes**', async (route) => { await segura.promessa; await route.continue(); });
+    const d = (await pedidosDe(pid))[0] || {};
+    const rc = await rede('POST', '/api/aceite/cancelar', { chave: chave(), id: d.id, v: d.v, motivo: 'Cliente desistiu do projeto' });
+    ok('53 cancelado pela API', rc.s === 200, rc.t);
+    await page.click('#av-marcar');
+    ok('53 409: a mensagem do servidor aparece na janela', await tem(page, '#av-erro', 'Este pedido não está mais aberto.', 10000), await textoDe(page, '#av-erro'));
+    ok('53 409: Marcar fica desligado', await desligado(page, '#av-marcar'));
+    ok('53 a resposta do envio teve status 409', page.__resp.some(([u, s]) => u.indexOf('/api/aceite/enviado') >= 0 && s === 409), JSON.stringify(page.__resp.filter(([u]) => u.indexOf('/api/aceite/enviado') >= 0)));
+    const L = await pedidosDe(pid);
+    ok('53 uma tentativa só e nada gravado', reqsAceite(page, 'enviado') === 1 && ((L[0] || {}).envios || []).length === 0, reqsAceite(page, 'enviado'));
+    segura.solta();
+    ok('53 a sincronização traz o cancelamento', await tem(page, '#av-aviso', 'cancelado', 15000), await textoDe(page, '#av-aviso'));
+    ok('53 Marcar segue desligado depois do cancelamento', await desligado(page, '#av-marcar'));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('54 envio preso, Esc, abrir a janela de outro pedido, soltar: a nova continua viva e com os dados dela', async () => {
+    const pa = 'p54a', pb = 'p54b';
+    const arqsA = await criaProjeto(pa, 'c1', ['sala.png']);
+    await fechaAPI(pa, arqsA.map((a) => a.id), null);
+    const arqsB = await criaProjeto(pb, 'c2', ['cozinha.png']);
+    await fechaAPI(pb, arqsB.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pa);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    // o envio do pedido A fica preso até o teste soltar
+    const preso = portao();
+    await page.route('**/api/aceite/enviado', async (route) => { await preso.promessa; await route.continue(); });
+    await page.click('#av-marcar');
+    ok('54 envio do pedido A em curso', await esperaReq(page, '/api/aceite/enviado'));
+    await fechaJanela(page);
+    ok('54 Esc fechou a janela de A com o envio preso', (await page.locator('#aceite-envio').count()) === 0);
+    await abreArquivos(page, pb);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    ok('54 janela de B: arquivos de B', (await linksArq(page)).map((x) => x.download).join(',') === 'cozinha.png', JSON.stringify(await linksArq(page)));
+    ok('54 janela de B: sem envio de A', (await textoDe(page, '#av-envios')).indexOf('Nenhum envio anotado ainda.') >= 0, await textoDe(page, '#av-envios'));
+    preso.solta();
+    const dA = await esperaEnvios(pa, 1);
+    ok('54 A gravou o envio', (dA.envios || []).length === 1, JSON.stringify(dA.envios).slice(0, 200));
+    await esperaToast(page, 'Envio anotado.');
+    ok('54 a janela de B segue aberta', (await page.locator('#aceite-envio').count()) === 1);
+    ok('54 B segue com o nome do projeto dela', (await textoDe(page, '#aceite-envio')).indexOf('Projeto p54b') >= 0);
+    const dB = (await pedidosDe(pb))[0] || {};
+    const texB = await page.evaluate(() => { const t = document.querySelector('#av-texto'); return t ? t.value : null; });
+    ok('54 a mensagem da janela é a do pedido de B', !!dB.texto && texB === dB.texto, String(texB).slice(0, 120));
+    ok('54 Marcar de B segue ligado', !(await desligado(page, '#av-marcar')));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('55 texto acima de LISTA_LINK_MAX: não navega, copia e avisa', async () => {
+    const pid = 'p55';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    // o servidor não guarda um texto tão grande (a observação tem até 300 letras): a tela recebe o pedido com um texto longo
+    const GRANDE = 'Mensagem longa de teste. '.repeat(200);
+    const trocaTexto = (j) => {
+      const c = (j.cols || {}).aceitesCliente || {};
+      Object.keys(c).forEach((k) => { if (c[k]) c[k].texto = GRANDE; });
+      (j.ops || []).forEach((o) => { if (o && o.coll === 'aceitesCliente' && o.doc) o.doc.texto = GRANDE; });
+      return j;
+    };
+    const comTextoGrande = async (route) => {
+      const r = await route.fetch();
+      const j = await r.json().catch(() => null);
+      if (!j) return route.fulfill({ response: r });
+      return route.fulfill({ status: r.status(), contentType: 'application/json', json: trocaTexto(j) });
+    };
+    const preparo = async (page) => {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:' + PORTA });
+      await page.route('**/api/all', comTextoGrande);
+      await page.route('**/api/changes**', comTextoGrande);
+    };
+    const { ctx, page } = await novaPagina(null, 1, preparo);
+    const abertas = [];
+    ctx.on('page', (p) => abertas.push(p));
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    const texto = await page.evaluate(() => { const t = document.querySelector('#av-texto'); return t ? t.value : null; });
+    ok('55 a janela recebeu o texto longo', texto === GRANDE, String(texto).length);
+    await page.click('#av-wa');
+    await esperaToast(page, 'A mensagem é grande demais para o link. Foi copiada: cole na conversa.');
+    ok('55 não abriu outra aba do WhatsApp', abertas.length === 0, abertas.length);
+    const copiado = await esperaArea(page, GRANDE);
+    ok('55 a área de transferência recebeu o texto inteiro', copiado === GRANDE, copiado ? copiado.length : copiado);
+    ok('55 a janela segue aberta', (await page.locator('#aceite-envio').count()) === 1);
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('56 segundo toque em Compartilhar com o primeiro aberto: share chamado uma vez, sem toast', async () => {
+    const pid = 'p56';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    // o share fica pendente até o teste soltar (para o segundo toque cair com o primeiro ainda aberto)
+    const preparo = async (pg) => {
+      await mockCompartilhar(true)(pg);
+      await pg.addInitScript(() => {
+        Object.defineProperty(navigator, 'share', { configurable: true, value: function (d) {
+          window.__share.push({ clique: !!window.event && window.event.type === 'click', arquivos: ((d && d.files) || []).map((f) => ({ nome: f.name })) });
+          return new Promise((res) => { window.__soltaShare = () => { res(); window.__shareFim++; }; });
+        } });
+      });
+    };
+    const { ctx, page } = await novaPagina(null, 1, preparo);
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    await page.waitForFunction(() => { const b = document.querySelector('#av-compartilhar'); return !!b && !b.disabled; }, null, { timeout: 15000 });
+    await page.click('#av-compartilhar');
+    await page.waitForFunction(() => window.__share.length >= 1, null, { timeout: 10000 });
+    // segundo toque: o botão pode estar desligado; o clique por script só chega se estiver ligado
+    await page.evaluate(() => { const b = document.querySelector('#av-compartilhar'); if (b) b.click(); });
+    const n = await page.evaluate(() => window.__share.length);
+    ok('56 share chamado uma vez, com o primeiro toque ainda aberto', n === 1, n);
+    ok('56 segundo toque sem toast de erro', (await textoDe(page, '#toast')).indexOf('Não deu para compartilhar') < 0, await textoDe(page, '#toast'));
+    // o primeiro termina: a trava solta e o botão volta a compartilhar
+    await page.evaluate(() => window.__soltaShare());
+    await page.waitForFunction(() => window.__shareFim >= 1, null, { timeout: 10000 });
+    await esperaLiga(page, '#av-compartilhar');
+    await page.click('#av-compartilhar');
+    await page.waitForFunction(() => window.__share.length >= 2, null, { timeout: 10000 });
+    ok('56 depois de soltar, o botão compartilha de novo', (await page.evaluate(() => window.__share.length)) === 2);
+    await page.evaluate(() => window.__soltaShare());
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('57 401 na segunda tentativa mantém a chave: a terceira manda a mesma', async () => {
+    const pid = 'p57';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    const chaves = [];
+    await page.route('**/api/aceite/enviado', async (route) => {
+      chaves.push(route.request().postDataJSON().chave);
+      const n = chaves.length;
+      if (n === 1) return route.abort('failed'); // a primeira não chega ao servidor
+      if (n === 2) { page.__provocados = 1; return route.fulfill({ status: 401, contentType: 'application/json', json: { erro: 'chave' } }); } // 401 provocado pelo teste
+      return route.continue();
+    });
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    await page.click('#av-marcar');
+    ok('57 primeira tentativa perdida: aviso "não grava duas vezes"', await tem(page, '#av-erro', SEM_RESPOSTA_GRAVA, 10000), await textoDe(page, '#av-erro'));
+    const r401 = page.waitForResponse((r) => r.url().indexOf('/api/aceite/enviado') >= 0 && r.status() === 401, { timeout: 15000 });
+    await page.click('#av-marcar');
+    await r401;
+    await esperaLiga(page, '#av-marcar');
+    ok('57 401: a janela segue aberta com uma mensagem', (await page.locator('#aceite-envio').count()) === 1 && (await textoDe(page, '#av-erro')).trim() !== '', await textoDe(page, '#av-erro'));
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    ok('57 as três tentativas usam a mesma chave', chaves.length === 3 && chaves[0] === chaves[1] && chaves[1] === chaves[2], JSON.stringify(chaves));
+    const L = await pedidosDe(pid);
+    ok('57 servidor: um envio só', ((L[0] || {}).envios || []).length === 1, JSON.stringify((L[0] || {}).envios).slice(0, 200));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('58 Voltar aos arquivos mostra o quadro; Esc continua fechando a janela Enviar', async () => {
+    const pid = 'p58';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    const volta = page.locator('#aceite-envio').getByRole('button', { name: 'Voltar aos arquivos', exact: true });
+    ok('58 janela Enviar: botão "Voltar aos arquivos"', (await volta.count()) === 1);
+    ok('58 janela Enviar: sem o "Fechar" antigo', (await page.locator('#aceite-envio [data-action="close-modal"]').count()) === 0);
+    await volta.click();
+    await page.waitForSelector(`#aceite-quadro[data-p="${pid}"]`, { timeout: 15000 });
+    ok('58 voltou: o quadro do projeto aparece', await tem(page, '#aceite-quadro', 'Pedido nº 1 aguardando'), await textoDe(page, '#aceite-quadro'));
+    ok('58 voltou: a janela Enviar saiu', (await page.locator('#aceite-envio').count()) === 0);
+    await abreEnviar(page);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#aceite-envio'), null, { timeout: 5000 });
+    ok('58 Esc continua fechando a janela Enviar', (await page.locator('#aceite-envio').count()) === 0);
+    await ctx.close();
+  });
+
+  caso('48b 390 px: nome de 100 caracteres com "_" e duas pessoas: as janelas não passam da tela', async () => {
+    const NOME = Array.from({ length: 100 }, (_, i) => (i % 5 === 4 ? '_' : 'M')).join('');
+    // arquivo com nome de 100 letras, com "_", mais .png (o servidor aceita até 120 caracteres)
+    const NOME_ARQ = Array.from({ length: 100 }, (_, i) => (i % 5 === 4 ? '_' : 'A')).join('') + '.png';
+    const pid = 'p48b';
+    // a janela inteira (#modal .modal) tem de existir e não ter rolagem lateral; a etapa também não pode ter
+    const janelaSemRolagem = async (page, sel) => (await page.evaluate(() => !!document.querySelector('#modal .modal'))) && (await semRolagem(page, sel)) && (await semRolagem(page, '#modal .modal'));
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png', NOME_ARQ]);
+    const gravado = await rede('POST', '/api/op', { coll: 'projetos', id: pid, op: 'set', data: { nome: NOME, clienteId: 'c1', valor: 18500, status: 'orcamento', arquivos: arqs } });
+    ok('48b projeto com o nome de 100 caracteres gravado', gravado.s === 200, gravado.t);
+    // duas pessoas na janela: o cliente e uma pessoa extra (o servidor põe o cliente sozinho)
+    const fechou = await fechaAPI(pid, arqs.map((a) => a.id), null, [{ nome: 'Bruno Souza', vinculo: 'conjuge', telefone: '(11) 98888-7777' }]);
+    ok('48b pedido com duas pessoas fechado', fechou.s === 200, fechou.t);
+    const { ctx, page } = await novaPagina({ width: 390, height: 844 }, 1, semCompartilhar);
+    try {
+      await abreArquivos(page, pid);
+      await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+      ok('48b quadro sem rolagem lateral (janela inteira inclusive)', await janelaSemRolagem(page, '#aceite-quadro'));
+      await abrePedir(page);
+      ok('48b janela Pedir sem rolagem lateral (janela inteira inclusive)', await janelaSemRolagem(page, '#aceite-janela'));
+      ok('48b janela Pedir: o arquivo de nome longo aparece na lista', (await textoDe(page, '#aceite-janela')).indexOf(NOME_ARQ) >= 0);
+      await fechaJanela(page);
+      await abreArquivos(page, pid);
+      await botaoQuadro(page, 'Registrar resposta').click();
+      await page.waitForSelector('#aceite-resposta [data-passo=resposta]');
+      ok('48b janela Registrar resposta sem rolagem lateral (janela inteira inclusive)', await janelaSemRolagem(page, '#aceite-resposta'));
+      await fechaJanela(page);
+      await abreArquivos(page, pid);
+      await botaoQuadro(page, 'Cancelar pedido').click();
+      await page.waitForSelector('#aceite-motivo [data-passo=motivo]');
+      ok('48b janela Cancelar sem rolagem lateral (janela inteira inclusive)', await janelaSemRolagem(page, '#aceite-motivo'));
+      await fechaJanela(page);
+      await abreArquivos(page, pid);
+      await abreEnviar(page);
+      ok('48b janela Enviar sem rolagem lateral (janela inteira inclusive)', await janelaSemRolagem(page, '#aceite-envio'));
+      ok('48b janela Enviar: uma bolinha por pessoa', (await page.locator('input[name=av-pessoa]').count()) === 2);
+      ok('48b janela Enviar: o nome inteiro, como texto', (await textoDe(page, '#aceite-envio')).indexOf(NOME) >= 0);
+      ok('48b janela Enviar: o arquivo de nome longo aparece na lista', (await textoDe(page, '#aceite-envio')).indexOf(NOME_ARQ) >= 0);
+      await captura(page.locator('#aceite-envio'), 'enviar-nome-longo.png');
+      await fechaJanela(page);
+    } catch (e) {
+      ok('48b (execução)', false, e && e.message ? e.message.split('\n')[0] : e);
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  });
+
+  caso('59 390 x 640: com a janela rolada até o fim, Marcar não volta ao alto e o envio aparece; 409 real mostra o aviso na parte de baixo', async () => {
+    const vp = { width: 390, height: 640 };
+    // a posição de rolagem da janela inteira (#modal .modal); naJanela: o elemento cruza a área visível dela
+    const rolagem = (page) => page.evaluate(() => { const m = document.querySelector('#modal .modal'); return m ? m.scrollTop : -1; });
+    const rolaFim = (page) => page.evaluate(() => { const m = document.querySelector('#modal .modal'); if (m) m.scrollTop = m.scrollHeight; return m ? m.scrollTop : -1; });
+    const naJanela = (page, sel) => page.evaluate((s) => {
+      const e = document.querySelector(s), m = document.querySelector('#modal .modal');
+      if (!e || !m) return false;
+      const a = e.getBoundingClientRect(), b = m.getBoundingClientRect();
+      return a.height > 0 && a.bottom > b.top && a.top < b.bottom;
+    }, sel);
+    // parte A: Marcar com 200, com a janela rolada até o fim
+    const pid = 'p59a';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina(vp, 1, semCompartilhar);
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    ok('59 a janela de 640 px tem o que rolar', await page.evaluate(() => { const m = document.querySelector('#modal .modal'); return !!m && m.scrollHeight > m.clientHeight + 40; }));
+    await rolaFim(page);
+    const antes = await rolagem(page);
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Envio anotado.');
+    const d = await esperaEnvios(pid, 1);
+    ok('59 um envio no servidor', (d.envios || []).length === 1, JSON.stringify(d.envios).slice(0, 200));
+    const depois = await rolagem(page);
+    ok('59 a rolagem não volta ao alto depois do 200', depois > 0 && depois >= antes - 4, antes + ' → ' + depois);
+    ok('59 #av-envios com o envio, visível na janela depois do 200', (await tem(page, '#av-envios', 'Enviado a ', 10000)) && (await naJanela(page, '#av-envios')), await textoDe(page, '#av-envios'));
+    await fechaJanela(page);
+    // parte B: pedido cancelado pela API com a sincronização presa: Marcar dá 409 real, com a janela rolada até o fim
+    const pid2 = 'p59b';
+    const arqs2 = await criaProjeto(pid2, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid2, arqs2.map((a) => a.id), null);
+    await abreArquivos(page, pid2);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    const segura = portao();
+    await page.route('**/api/changes**', async (route) => { await segura.promessa; await route.continue().catch(() => {}); });
+    const d2 = (await pedidosDe(pid2))[0] || {};
+    const rc = await rede('POST', '/api/aceite/cancelar', { chave: chave(), id: d2.id, v: d2.v, motivo: 'Cliente desistiu do projeto' });
+    ok('59 cancelado pela API', rc.s === 200, rc.t);
+    await rolaFim(page);
+    await page.click('#av-marcar');
+    ok('59 409: o aviso do servidor aparece e fica visível na parte de baixo', (await tem(page, '#av-erro', 'Este pedido não está mais aberto.', 10000)) && (await naJanela(page, '#av-erro')), await textoDe(page, '#av-erro'));
+    ok('59 409: a resposta do envio teve status 409', page.__resp.some(([u, s]) => u.indexOf('/api/aceite/enviado') >= 0 && s === 409));
+    segura.solta();
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('60 resposta cortada depois de a sincronização trazer o envio: "Há um envio novo na lista", sem "Sem resposta"; o clique seguinte não grava de novo', async () => {
+    const pid = 'p60';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    const { ctx, page } = await novaPagina();
+    // o envio do pedido deste teste aparece na sincronização (/api/changes); o teste só conta esse, não os de outros casos
+    const sincronizou = portao();
+    const temEnvioDoPedido = (j) => {
+      const envioDo = (dd) => !!dd && dd.projetoId === pid && (dd.envios || []).length > 0;
+      return !!j && ((j.ops || []).some((o) => !!o && o.coll === 'aceitesCliente' && envioDo(o.doc)) || Object.values((j.cols || {}).aceitesCliente || {}).some(envioDo));
+    };
+    let viu = false;
+    await page.route('**/api/changes**', async (route) => {
+      const r = await route.fetch();
+      const corpo = await r.body();
+      let j = null; try { j = JSON.parse(corpo.toString('utf8')); } catch (e) { j = null; }
+      await route.fulfill({ response: r, body: corpo });
+      if (!viu && temEnvioDoPedido(j)) { viu = true; sincronizou.solta(); }
+    });
+    // a primeira resposta é cortada só depois de a página ter recebido o envio gravado pelo servidor
+    const chaves = [];
+    let perdas = 1;
+    await page.route('**/api/aceite/enviado', async (route) => {
+      chaves.push(route.request().postDataJSON().chave);
+      if (perdas > 0) {
+        perdas--;
+        await route.fetch(); // o servidor grava
+        await Promise.race([sincronizou.promessa, sleep(15000)]);
+        return route.abort('failed');
+      }
+      return route.continue();
+    });
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    await page.click('#av-marcar');
+    ok('60 aviso "Há um envio novo na lista. Confira se é o seu."', await tem(page, '#av-erro', 'Há um envio novo na lista. Confira se é o seu.', 15000), await textoDe(page, '#av-erro'));
+    ok('60 a sincronização trouxe o envio antes de a resposta cair', viu);
+    ok('60 sem "Sem resposta do servidor"', (await textoDe(page, '#av-erro')).indexOf('Sem resposta do servidor') < 0, await textoDe(page, '#av-erro'));
+    ok('60 o envio aparece na lista', await tem(page, '#av-envios', 'Enviado a ', 5000), await textoDe(page, '#av-envios'));
+    // clique seguinte: a mesma chave, o servidor devolve o que já gravou e não grava outro
+    await esperaLiga(page, '#av-marcar');
+    await page.click('#av-marcar');
+    await esperaToast(page, 'Este envio já estava anotado. Se mandou de novo, marque outra vez.');
+    ok('60 mesma chave nos dois cliques', chaves.length === 2 && chaves[0] === chaves[1], JSON.stringify(chaves));
+    const L = await pedidosDe(pid);
+    ok('60 um envio só no servidor', ((L[0] || {}).envios || []).length === 1, JSON.stringify((L[0] || {}).envios).slice(0, 200));
+    await fechaJanela(page);
+    await ctx.close();
+  });
+
+  caso('61 Esc com a busca dos arquivos em curso: a busca é cancelada (requestfailed em /arquivo/) e a janela fecha', async () => {
+    const pid = 'p61';
+    const arqs = await criaProjeto(pid, 'c1', ['sala.png', 'cozinha.png']);
+    await fechaAPI(pid, arqs.map((a) => a.id), null);
+    // a busca dos arquivos fica presa até o fim do teste
+    const segura = portao();
+    const { ctx, page } = await novaPagina({ width: 390, height: 844 }, 1, async (p) => {
+      await mockCompartilhar(true)(p);
+      await p.route('**/arquivo/**', async (route) => { await segura.promessa; await route.continue().catch(() => {}); });
+    });
+    const cancelados = [];
+    page.on('requestfailed', (r) => { if (r.url().indexOf('/arquivo/') >= 0) cancelados.push(r.failure() ? r.failure().errorText : 'sem motivo'); });
+    await abreArquivos(page, pid);
+    await esperaTexto(page, '#aceite-quadro', 'Pedido nº 1 aguardando');
+    await abreEnviar(page);
+    ok('61 a busca dos arquivos começou', await esperaReq(page, '/arquivo/'));
+    ok('61 enquanto a busca corre, Compartilhar fica desligado', await desligado(page, '#av-compartilhar'));
+    await fechaJanela(page);
+    for (let i = 0; i < 50 && cancelados.length === 0; i++) await sleep(100);
+    ok('61 Esc cancelou a busca: requestfailed em /arquivo/', cancelados.length > 0, JSON.stringify(cancelados));
+    ok('61 a janela Enviar fechou', await page.evaluate(() => { const m = document.querySelector('#modal'); return !m || m.innerHTML === ''; }));
+    segura.solta();
     await ctx.close();
   });
 }

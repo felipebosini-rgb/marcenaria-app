@@ -187,8 +187,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .cards{display:flex;flex-direction:column;gap:8px}
 .pcard{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .pcard h3{font-size:18px;line-height:1.2;font-weight:500}
-.pcard h3 button{background:none;border:0;padding:0;text-align:left;cursor:pointer;font:inherit;letter-spacing:inherit}
+.pcard h3 button{background:none;border:0;padding:0;text-align:left;cursor:pointer;font:inherit;letter-spacing:inherit;overflow-wrap:anywhere;min-width:0}
 .pcard h3 button:hover{text-decoration:underline}
+.pcard .link{overflow-wrap:anywhere;min-width:0}
 .kv{display:flex;justify-content:space-between;gap:10px;font-size:13.5px}
 .kv span{color:var(--ink-2)}
 .kv b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
@@ -224,7 +225,7 @@ dl.info{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16p
 dl.info dt{color:var(--ink-2)} dl.info dd{margin:0;overflow-wrap:anywhere}
 .item{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:8px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .item-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap}
-.item-top b.t{font-family:var(--font-display);font-size:18px;font-weight:500}
+.item-top b.t{font-family:var(--font-display);font-size:18px;font-weight:500;overflow-wrap:anywhere;min-width:0}
 .item p{margin:0;overflow-wrap:anywhere}
 ol.visitas{margin:2px 0 0;padding:0 0 0 18px;font-size:14px}
 ol.visitas li{margin-bottom:2px}
@@ -236,7 +237,8 @@ ol.visitas li{margin-bottom:2px}
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 .modal{width:min(580px,100%);max-height:100%;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px}
 .modal h2{font-size:24px;margin-bottom:4px;font-weight:500}
-.modal .lead{margin:0 0 12px;color:var(--ink-2);font-size:14px}
+.modal .lead{margin:0 0 12px;color:var(--ink-2);font-size:14px;overflow-wrap:anywhere}
+.modal .pl-t{overflow-wrap:anywhere}
 .fld{display:flex;flex-direction:column;gap:4px;margin-bottom:12px;min-width:0}
 .fld label{font-size:13px;font-weight:600;letter-spacing:.03em;color:var(--ink-2)}
 .hint{font-size:12.5px;color:var(--ink-2)}
@@ -511,6 +513,8 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 /* aprovação do cliente: a caixa fica à esquerda do texto, sem encolher, e a linha tem alvo de toque de 40 px */
 .pl.aceite-pl{min-height:40px}
 .pl.aceite-pl > input{flex:0 0 auto;width:18px;height:18px;margin:0;accent-color:var(--accent)}
+/* nome comprido (sem espaço, com _) não estoura a janela de 390 px */
+#aceite-quadro,#aceite-janela,#aceite-resposta,#aceite-motivo,#aceite-envio{overflow-wrap:anywhere}
 .sched{font-size:13.5px}
 /* computador: a ficha do cliente fica ao lado da lista, sem cobrir a tela */
 @media (min-width:1100px){
@@ -1077,7 +1081,7 @@ function openModal(html){
   if(f&&!(window.matchMedia&&matchMedia('(pointer:coarse)').matches))f.focus();
   S.modalFoto=modalCampos();
 }
-function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;if($('#folha-lista'))listaFolhaSai();lockScroll()}
+function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;avFecha();if($('#folha-lista'))listaFolhaSai();lockScroll()}
 // valores dos campos da janela aberta: a recarga por versão nova (web/shim.js) não joga fora formulário com alteração
 function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
 window.klAlteracaoPendente=function(){if(aceitePedidoMontado())return true;var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
@@ -1512,6 +1516,12 @@ async function act(a,el,e){
     case 'aceite-anular':aceiteAnular(id);break;
     case 'aceite-resp-enviar':aceiteRespostaEnvia();break;
     case 'aceite-motivo-enviar':aceiteMotivoEnvia();break;
+    case 'aceite-enviar':avAbre(id);break;
+    case 'av-compartilhar':avCompartilha();break;
+    case 'av-copiar':avCopia();break;
+    case 'av-wa':avWa(e);break;
+    case 'av-marcar':avMarca();break;
+    case 'av-voltar':avVoltaArquivos();break;
     case 'ax-usar':axUsar(el);break;
     case 'abrir-arquivo':abrirArquivoCampo(el);break;
     case 'buscar-cep':buscarCep(el.dataset.px);break;
@@ -5118,7 +5128,7 @@ function aceiteLinhas(L){
   var v=aceiteVale(L),apr=L.filter(function(d){return d.estado==='aprovado'});
   if(!v)return ['O cliente ainda não aprovou este projeto.'];
   if(v.estado==='aberto'){
-    var t=['Pedido nº '+v.n+' aguardando resposta, fechado em '+aceiteDMHM(v.criadoEm)+' por '+(v.criadoPor||'-')+'.'];
+    var en=aceiteEnvios(v),t=en.length?['Pedido nº '+v.n+' enviado em '+aceiteDMHM(en[en.length-1].em)+', aguardando resposta.']:['Pedido nº '+v.n+' aguardando resposta, fechado em '+aceiteDMHM(v.criadoEm)+' por '+(v.criadoPor||'-')+'. Ainda não foi marcado como enviado.'];
     if(apr.length)t.push('Aprovado antes: pedido nº '+apr[0].n+', em '+aceiteDM(aceiteRespondeuEm(apr[0]))+'.');
     return t;
   }
@@ -5135,7 +5145,7 @@ function aceiteMiolo(p){
   h+='<p>'+aceiteLinhas(L).map(esc).join('<br>')+'</p>';
   var b='';
   if(S.canWrite){
-    b+='<button class="btn sm primary" data-action="aceite-pedir" data-p="'+esc(p.id)+'"'+off+'>'+(u?'Fechar outro pedido':'Pedir aprovação')+'</button>';
+    var ab=aceiteAbertoDo(L);if(ab){b+='<button class="btn sm'+(aceiteEnvios(ab).length?'':' primary')+'" data-action="aceite-enviar" data-id="'+esc(ab.id)+'"'+off+'>Enviar ao cliente</button>';b+='<button class="btn sm" data-action="aceite-pedir" data-p="'+esc(p.id)+'"'+off+'>Fechar outro pedido</button>'}else b+='<button class="btn sm primary" data-action="aceite-pedir" data-p="'+esc(p.id)+'"'+off+'>'+(u?'Fechar outro pedido':'Pedir aprovação')+'</button>';
     if(v&&v.estado==='aberto'){b+=aceiteBotao('aceite-responder',v,'Registrar resposta',off);b+=aceiteBotao('aceite-cancelar',v,'Cancelar pedido',off)}
     if(v&&(v.estado==='aprovado'||v.estado==='mudanca')&&anular)b+=aceiteBotao('aceite-anular',v,'Anular resposta',off);
     if(u&&u.estado==='anulado')b+=aceiteBotao('aceite-responder',u,'Registrar a resposta certa',off);
@@ -5158,6 +5168,7 @@ function aceiteRedesenha(){
 function aceiteHistorico(d){
   var h='<div class="pl"><div class="pl-t"><b>'+esc('Pedido nº '+d.n+' · '+(ACEITE_ESTADO[d.estado]||d.estado))+'</b>'+
     '<div class="small muted">'+esc('Fechado em '+axData(d.criadoEm)+(d.criadoPor?' por '+d.criadoPor:''))+'</div>';
+  aceiteEnvios(d).forEach(function(x){h+='<div class="small">'+esc(avEnvioTxt(x))+'</div>'});
   var arqs=Array.isArray(d.arquivos)?d.arquivos:[];
   h+='<div class="small">'+(arqs.length?'Arquivos: '+arqs.map(function(a){return esc(a.nome)+' <a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome))+'" target="_blank" rel="noopener">Ver</a>'}).join(' · '):'Sem arquivos')+'</div>';
   h+='<div class="small">'+(d.desenho?esc('Desenho: versão enviada em '+axData(d.desenho.enviadoEm)):'Sem desenho')+'</div>';
@@ -5209,6 +5220,7 @@ function aceiteFocaPrimeiro(sel){
   var el=$(sel);if(!el)return;
   if(!(window.matchMedia&&matchMedia('(pointer:coarse)').matches)){
     if(sel==='#aceite-janela')aceiteFocaTitulo(); // a janela Pedir começa no título: as caixas de arquivo não são puladas
+    else if(sel==='#aceite-envio')avFocaTitulo();
     else{var f=el.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=file]),textarea,select');if(f)f.focus({preventScroll:true})}
   }
   S.modalFoto=modalCampos();
@@ -5297,7 +5309,7 @@ function aceiteConfirmaHTML(J){
       v=vers.filter(function(x){return x.id===J.versao})[0];
   var h='<h2 id="aceite-titulo" tabindex="-1">Fechar o pedido</h2><div data-passo="confirmar">';
   h+='<p>Depois de fechado, o pedido não muda. Os arquivos ficam guardados e não podem ser apagados. Para trocar um arquivo, feche outro pedido.</p>';
-  h+='<p>O sistema ainda não envia ao cliente: mande os arquivos você mesmo.</p>';
+  h+='<p>Depois de fechar, use Enviar ao cliente para mandar a mensagem e os arquivos.</p>';
   h+='<h3>Arquivos</h3>'+elig.filter(function(a){return J.marcados.indexOf(a.id)>=0}).map(function(a){return '<div class="small">'+esc(a.nome)+'</div>'}).join('');
   h+='<h3>Desenho</h3><p class="small">'+(J.semDesenho||!v?'Sem desenho: o sistema não vai avisar se o desenho mudar.':esc('Versão enviada em '+axData(v.enviadoEm)+(v.por?' por '+v.por:'')))+'</p>';
   h+='<h3>Valor</h3><p class="small">'+(J.valor?esc('Será mostrado: '+money(p.valor)):'Não será mostrado')+'</p>';
@@ -5351,7 +5363,7 @@ function aceiteRespostaFechar(J,r){
     aceiteGuarda(j.id,j.pedido);
     if(AJ===J)AJ=null;
     if(aberta){closeModal();modalArquivos(J.pid)}
-    toast('Pedido nº '+j.pedido.n+' fechado.');
+    toast('Pedido nº '+j.pedido.n+' fechado. Agora envie ao cliente.');
     return;
   }
   if(st===0||st>=500)J.erro=aceiteAbertaJanela(J)?ACEITE_SEM_RESPOSTA:ACEITE_SEM_CONFIRMA;
@@ -5420,7 +5432,7 @@ function aceiteFormSig(J){var d=aceiteAtual(J.id);return (d?d.estado+'|'+d.v:'-'
 function aceiteRotuloForm(J,normal){return J.enviando?(J===AR?'Registrando…':'Enviando…'):aceiteTravado(J)?'Atualizando…':normal}
 // há pedido montado (etapa de confirmar) ou envio em curso: é o que klAlteracaoPendente precisa saber
 function aceitePedidoMontado(){
-  return !!((AJ&&aceiteAbertaJanela(AJ)&&(AJ.passo==='confirmar'||AJ.enviando))||(AR&&aceiteFormAberta(AR)&&AR.enviando)||(AM&&aceiteFormAberta(AM)&&AM.enviando));
+  return !!((AJ&&aceiteAbertaJanela(AJ)&&(AJ.passo==='confirmar'||AJ.enviando))||(AR&&aceiteFormAberta(AR)&&AR.enviando)||(AM&&aceiteFormAberta(AM)&&AM.enviando)||(AV&&$('#aceite-envio')&&(AV.enviando||AV.sig)));
 }
 // chamada a cada mudança de dado com a janela aberta: se a janela ficou fechada, para de vigiar
 function aceiteJanelaRele(){
@@ -5707,10 +5719,203 @@ function aceiteFormTrata(J,r){
   else J.erro=aceiteMensagem(r,'Não foi possível registrar. Confira e tente de novo.');
   if(aceiteFormAberta(J))aceiteFormDesenha(J);else toast(J.erro,true);
 }
-function aceiteConexao(){aceiteRedesenha();aceiteJanelaRele();aceiteFormRele()}
+function aceiteConexao(){aceiteRedesenha();aceiteJanelaRele();aceiteFormRele();avRele()}
 document.addEventListener('change',function(e){
   var t=e.target;if(!AJ||!t||!t.closest||!t.closest('#aceite-janela'))return;
   aceiteJanelaLe(AJ);aceiteJanelaParcial();
+});
+/* ----- janela "Enviar ao cliente" (contrato PR 2): quem manda é a pessoa, pelo WhatsApp comum; a rota /api/aceite/enviado só anota o envio ----- */
+var AV=null; // janela "Enviar ao cliente" aberta, ou null
+var AV_MB_MAX=50*1024*1024; // acima disso a janela não busca os arquivos para o compartilhamento
+var AV_MIME={pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
+var AV_PREP_FALHOU='Não deu para preparar o compartilhamento. Baixe os arquivos.';
+var AV_SEM_TEL='Sem telefone no pedido. O WhatsApp abre e você escolhe o contato.';
+var AV_PAUSA_MS=1500; // depois de anotar, Marcar fica desligado este tempo: um clique duplo não grava dois envios
+var AV_FOI_ANOTADO='Há um envio novo na lista. Confira se é o seu.';// o envio apareceu na sincronização enquanto a resposta estava perdida: aviso, sem alarme
+function aceiteEnvios(d){return d&&Array.isArray(d.envios)?d.envios:[]}
+// o último envio do pedido ('' se não há): a referência para saber se um envio é novo
+function avUltimoEm(d){var en=aceiteEnvios(d);return en.length?String(en[en.length-1].em||''):''}
+// a lista tem um envio mais novo que o último que a janela viu ao marcar: a resposta perdida já foi gravada
+function avSincAnotou(J){return avUltimoEm(aceiteAtual(J.id))>(J.ultimoEm||'')}
+// fecha a janela de envio: cancela a busca dos arquivos (closeModal, outra janela de envio e a volta para os arquivos usam isto)
+function avFecha(){
+  if(AV&&AV.ctl)AV.ctl.abort();
+  AV=null;
+}
+// o pedido aberto da lista (só pode haver um)
+function aceiteAbertoDo(L){for(var i=0;i<L.length;i++)if(L[i]&&L[i].estado==='aberto')return L[i];return null}
+// uma linha de envio: para quem, quando, por quem e para qual número
+function avEnvioTxt(e){return 'Enviado a '+(e.nome||'-')+' em '+axData(e.em)+', por '+(e.por||'-')+', para '+(e.numero?fmtTel(e.numero):'sem telefone')+'.'}
+// só o pedido aberto aceita envio: sem ele, a janela avisa e desliga o que manda ou anota
+function avAberto(J){var d=aceiteAtual(J.id);return !!d&&d.estado==='aberto'}
+// telefone da pessoa escolhida (55 + DDD + número), '' se não há
+function avTel(J){var d=aceiteAtual(J.id),q=d&&Array.isArray(d.pessoas)?d.pessoas[J.pessoa]:null;return q&&q.telefone?String(q.telefone):''}
+// link do WhatsApp: com o telefone da pessoa; sem ele, a pessoa escolhe o contato
+function avLink(J){var d=aceiteAtual(J.id)||{};return 'https://wa.me/'+avTel(J)+'?text='+encodeURIComponent(d.texto||'')}
+function avAbre(id){
+  var d=aceiteAtual(id);
+  if(!d||!S.canWrite||window.KL_CAMPO)return;
+  avFecha(); // a janela anterior (se ficou viva) para a busca dela
+  AV={id:id,pid:d.projetoId,n:d.n,pessoa:0,chave:null,sig:null,enviando:false,erro:'',est409:false,prep:'',files:null,busca:0,html:'',ctl:null,pausa:false,compartilhando:false,ultimoEm:'',foco:false};
+  openModal('<div id="aceite-envio"></div>');
+  avDesenha();
+  aceiteFocaPrimeiro('#aceite-envio');
+  avPrepara(AV);
+}
+// busca os arquivos para o compartilhamento: só com navigator.canShare e até 50 MB; erro ou resposta que não é 200 deixa a frase e nenhum botão
+function avPrepara(J){
+  var d=aceiteAtual(J.id);
+  if(!d||!navigator.canShare)return;
+  var arqs=Array.isArray(d.arquivos)?d.arquivos:[];
+  var tam=arqs.reduce(function(s,a){return s+(Number(a.tamanho)||0)},0);
+  if(!arqs.length||tam>AV_MB_MAX)return;
+  if(J.ctl)J.ctl.abort(); // uma busca anterior não termina depois desta
+  J.ctl=typeof AbortController==='function'?new AbortController():null;
+  var sinal=J.ctl?{signal:J.ctl.signal}:undefined;
+  var rodada=++J.busca;
+  J.prep='busca';J.files=null;avDesenha();
+  Promise.all(arqs.map(function(a){
+    return fetch(window.arquivoUrl(a.id,a.nome),sinal).then(function(r){
+      if(r.status!==200)throw new Error('resposta '+r.status);
+      return r.blob();
+    }).then(function(b){return new File([b],a.nome,{type:AV_MIME[a.tipo]||b.type||'application/octet-stream'})});
+  })).then(function(files){
+    if(AV!==J||J.busca!==rodada)return;
+    var pode=false;
+    try{pode=!!navigator.canShare({files:files})}catch(e){pode=false}
+    J.files=pode?files:null;J.prep=pode?'pronto':'nao';
+    avDesenha();
+  },function(){
+    if(AV!==J||J.busca!==rodada)return;
+    J.files=null;J.prep='falhou';avDesenha();
+  });
+}
+// a janela inteira, do pedido que está na tela agora (dado novo redesenha; o arquivo preparado fica)
+function avHTML(J){
+  var d=aceiteAtual(J.id),on=aceiteOnline(),abre=!!d&&d.estado==='aberto',u=aceiteUltimo(aceiteDoProjeto(J.pid)),
+      pessoas=d&&Array.isArray(d.pessoas)?d.pessoas:[],arqs=d&&Array.isArray(d.arquivos)?d.arquivos:[],envios=aceiteEnvios(d),
+      sel=pessoas[J.pessoa]||{},tel=avTel(J),coarse=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
+  var h='<h2 id="av-titulo" tabindex="-1">Enviar ao cliente</h2><p class="lead">'+aceiteNomeProjeto(J.pid)+' · pedido nº '+J.n+'</p>';
+  h+='<div id="av-aviso">'+(!d?'<div class="banner warn" role="alert">Este pedido não existe mais.</div>':abre?'':'<div class="banner warn" role="alert">'+esc(aceiteEstadoFrase(d,u))+'</div>')+'</div>';
+  h+='<h3>Para</h3>';
+  if(pessoas.length>1)h+=pessoas.map(function(q,i){q=q||{};return '<label class="pl aceite-pl"><input type="radio" name="av-pessoa" value="'+i+'"'+(J.pessoa===i?' checked':'')+'><span class="pl-t"><b>'+esc(q.nome||'')+'</b><span class="small muted">'+esc((ACEITE_VINCULO[q.vinculo]||q.vinculo||'')+(q.telefone?' · '+fmtTel(q.telefone):''))+'</span></span></label>'}).join('');
+  else h+='<p>'+esc(sel.nome||'')+(tel?' · '+esc(fmtTel(tel)):'')+'</p>';
+  if(!tel)h+='<p class="small">'+esc(AV_SEM_TEL)+'</p>';
+  h+='<h3>1. Mande os arquivos</h3>';
+  h+='<ul id="av-arquivos" style="list-style:none;margin:0;padding:0">'+arqs.map(function(a){return '<li class="pl"><span class="pl-t"><b>'+esc(a.nome)+'</b></span> <a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome,true))+'" download="'+esc(a.nome)+'">Baixar</a></li>'}).join('')+'</ul>';
+  if(J.prep==='busca')h+='<div class="card-actions"><button type="button" class="btn sm" id="av-compartilhar" disabled>Preparando os arquivos…</button></div>';
+  else if(J.prep==='pronto')h+='<div class="card-actions"><button type="button" class="btn sm primary" id="av-compartilhar" data-action="av-compartilhar"'+(abre?'':' disabled')+'>Compartilhar arquivos</button></div>';
+  if(!coarse)h+='<p class="small">Baixe e arraste para a conversa do WhatsApp.</p>';
+  h+='<p class="small" id="av-prep">'+(J.prep==='falhou'?esc(AV_PREP_FALHOU):'')+'</p>';
+  h+='<h3>2. Mande a mensagem</h3>';
+  h+='<textarea id="av-texto" readonly rows="8">'+esc(d?(d.texto||''):'')+'</textarea>';
+  h+='<div class="card-actions"><button type="button" class="btn sm" id="av-copiar" data-action="av-copiar">Copiar mensagem</button>';
+  h+=abre?'<a class="btn sm" id="av-wa" data-action="av-wa" href="'+esc(avLink(J))+'" target="_blank" rel="noopener">Abrir WhatsApp</a>':'<a class="btn sm disabled" id="av-wa" data-action="av-wa" aria-disabled="true">Abrir WhatsApp</a>';
+  h+='</div>';
+  h+='<h3>3. Anote o envio</h3><p>O sistema não envia sozinho. Depois de mandar, marque aqui.</p>';
+  h+='<ul id="av-envios" style="list-style:none;margin:0 0 8px;padding:0">'+(envios.length?envios.map(function(x){return '<li class="small">'+esc(avEnvioTxt(x))+'</li>'}).join(''):'<li class="small muted">Nenhum envio anotado ainda.</li>')+'</ul>';
+  h+='<div id="av-erro">'+(J.erro?(J.erro===AV_FOI_ANOTADO?'<p class="small" role="status">'+esc(J.erro)+'</p>':'<div class="banner warn" role="alert">'+esc(J.erro)+'</div>'):'')+(on?'':'<p class="small">'+esc(ACEITE_SEM_CONEXAO)+'</p>')+'</div>';
+  h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" id="av-voltar" data-action="av-voltar">Voltar aos arquivos</button><button type="button" class="btn primary" id="av-marcar" data-action="av-marcar"'+(J.enviando||J.pausa||!on||!abre||J.est409?' disabled':'')+'>'+(J.enviando?'Anotando…':envios.length?'Marcar outro envio':'Marcar como enviado')+'</button></div>';
+  return h;
+}
+// desenha a janela só quando o que ela mostra mudou; o foco e o campo que a pessoa usa ficam
+function avDesenha(){
+  var J=AV,el=$('#aceite-envio');if(!J||!el)return;
+  var h=avHTML(J);
+  if(h===J.html)return;
+  J.html=h;
+  aceiteRedesenhaCom(el,h);
+}
+function avFocaTitulo(){var t=$('#av-titulo');if(t)t.focus({preventScroll:true})}
+// compartilha com o clique: nada pode vir antes do navigator.share (o navegador exige o gesto)
+function avCompartilha(){
+  var J=AV;if(!J||!J.files||!avAberto(J)||J.compartilhando)return; // segundo toque, com o primeiro aberto, não faz nada
+  J.compartilhando=true;
+  var p;
+  try{p=navigator.share({files:J.files})}catch(e){p=Promise.reject(e)}
+  Promise.resolve(p).then(function(){J.compartilhando=false},function(e){
+    J.compartilhando=false;
+    if(e&&e.name==='AbortError')return; // a pessoa desistiu: silêncio
+    toast('Não deu para compartilhar. Baixe os arquivos e anexe na conversa.',true);
+  });
+}
+// volta para a lista de arquivos do projeto (o quadro da aprovação aparece lá); Esc e clique fora continuam fechando
+function avVoltaArquivos(){
+  var J=AV;if(!J)return;
+  var pid=J.pid;
+  closeModal();
+  modalArquivos(pid);
+}
+function avCopia(){
+  var J=AV;if(!J)return;var d=aceiteAtual(J.id);if(!d)return;
+  copiarTexto(d.texto||'').then(function(ok){toast(ok?'Mensagem copiada.':'Não consegui copiar. Selecione o texto e copie.',!ok)});
+}
+// como listaWa: o link do WhatsApp só serve para texto curto; acima do limite, copia a mensagem e avisa
+function avWa(e){
+  var J=AV;if(!J)return;
+  if(!avAberto(J)){if(e)e.preventDefault();return}
+  var d=aceiteAtual(J.id)||{};
+  if(encodeURIComponent(d.texto||'').length<=LISTA_LINK_MAX)return;
+  if(e)e.preventDefault();
+  copiarTexto(d.texto||'').then(function(ok){toast(ok?'A mensagem é grande demais para o link. Foi copiada: cole na conversa.':'A mensagem é grande demais para o link. Copie o texto e cole na conversa.',!ok)});
+}
+// anota o envio que a pessoa já fez: uma chave por envio; sem resposta, o clique seguinte usa a mesma chave
+function avMarca(){
+  var J=AV;if(!J||J.enviando||J.pausa||!$('#aceite-envio'))return;
+  if(!aceiteOnline()){J.erro=ACEITE_SEM_CONEXAO;avDesenha();return}
+  if(!avAberto(J)){avDesenha();return}
+  // o último envio que a pessoa vê agora: se a resposta trouxer o mesmo, o servidor só devolveu o que já estava gravado
+  J.ultimoEm=avUltimoEm(aceiteAtual(J.id));
+  J.foco=!!(document.activeElement&&document.activeElement.id==='av-marcar');
+  var corpo={id:J.id,pessoa:J.pessoa};
+  corpo.chave=aceiteChaveEnvio(J,corpo);
+  J.enviando=true;J.erro='';avDesenha();
+  aceiteEnvia('/api/aceite/enviado',corpo).then(function(r){avRespostaMarca(J,r)});
+}
+// 200 guarda o pedido e a janela continua aberta, com o envio; 409 desliga Marcar; 5xx ou sem resposta mantém a chave
+function avRespostaMarca(J,r){
+  J.enviando=false;
+  var st=r.status,j=r.json||{},aberta=AV===J&&!!$('#aceite-envio');
+  // a chave só troca com 200, 400, 409 e 422; 401, 403, 404, 408, 413, 429, falha de rede e 5xx mantêm a chave
+  if(st===200||st===400||st===409||st===422){J.chave=null;J.sig=null}
+  if(st===200&&j.pedido){
+    var repetido=!!J.ultimoEm&&avUltimoEm(j.pedido)===J.ultimoEm;
+    J.erro='';
+    aceiteGuarda(j.id||J.id,j.pedido);
+    J.pausa=true; // clique duplo: Marcar fica desligado um pouco depois do 200
+    setTimeout(function(){if(AV===J){J.pausa=false;avDesenha()}},AV_PAUSA_MS);
+    if(aberta){avDesenha();avFocaDepois(J)}
+    toast(repetido?'Este envio já estava anotado. Se mandou de novo, marque outra vez.':'Envio anotado.');
+    return;
+  }
+  if(st===0||st>=500)J.erro=aberta?(avSincAnotou(J)?AV_FOI_ANOTADO:ACEITE_SEM_RESPOSTA_GRAVA):ACEITE_SEM_CONFIRMA;
+  else if(st===409){J.est409=true;J.erro=aceiteMensagem(r,'Este pedido não está mais aberto.');window.KlNet.agora()}
+  else J.erro=aceiteMensagem(r,'Não foi possível anotar o envio. Confira e tente de novo.');
+  if(aberta){avDesenha();avFocaDepois(J)}else toast(J.erro,true);
+}
+// depois da resposta, o foco volta a Marcar se era dele e está ligado; senão, ao título
+// só move o foco se ele se perdeu (a tela foi redesenhada e ficou no corpo da página); sem preventScroll, a janela pulava para o alto
+function avFocaDepois(J){
+  if(AV!==J||!$('#aceite-envio'))return;
+  var a=document.activeElement;
+  if(!a||a===document.body||!$('#aceite-envio').contains(a)){
+    var b=$('#av-marcar');
+    if(J.foco&&b&&!b.disabled)b.focus({preventScroll:true});else avFocaTitulo();
+  }
+  J.foco=false;
+}
+// dado novo ou conexão: relê o pedido e redesenha; o arquivo preparado e a pessoa escolhida ficam
+function avRele(){
+  var J=AV;if(!J)return;
+  if(!$('#aceite-envio')){avFecha();return}
+  if(J.enviando)return; // com envio em curso, a resposta do envio é que redesenha
+  // resposta perdida com a chave ainda na janela, e a sincronização trouxe um envio mais novo: o erro vira aviso, a chave fica
+  if(J.sig&&avSincAnotou(J))J.erro=AV_FOI_ANOTADO;
+  avDesenha();
+}
+document.addEventListener('change',function(e){
+  var t=e.target;if(!AV||!t||!t.closest||!t.closest('#aceite-envio')||t.name!=='av-pessoa')return;
+  AV.pessoa=Number(t.value)||0;avDesenha();
 });
 function arquivosCampo(p){
   var L=(p.arquivos||[]).slice().sort(function(a,b){var o={pdf:0,png:1,jpg:1,jpeg:1,webp:1};return (o[a.tipo]==null?5:o[a.tipo])-(o[b.tipo]==null?5:o[b.tipo])});
@@ -5998,7 +6203,7 @@ function novEntendi(el){
 function sub(nome){
   db.collection(nome).onSnapshot(function(snap){
     S[nome]=snap.docs.map(function(d){var o=Object.assign({},d.data());o.id=d.id;return o});
-    S.ready[nome]=true;if(nome==='axiordosProjetos')axRedesenha();if(nome==='aceitesCliente')aceiteRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
+    S.ready[nome]=true;if(nome==='axiordosProjetos')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
   },function(err){S.err=err&&err.code||'erro';S.ready[nome]=true;render()});
 }
 function avisosServidor(){
