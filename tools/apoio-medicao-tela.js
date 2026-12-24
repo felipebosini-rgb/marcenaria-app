@@ -80,6 +80,7 @@ function repassador(portaServ, ctl) {
     q.on('end', () => {
       const corpo = Buffer.concat(partes);
       if (q.method === 'POST' && q.url.indexOf('/api/op') === 0) ctl.ops.push(corpo.toString('utf8'));
+      if (q.url.indexOf('/api/medicao/') === 0 && ctl.corpos) ctl.corpos.push({ url: q.url, corpo: corpo.toString('utf8') });
       // gancho antes: na primeira vez que casa, espera fn() e só então encaminha
       const antes = ctl.antes && ctl.antes.re.test(q.url) ? ctl.antes : null;
       if (antes) ctl.antes = null;
@@ -90,7 +91,8 @@ function repassador(portaServ, ctl) {
         if (ctl.perde && ctl.perde.test(q.url)) { perde = true; ctl.perde = null; }
         const r = http.request({ host: '127.0.0.1', port: portaServ, method: q.method, path: q.url, headers: h }, (rs) => {
           ctl.rotas.push(q.method + ' ' + q.url.split('?')[0] + ' ' + rs.statusCode);
-          if (perde) { rs.resume(); q.socket.destroy(); return; }
+          // a resposta é cortada no meio: o Chrome não repete o POST, e o cliente recebe erro
+          if (perde) { rs.resume(); s.writeHead(200, { 'content-type': 'application/json', 'content-length': '1000' }); s.write('{'); setTimeout(() => q.socket.destroy(), 50); return; }
           s.writeHead(rs.statusCode, rs.headers); rs.pipe(s);
         });
         r.on('error', () => s.destroy());
@@ -325,7 +327,7 @@ async function sobeNuvem(portas) {
   if (beto.s !== 200) throw new Error('não criou o usuário Beto: ' + beto.s);
   const loginBeto = await pedido(PSERV, 'POST', '/api/login', { usuario: BETO, senha: SENHA });
   M.cookieBeto = String((loginBeto.h['set-cookie'] || [])[0] || '').split(';')[0];
-  M.ctl = { ops: [], rotas: [], cortado: false, segura: null, perde: null, antes: null };
+  M.ctl = { ops: [], rotas: [], corpos: [], cortado: false, segura: null, perde: null, antes: null };
   const proxy = repassador(PSERV, M.ctl);
   await new Promise((ok2) => proxy.listen(PPROXY, '127.0.0.1', ok2));
   M.procs.push({ kill: () => proxy.close() });
@@ -405,7 +407,7 @@ async function termina(naoExecutado) {
 
 // ---------- fumaça dos ganchos do repassador: sem navegador e sem o servidor de verdade (um servidor de mentira responde) ----------
 async function fumacaGanchos() {
-  const ctl = { ops: [], rotas: [], cortado: false, segura: null, perde: null, antes: null };
+  const ctl = { ops: [], rotas: [], corpos: [], cortado: false, segura: null, perde: null, antes: null };
   const ordem = []; // o que o servidor de mentira recebeu e o que o `antes` fez, na ordem
   const fundo = http.createServer((q, s) => {
     ordem.push('servidor ' + q.url.split('?')[0]);

@@ -1533,6 +1533,8 @@ async function act(a,el,e){
     case 'med-remover':medRemove(el);break;
     case 'med-resolve':medResolve(el);break;
     case 'med-editar':medModalComodo();break;
+    case 'med-excluir':medExclui(el);break;
+    case 'med-restaurar':medRestaura(el);break;
     case 'med-foto-cam':medFotoAbre('med-cam');break;
     case 'med-foto-add':medFotoAbre('med-add');break;
     case 'med-foto-ver':medFotoAmplia(el.dataset.item);break;
@@ -1860,7 +1862,7 @@ function mergeCfg(d){
 S.cfg=mergeCfg(null);
 function modOn(k){return k==='gcal'||k==='fiscal'?S.cfg.mod[k]===true:S.cfg.mod[k]!==false}
 function subCfg(){
-  db.doc('config/geral').onSnapshot(function(snap){S.cfgDoc=snap.exists;S.cfg=mergeCfg(snap.exists?snap.data():null);render()},function(){});
+  db.doc('config/geral').onSnapshot(function(snap){S.cfgDoc=snap.exists;S.cfg=mergeCfg(snap.exists?snap.data():null);render();if(S.med){medContasAtualiza();medConfRele()}},function(){});
 }
 function saveCfg(patch,ok){
   return save(function(){return S.cfgDoc?db.doc('config/geral').update(patch):db.doc('config/geral').set(patch)},ok);
@@ -6985,7 +6987,7 @@ function medAssinatura(){
   var c=m.comodoId?medComodo(m.comodoId):null;
   var mais=c?medLetras(c).map(function(l){return medMaisAberto(medChaveParede(l))?1:0}).join(''):'';
   if(c)return 'C|'+c.id+'|'+(c.nome||'')+'|'+medSelo(c).txt+'|'+(S.canWrite?1:0)+'|'+(c.forma||'')+'|'+(c.paredes||'')+'~'+(medParedesMostra(c)?1:0)+(medDiagonaisMostra(c)?1:0)+'|'+JSON.stringify(c.acabamento||{})+'|'+medLetras(c).join('')+'|'+mais+'|'+medLinhas('altura').join(',')+'|'+medLinhas('nota').join(',')+'|'+medLinhas('foto').join(',')+'|'+(medIdsDo(c,'foto').length>=MED_LIMITE_FOTOS?'F':'')+(medItensVivos(c)>=MED_LIMITE_ITENS?'I':'')+'|'+medAssinaturaItens(c)+'|E'+medFotoErrosDo(c.id).length;
-  return 'L|'+(projById(m.projetoId)?1:0)+'|'+(S.canWrite?1:0)+'|'+(S.lida.medicoes?1:0)+'|'+medComodosVivos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(Number(x.ordem)||0)+'~'+medSelo(x).txt+'~'+medResumo(x)}).join('|');
+  return 'L|'+(projById(m.projetoId)?1:0)+'|'+(S.canWrite?1:0)+'|'+(S.lida.medicoes?1:0)+'|'+medComodosVivos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(Number(x.ordem)||0)+'~'+medSelo(x).txt+'~'+medResumo(x)}).join('|')+'|X|'+medComodosExcluidos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(x.excluidoPor||'')+'~'+(x.excluidoEm||'')+'~'+(x.chegouDepois===true?1:0)}).join('|');
 }
 function medHTML(){
   var m=S.med;if(!m)return '';
@@ -7017,7 +7019,7 @@ function medHTML(){
       (pode&&vivos.length<MED_LIMITE_COMODOS?'<div class="card-actions"><button class="btn primary" data-action="med-novo">+ Cômodo</button></div>':'')+
       (vivos.length>=MED_LIMITE_COMODOS?'<p class="hint">Este projeto já tem 20 cômodos.</p>':'')+
       (vivos.length?'<div class="med-lista">'+vivos.map(function(x){var sl=medSelo(x);return '<button class="med-comodo" data-action="med-abrir" data-id="'+esc(x.id)+'"><span class="med-nome">'+esc(x.nome||'Cômodo')+'</span><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span><span class="small muted">'+esc(medResumo(x))+'</span></button>'}).join('')+'</div>':
-        '<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor. As que você fizer agora ficam guardadas neste aparelho.')+'</p>');
+        '<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor. As que você fizer agora ficam guardadas neste aparelho.')+'</p>')+medExcluidosHTML(m.projetoId);
   }
   return '<div class="overlay med-ov"><div class="panel" role="dialog" aria-modal="true" aria-label="Medição">'+cabeca+corpo+'</div></div>';
 }
@@ -7270,6 +7272,42 @@ function medAbreComodo(id){
   medNovaVisita();
   medEstrutura(true);
   var p=$('#ficha-med .panel');if(p)p.scrollTop=0;
+}
+// cômodos excluídos do projeto (contrato M5, E3): só a lista mostra, com restaurar
+function medComodosExcluidos(pid){return medComodosDo(pid).filter(function(c){return c.excluido===true})}
+function medExcluidosHTML(pid){
+  var ex=medComodosExcluidos(pid);if(!ex.length)return '';
+  var chegou=ex.some(function(x){return x.chegouDepois===true});
+  return '<details class="med-excluidos"'+(chegou?' open':'')+'><summary>Cômodos excluídos ('+ex.length+')</summary>'+
+    ex.map(function(x){
+      var quem=x.excluidoPor?'Excluído por '+esc(x.excluidoPor)+(x.excluidoEm?' em '+esc(custoQuandoTxt(x.excluidoEm)):'')+'.':'Excluído neste aparelho.';
+      return '<div class="med-excl-linha"><p><b>'+esc(x.nome||'Cômodo')+'</b></p><p class="small muted">'+quem+'</p>'+
+        (x.chegouDepois===true?'<p class="small">Chegaram medidas depois de excluído. Confira antes de deixar de fora.</p>':'')+
+        (S.canWrite?'<button class="btn sm" type="button" data-action="med-restaurar" data-id="'+esc(x.id)+'">Restaurar</button>':'')+'</div>'
+    }).join('')+'</details>';
+}
+// excluir: dois toques; a volta à lista vem antes de gravar, para medRele não dizer que foi outra pessoa (contrato M5, E3, ponto 2)
+function medExclui(el){
+  var m=S.med,f=el.closest('form'),id=f?f.dataset.id:'',c=id?medComodo(id):null;
+  if(!m||!S.canWrite)return;
+  if(!c||c.excluido){closeModal();toast('Este cômodo não está mais na lista.');return}
+  if(medRascs().length){toast('Há medida por salvar. Corrija ou apague antes de excluir.');return}
+  if((S.medFotosPreparo||0)>0){toast('Espere as fotos serem guardadas.');return}
+  if(!el.hasAttribute('data-armed')){
+    el.setAttribute('data-armed','1');el.textContent='Excluir mesmo?';
+    setTimeout(function(){if(el.isConnected&&el.hasAttribute('data-armed')){el.removeAttribute('data-armed');el.textContent='Excluir cômodo'}},4000);
+    return;
+  }
+  closeModal();
+  m.comodoId=null;medNovaVisita();medEstrutura(true);medTopo();
+  save(function(){return db.collection('medicoes').doc(id).update({excluido:true})},'Cômodo excluído. Dá para restaurar na lista.');
+}
+// restaurar: volta com todas as medidas; com 20 cômodos vivos, recusa (contrato M5, E3, ponto 4)
+function medRestaura(el){
+  var m=S.med,id=el.dataset.id,c=id?medComodo(id):null;
+  if(!m||!c||!S.canWrite)return;
+  if(medComodosVivos(m.projetoId).length>=MED_LIMITE_COMODOS){toast('Este projeto já tem 20 cômodos.');return}
+  save(function(){return db.collection('medicoes').doc(id).update({excluido:false})},'Cômodo restaurado.');
 }
 function medVoltaLista(){
   if(!S.med)return;
@@ -8160,7 +8198,8 @@ function medJanela(c){
     perg('paredes_onde','Onde estão as medidas das paredes?',opcP('ficha','Nesta ficha'),opcP('croqui','No croqui do iPad'))+
     (pend?'<p class="small" role="note">Há uma medida de parede ou diagonal por salvar. Corrija ou apague antes de trocar.</p>':'')+
     (tem?'<p class="small muted">As medidas já digitadas ficam guardadas.</p>':'')+
-    '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(ed?'Salvar':'Criar cômodo')+'</button></div></form>');
+    (ed?'<p class="small muted">As medidas e as fotos ficam guardadas. Dá para restaurar na lista de cômodos.</p>':'')+
+    '<div class="actions"><span class="sp"></span>'+(ed?'<button type="button" class="btn" data-action="med-excluir">Excluir cômodo</button>':'')+'<button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(ed?'Salvar':'Criar cômodo')+'</button></div></form>');
 }
 function medMostraErros(f,erros){
   f.querySelectorAll('.med-erro').forEach(function(e){e.parentNode.removeChild(e)});

@@ -433,7 +433,7 @@ async function conferePorRota(cid, ressalvas) {
     };
 
     await A.bloco('V3 três campos: 9 letras não envia; com 10 confere e o servidor guarda as três ressalvas', async () => {
-      const cid = await A.semeiaComodo('Cozinha V3', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 }, i_parede_a: { t: 'parede', rot: 'A', comp: 3790 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4400 }, i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, altura: 1000 } }));
+      const cid = await A.semeiaComodo('Cozinha V3', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4400 }, i_diagonal_2_4: { t: 'diagonal', de: 2, ate: 4, comp: 4348 }, i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1740, altura: 1100, peitoril: 1000 } }));
       const p = (await A.aparelho(A.USUARIO)).page;
       await A.abreComodo(p, 'Cozinha V3');
       await abreConferir(p);
@@ -509,6 +509,7 @@ async function conferePorRota(cid, ressalvas) {
       const p = (await A.aparelho(A.USUARIO)).page;
       await A.abreComodo(p, 'Cozinha V8');
       await abreConferir(p);
+      A.M.ctl.corpos = [];
       A.M.ctl.segura = /\/api\/changes/;
       A.M.ctl.perde = /medicao\/conferir/;
       try {
@@ -516,10 +517,12 @@ async function conferePorRota(cid, ressalvas) {
         const falhou = await A.espera(async () => (await p.evaluate(() => document.body.textContent)).indexOf('Não consegui falar com o servidor. Tente de novo.') >= 0, 15000);
         const aberta = !!(await p.$('#med-conf-form'));
         await enviaConf(p);
+        A.M.ctl.segura = null; // o sincronismo volta depois do segundo toque: a cópia vê a conferência e fecha a janela
         const fechou = await A.espera(async () => !(await p.$('#med-conf-form')), 15000);
         const hist = await historicoDe(cid);
         A.ok('V8 a resposta se perde: a janela fica aberta com a mensagem', falhou && aberta, JSON.stringify({ falhou, aberta }));
-        A.ok('V8 tocar de novo: a janela fecha e há uma linha conferiu', fechou && hist.filter((o) => o === 'conferiu').length === 1, JSON.stringify({ fechou, hist }));
+        const conf = A.M.ctl.corpos.filter((c) => c.url.indexOf('/api/medicao/conferir') === 0).map((c) => JSON.parse(c.corpo));
+        A.ok('V8 tocar de novo: a janela fecha, há uma linha conferiu e exatamente 2 pedidos com a mesma chave', fechou && hist.filter((o) => o === 'conferiu').length === 1 && conf.length === 2 && conf[0].chave === conf[1].chave, JSON.stringify({ fechou, hist, pedidos: conf.length, chaves: conf.map((c) => c.chave) }));
       } finally { A.M.ctl.segura = null; A.M.ctl.perde = null; }
     });
     await A.bloco('V8 sem segurar a sincronização: a janela fecha sozinha com Medição conferida e há uma linha conferiu', async () => {
@@ -567,7 +570,7 @@ async function conferePorRota(cid, ressalvas) {
       A.ok('V10 a tela mostra a conferência desfeita', tela, (await textoDaSecao(p)).slice(0, 200));
     });
     await A.bloco('V13 390 px: a janela de conferir com três campos cabe, sem rolagem lateral', async () => {
-      await A.semeiaComodo('Cozinha V13', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 }, i_parede_a: { t: 'parede', rot: 'A', comp: 3790 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4400 }, i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, altura: 1000 } }));
+      const cid13 = await A.semeiaComodo('Cozinha V13', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4400 }, i_diagonal_2_4: { t: 'diagonal', de: 2, ate: 4, comp: 4348 }, i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1740, altura: 1100, peitoril: 1000 } }));
       const p = (await A.aparelho(A.USUARIO)).page;
       await p.setViewportSize({ width: 390, height: 844 });
       try {
@@ -576,6 +579,11 @@ async function conferePorRota(cid, ressalvas) {
         const n = (await textosDaJanela(p)).length;
         const rol = await p.evaluate(() => { const m = document.getElementById('modal'); return { rolagem: document.documentElement.scrollWidth > window.innerWidth + 1, modal: m ? m.scrollWidth > m.clientWidth + 1 : false }; });
         A.ok('V13 390 px: a janela tem três campos e sem rolagem lateral', n === 3 && !rol.rolagem && !rol.modal, JSON.stringify({ n, rol }));
+        await conferePorRota(cid13, ['diagonal', 'trechos:i_vaojan01', 'paredes_acabadas'].map((conta) => ({ conta, texto: 'Medi no local e confirmei a medida.' })));
+        const temHist = await A.espera(async () => !!(await p.$('#med-conferir details.med-hist')), 15000);
+        await p.evaluate(() => { const d = document.querySelector('#med-conferir details.med-hist'); if (d) d.open = true; });
+        const rolH = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+        A.ok('V13 390 px: o histórico abre sem rolagem lateral', temHist && !rolH, JSON.stringify({ temHist, rolH }));
       } finally { await p.setViewportSize({ width: 1280, height: 800 }); }
     });
     await A.bloco('V16 Beto confere com a janela de Ana aberta: a janela de Ana fecha e há uma linha conferiu', async () => {
@@ -608,6 +616,145 @@ async function conferePorRota(cid, ressalvas) {
           A.ok('V17 ' + c.s + ': a tela mostra a mensagem e a janela ' + (c.aberta ? 'fica aberta' : 'fecha'), viu && aberta === c.aberta, JSON.stringify({ viu, aberta }));
         } finally { await p.unroute('**/api/medicao/conferir'); }
       }
+    });
+
+    // ---------- E3: V14, V15 (contrato M5, E2b, ponto 1) ----------
+    await A.bloco('V14 demonstração só leitura: a seção mostra o selo e não tem botão de conferir nem de desfazer', async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-m5-v14-'));
+      const page = await A.abreDemo(A.preparaPagina(tmp, true));
+      await A.abreFichaDemo(page, 'p1');
+      await page.locator('#ficha-med .med-comodo', { hasText: 'Cozinha' }).first().click({ timeout: 15000 });
+      await page.waitForFunction(() => { const h = document.querySelector('#ficha-med .med-titulo h2'); return !!h && h.textContent.trim() === 'Cozinha'; }, null, { timeout: 15000 });
+      const selo = await A.espera(async () => !!(await page.$('#med-conferir .badge')), 15000);
+      const botoes = await page.evaluate(() => document.querySelectorAll('#med-conferir [data-action="med-conferir"], #med-conferir [data-action="med-desfazer"]').length);
+      A.ok('V14 demo só leitura: a seção tem o selo e nenhum botão de conferir ou desfazer', selo && botoes === 0, JSON.stringify({ selo, botoes }));
+    });
+    await A.bloco('V15 tolerância: com 10 o trecho de 8 mm some; com a janela aberta, 5 põe o campo trechos e o texto deixa conferir', async () => {
+      const cid = await A.semeiaComodo('Cozinha V15', A.projetoDaVez(), {}, ITENS_COZINHA({ i_janel001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1478, altura: 1100 } }));
+      const cfg = (v) => A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'config', id: 'geral', data: { medicaoTolerancia: v } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
+      const p = (await A.aparelho(A.USUARIO)).page;
+      try {
+        await cfg(10);
+        await A.abreComodo(p, 'Cozinha V15');
+        const sumiu = await A.espera(async () => !/soma dos trechos/.test(await A.contasTexto(p)), 8000);
+        await abreConferir(p);
+        const semTrecho = (await textosDaJanela(p)).every((c) => c.indexOf('trechos:') !== 0);
+        await cfg(5);
+        const campo = await A.espera(async () => (await textosDaJanela(p)).some((c) => c.indexOf('trechos:') === 0), 8000);
+        await preenche(p, 'Medi com trena, folga de 8 mm no trecho.');
+        await enviaConf(p);
+        const d = await A.doc(cid, (x) => x.estado === 'conferida');
+        A.ok('V15 com 10 não há campo; com 5 o campo trechos aparece na janela aberta, e o texto deixa conferir', semTrecho && sumiu && campo && !!d, JSON.stringify({ sumiu, semTrecho, campo, conferida: !!d }));
+      } finally { await cfg(5); }
+    });
+
+    // ---------- E3: excluir e restaurar cômodo (contrato M5, E3; X1 a X8) ----------
+    const excluiPelaTela = async (p) => {
+      await p.click('#ficha-med [data-action="med-editar"]', { timeout: 8000 });
+      await p.waitForSelector('#modal form[data-form="med-comodo"]', { timeout: 8000 });
+      await p.click('#modal [data-action="med-excluir"]', { timeout: 8000 });
+      await p.click('#modal [data-action="med-excluir"]', { timeout: 8000 });
+    };
+    const abreExcluidos = (p) => p.evaluate(() => { const d = document.querySelector('.med-excluidos'); if (d) d.open = true; });
+    const restauraPelaTela = async (p, cid) => {
+      await p.waitForSelector('.med-excluidos', { timeout: 15000 });
+      await abreExcluidos(p);
+      await p.click('[data-action="med-restaurar"][data-id="' + cid + '"]', { timeout: 8000 });
+    };
+    const naListaDe = (p, nome) => p.evaluate((n) => Array.from(document.querySelectorAll('.med-comodo')).some((b) => b.textContent.indexOf(n) >= 0), nome);
+    const textoDe = (p) => p.evaluate(() => document.body.innerText); // o visível: textContent pega também o código dos scripts
+
+    await A.bloco('X1 excluir: o cômodo sai da lista, vai para excluídos com nome e hora, e nada diz que foi outra pessoa', async () => {
+      const cid = await A.semeiaComodo('Cozinha X1', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha X1');
+      await excluiPelaTela(p);
+      const d = await A.doc(cid, (x) => x.excluido === true);
+      await p.waitForSelector('.med-excluidos', { timeout: 15000 });
+      const ex = await p.evaluate(() => (document.querySelector('.med-excluidos') || {}).textContent || '');
+      const naLista = await naListaDe(p, 'Cozinha X1');
+      const outra = (await textoDe(p)).indexOf('excluído por outra pessoa') >= 0;
+      const pedidos = A.medOps(A.M.ctl).filter((o) => o.id === cid && o.data && o.data.excluido === true).length;
+      const tt1 = (await textoDe(p)).replace(/\s+/g, ' '); const at1 = tt1.indexOf('outra pessoa');
+      const ctxOutra = at1 >= 0 ? tt1.slice(Math.max(0, at1 - 160), at1 + 40) : '';
+      A.ok('X1 excluir: some da lista, vai para excluídos com nome e hora, sem aviso de outra pessoa, um pedido só', !!d && !naLista && ex.indexOf('Cozinha X1') >= 0 && /Excluído (por|neste)/.test(ex) && !outra && pedidos === 1, JSON.stringify({ naLista, outra, pedidos, ex: ex.slice(0, 200), ctx: ctxOutra }));
+    });
+    await A.bloco('X2 restaurar: volta com as medidas do servidor, e a ficha conferida continua conferida', async () => {
+      const cid = await A.semeiaComodo('Cozinha X2', A.projetoDaVez(), {}, ITENS_COZINHA());
+      await conferePorRota(cid, []);
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha X2');
+      await excluiPelaTela(p);
+      await restauraPelaTela(p, cid);
+      const d = await A.doc(cid, (x) => x.excluido === false && x.estado === 'conferida');
+      A.ok('X2 restaurar: volta com altura e diagonais no servidor, e continua conferida', !!d && !!d.i_altu0001 && d.i_altu0001.comp === 2600 && !!d.i_diagonal_1_3 && d.i_diagonal_1_3.comp === 4410, JSON.stringify({ achou: !!d }));
+    });
+    await A.bloco('X3 medida que chega depois de excluído: a lista avisa, a seção abre, e restaurar leva a medida nova', async () => {
+      const cid = await A.semeiaComodo('Cozinha X3', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha X3');
+      await excluiPelaTela(p);
+      await A.escreveSemVer(cid, 'i_altu0001', { comp: 2700 }, A.M.cookieBeto);
+      const d = await A.doc(cid, (x) => x.chegouDepois === true);
+      const aviso = await A.espera(async () => (await p.evaluate(() => (document.querySelector('.med-excluidos') || {}).textContent || '')).indexOf('Chegaram medidas depois de excluído') >= 0, 15000);
+      await restauraPelaTela(p, cid);
+      const d2 = await A.doc(cid, (x) => x.excluido === false && !!x.i_altu0001 && x.i_altu0001.comp === 2700, 15000);
+      A.ok('X3 medida que chega depois: aviso na lista, e restaurar mantém a medida nova', !!d && aviso && !!d2, JSON.stringify({ chegou: !!d, aviso, restaurou: !!d2 }));
+    });
+    await A.bloco('X4 excluir sem rede: a exclusão espera, recarregar não a perde; religar grava uma vez', async () => {
+      const cid = await A.semeiaComodo('Cozinha X4', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha X4');
+      A.M.ctl.cortado = true;
+      try {
+        await excluiPelaTela(p);
+        await p.reload();
+        await p.waitForTimeout(1500);
+      } finally { A.M.ctl.cortado = false; }
+      const d = await A.doc(cid, (x) => x.excluido === true, 20000);
+      const n = A.medOps(A.M.ctl).filter((o) => o.id === cid && o.data && o.data.excluido === true).length;
+      A.ok('X4 excluir sem rede: após religar, excluído no servidor e um pedido só', !!d && n === 1, JSON.stringify({ achou: !!d, n }));
+    });
+    await A.bloco('X5 rascunho impede: com medida por salvar, excluir não sai e avisa', async () => {
+      const cid = await A.semeiaComodo('Cozinha X5', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha X5');
+      await p.fill(A.sel('i_altu0001', 'comp'), '2750');
+      await excluiPelaTela(p);
+      const avisou = await A.espera(async () => (await textoDe(p)).indexOf('Há medida por salvar. Corrija ou apague antes de excluir.') >= 0, 15000);
+      const d = await A.doc(cid, (x) => x.excluido === true, 2000);
+      A.ok('X5 rascunho: avisa e o cômodo não é excluído', avisou && !d, JSON.stringify({ avisou, excluiu: !!d }));
+    });
+    await A.bloco('X6 20 vivos impedem restaurar: o aviso aparece e o cômodo continua excluído', async () => {
+      const pid = A.projetoDaVez();
+      for (let i = 0; i < 20; i++) await A.semeiaComodo('Vivo X6 ' + (i + 1), pid, {}, {});
+      const cid = await A.semeiaComodo('Excluido X6', pid, {}, {});
+      await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: cid, data: { excluido: true } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreFichaNuvem(p, pid);
+      await restauraPelaTela(p, cid);
+      const avisou = await A.espera(async () => (await textoDe(p)).indexOf('Este projeto já tem 20 cômodos.') >= 0, 15000);
+      const d = await A.doc(cid, (x) => x.excluido === true, 3000);
+      A.ok('X6 20 vivos: restaurar recusado com o aviso, e o cômodo segue excluído', avisou && !!d, JSON.stringify({ avisou, excluido: !!d }));
+    });
+    await A.bloco('X7 a tela de Beto aberta no cômodo: quando Ana exclui, volta à lista com a mensagem de hoje', async () => {
+      const pid = A.projetoDaVez();
+      const cid = await A.semeiaComodo('Cozinha X7', pid, {}, ITENS_COZINHA());
+      const b = (await A.aparelho(A.BETO)).page;
+      await A.abreComodo(b, 'Cozinha X7');
+      await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: cid, data: { excluido: true } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
+      const voltou = await A.espera(async () => !(await b.$('#ficha-med .med-titulo h2')), 20000);
+      const msg = await A.espera(async () => (await textoDe(b)).indexOf('Este cômodo foi excluído por outra pessoa.') >= 0, 15000);
+      A.ok('X7 Beto: volta à lista com a mensagem de excluído por outra pessoa', voltou && msg, JSON.stringify({ voltou, msg }));
+    });
+    await A.bloco('X8 demonstração só leitura: a lista mostra a Despensa excluída por Maria, sem restaurar nem excluir', async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-m5-x8-'));
+      const page = await A.abreDemo(A.preparaPagina(tmp, true));
+      await A.abreFichaDemo(page, 'p1');
+      await page.waitForSelector('.med-excluidos', { timeout: 15000 });
+      await abreExcluidos(page);
+      const r = await page.evaluate(() => { const d = document.querySelector('.med-excluidos'); return { txt: d ? d.textContent : '', restaura: document.querySelectorAll('[data-action="med-restaurar"]').length, excluir: document.querySelectorAll('[data-action="med-excluir"]').length }; });
+      A.ok('X8 demo só leitura: Despensa e Maria na lista de excluídos, sem botões', /Despensa/.test(r.txt) && /Maria/.test(r.txt) && r.restaura === 0 && r.excluir === 0, JSON.stringify(r));
     });
 
   } catch (e) {
