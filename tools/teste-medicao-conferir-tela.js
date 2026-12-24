@@ -1050,9 +1050,20 @@ async function conferePorRota(cid, ressalvas) {
       await A.abreComodo(p, 'Cozinha V18');
       await abreConferir(p);
       const antes = contaConferir();
+      // L6 (correção E, item 1): o observador lê o Vi a mudança no instante em que ele aparece, sem depender de tempo
+      await p.evaluate(() => {
+        window.__viL6 = null;
+        new MutationObserver(() => {
+          const v = document.getElementById('med-conf-vi');
+          if (window.__viL6 === null && v && v.style.display !== 'none') window.__viL6 = { desligadoNaHora: v.disabled };
+        }).observe(document.body, { subtree: true, childList: true, attributes: true });
+      });
       await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3600 }, A.M.cookieBeto);
       const mostrou = await A.espera(async () => (await formTexto(p)).indexOf('3520 mm virou 3600 mm, por Beto') >= 0, 15000);
       const viNoLugar = await p.evaluate(() => { const v = document.getElementById('med-conf-vi'), o = document.getElementById('med-conf-ok'); return !!v && v.style.display !== 'none' && !!o && o.style.display === 'none'; });
+      const l6 = await p.evaluate(() => window.__viL6);
+      const liga6 = await A.espera(async () => p.evaluate(() => { const v = document.getElementById('med-conf-vi'); return !!v && !v.disabled; }), 2000);
+      A.ok('V18 L6: o Vi a mudança aparece desligado e liga em até 2 s', !!l6 && l6.desligadoNaHora === true && liga6, JSON.stringify({ l6, liga6 }));
       await p.evaluate(() => { const t = document.getElementById('toast'); if (t) t.textContent = ''; const o = document.getElementById('med-conf-ok'); if (o) o.click(); });
       await A.sleep(2000);
       const toast = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
@@ -1164,10 +1175,9 @@ async function conferePorRota(cid, ressalvas) {
       A.ok('V22 sessão vencida: a janela continua e a ressalva escrita está lá', ainda.janela && ainda.texto === 'Ressalva teste V22', JSON.stringify(ainda));
       const avisou = await A.espera(async () => (await p.evaluate(() => { const t = document.getElementById('toast'); const m = document.querySelector('#modal'); return (t ? t.textContent : '') + ' ' + (m ? m.textContent : ''); })).indexOf('Sua sessão terminou') >= 0, 15000);
       A.ok('V22 a mensagem "Sua sessão terminou" aparece na janela ou no aviso', avisou);
-      // entra de novo pela tela: recarrega a aba (a janela antiga some; a ressalva fica na sessão da aba, sessionStorage).
+      // entra de novo pela tela: a caixa de entrar cobre a janela; ao entrar, a tela recarrega sozinha (web/shim.js, location.reload no fim do login). A ressalva fica no sessionStorage da aba.
       // Sem recarregar, a janela vencida fica aberta e não se pode fechá-la, porque fechar apagaria a ressalva.
-      await p.reload({ timeout: 20000, waitUntil: 'load' });
-      await A.entra(p, A.USUARIO, A.SENHA);
+      await Promise.all([p.waitForEvent('load', { timeout: 30000 }), A.entra(p, A.USUARIO, A.SENHA)]);
       await A.aguardaTabs(p);
       await A.abreComodo(p, 'Cozinha V22');
       await esperaTexto(p, 'tinha anotado 3250 mm');
@@ -1329,39 +1339,7 @@ async function conferePorRota(cid, ressalvas) {
       const guardou = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return !!t && t.value === 'Ressalva teste V25'; });
       A.ok('V25 o texto da ressalva escrita continua na janela', guardou, JSON.stringify({ guardou }));
     });
-    // K18 (D2, A10): item de um campo só (parede C, obs) com conflito cujo valor mantido é "" (vazio, mas não nulo).
-    // Manter com "" não pode apagar o item: em medResolve, a condição upd[campo]===null impede o apagado.
-    await A.bloco('K18 Manter com valor vazio (não nulo) num item de um campo só: o item não some', async () => {
-      const cid = await A.semeiaComodo('Conflito K18', A.projetoDaVez(), {}, { i_parede_c: { t: 'parede', rot: 'C', obs: 'Rebaixo antigo' } });
-      await A.escreveSemVer(cid, 'i_parede_c', { obs: '' }, A.M.cookieBeto);
-      const gravou = await A.doc(cid, (x) => !!x.i_parede_c && x.i_parede_c.obs === '' && (x.i_parede_c.antes || []).some((l) => l && l.campo === 'obs' && l.valor === 'Rebaixo antigo'));
-      const p = (await A.aparelho(A.USUARIO)).page;
-      await A.abreComodo(p, 'Conflito K18');
-      await esperaTexto(p, 'tinha anotado Rebaixo antigo');
-      const prec = await A.espera(async () => (await botoes(p, 'i_parede_c')).indexOf('manter:""') >= 0, 15000);
-      A.ok('K18 precondição: o servidor tem obs "" com o antigo em antes, e o Manter oferece "" (não nulo)', !!gravou && prec, JSON.stringify({ gravou: !!gravou, bt: await botoes(p, 'i_parede_c') }));
-      const antes = A.opsDoItem('i_parede_c').length;
-      if (prec) await p.click(seletorAcao('manter', 'i_parede_c', 'obs'));
-      await A.sleep(3000);
-      const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
-      const it = d && d.i_parede_c;
-      A.ok('K18 Manter com "" não apaga o item: a parede segue viva, sem apagado', prec && !!it && it.apagado !== true && it.obs === '', JSON.stringify({ it, pedidos: A.opsDoItem('i_parede_c').length - antes }));
-    });
-    // K18b (D2, A10): parede só com a letra e sem medida; o conflito é no rot; o valor mantido ("B") não é nulo nem vazio
-    await A.bloco('K18b Manter um valor não nulo num item de um campo só (rot, sem medida): o item não some', async () => {
-      const cid = await A.semeiaComodo('Conflito K18b', A.projetoDaVez(), {}, { i_parede_c: { t: 'parede', rot: 'C' } });
-      await A.escreveSemVer(cid, 'i_parede_c', { rot: 'B' }, A.M.cookieBeto);
-      const p = (await A.aparelho(A.USUARIO)).page;
-      await A.abreComodo(p, 'Conflito K18b');
-      const prec = await A.espera(async () => (await botoes(p, 'i_parede_c')).indexOf('manter:"B"') >= 0, 15000);
-      A.ok('K18b precondição: o Manter oferece "B" (não nulo) num item sem medida', prec, JSON.stringify({ bt: await botoes(p, 'i_parede_c') }));
-      const antes = A.opsDoItem('i_parede_c').length;
-      if (prec) await p.click(seletorAcao('manter', 'i_parede_c', 'rot'));
-      await A.sleep(3000);
-      const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
-      const it = d && d.i_parede_c;
-      A.ok('K18b Manter com "B" não apaga o item: a parede segue viva, sem apagado', prec && !!it && it.apagado !== true && it.rot === 'B', JSON.stringify({ it, pedidos: A.opsDoItem('i_parede_c').length - antes }));
-    });
+    // K18 e K18b saíram: "" vira remoção no servidor, e rot não diverge do nome; o caso não se monta pela tela.
   } catch (e) {
     A.falhaExecucao(e.message);
   } finally {

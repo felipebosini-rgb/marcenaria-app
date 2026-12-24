@@ -8259,10 +8259,10 @@ function medMudouHTML(cf){
 }
 // a lista e o botão: enquanto ninguém tocou em Vi a mudança, Conferir não envia (correção A1)
 function medConfMudouAtualiza(){
-  var cf=S.medConf,f=document.getElementById('med-conf-form');
+  var cf=S.medConf,f=document.getElementById('med-conf-form'),vi=document.getElementById('med-conf-vi');
   if(!cf||cf.tipo!=='conferir'||!f)return;
   var temM=!!(cf.mudancas&&cf.mudancas.length),lista=document.getElementById('med-conf-mudou'),html=temM?medMudouHTML(cf):'';
-  var vi=document.getElementById('med-conf-vi'),ok=document.getElementById('med-conf-ok'),espera=Date.now()<(cf.liberaEm||0);
+  var ok=document.getElementById('med-conf-ok'),espera=Date.now()<(cf.liberaEm||0);
   // a lista só é refeita quando o que ela mostra muda; ao mudar, Vi a mudança fica desligado e religa 600 ms depois (correção D1, item 9)
   if(html!==(cf.mudHTML||'')||(temM&&!lista)||(!temM&&lista)){
     cf.mudHTML=html;

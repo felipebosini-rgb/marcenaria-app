@@ -97,6 +97,7 @@ const registraImpressao = (page) => page.evaluate(() => {
         imgs: s.querySelectorAll('img').length,
         imgsOk: Array.from(s.querySelectorAll('img')).every((i) => i.complete && i.naturalWidth > 0),
         lis: Array.from(s.querySelectorAll('li')).map((l) => l.textContent),
+        tr: Array.from(s.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((td) => td.textContent)),
       })) : [],
     });
   };
@@ -430,6 +431,14 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
         };
       });
       A.ok('P15 quatro paredes A a D, vão mínimo "—" sem número, obs-só na outra forma, esquema no croqui', chegou && r.letrasQuatro === 'ABCDE' && r.vaoA === '3520' && r.vaoB === '—' && r.vaoE === '1200' && r.letrasOutra === 'B' && r.vaoOutra === '—' && r.obsOutra === 'Tem tomada' && r.esquemaCroqui && r.textoCroqui, JSON.stringify({ chegou, ...r }));
+      // a folha impressa traz a mesma linha da parede E (correção E, item 8)
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME, { timeout: 15000 });
+      const impP15 = await esperaImpressao(ana.page, 1, 25000);
+      const regP15 = impP15 ? (await impressoes(ana.page))[0] : null;
+      const folhaP15 = regP15 ? secao(regP15, 'Cozinha P15') : null;
+      const lf = folhaP15 ? folhaP15.tr.filter((l) => l.length === 6 && /^[A-H]$/.test(l[0])) : [];
+      A.ok('P15 na folha impressa: as paredes A a E, a E com vão 1200', !!impP15 && lf.map((l) => l[0]).join('') === 'ABCDE' && !!lf[4] && lf[4][4] === '1200', JSON.stringify({ impP15: !!impP15, letras: lf.map((l) => l[0]).join('') }));
     });
 
     // P16 (B2): a rolagem lateral de uma tabela e a foto de um cômodo sobrevivem quando outro cômodo muda
@@ -505,6 +514,12 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       A.ok('Q3 foto que dá 404: a folha sai com "Foto não abriu." e a legenda', chegou && r.length === 1 && !!cz && cz.imgs === 0 && cz.texto.indexOf('Foto não abriu.') >= 0 && cz.texto.indexOf('Legenda Q3') >= 0, JSON.stringify({ n: r.length, cz: cz && { imgs: cz.imgs, texto: cz.texto.slice(0, 120) } }));
       const avisoQ3 = await A.espera(async () => ana.page.evaluate(() => { const x = document.getElementById('toast'); return !!x && x.textContent.indexOf('foto não abriu e saiu só com a legenda') >= 0; }), 5000);
       A.ok('Q3 aviso depois da impressão: "1 foto não abriu e saiu só com a legenda."', avisoQ3, '');
+      // Q3 (correção E, item 7): fecha o aviso e dispara afterprint (o cenário não tem previsto fechado); o aviso não volta
+      await ana.page.evaluate(() => { const x = document.getElementById('toast'); if (x) x.textContent = ''; });
+      await ana.page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+      await A.sleep(2500);
+      const voltouQ3 = await ana.page.evaluate(() => { const x = document.getElementById('toast'); return !!x && x.textContent.indexOf('foto não abriu') >= 0; });
+      A.ok('Q3 depois de fechar o aviso e disparar afterprint: o aviso não volta', avisoQ3 && !voltouQ3, JSON.stringify({ avisoQ3, voltouQ3 }));
     });
 
     await A.bloco('Q4 fechar a janela durante a espera: não imprime e não deixa folha', async () => {
@@ -747,6 +762,95 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
         const selo = await A.espera(async () => (await p.textContent('#med-conferir .badge')) === 'Conferida', 15000);
         A.ok('T6 conferida com 10 segue conferida com 5', c.s === 200 && selo, JSON.stringify({ conferir: c.s, selo }));
       } finally { await cfgTol(5); }
+    });
+
+    // um projeto novo, só deste teste: os Projeto Teste 1 a 3 já têm cômodos de outros blocos no mesmo processo
+    const novoProjeto = async (nome) => {
+      const id = 'pj' + Math.random().toString(36).slice(2, 10);
+      const r = await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'set', coll: 'projetos', id, data: { nome, clienteId: A.CLIENTE, status: 'orcamento' } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
+      if (r.s !== 200) throw new Error('projeto de teste recusado: ' + r.s);
+      return id;
+    };
+    // Q8b (correção E, item 6): as frases "conferido" do quadro, com um cômodo e com dois (projeto novo, deste teste)
+    await A.bloco('Q8b quadro do Axiordos: "1 cômodo, conferido" e depois "2 cômodos, conferidos"', async () => {
+      const pid = await novoProjeto('Projeto Q8b');
+      const cz = await A.semeiaComodo('Cozinha Q8b', pid, {}, quatroParedes);
+      const ana = await A.aparelho(A.USUARIO);
+      await abreQuadro(ana.page, pid);
+      const frase = (t) => A.espera(async () => ((await linhaAx(ana.page)) || '').indexOf(t) >= 0, 15000);
+      const f1 = await frase('Medição: 1 cômodo, 1 não conferido');
+      const c1 = await confereBeto(cz, []);
+      const f2 = await frase('Medição: 1 cômodo, conferido');
+      const sa = await A.semeiaComodo('Sala Q8b', pid, {}, quatroParedes);
+      const f3 = await frase('Medição: 2 cômodos, 1 não conferido');
+      const c2 = await confereBeto(sa, []);
+      const f4 = await frase('Medição: 2 cômodos, conferidos');
+      A.ok('Q8b quadro: "1 cômodo, conferido" com um cômodo e "2 cômodos, conferidos" com dois', f1 && c1.s === 200 && f2 && f3 && c2.s === 200 && f4, JSON.stringify({ f1, c1: c1.s, f2, f3, c2: c2.s, f4 }));
+    });
+
+    // Q13 (correção E, item 5): ficha conferida; sem rede, uma medida muda; o cartão e o quadro dizem "não conferido"
+    await A.bloco('Q13 ficha conferida, sem internet, medida muda: cartão e quadro dizem "1 não conferido"', async () => {
+      const pid = await novoProjeto('Projeto Q13');
+      const cid = await A.semeiaComodo('Cozinha Q13', pid, {}, quatroParedes);
+      const c0 = await confereBeto(cid, []);
+      const bAp = await A.aparelho(A.BETO), b = bAp.page;
+      await A.abreComodo(b, 'Cozinha Q13');
+      await bAp.ctx.setOffline(true);
+      await b.fill(A.sel('i_parede_a', 'comp'), '3600');
+      await b.press(A.sel('i_parede_a', 'comp'), 'Enter');
+      await A.sleep(1000);
+      await A.fechaFicha(b);
+      const selo = await cartaoDo(b, pid);
+      await abreQuadro(b, pid);
+      const linha = await linhaAx(b);
+      await bAp.ctx.setOffline(false);
+      A.ok('Q13 ficha conferida, sem rede, medida muda: cartão "1 não conferido" e quadro "Medição: 1 cômodo, 1 não conferido"', c0.s === 200 && !!selo && selo.selo === '1 não conferido' && (linha || '').indexOf('Medição: 1 cômodo, 1 não conferido') >= 0, JSON.stringify({ c0: c0.s, selo, linha }));
+    });
+
+    // P17 (correção E, item 4; B2): um toque em curso segura a troca da seção; soltar aplica; sem soltar, aplica sozinha em até 10 s; botão direito não segura
+    await A.bloco('P17 toque segura a troca da seção: segurar espera, soltar aplica; sem soltar aplica; botão direito não segura', async () => {
+      const pid = A.projetoDaVez();
+      const cid = await A.semeiaComodo('Cozinha P17', pid, {}, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const inicial = await A.espera(async () => ((await textoDe(ana.page, 'Cozinha P17')) || '').indexOf('3520') >= 0, 15000);
+      const textoP17 = async () => (await textoDe(ana.page, 'Cozinha P17')) || '';
+      // a resposta de /api/changes que traz o valor, lida pela própria página (sem tempo fixo)
+      const chegou = (valor) => new Promise((res) => {
+        const h = async (r) => {
+          if (r.url().indexOf('/api/changes') < 0) return;
+          try { const t = await r.text(); if (t.indexOf(valor) >= 0) { ana.page.off('response', h); res(Date.now()); } } catch (e) { /* sem corpo: espera a próxima */ }
+        };
+        ana.page.on('response', h);
+        setTimeout(() => { ana.page.off('response', h); res(null); }, 20000);
+      });
+      // (a) toque repetido a cada 1 s, dentro da página: a seção não troca enquanto o dedo está
+      await ana.page.evaluate(() => { const v = document.getElementById('med-vista'); window.__pulso = setInterval(() => { if (v) v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); }, 1000); if (v) v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); });
+      const recebeA = chegou('3610');
+      await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3610 }, A.M.cookieBeto);
+      const recebidoA = await recebeA;
+      await A.sleep(1000);
+      const tA = await textoP17();
+      const segurou = tA.indexOf('3520') >= 0 && tA.indexOf('3610') < 0;
+      // (b) soltar: em até 2 s a seção mostra 3610
+      await ana.page.evaluate(() => { clearInterval(window.__pulso); const v = document.getElementById('med-vista'); if (v) v.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 })); });
+      const aplicouB = await A.espera(async () => (await textoP17()).indexOf('3610') >= 0, 2000);
+      // (c) um só pointerdown, sem soltar: a outra gravação aparece sozinha em até 10 s (o auto-soltar é de 4 s)
+      await ana.page.evaluate(() => { const v = document.getElementById('med-vista'); if (v) v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); });
+      await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3620 }, A.M.cookieBeto);
+      const aplicouC = await A.espera(async () => (await textoP17()).indexOf('3620') >= 0, 10000);
+      // (d) botão direito não segura: com um pointerdown de button 2 e o dado chegando logo, 3630 aparece até 2 s depois de chegar (o auto-soltar seria 4 s)
+      await ana.page.evaluate(() => { const v = document.getElementById('med-vista'); if (v) v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2 })); });
+      const recebeD = chegou('3630');
+      await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3630 }, A.M.cookieBeto);
+      const tRecebeuD = await recebeD;
+      const aplicouD = await A.espera(async () => (await textoP17()).indexOf('3630') >= 0, 10000);
+      const tAplicouD = Date.now();
+      await ana.page.evaluate(() => clearInterval(window.__pulso));
+      A.ok('P17 (a) segurando, a seção fica em 3520 um segundo depois que o dado chega', inicial && recebidoA && segurou, JSON.stringify({ inicial, recebidoA, tA }));
+      A.ok('P17 (b) soltar aplica: em até 2 s a seção mostra 3610', aplicouB, '');
+      A.ok('P17 (c) um pointerdown sem soltar: 3620 aparece sozinho em até 10 s', aplicouC, '');
+      A.ok('P17 (d) botão direito não segura: 3630 aparece até 2 s depois de chegar', !!tRecebeuD && aplicouD && tAplicouD - tRecebeuD < 2000, JSON.stringify({ tRecebeuD, tAplicouD, aplicouD }));
     });
 
     // P18 (correção D1, item 12): a seção que mudou mantém a rolagem lateral da sua tabela (390 px)
