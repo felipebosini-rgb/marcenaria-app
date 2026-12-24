@@ -9,7 +9,7 @@
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos', 'custosPrevistos', 'medicoes', 'aceitesCliente'];
-  var CHAVE = 'kl_demo_v7'; // v7: fotos de exemplo na medição (medicoes)
+  var CHAVE = 'kl_demo_v8'; // v8: medição com portas, pontos, viga, diagonais e a Sala com erro de trecho (M4b)
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -51,14 +51,26 @@
   }
 
   // ---------- dados fictícios ----------
-  // medição de exemplo: o cômodo Cozinha, do projeto em produção, com as quatro paredes e uma altura
+  // medição de exemplo: a Cozinha e a Sala do projeto em produção (p1). A Cozinha tem as quatro paredes, as diagonais, uma
+  // altura, uma janela, uma porta, dois pontos e uma viga (M4b, ponto 20). A Sala tem um erro de trecho (1740 no lugar de
+  // 1470) para o aviso aparecer. Nunca no p4, que o teste do M3 exige sem cômodo.
   function medicoesEx() {
     return {
-      cozinhamed1: { projetoId: 'p1', nome: 'Cozinha', ordem: 1, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'acabado' }, estado: 'nao_conferida',
+      cozinhamed: { projetoId: 'p1', nome: 'Cozinha', ordem: 1, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'acabado' }, estado: 'nao_conferida',
         i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 },
         i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 },
+        i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4410 }, i_diagonal_2_4: { t: 'diagonal', de: 2, ate: 4, comp: 4348 },
         i_altura01: { t: 'altura', comp: 2598 },
-        i_foto0001: { t: 'foto', foto: 'ex-cozinha', legenda: 'Vista geral' }, i_foto0002: { t: 'foto', foto: 'ex-cozinha', legenda: 'Parede A', parede: 'A' } }
+        i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1470, altura: 1100, peitoril: 1000 },
+        i_vaopor01: { t: 'vao', tipo: 'porta', parede: 'B', dist: 300, largura: 800, resto: 1510, altura: 2100 },
+        i_pontom01: { t: 'ponto', tipo: 'tomada', parede: 'C', dist: 1200, altura: 300 },
+        i_pontag01: { t: 'ponto', tipo: 'agua_fria', parede: 'D', dist: 500, altura: 600 },
+        i_viga0001: { t: 'obstaculo', desc: 'Viga', parede: 'C', dist: 200, largura: 300, alturaPiso: 2250, altura: 340, sai: 150 },
+        i_foto0001: { t: 'foto', foto: 'ex-cozinha', legenda: 'Vista geral' }, i_foto0002: { t: 'foto', foto: 'ex-cozinha', legenda: 'Parede A', parede: 'A' } },
+      salamedid2: { projetoId: 'p1', nome: 'Sala', ordem: 2, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'falta' }, estado: 'nao_conferida',
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2600 },
+        i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 },
+        i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1740, altura: 1100, peitoril: 1000 } }
     };
   }
   function semente() {
@@ -591,7 +603,8 @@
       if (k.indexOf('i_') === 0 && typeof v === 'object' && !Array.isArray(v)) {
         var novo = Object.assign({}, out[k] && typeof out[k] === 'object' ? out[k] : {});
         Object.keys(v).forEach(function (f) { if (v[f] === null || v[f] === undefined) delete novo[f]; else novo[f] = v[f]; });
-        var mandou = Object.keys(v).some(function (f) { return f !== 'apagado' && f !== 't' && f !== 'rot' && v[f] !== null && v[f] !== undefined && v[f] !== false; });
+        // tipo, de e ate não trazem medida: não tiram o apagado (como no servidor, M4b ponto 20)
+        var mandou = Object.keys(v).some(function (f) { return f !== 'apagado' && f !== 't' && f !== 'rot' && f !== 'tipo' && f !== 'de' && f !== 'ate' && v[f] !== null && v[f] !== undefined && v[f] !== false; });
         if (v.apagado === undefined && mandou) delete novo.apagado;
         out[k] = novo; return;
       }
