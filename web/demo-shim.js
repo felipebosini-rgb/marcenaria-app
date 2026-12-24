@@ -463,10 +463,22 @@
     gravaAceite('update', obj.id, { estado: 'anulado', anulado: { em: new Date().toISOString(), por: POR_DEMO, motivo: motivo } });
     return { ok: true, id: obj.id, n: doc.n, estado: 'anulado' };
   }
+  // POST /api/aceite/enviado: como servidor/aceite.js (sanearEnviado, enviado): sem v, só pedido aberto; anota o envio e não manda nada
+  function aceiteEnviado(obj) {
+    var doc = cache.aceitesCliente[obj.id];
+    if (!doc) falhaAceite(404, 'aceite', 'Pedido de aprovação não encontrado.');
+    if (!Number.isInteger(obj.pessoa) || obj.pessoa < 0) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (doc.estado !== 'aberto') falhaAceite(409, 'estado', 'Este pedido não está mais aberto.');
+    var p = (Array.isArray(doc.pessoas) ? doc.pessoas : [])[obj.pessoa];
+    if (!p) falhaAceite(400, 'pedido', 'Pessoa fora da lista deste pedido.');
+    var envios = (Array.isArray(doc.envios) ? doc.envios : []).concat([{ em: new Date().toISOString(), por: POR_DEMO, canal: 'comum', numero: p.telefone, nome: p.nome }]).slice(-20);
+    gravaAceite('update', obj.id, { envios: envios });
+    return { ok: true, id: obj.id, n: doc.n, estado: doc.estado };
+  }
   // as rotas /api/aceite/* (servidor/server.js): mesma forma de resposta; erro {erro, mensagem} com o status do servidor
   function aceiteDemo(m, caminho, obj) {
     var acao = caminho.slice('/api/aceite/'.length);
-    if (m !== 'POST' || ['fechar', 'resposta', 'cancelar', 'anular'].indexOf(acao) < 0) return resp(404, { erro: 'rota' });
+    if (m !== 'POST' || ['fechar', 'resposta', 'cancelar', 'anular', 'enviado'].indexOf(acao) < 0) return resp(404, { erro: 'rota' });
     try {
       if (typeof obj.chave !== 'string' || !obj.chave) falhaAceite(400, 'pedido', PEDIDO_ERRO);
       var alvo;
@@ -475,7 +487,7 @@
         alvo = 'aceite-fechar/' + obj.projetoId;
       } else {
         if (typeof obj.id !== 'string' || !ACEITE_ID.test(obj.id)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
-        if (!Number.isSafeInteger(obj.v) || obj.v < 0) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+        if (acao !== 'enviado' && (!Number.isSafeInteger(obj.v) || obj.v < 0)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
         alvo = 'aceite-' + acao + '/' + obj.id;
       }
       // chave repetida: o mesmo alvo devolve a resposta guardada; outro alvo, 409
@@ -486,7 +498,7 @@
         if (cache.aceitesCliente[repetido.id]) repetido.pedido = clone(cache.aceitesCliente[repetido.id]);
         return resp(200, repetido);
       }
-      var corpo = acao === 'fechar' ? aceiteFechar(obj) : acao === 'resposta' ? aceiteResposta(obj) : acao === 'cancelar' ? aceiteCancelar(obj) : aceiteAnular(obj);
+      var corpo = acao === 'fechar' ? aceiteFechar(obj) : acao === 'resposta' ? aceiteResposta(obj) : acao === 'enviado' ? aceiteEnviado(obj) : acao === 'cancelar' ? aceiteCancelar(obj) : aceiteAnular(obj);
       aceiteChaves[obj.chave] = { alvo: alvo, corpo: clone(corpo) };
       return resp(200, Object.assign({}, corpo, { pedido: clone(cache.aceitesCliente[corpo.id]) }));
     } catch (e) {

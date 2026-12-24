@@ -1,6 +1,6 @@
 # Aprovação do cliente (pedido de aprovação nº N)
 
-Status: parte 1a (servidor), com a correção de resposta anulada, e parte 1b (tela em Arquivos do projeto, descrita abaixo). O pedido nasce e muda pelas rotas `/api/aceite`; a tela só chama essas rotas.
+Status: parte 1a (servidor), com a correção de resposta anulada, parte 1b (tela em Arquivos do projeto, descrita abaixo) e parte 2 (envio ao cliente pelo WhatsApp comum, janela "Enviar ao cliente"). O pedido nasce e muda pelas rotas `/api/aceite`; a tela só chama essas rotas.
 
 ## O que é
 
@@ -11,16 +11,21 @@ Código: `servidor/aceite.js` (regras puras) e as rotas `/api/aceite/*` em `serv
 ## A tela (Arquivos do projeto)
 
 - Onde: em Arquivos do projeto, o bloco "Aprovação do cliente" fica logo abaixo do quadro do Axiordos e acima da lista de arquivos. Sem permissão de escrita, aparecem a linha de estado e o histórico.
-- Linha principal, pelo pedido que vale (o de maior número não cancelado nem anulado): "O cliente ainda não aprovou este projeto.", "Pedido nº N aguardando resposta, fechado em DD/MM às HH:MM por Fulano.", "Aprovado pelo cliente em DD/MM, pedido nº N." ou "O cliente pediu mudança no pedido nº N.".
-- Botões: **Pedir aprovação** (ou **Fechar outro pedido** se já há pedido); com pedido aberto, **Registrar resposta** e **Cancelar pedido**; com aprovado ou mudança, **Anular resposta**; se o último pedido foi anulado, **Registrar a resposta certa**. "Anular resposta" só aparece para administrador na nuvem; no computador do servidor, aparece sempre, e o servidor responde quem pode.
-- Janela "Pedir aprovação": marca até 10 arquivos PDF, JPG, PNG ou WebP; escolhe a versão do desenho ou confirma "Fechar sem desenho"; pode mostrar o valor ao cliente; o destinatário é o cliente do cadastro; observação de até 300 letras. Alerta, sem bloquear, se uma imagem é mais antiga que a versão escolhida. Na confirmação, a janela diz que o sistema ainda não envia ao cliente: mande os arquivos você mesmo.
+- Linha principal, pelo pedido que vale (o de maior número não cancelado nem anulado): "O cliente ainda não aprovou este projeto.", "Pedido nº N aguardando resposta, fechado em DD/MM às HH:MM por Fulano." (com envio anotado: "Pedido nº N enviado em DD/MM às HH:MM, aguardando resposta."), "Aprovado pelo cliente em DD/MM, pedido nº N." ou "O cliente pediu mudança no pedido nº N.".
+- Botões: **Pedir aprovação** (ou **Fechar outro pedido** se já há pedido); com pedido aberto, **Enviar ao cliente** (o principal enquanto não há envio anotado), **Fechar outro pedido** comum, **Registrar resposta** e **Cancelar pedido**; com aprovado ou mudança, **Anular resposta**; se o último pedido foi anulado, **Registrar a resposta certa**. "Anular resposta" só aparece para administrador na nuvem; no computador do servidor, aparece sempre, e o servidor responde quem pode.
+- Janela "Pedir aprovação": marca até 10 arquivos PDF, JPG, PNG ou WebP; escolhe a versão do desenho ou confirma "Fechar sem desenho"; pode mostrar o valor ao cliente; o destinatário é o cliente do cadastro; observação de até 300 letras. Alerta, sem bloquear, se uma imagem é mais antiga que a versão escolhida. Na confirmação, a janela diz que, depois de fechar, use Enviar ao cliente para mandar a mensagem e os arquivos.
+- Janela "Enviar ao cliente" (id aceite-envio), aberta por **Enviar ao cliente** no pedido aberto:
+  1. **Mande os arquivos:** lista com **Baixar** em cada arquivo do pedido. **Compartilhar arquivos** aparece só quando o navegador deixa (navigator.canShare); os arquivos são buscados ao abrir a janela, se somarem até 50 MB. Falha na busca: a frase "Não deu para preparar o compartilhamento. Baixe os arquivos." e nenhum botão. No computador, a janela diz "Baixe e arraste para a conversa do WhatsApp.".
+  2. **Mande a mensagem:** o texto do pedido, com **Copiar mensagem** e **Abrir WhatsApp** (com o telefone da pessoa escolhida; sem telefone, a pessoa escolhe o contato). Texto acima do limite do link: copia e avisa.
+  3. **Anote o envio:** "O sistema não envia sozinho." **Marcar como enviado** grava um envio em `/api/aceite/enviado` (a janela continua aberta, com o envio na lista); havendo um, o botão diz **Marcar outro envio**. Cada envio guarda quando, quem anotou, para quem e o número; ficam os 20 últimos.
+  Quem recebe é uma das pessoas do pedido (o cliente e até 3 outras). Sem resposta do servidor, o clique seguinte usa a mesma chave e não grava duas vezes; se a sincronização já mostrou esse envio, a janela diz "Este envio já estava anotado. Se mandou de novo, marque outra vez." e não grava outro. Enquanto a resposta estiver perdida, a janela não troca a chave; só 200, 400, 409 e 422 a trocam. Depois de um envio anotado, Marcar fica desligado por 1,5 s (clique duplo não grava dois envios). O botão **Voltar aos arquivos** fecha a janela e abre a lista de arquivos do projeto; Esc e clique fora também fecham. Se o pedido deixa de estar aberto, a janela avisa e desliga Compartilhar, Abrir WhatsApp e Marcar. Sem conexão, Marcar fica desligado; Copiar continua.
 - Janela "Registrar resposta": aprovou ou pediu mudança; quem respondeu (pessoa do pedido ou "Outra pessoa"); por onde; dia e hora; texto do cliente; duas confirmações antes de registrar.
 - Em 409 (o projeto, o pedido ou o valor mudaram): a janela mostra a mensagem, relê o estado e mantém o que está marcado ou digitado. O que não existe mais sai da lista com aviso. Enquanto espera o dado novo (até 8 s), cada aviso de dado relê o estado, e o botão de enviar fica desligado com "Atualizando…" até o dado mudar ou acabar o prazo.
 - Sem resposta do servidor ou erro 5xx: "Sem resposta do servidor. Clique de novo: não fecha duas vezes." Nas janelas de resposta, cancelamento e anulação, a mensagem é "não grava duas vezes". Com a janela já fechada: "Não deu para confirmar se foi gravado. Abra os arquivos do projeto e confira." O clique seguinte reenvia a mesma chave de operação; o servidor devolve o que já foi gravado. Nas janelas de resposta e de motivo, o botão desliga se a sincronização já trouxe a gravação.
 - Sem conexão: botões desligados e "Sem conexão com o servidor. Isto só funciona com conexão." Nada entra em fila.
 - Anexo que está em algum pedido não tem o "×" e mostra "No pedido nº N" (o maior).
 - Histórico: bloco "Histórico (N)", do pedido mais novo para o mais antigo, com quem respondeu, por onde, quando, cancelamento, anulação e respostas anuladas.
-- Ainda falta: mensagem pronta para copiar, compartilhar, WhatsApp e "marcar como enviado" (PR 2); avisos de produção e selo no cartão (PR 3); foto da conversa, cônjuge e arquiteto na lista (PR 4).
+- Ainda falta: avisos de produção e selo no cartão (PR 3); foto da conversa, cônjuge e arquiteto na lista (PR 4).
 
 ## Estados
 
