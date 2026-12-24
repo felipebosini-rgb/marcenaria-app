@@ -341,6 +341,7 @@ async function conferePorRota(cid, ressalvas) {
       await p.click('#med-conf-form [data-action="close-modal"]');
       await p.click(seletorAcao('manter', 'i_parede_c', 'comp'));
       await A.doc(cid, (x) => temComp(x, 3520));
+      await A.espera(async () => (await A.contasTexto(p)).indexOf('tinha anotado') < 0, 15000);
       await abreConferir(p);
       const depois = await textosDaJanela(p);
       const rotulo = await p.evaluate(() => (document.querySelector('#med-conf-form button[type="submit"]') || {}).textContent || '');
@@ -474,10 +475,11 @@ async function conferePorRota(cid, ressalvas) {
       await preenche(p, 'Medi com trena e confirmei');
       await p.evaluate(() => { window.__caixa = document.querySelector('#med-conf-form textarea'); window.__caixa.focus(); });
       await A.escreveSemVer(cid, 'i_parede_a', { comp: 3600 }, A.M.cookieBeto);
-      const msg = await A.espera(async () => (await msgDaJanela(p)).indexOf('A ficha mudou enquanto a janela estava aberta') >= 0, 15000);
+      const msg = await A.espera(async () => (await p.evaluate(() => { const f = document.getElementById('med-conf-form'); return f ? f.innerText : ''; })).indexOf('A ficha mudou enquanto a janela estava aberta') >= 0, 15000);
       const mesma = await p.evaluate(() => document.querySelector('#med-conf-form textarea') === window.__caixa);
       const texto = await p.evaluate(() => (document.querySelector('#med-conf-form textarea') || {}).value || '');
       A.ok('V6 mensagem, mesmo nó na caixa em foco e texto mantido', msg && mesma && texto.indexOf('Medi com trena') === 0, JSON.stringify({ msg, mesma, texto: texto.slice(0, 30) }));
+      await p.click('#med-conf-vi', { timeout: 15000 });
       await preenche(p, 'Confirmei de novo com o cliente');
       await enviaConf(p);
       const d = await A.doc(cid, (x) => x.estado === 'conferida');
@@ -497,7 +499,8 @@ async function conferePorRota(cid, ressalvas) {
         const texto = await p.evaluate(() => (document.querySelector('#med-conf-form textarea') || {}).value || '');
         A.ok('V7 409: a mensagem aparece e o texto continua', m409 && texto.indexOf('Texto que fica') === 0, JSON.stringify({ m409, texto: texto.slice(0, 30) }));
         A.M.ctl.segura = null;
-        const chegou = await A.espera(async () => (await msgDaJanela(p)).indexOf('enquanto a janela estava aberta') >= 0, 15000);
+        const chegou = await A.espera(async () => (await p.evaluate(() => { const f = document.getElementById('med-conf-form'); return f ? f.innerText : ''; })).indexOf('enquanto a janela estava aberta') >= 0, 15000);
+        await p.click('#med-conf-vi', { timeout: 15000 });
         await preenche(p, 'Confirmei com a cópia nova');
         await enviaConf(p);
         const d = await A.doc(cid, (x) => x.estado === 'conferida');
@@ -767,7 +770,7 @@ async function conferePorRota(cid, ressalvas) {
       A.ok('X8 demo só leitura: Despensa e Maria na lista de excluídos, sem botões', /Despensa/.test(r.txt) && /Maria/.test(r.txt) && r.restaura === 0 && r.excluir === 0, JSON.stringify(r));
     });
 
-    // ---------- E7: apagar de vez (contrato M5, E7; G1 a G6; G7, o aviso ao excluir projeto, não foi escrito) ----------
+    // ---------- E7: apagar de vez (contrato M5, E7; G1 a G7) ----------
     const excluidaPelaAna = async (nome, pid) => {
       const cid = await A.semeiaComodo(nome, pid, {}, ITENS_COZINHA());
       const p = (await A.aparelho(A.USUARIO)).page;
@@ -859,15 +862,15 @@ async function conferePorRota(cid, ressalvas) {
       const r = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/apagar', { chave: A.chaveOp(), id: cid, v: 1 }, { cookie: A.M.cookieBeto });
       A.ok('G2 escritório: sem botão, e rota 403 com a mensagem', botoes === 0 && r.s === 403 && /administrador/.test(String((r.j && r.j.mensagem) || '')), JSON.stringify({ botoes, s: r.s, msg: r.j && r.j.mensagem }));
     });
-    await A.bloco('G3 versão mudou antes do pedido: 409, a janela fica com o aviso', async () => {
+    await A.bloco('G3 versão mudou antes do pedido: 409, a janela fecha com o toast fixo', async () => {
       const { cid, p } = await excluidaPelaAna('Cozinha G3', A.projetoDaVez());
       await abreJanelaApagar(p, cid);
       A.M.ctl.antes = { re: /\/api\/medicao\/apagar/, fn: async () => { await A.escreveSemVer(cid, 'i_altu0001', { comp: 2800 }, A.M.cookieBeto); } };
       await p.click('#med-conf-form [data-action="med-apagar-ok"]', { timeout: 8000 });
-      const aviso = await A.espera(async () => (await textoDaJanela(p)).indexOf('mudou') >= 0, 15000);
+      const aviso = await temToast(p, 'O cômodo mudou. Veja a lista e abra de novo para apagar.');
       const fica = await p.evaluate(() => !!document.getElementById('med-conf-form'));
       const d = await A.doc(cid, (x) => x.excluido === true, 3000);
-      A.ok('G3 versão mudou: 409, janela aberta com aviso, cômodo segue', aviso && fica && !!d, JSON.stringify({ aviso, fica, excluido: !!d }));
+      A.ok('G3 versão mudou: 409, janela fecha com o toast, cômodo segue', aviso && !fica && !!d, JSON.stringify({ aviso, fica, excluido: !!d }));
     });
     await A.bloco('G4 resposta perdida: a nova tentativa com a mesma chave apaga uma vez', async () => {
       const { cid, p } = await excluidaPelaAna('Cozinha G4', A.projetoDaVez());
@@ -903,12 +906,14 @@ async function conferePorRota(cid, ressalvas) {
       A.ok('G5 medida atrasada: fila com a altura, aviso ao Beto, cômodo não renasce', naFila && sumiu && aviso && !renasceu, JSON.stringify({ naFila, sumiu, aviso, renasceu }));
     });
 
-    await A.bloco('G6 medida chega com a janela de apagar aberta: a janela mostra que chegou depois', async () => {
+    await A.bloco('G6 medida chega com a janela de apagar aberta: a janela fecha com aviso e, ao reabrir, diz que chegou depois', async () => {
       const { cid, p } = await excluidaPelaAna('Cozinha G6', A.projetoDaVez());
       await abreJanelaApagar(p, cid);
       await A.escreveSemVer(cid, 'i_altu0001', { comp: 2750 }, A.M.cookieBeto);
+      const fechou = await temToast(p, 'O cômodo mudou. Veja a lista e abra de novo para apagar.');
+      await abreJanelaApagar(p, cid);
       const aviso = await A.espera(async () => (await textoDaJanela(p)).indexOf('Chegaram medidas depois de excluído.') >= 0, 15000);
-      A.ok('G6 janela aberta: aviso de medida que chegou depois', aviso, JSON.stringify({ aviso }));
+      A.ok('G6 medida que chega: janela fecha com aviso e, ao reabrir, diz que chegou depois', fechou && aviso, JSON.stringify({ fechou, aviso }));
     });
 
     await A.bloco('G7 aviso ao excluir projeto: diz quantas fotos a medição tem (2, 1 e nenhuma)', async () => {

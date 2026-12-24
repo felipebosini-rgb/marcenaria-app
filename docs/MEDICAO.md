@@ -166,7 +166,7 @@ Quando o pedido dá certo: o cômodo sai do sistema, com as medidas e os itens. 
 
 Respostas: se o cômodo mudou desde que a janela abriu (409), a janela fica aberta e pede para conferir de novo. Se a resposta se perdeu, tentar de novo com a mesma chave não apaga duas vezes: o servidor devolve a resposta guardada.
 
-A rota de apagar (`/api/medicao/apagar`) não registra quem apagou nem quando.
+A rota de apagar (`/api/medicao/apagar`) escreve no registro técnico do servidor o id, quem apagou e quantas fotos havia; a tela não mostra esse registro.
 
 ## O que a ficha NÃO promete
 
