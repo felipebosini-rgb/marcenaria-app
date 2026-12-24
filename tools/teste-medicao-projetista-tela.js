@@ -499,8 +499,16 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       A.ok('Q2 impressão: só a folha aparece (o resto da tela fica oculto)', JSON.stringify(visiveis) === '["folha-lista"]', JSON.stringify(visiveis));
     });
 
+    // um projeto novo, só deste teste: os Projeto Teste 1 a 3 já têm cômodos de outros blocos no mesmo processo
+    const novoProjeto = async (nome) => {
+      const id = 'pj' + Math.random().toString(36).slice(2, 10);
+      const r = await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'set', coll: 'projetos', id, data: { nome, clienteId: A.CLIENTE, status: 'orcamento' } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
+      if (r.s !== 200) throw new Error('projeto de teste recusado: ' + r.s);
+      return id;
+    };
+
     await A.bloco('Q3 foto que não abre: a folha sai com "Foto não abriu." e a legenda', async () => {
-      const pid = A.projetoDaVez();
+      const pid = await novoProjeto('Projeto Q3');
       const fid = await subeFoto();
       await A.semeiaComodo('Cozinha Q3', pid, {}, { i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda Q3', parede: 'B' } });
       const ana = await A.aparelho(A.USUARIO);
@@ -764,13 +772,6 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       } finally { await cfgTol(5); }
     });
 
-    // um projeto novo, só deste teste: os Projeto Teste 1 a 3 já têm cômodos de outros blocos no mesmo processo
-    const novoProjeto = async (nome) => {
-      const id = 'pj' + Math.random().toString(36).slice(2, 10);
-      const r = await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'set', coll: 'projetos', id, data: { nome, clienteId: A.CLIENTE, status: 'orcamento' } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
-      if (r.s !== 200) throw new Error('projeto de teste recusado: ' + r.s);
-      return id;
-    };
     // Q8b (correção E, item 6): as frases "conferido" do quadro, com um cômodo e com dois (projeto novo, deste teste)
     await A.bloco('Q8b quadro do Axiordos: "1 cômodo, conferido" e depois "2 cômodos, conferidos"', async () => {
       const pid = await novoProjeto('Projeto Q8b');
@@ -839,7 +840,7 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       await ana.page.evaluate(() => { const v = document.getElementById('med-vista'); if (v) v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); });
       await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3620 }, A.M.cookieBeto);
       const aplicouC = await A.espera(async () => (await textoP17()).indexOf('3620') >= 0, 10000);
-      // (d) botão direito não segura: com um pointerdown de button 2 e o dado chegando logo, 3630 aparece até 2 s depois de chegar (o auto-soltar seria 4 s)
+      // (d) botão direito não segura: com um pointerdown de button 2 e o dado chegando logo, 3630 aparece até 500 ms depois de chegar (o auto-soltar seria 4 s)
       await ana.page.evaluate(() => { const v = document.getElementById('med-vista'); if (v) v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2 })); });
       const recebeD = chegou('3630');
       await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3630 }, A.M.cookieBeto);
@@ -850,7 +851,7 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       A.ok('P17 (a) segurando, a seção fica em 3520 um segundo depois que o dado chega', inicial && recebidoA && segurou, JSON.stringify({ inicial, recebidoA, tA }));
       A.ok('P17 (b) soltar aplica: em até 2 s a seção mostra 3610', aplicouB, '');
       A.ok('P17 (c) um pointerdown sem soltar: 3620 aparece sozinho em até 10 s', aplicouC, '');
-      A.ok('P17 (d) botão direito não segura: 3630 aparece até 2 s depois de chegar', !!tRecebeuD && aplicouD && tAplicouD - tRecebeuD < 2000, JSON.stringify({ tRecebeuD, tAplicouD, aplicouD }));
+      A.ok('P17 (d) botão direito não segura: 3630 aparece até 500 ms depois de chegar', !!tRecebeuD && aplicouD && tAplicouD - tRecebeuD < 500, JSON.stringify({ tRecebeuD, tAplicouD, aplicouD }));
     });
 
     // P18 (correção D1, item 12): a seção que mudou mantém a rolagem lateral da sua tabela (390 px)

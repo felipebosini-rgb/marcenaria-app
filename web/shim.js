@@ -99,6 +99,8 @@
       var saiu = false;
       try { var rs = await net('POST', '/api/sair', '{}', 'application/json', 10000); saiu = !!rs && rs.status === 200; } catch (e) { }
       try { await idbDel('kv', 'estado'); await idbLimpar('fotos'); } catch (e) { }
+      // a ressalva de texto da janela de conferir não sobrevive a sair
+      try { sessionStorage.removeItem('kl_med_ress'); } catch (e) { }
       // na tela normal, sem 200 do servidor a sessão pode continuar valendo: a marca faz a tela repetir o sair antes de buscar dados (contrato M2b, ponto 2)
       // na nuvem, sair com 200 deixa o registro sem sessão (ponto 8); sem 200, a marca faz a tela repetir o sair (ponto 2). Instalação local: sem registro
       if (telaNormal()) { try { if (!telaMem.nuvem) await idbDel('kv', 'tela'); else await idbPut('kv', 'tela', regTela(!saiu)); } catch (e) { } }

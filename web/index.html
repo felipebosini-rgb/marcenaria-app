@@ -1109,7 +1109,7 @@ function temModulo(m){return !!S.modulos&&S.modulos.indexOf(m)>=0}
 var PERM_MODULO={'whatsapp.aprovar':'atendente'};
 function permVisivel(id){return !PERM_MODULO[id]||temModulo(PERM_MODULO[id])}
 function temPerm(x){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return false}return S.perms.indexOf(x)>=0}
-function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.modulos=Array.isArray(r.json.modulos)?r.json.modulos:[];S.admin=r.json.admin===true;S.finRes=null;S.precif=null;renderControls();render();aceiteRedesenha()}else S.permsPedido=false},function(){S.permsPedido=false})}
+function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.usuario=String(r.json.usuario||'');S.modulos=Array.isArray(r.json.modulos)?r.json.modulos:[];S.admin=r.json.admin===true;S.finRes=null;S.precif=null;renderControls();render();aceiteRedesenha()}else S.permsPedido=false},function(){S.permsPedido=false})}
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
@@ -1182,7 +1182,7 @@ function openModal(html){
   if(f&&!(window.matchMedia&&matchMedia('(pointer:coarse)').matches))f.focus();
   S.modalFoto=modalCampos();
 }
-function closeModal(){if(S.medConf)medApagaRess();$('#modal').innerHTML='';S.modalFoto=null;S.medConf=null;avFecha();if($('#folha-lista'))listaFolhaSai();lockScroll()}
+function closeModal(){if(S.medConf)medApagaRess(S.medConf.cid,S.medConf.tipo);$('#modal').innerHTML='';S.modalFoto=null;S.medConf=null;avFecha();if($('#folha-lista'))listaFolhaSai();lockScroll()}
 // valores dos campos da janela aberta: a recarga por versão nova (web/shim.js) não joga fora formulário com alteração
 function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
 window.klAlteracaoPendente=function(){if(S.med)return true;if((S.medFotosPreparo||0)>0)return true;if(aceitePedidoMontado())return true;var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
@@ -7252,7 +7252,7 @@ function medConfRele(){
     if(!cf.mudancas.length){cf.v=c.v;cf.visto=JSON.parse(JSON.stringify(c));cf.vNovo=null}
   }
   if(fal&&era&&cf.falTxt===medFaltas(c))return;
-  if(fal||era){cf.falTxt=medFaltas(c);openModal(medConfModalHTML());return}
+  if(fal||era){cf.falTxt=medFaltas(c);var temMud=!!(cf.mudancas&&cf.mudancas.length);if(temMud){cf.viLiberaEm=Date.now()+600;cf.mudHTML=medMudouHTML(cf)}openModal(medConfModalHTML());if(temMud)medConfViArma();return}
   medConfListaAtualiza();
 }
 function medRele(){
@@ -8159,13 +8159,24 @@ function medSigConf(c){return JSON.stringify(medExigidos(c))+'|'+medFaltas(c)}
 // o texto escrito na janela de conferir ou desfazer fica na sessão (kl_med_ress); volta se a sessão cair e a pessoa entrar de novo (contrato M5, correção D1, item 7)
 function medGuardaRess(){
   var cf=S.medConf;if(!cf)return;
-  try{sessionStorage.setItem('kl_med_ress',JSON.stringify({cid:cf.cid,tipo:cf.tipo,textos:cf.textos,em:Date.now()}))}catch(e){}
+  try{sessionStorage.setItem('kl_med_ress',JSON.stringify({cid:cf.cid,tipo:cf.tipo,textos:cf.textos,em:Date.now(),usuario:S.usuario||''}))}catch(e){}
 }
-function medApagaRess(){try{sessionStorage.removeItem('kl_med_ress')}catch(e){}}
+// com cid e tipo, só apaga a ressalva da janela que está fechando; sem eles, apaga sempre (JSON estragado também apaga)
+function medApagaRess(cid,tipo){
+  try{
+    if(cid!==undefined){
+      var r=null;try{r=JSON.parse(sessionStorage.getItem('kl_med_ress')||'null')}catch(e){r=null}
+      if(r&&typeof r==='object'&&(r.cid!==cid||r.tipo!==tipo))return;
+    }
+    sessionStorage.removeItem('kl_med_ress');
+  }catch(e){}
+}
 // o texto guardado, se é do mesmo cômodo e tipo de janela, tem menos de 30 minutos e tem algum texto; senão null
 function medRessGuardada(cid,tipo){
   var r=null;try{r=JSON.parse(sessionStorage.getItem('kl_med_ress')||'null')}catch(e){r=null}
   if(!r||typeof r!=='object'||r.cid!==cid||r.tipo!==tipo||typeof r.em!=='number'||Date.now()-r.em>=1800000||!r.textos||typeof r.textos!=='object')return null;
+  // a ressalva é de quem a escreveu: outra pessoa nesta aba não a vê; na nuvem, sem usuário conhecido, também não
+  if((r.usuario||'')!==(S.usuario||'')||(window.KL_NUVEM&&!S.usuario))return null;
   var algum=Object.keys(r.textos).some(function(k){return typeof r.textos[k]==='string'&&r.textos[k].trim()!==''});
   return algum?r.textos:null;
 }
@@ -8182,7 +8193,7 @@ function medConfModalHTML(){
   if(fal)return '<h2>Marcar como conferida: '+esc(nome)+'</h2><p class="lead">'+esc(fal)+'</p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div>';
   var h='<form data-form="med-conferir" data-id="'+esc(cf.cid)+'" id="med-conf-form" novalidate><h2>Marcar como conferida: '+esc(nome)+'</h2><p class="lead">Confira no local, com as paredes acabadas. O seu nome fica registrado.</p>'+msg+medMudouHTML(cf)+'<div id="med-conf-contas">';
   cf.exigidos.forEach(function(x){h+='<label class="med-ressalva"><span>'+esc(x.texto)+'</span><textarea data-conta="'+esc(x.conta)+'" maxlength="500" rows="3">'+esc(cf.textos[x.conta]||'')+'</textarea></label>'});
-  h+='</div><p class="small muted" id="med-conf-dica"'+(cf.exigidos.length?'':' style="display:none"')+'>'+esc(medConfDica(cf))+'</p><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="button" id="med-conf-vi" data-action="med-conf-vi"'+(cf.mudancas&&cf.mudancas.length?'':' style="display:none"')+'>Vi a mudança</button><button class="btn primary" type="submit" id="med-conf-ok"'+(cf.mudancas&&cf.mudancas.length?' style="display:none"':'')+(cf.aguarda||Date.now()<(cf.liberaEm||0)?' disabled':'')+'>'+(cf.exigidos.length?'Conferir com ressalva':'Conferir')+'</button></div></form>';
+  h+='</div><p class="small muted" id="med-conf-dica"'+(cf.exigidos.length?'':' style="display:none"')+'>'+esc(medConfDica(cf))+'</p><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="button" id="med-conf-vi" data-action="med-conf-vi"'+(cf.mudancas&&cf.mudancas.length?'':' style="display:none"')+(Date.now()<(cf.viLiberaEm||0)?' disabled':'')+'>Vi a mudança</button><button class="btn primary" type="submit" id="med-conf-ok"'+(cf.mudancas&&cf.mudancas.length?' style="display:none"':'')+(cf.aguarda||Date.now()<(cf.liberaEm||0)?' disabled':'')+'>'+(cf.exigidos.length?'Conferir com ressalva':'Conferir')+'</button></div></form>';
   return h;
 }
 // atualiza a janela sem recriar as caixas que continuam: a caixa em foco é o mesmo nó (contrato M5, E2b, ponto 8)
@@ -8268,11 +8279,18 @@ function medConfMudouAtualiza(){
     cf.mudHTML=html;
     if(temM){if(lista)lista.outerHTML=html;else{var fc=document.getElementById('med-conf-contas');if(fc)fc.insertAdjacentHTML('beforebegin',html)}}
     else if(lista)lista.parentNode.removeChild(lista);
-    if(vi){vi.disabled=true;setTimeout(function(){var v=document.getElementById('med-conf-vi');if(v)v.disabled=false},600)}
+    cf.viLiberaEm=Date.now()+600;medConfViArma();
   }
-  if(vi)vi.style.display=temM?'':'none';
+  if(vi){vi.style.display=temM?'':'none';vi.disabled=Date.now()<(cf.viLiberaEm||0)}
   if(ok){ok.style.display=temM?'none':'';ok.disabled=!!cf.aguarda||espera}
   if(espera)setTimeout(medConfMudouAtualiza,cf.liberaEm-Date.now()+5);
+}
+// 'Vi a mudança' só liga depois do prazo (600 ms desde a última mudança da lista); ao disparar, confere o prazo de agora: se outra mudança o empurrou, arma de novo para o que falta
+function medConfViArma(){
+  var cf=S.medConf;if(!cf||cf.tipo!=='conferir')return;
+  var falta=(cf.viLiberaEm||0)-Date.now();
+  if(falta>0){setTimeout(medConfViArma,falta+5);return}
+  var v=document.getElementById('med-conf-vi');if(v)v.disabled=false;
 }
 // "Vi a mudança": a janela passa a valer a ficha que a pessoa viu agora; Conferir volta desligado por 600 ms (correção A1)
 function medConfVi(){
@@ -8300,8 +8318,10 @@ function medAbreConferir(){
   if(motivo){toast(motivo);return}
   // a ficha mudou sem a pessoa ver: redesenha e não abre; ela olha de novo e toca de novo (correção A4)
   if(m.sujo||medAssinatura()!==m.sig||Date.now()-(m.trocou||0)<2000){m.trocou=0;medEstrutura(true);toast('A ficha mudou. Olhe de novo antes de conferir.');return}
-  var volta=medRessGuardada(c.id,'conferir');
-  S.medConf={cid:c.id,v:c.v,visto:JSON.parse(JSON.stringify(c)),mudancas:[],vNovo:null,aguarda:false,liberaEm:0,chave:KlNet.novaChave(),textos:volta||{},msg:volta?'O texto escrito antes voltou. Confira antes de enviar.':'',exigidos:medExigidos(c),tipo:'conferir',sig:medSigConf(c),falta:!!medFaltas(c),tentou:false,resposta:false,enviando:false};
+  var exig=medExigidos(c),volta=medRessGuardada(c.id,'conferir');
+  // a mensagem sobre o texto antigo só sai se alguma conta desta janela tem texto guardado
+  var voltou=!!volta&&exig.some(function(x){return typeof volta[x.conta]==='string'&&volta[x.conta].trim()!==''});
+  S.medConf={cid:c.id,v:c.v,visto:JSON.parse(JSON.stringify(c)),mudancas:[],vNovo:null,aguarda:false,liberaEm:0,chave:KlNet.novaChave(),textos:volta||{},msg:voltou?'O texto escrito antes voltou. Confira antes de enviar.':'',exigidos:exig,tipo:'conferir',sig:medSigConf(c),falta:!!medFaltas(c),tentou:false,resposta:false,enviando:false};
   openModal(medConfModalHTML());
 }
 // abre a janela "Desfazer a conferência": o motivo vai para o histórico (contrato M5, E2b, ponto 9)
@@ -8732,7 +8752,7 @@ function medGravaCampo(el){
   var atual=c[item]&&typeof c[item]==='object'?c[item]:null;
   // sem ini (o campo não passou pelo foco) não dá para saber se a pessoa mudou: então grava
   var zero=medZeroOk(el.dataset.t,campo),mudou=ini===undefined||(medida?medChave(txt,zero)!==medChave(ini,zero):txt.trim()!==String(ini).trim());
-  if(!mudou){delete m.rasc[k];if(atual&&rev!==medRevDe(atual)&&medTextoDe(medValorDe(atual,campo)).trim()!==String(ini).trim())m.trocou=Date.now();medCampoAtualiza(el,true);medFaixaSelo();return}
+  if(!mudou){delete m.rasc[k];if(atual&&rev!==medRevDe(atual)&&medTextoDe(medValorDe(atual,campo)).trim()!==String(ini).trim())m.trocou=Date.now();medCampoAtualiza(el,true);el.dataset.ini=el.value;medFaixaSelo();return}
   var val=null,falha='';
   if(medida){var p=medLe(txt,zero);if(p.erro)falha=p.erro;else if(p.v!==undefined)val=p.v}
   else if(txt.trim())val=txt.trim();

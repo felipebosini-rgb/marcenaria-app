@@ -1186,6 +1186,21 @@ async function conferePorRota(cid, ressalvas) {
       const voltou = await A.espera(async () => (await formTexto(p)).indexOf('O texto escrito antes voltou.') >= 0, 15000);
       const valor = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return t ? t.value : null; });
       A.ok('V22 entrou de novo: a ressalva escrita voltou, com "O texto escrito antes voltou."', voltou && valor === 'Ressalva teste V22', JSON.stringify({ voltou, valor, janela: (await formTexto(p)).slice(0, 200) }));
+      // Cancelar outra janela não apaga: a página recarrega (a ressalva fica na aba); abre e cancela a conferência de outra cozinha; a ressalva da Cozinha ainda volta
+      await p.reload({ waitUntil: 'load', timeout: 30000 });
+      await A.aguardaTabs(p);
+      await A.semeiaComodo('Cozinha V22b', A.projetoDaVez(), {}, ITENS_COZINHA());
+      await A.abreComodo(p, 'Cozinha V22b');
+      await abreConferir(p);
+      await p.click('#modal button[data-action="close-modal"]');
+      await A.sleep(1000);
+      await A.abreComodo(p, 'Cozinha V22');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      const voltouDepois = await A.espera(async () => (await formTexto(p)).indexOf('O texto escrito antes voltou.') >= 0, 15000);
+      const valorDepois = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return t ? t.value : null; });
+      A.ok('V22 a janela de outra cozinha foi cancelada e a ressalva da Cozinha voltou de novo', voltouDepois && valorDepois === 'Ressalva teste V22', JSON.stringify({ voltouDepois, valorDepois }));
       await p.click('#modal button[data-action="close-modal"]');
       await A.sleep(1000);
       await abreConferir(p);
@@ -1193,6 +1208,31 @@ async function conferePorRota(cid, ressalvas) {
       const vazia = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return !!t && t.value === ''; });
       const semMsg = (await formTexto(p)).indexOf('O texto escrito antes voltou.') < 0;
       A.ok('V22 Cancelar e abrir de novo: ressalva vazia', vazia && semMsg, JSON.stringify({ vazia, semMsg }));
+    });
+    await A.bloco('V26 sessão vencida e entra o Beto no lugar da Ana: a janela abre com a caixa vazia e sem "O texto escrito antes voltou." (a ressalva é de quem a escreveu)', async () => {
+      // como o V22: o conflito pede ressalva; a Ana escreve, a sessão vence, e o Beto entra pela caixa
+      const cid = await A.semeiaComodo('Cozinha V26', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_c: { t: 'parede', rot: 'C', comp: 3250 } }));
+      await A.escreveSemVer(cid, 'i_parede_c', { comp: 3520 }, A.M.cookieBeto);
+      const ap = await A.aparelho(A.USUARIO), p = ap.page;
+      await A.abreComodo(p, 'Cozinha V26');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      await p.fill('#med-conf-form textarea[data-conta]', 'Ressalva teste V26');
+      await ap.ctx.clearCookies();
+      await p.evaluate(() => { if (window.KlNet && KlNet.api) KlNet.api('GET', '/api/sessao'); });
+      await A.sleep(4000);
+      const avisou = await A.espera(async () => (await p.evaluate(() => { const t = document.getElementById('toast'); const m = document.querySelector('#modal'); return (t ? t.textContent : '') + ' ' + (m ? m.textContent : ''); })).indexOf('Sua sessão terminou') >= 0, 15000);
+      A.ok('V26 a mensagem "Sua sessão terminou" aparece na janela ou no aviso', avisou);
+      await Promise.all([p.waitForEvent('load', { timeout: 30000 }), A.entra(p, A.BETO, A.SENHA)]);
+      await A.aguardaTabs(p);
+      await A.abreComodo(p, 'Cozinha V26');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      const valor = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return t ? t.value : null; });
+      const semMsg = (await formTexto(p)).indexOf('O texto escrito antes voltou.') < 0;
+      A.ok('V26 entrou o Beto: a caixa abre vazia e sem "O texto escrito antes voltou."', valor === '' && semMsg, JSON.stringify({ valor, semMsg }));
     });
     await A.bloco('V23 toque duplo em Vi a mudança: nenhum pedido de conferir e a ficha segue não conferida', async () => {
       const cid = await A.semeiaComodo('Cozinha V23', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } }));
@@ -1313,13 +1353,11 @@ async function conferePorRota(cid, ressalvas) {
     await A.bloco('V24a M2 com el.click e foco na parede A: 3520 vira 3600, o toque dá "Olhe de novo" e não abre; o segundo abre', async () => {
       const r = await cenarioV24('Cozinha V24a', 'el');
       A.ok('V24a el.click: o foco continuou no campo da parede A', r.foco === 'med-i_parede_a-comp', JSON.stringify(r));
-      console.log('   observação V24a: o valor do campo depois do toque = ' + r.mudou + ' (não é critério do contrato)');
-      A.ok('V24a primeiro toque: aviso "Olhe de novo", janela não abre; o segundo abre', r.mostra && r.chegou && r.aviso && !r.abriu1 && r.abriu2, JSON.stringify(r));
+      A.ok('V24a primeiro toque: aviso "Olhe de novo", janela não abre; o segundo abre', r.mostra && r.chegou && r.aviso && !r.abriu1 && r.abriu2 && r.mudou, JSON.stringify(r));
     });
     await A.bloco('V24b M2 com p.click (tira o foco antes) e foco na parede A: o mesmo resultado', async () => {
       const r = await cenarioV24('Cozinha V24b', 'p');
-      console.log('   observação V24b: o valor do campo depois do toque = ' + r.mudou + ' (não é critério do contrato)');
-      A.ok('V24b p.click: primeiro toque dá "Olhe de novo" e não abre; o segundo abre', r.mostra && r.chegou && r.aviso && !r.abriu1 && r.abriu2, JSON.stringify(r));
+      A.ok('V24b p.click: primeiro toque dá "Olhe de novo" e não abre; o segundo abre', r.mostra && r.chegou && r.aviso && !r.abriu1 && r.abriu2 && r.mudou, JSON.stringify(r));
     });
     // V25 (D2, M3): parede C com conflito 3520/3250, janela aberta e ressalva escrita; um pedido atrasado remove a parede C sem ter visto a rev atual
     await A.bloco('V25 M3 pedido atrasado remove a parede C com conflito e janela aberta: a janela diz que os valores diferem, pede Vi a mudança e guarda o texto', async () => {
