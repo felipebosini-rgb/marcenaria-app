@@ -259,6 +259,19 @@ async function nuvem() {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   const page = await novaPagina(ctx);
 
+  // correções 5, ponto 3: a caixa de entrar não tira o foco de quem já está digitando na senha (página nova, sem dados)
+  const ctxF = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const pF = await novaPagina(ctxF);
+  await pF.addInitScript(() => {
+    new MutationObserver(() => { const s = document.getElementById('kl-s'); if (s && !window.__focoDado) { window.__focoDado = true; s.focus(); } }).observe(document, { childList: true, subtree: true });
+  });
+  await pF.goto(url, { waitUntil: 'load' });
+  const caixaApareceu = await espera(() => pF.evaluate(() => !!document.getElementById('kl-s')), 15000);
+  await sleep(200);
+  const focoSenha = caixaApareceu ? await pF.evaluate(() => (document.activeElement && document.activeElement.id) || '') : 'sem caixa';
+  ok('correções 5, ponto 3: a senha segue com o foco 200 ms depois de a caixa aparecer', caixaApareceu && focoSenha === 'kl-s', focoSenha);
+  await ctxF.close();
+
   // 1) com rede: entra, o service worker controla a página, o projeto aparece (aba Projetos clicada)
   await page.goto(url, { waitUntil: 'load' });
   await entra(page, USUARIO, SENHA);

@@ -103,25 +103,39 @@
     },
     api: function (m, p, obj) {
       // permissões na tela normal: a resposta da rede, ou a guardada quando não há rede (contrato M2b, ponto 3)
-      // tela normal: todo pedido espera a leitura de kv/tela; com sair pendente, nenhum sai com a sessão antiga (ponto 4). Campo e app: sem espera
-      if (telaNormal()) return telaPronta.then(function () {
-        if (telaMem.sairPendente) throw new Error('sem conexão');
+      // tela normal: todo pedido espera a leitura de kv/tela e a marca de sair (naTela, ponto 4). Campo e app: sem espera
+      var corpo = obj == null ? undefined : JSON.stringify(obj);
+      if (!telaNormal()) return net(m, p, corpo, 'application/json', 60000);
+      return naTela(function () {
         if (m === 'GET' && p === '/api/sessao') return sessaoApi();
-        return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000);
+        return net(m, p, corpo, 'application/json', 60000);
       });
-      return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000);
     },
     // envia um arquivo do projeto (SketchUp, PDF, imagem) direto para o servidor
-    enviar: function (arquivo) { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); },
+    enviar: function (arquivo) { return naTela(function () { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); }); },
     // envia o projeto do Axiordos (.axarq) como versão nova: o servidor guarda, confere a base e decide (contrato M1-B)
-    enviarAxiordos: function (arquivo, projetoId, base, substituir) { return net('POST', '/api/axiordos/versao?projetoId=' + encodeURIComponent(projetoId) + '&base=' + encodeURIComponent(base || '') + (substituir ? '&substituir=1' : ''), arquivo, 'application/octet-stream', 30 * 60000); },
-    texto: function (caminho, txt, tipo) { return net('POST', caminho, txt, tipo || 'text/plain', 60000); },
+    enviarAxiordos: function (arquivo, projetoId, base, substituir) { return naTela(function () { return net('POST', '/api/axiordos/versao?projetoId=' + encodeURIComponent(projetoId) + '&base=' + encodeURIComponent(base || '') + (substituir ? '&substituir=1' : ''), arquivo, 'application/octet-stream', 30 * 60000); }); },
+    texto: function (caminho, txt, tipo) { return naTela(function () { return net('POST', caminho, txt, tipo || 'text/plain', 60000); }); },
     // endereço de um GET do servidor aberto em outra aba (DANFE, XML): leva a chave do escritório quando não é o próprio servidor
     url: function (p) { var k = APP ? '' : chavePc(); return p + (k ? (p.indexOf('?') < 0 ? '?' : '&') + 'k=' + encodeURIComponent(k) : ''); },
     // o app avisa quando terminou de abrir um arquivo: 'ok', 'erro' (sem conexão) ou 'semapp'
     arquivo: function (id, estado) { try { document.dispatchEvent(new CustomEvent('kl-arquivo', { detail: { id: id, estado: estado } })); } catch (e) { } }
   };
   var achouCb = null;
+  // pedidos da tela normal esperam kv/tela e a marca de sair (contrato M2b, correções 4, pontos 4 e 6); campo e app não esperam
+  function naTela(fazer) {
+    if (!telaNormal()) return fazer();
+    return telaPronta.then(function () {
+      if (telaMem.sairPendente) throw new Error('sem conexão');
+      return fazer();
+    });
+  }
+  // gravação recusada por sessão vencida (correções 5, ponto 5): o aviso diz se falta internet ou se os dados ainda não chegaram
+  function recusaSemDados() {
+    var texto = (st.auth || (typeof navigator !== 'undefined' && navigator.onLine === false)) ? 'Entre com internet antes de alterar. Nada foi gravado.' : 'Os dados ainda não chegaram do servidor. Nada foi gravado; tente de novo em instantes.';
+    avisoTela(texto, 8000);
+    return new Error('sem sessão');
+  }
   function b64(str) { return btoa(unescape(encodeURIComponent(str))); }
   function blobB64(blob) {
     return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(blob); });
@@ -437,7 +451,7 @@
 
   function escrever(op, c, id, data) {
     // sessão vencida (ponto 1): a cópia está escondida; sem esta guarda, a tela acharia que o registro não existe e gravaria por cima dele
-    if (st.esconde) { avisoTela('Entre com internet antes de alterar. Nada foi gravado.', 8000); return Promise.reject(new Error('sem sessão')); }
+    if (st.esconde) return Promise.reject(recusaSemDados());
     if (c === 'medicoes' && op !== 'delete') return escreverMedicao(op, id, data);
     if (op === 'delete') delete st.cache[c][id];
     else if (op === 'set') st.cache[c][id] = clone(mesclarFotos({}, data));
@@ -490,7 +504,7 @@
   }
   var assets = {
     upload: async function (blob, opts) {
-      if (st.esconde) { avisoTela('Entre com internet antes de alterar. Nada foi gravado.', 8000); throw new Error('sem sessão'); } // sessão vencida (ponto 1)
+      if (st.esconde) throw recusaSemDados(); // sessão vencida (ponto 1)
       var tipo = (blob && blob.type) || (opts && opts.type) || 'image/jpeg';
       // a mesma chave vai em toda tentativa (envio direto e fila): se a resposta se perder, o servidor acha a foto que já gravou
       var chave = novaChave();
@@ -523,7 +537,7 @@
       return { id: tmp };
     },
     delete: async function (id) {
-      if (st.esconde) { avisoTela('Entre com internet antes de alterar. Nada foi gravado.', 8000); throw new Error('sem sessão'); } // sessão vencida (ponto 1)
+      if (st.esconde) throw recusaSemDados(); // sessão vencida (ponto 1)
       id = String(id);
       // tmp- que já subiu: apaga pelo nome que o servidor deu
       if (id.indexOf('tmp-') === 0 && st.trocadas[id]) id = st.trocadas[id];
@@ -700,7 +714,7 @@
       return;
     }
     if (r.status !== 200 || !r.json) throw new Error('resposta');
-    st.auth = false;
+    st.auth = false; st.login = false; // com 200 a entrada já não pede usuário e senha (correções 5, ponto 7)
     // a conexão voltou (pontos 5 e 6): as permissões guardadas são conferidas com o servidor, e o ping que falhou repete uma vez
     var voltou = !st.online;
     if (st.sessaoGuardada) sessaoReconecta();
@@ -803,6 +817,14 @@
       if (APP && !cfgApp().addr) { st.online = false; return; }
       // sair sem resposta (ponto 2): repete o sair antes da fila e da leitura; só 200 ou 401 libera
       if (telaMem.sairPendente && !(await sairPendenteTenta())) { st.online = false; return; }
+      // sessão vencida com fila: a cópia aparece e a edição é aceita antes de a fila toda subir (correções 5, ponto 4)
+      if (st.esconde) {
+        var seqAntes = st.seq;
+        try { await buscar(); } catch (e) { }
+        if (st.auth) return;
+        // o buscar pulou os registros com pendência: volta o seq para a leitura depois da fila trazer o que foi pulado
+        if (st.queue.length && st.seq !== seqAntes) { st.seq = seqAntes; salvar(); }
+      }
       var ok = await enviarFila();
       await buscar();
       if (!ok && st.online) { /* fila segue na próxima volta */ }
@@ -1048,7 +1070,8 @@
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="submit" id="kl-ok" style="' + btp + '">Entrar</button></div></form>';
       document.body.appendChild(fundo);
       var f = caixa.querySelector('#kl-login'), m = caixa.querySelector('#kl-msg');
-      setTimeout(function () { try { caixa.querySelector('#kl-u').focus(); } catch (e) { } }, 50);
+      // o foco do usuário só vai para o campo se ninguém já está digitando na caixa (correções 5, ponto 3)
+      setTimeout(function () { try { var ativo = document.activeElement; if (!ativo || !caixa.contains(ativo)) caixa.querySelector('#kl-u').focus(); } catch (e) { } }, 50);
       caixa.querySelector('#kl-u').oninput = caixa.querySelector('#kl-s').oninput = function () { m.textContent = ''; };
       // olho da senha: a pessoa escolhe ver o que digitou; ao entrar, o campo volta a ficar oculto
       var ver = caixa.querySelector('#kl-ver'), cs = caixa.querySelector('#kl-s');
@@ -1067,7 +1090,8 @@
         var b = caixa.querySelector('#kl-ok'); b.disabled = true; m.textContent = '';
         try {
           var r = await net('POST', '/api/login', JSON.stringify({ usuario: caixa.querySelector('#kl-u').value.trim(), senha: caixa.querySelector('#kl-s').value }), 'application/json', 20000);
-          if (r.status === 200) { st.auth = false; st.login = false; telaMem.sairPendente = false; fechar(); await sessaoApagar(); location.reload(); return; } // a sessão guardada pode ser de outra pessoa
+          // a sessão guardada pode ser de outra pessoa. A janela só fecha depois de apagada (correções 5, ponto 2): a página velha não fica clicável
+          if (r.status === 200) { st.auth = false; st.login = false; telaMem.sairPendente = false; try { await sessaoApagar(); } catch (e) { } fechar(); location.reload(); return; }
           m.textContent = (r.json && r.json.mensagem) || 'Não foi possível entrar. Tente de novo.';
         } catch (e) { m.textContent = 'Sem conexão com o servidor. Confira a internet e tente de novo.'; }
         b.disabled = false;
@@ -1088,10 +1112,11 @@
         return;
       }
       // nuvem sem conexão (ponto 7): aviso, pendentes e, se alguém está dentro, o botão de sair (sem campo de chave)
-      if (!info && window.KL_NUVEM && telaNormal()) {
+      // com kl_chave guardada, a tela segue para a janela da chave (correções 5, ponto 1)
+      if (!info && window.KL_NUVEM && telaNormal() && !chavePc()) {
         var dentro = !!telaMem.sessao && !telaMem.sairPendente;
         caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
-          '<div style="font-size:13px;color:var(--ink-2,#666)">Sem conexão com o servidor.' + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
+          '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
           recusadosHtml() +
           '<div style="display:flex;gap:8px;justify-content:flex-end">' + (dentro ? '<button type="button" id="kl-sair" style="' + bt + '">Sair deste computador</button>' : '') + '<button type="button" id="kl-x" style="' + btp + '">Fechar</button></div>';
         document.body.appendChild(fundo);
