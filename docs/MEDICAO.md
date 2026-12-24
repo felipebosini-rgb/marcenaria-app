@@ -175,6 +175,14 @@ A rota de apagar (`/api/medicao/apagar`) escreve no registro técnico do servido
 - Cômodo que não tem quatro paredes (forma "outra" ou croqui) não tem conta de esquadro: o sistema não calcula esquadro para ele e, por enquanto, não mostra aviso sobre isso. Esse cômodo não tem prova.
 - A folga para cada parede ou vão é da marcenaria, não do sistema.
 
+## Avisos fora da ficha
+
+Duas telas avisam sobre a medição e a agenda tem um botão para abri-la. Nada é bloqueado. Com a janela aberta, o aviso se atualiza quando a medição muda. Sem internet, vale a última lista que o aparelho recebeu.
+
+- **Antes de iniciar a produção** (a caixa do projeto ao mudar para produção): uma linha diz se algum cômodo ainda não teve a medição conferida ou se tem ressalva, e a ressalva aparece escrita (cômodo e texto; no máximo três, texto cortado em 120 caracteres). Enquanto a lista de medições não chegou do servidor, a linha não aparece, porque isso não quer dizer que não há medição.
+- **Pedido de aprovação do cliente**: o mesmo aviso, em faixa amarela, acima de "Fechar o pedido". O botão continua ligado.
+- **Agenda**: o compromisso ligado a um projeto (que não esteja desmarcado) tem o botão "Abrir a medição", que abre a ficha desse projeto. Com o formulário alterado, a tela pergunta antes.
+
 ## Como validar a tela
 
-Mexeu na tela da medição, rode os testes de tela que tratam dela. Sem Playwright, o teste escreve NÃO EXECUTADO e sai com 0: isso não é aprovação, leia a saída. Os testes do M5 são `tools/teste-medicao-conferir-tela.js` (conferir, desfazer, excluir e restaurar), `tools/teste-medicao-projetista-tela.js` (ficha completa, impressão e tolerância) e `tools/teste-medicao-contas-tela.js` (dois valores e as contas). As contas do servidor e a cópia delas na tela são conferidas por `tools/teste-medicao.js`. Se a tela mudou sem o servidor mudar, rode também `tools/teste-medicao-tela.js`.
+Mexeu na tela da medição, rode os testes de tela que tratam dela. Sem Playwright, o teste escreve NÃO EXECUTADO e sai com 0: isso não é aprovação, leia a saída. Os testes do M5 são `tools/teste-medicao-conferir-tela.js` (conferir, desfazer, excluir e restaurar), `tools/teste-medicao-projetista-tela.js` (ficha completa, impressão e tolerância) e `tools/teste-medicao-contas-tela.js` (dois valores e as contas). As contas do servidor e a cópia delas na tela são conferidas por `tools/teste-medicao.js`. Se a tela mudou sem o servidor mudar, rode também `tools/teste-medicao-tela.js`. Os avisos fora da ficha (a caixa de produção, o pedido de aprovação e o botão da agenda) são conferidos por `tools/teste-medicao-avisos-tela.js`.

@@ -36,11 +36,13 @@ Código: `servidor/aceite.js` (regras puras) e as rotas `/api/aceite/*` em `serv
 - Anexo que está em algum pedido não tem o "×" e mostra "No pedido nº N" (o maior).
 - Histórico: bloco "Histórico (N)", do pedido mais novo para o mais antigo, com quem respondeu, por onde, quando, cancelamento, anulação e respostas anuladas. A foto da conversa aparece como "Foto da conversa", com o link "Ver" (abre em outra aba); sem foto, "Sem foto da conversa: motivo." ou "Sem foto da conversa.". Quem mais pode responder aparece em "Também podem responder: ...".
 
+O pedido de aprovação também mostra o aviso da medição (cômodo não conferido ou com ressalva), sem bloquear; ver `docs/MEDICAO.md`.
+
 ## Avisos antes da produção
 
 Código: `web/index.html`, trecho `/*@@ACEITE-INICIO@@ ... @@ACEITE-FIM@@*/` (função pura `aceiteSituacao`). Conferido por `node tools/teste-aceite-avisos.js` (rodar também com `TZ=America/Sao_Paulo` e `TZ=UTC`).
 
-- Caixa única "Antes de iniciar a produção", da janela "Orçamento aprovado" (também pelo botão de avançar) e do formulário do projeto quando a etapa sai de orçamento. Cada linha tem `data-aviso` (`custo`, `aceite`, `aceite-valor`, `aceite-paralelas`). A linha do custo só aparece para quem pode gravar e tem a permissão de custo; a da aprovação aparece para quem pode ver o projeto, desde que a lista de aprovações esteja carregada.
+- Caixa única "Antes de iniciar a produção", da janela "Orçamento aprovado" (também pelo botão de avançar) e do formulário do projeto quando a etapa sai de orçamento. Cada linha tem `data-aviso` (`custo`, `aceite`, `aceite-valor`, `aceite-paralelas`, `medicao`). A linha do custo só aparece para quem pode gravar e tem a permissão de custo; a da aprovação aparece para quem pode ver o projeto, desde que a lista de aprovações esteja carregada.
 - Nada bloqueia: a caixa avisa e a produção começa do mesmo jeito. Sem a lista carregada, a caixa não afirma "Não há aprovação". Enquanto este aparelho nunca recebeu a lista completa do servidor (primeira abertura, ou cópia antiga sem a coleção), a caixa e o selo não falam da aprovação. Sem conexão, com cópia completa, valem os dados da última vez que o aparelho conversou com o servidor.
 - Linhas, pelo pedido que vale (o de maior número que não foi cancelado nem anulado):
   - sem pedido: "Não há aprovação do cliente registrada.";
