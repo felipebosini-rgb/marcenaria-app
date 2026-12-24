@@ -905,6 +905,12 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const ana = await A.aparelho(A.USUARIO, { largura: 390 });
       await abreVista(ana.page, pid);
       const ficha = await fimDaJanela(ana.page, '[data-action="close-modal"]');
+      // tablet deitado: a ficha inteira (janela larga) também termina acima do botão de conexão
+      const tablet = await A.aparelho(A.USUARIO, { largura: 1024 });
+      await tablet.page.setViewportSize({ width: 1024, height: 768 });
+      await abreVista(tablet.page, pid);
+      const larga = await fimDaJanela(tablet.page, '[data-action="close-modal"]');
+      A.ok('P20 1024x768: a ficha inteira rola até o fim e o Fechar inteiro fica livre', larga.janela && larga.botao && larga.rola && larga.ao, JSON.stringify(larga));
       const cid = await A.semeiaComodo('Cozinha P20b', pid, { acabamento: { paredes: 'falta' } }, quatroParedes);
       for (const id of ['i_parede_a', 'i_parede_b', 'i_parede_c', 'i_parede_d']) await A.escreveSemVer(cid, id, { comp: 3520 }, A.M.cookieBeto);
       const ana2 = await A.aparelho(A.USUARIO, { largura: 390 });

@@ -234,9 +234,8 @@ ol.visitas li{margin-bottom:2px}
 
 /* janelas */
 .modal-wrap{position:fixed;inset:0;z-index:30;background:var(--scrim);display:flex;align-items:center;justify-content:center;
-  padding-top:max(16px,env(safe-area-inset-top,0px));padding-bottom:max(16px,env(safe-area-inset-bottom,0px));
+  padding-top:max(16px,env(safe-area-inset-top,0px));padding-bottom:max(64px,env(safe-area-inset-bottom,0px)); /* 64 px: o botão de conexão (web/shim.js) fica no canto e cobria o último botão das janelas altas */
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-@media(max-width:700px){.modal-wrap{padding-bottom:64px}}
 .modal{width:min(580px,100%);max-height:100%;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px}
 .modal h2{font-size:24px;margin-bottom:4px;font-weight:500}
 .modal .lead{margin:0 0 12px;color:var(--ink-2);font-size:14px;overflow-wrap:anywhere}
