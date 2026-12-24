@@ -67,6 +67,7 @@ jobs:
           node tools/teste-fase1.js servidor
           node tools/teste-agenda.js servidor
           node tools/teste-novidades-sistema.js
+          node tools/teste-avisos-inicio.js servidor
           node tools/teste-empresa.js servidor
           node tools/teste-segmento.js
           node tools/teste-permissoes-usuario.js

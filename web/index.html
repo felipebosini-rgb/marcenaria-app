@@ -327,7 +327,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .ini-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;align-items:start}
 .ini-hoje{display:flex;flex-direction:column;gap:6px}
 .ini-lista{display:flex;flex-direction:column;gap:6px}
-.ini-res{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+.ini-res{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
 .ini-res:hover{background:var(--surface-2)}
 .ini-res.alerta{border-left:4px solid var(--bad)}
 @media (max-width:899px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{min-height:96px;padding:12px}.tile-n{font-size:30px}.tile-nm{font-size:14px}}
@@ -1871,6 +1871,7 @@ function marcaCarregar(){
   window.KlNet.api('GET','/api/marca').then(function(r){if(r&&r.status===200&&r.json)marcaAplicar(r.json)},function(){});
 }
 function viewConfig(){
+  S.avSrvEm=0; // o que mudar aqui aparece na volta ao Início, sem esperar o minuto
   var m=S.cfg.mod,dis=S.canWrite?'':' disabled';
   function mod(k,t,d){return '<div class="mod"><div><h3>'+t+'</h3><p>'+d+'</p></div><label class="sw"><input type="checkbox" data-mod="'+k+'" aria-label="'+esc(t)+'"'+(m[k]?' checked':'')+dis+'><span class="knob"></span></label></div>'}
   var h='<div class="cfg">'+(!window.KL_CAMPO&&!(naNuvem()&&S.euAdmin===false)?empresaCfgHTML():'')+'<h2>Módulos</h2><p class="muted small" style="margin:0 0 10px">Ligue só o que '+oNegocio()+' vai usar. Desligar um módulo esconde a função na tela, e os dados já cadastrados continuam guardados.</p>'+
@@ -3080,21 +3081,48 @@ function avisosInicio(){
   if(s.pulados)A.push({t:s.pulados,a:'tab',tab:'config'});
   return A;
 }
-// avisos que dependem do servidor (backup, certificado, Receita): no máximo uma consulta por minuto
+// avisos do Início que dependem do servidor (backup, certificado, Receita): no máximo uma consulta por minuto
 function avisosServidor(){
-  if(!window.KlNet||!window.KlNet.api||window.KL_CAMPO||Date.now()-S.avSrvEm<60000)return;
-  S.avSrvEm=Date.now();
-  var api=function(p){return window.KlNet.api('GET',p).then(function(r){return r.status===200?r.json:null},function(){return null})};
-  Promise.all([api('/api/backup'),api(modOn('fiscal')?'/api/fiscal/config':'/api/certificado'),api('/api/nfe/config')]).then(function(r){
-    var s={},hoje=todayISO();
-    if(r[0]&&!r[0].pasta)s.backup='O backup fora do computador não está configurado. Escolha um pendrive ou pasta do Google Drive em Configurações.';
-    else if(r[0]&&r[0].erro)s.backup='O último backup falhou: '+r[0].erro;
-    var L=r[1]?(r[1].certificados||[]):[];
-    s.certs=L.filter(function(c){return c.validade&&diasEntre(hoje,c.validade)<=30}).map(function(c){var d=diasEntre(hoje,c.validade);return 'Certificado digital "'+c.nome+'" '+(d<0?'venceu em '+fmtDate(c.validade):'vence em '+d+(d===1?' dia':' dias'))+'. Renove com a certificadora.'});
-    if(r[1]&&r[1].pulados&&r[1].pulados.length)s.pulados='NF-e sem uso para inutilizar: nº '+r[1].pulados.join(', ')+'.';
-    var n=r[2];if(n&&n.ligado&&n.ultimaRodada&&n.ultimaRodada.erro)s.receita='A busca de notas na Receita deu erro: '+n.ultimaRodada.erro;
-    S.avSrv=s;if(S.tab==='inicio')renderContent();
+  if(!window.KlNet||!window.KlNet.api||window.KL_CAMPO)return;
+  // o módulo fiscal só é conhecido quando as configurações chegam: mudou, consulta de novo sem esperar o minuto
+  var fis=modOn('fiscal');
+  if(Date.now()-S.avSrvEm<60000&&S.avSrvFis===fis)return;
+  S.avSrvEm=Date.now();S.avSrvFis=fis;
+  var vez=S.avSrvVez=(S.avSrvVez||0)+1; // resposta de consulta velha não vale
+  // 200: a resposta; 403: null (este perfil ou este computador não cuida disso); sem internet ou erro: undefined
+  var api=function(p){return window.KlNet.api('GET',p).then(function(r){return r&&r.status===200&&r.json?r.json:(r&&r.status===403?null:undefined)},function(){return undefined})};
+  Promise.all([api('/api/backup'),api('/api/nfe/config'),fis?api('/api/fiscal/config'):null]).then(function(r){
+    if(vez!==S.avSrvVez)return;
+    var antes=S.avSrv||{},s=avisosDoServidor(r[0],r[1],r[2],antes,todayISO());
+    S.avSrv=s;
+    if(S.tab==='inicio'&&JSON.stringify(s)!==JSON.stringify(antes))renderContent();
   });
+}
+// respostas do servidor → textos do Início. undefined (não respondeu) mantém o que já se sabia; null (sem permissão) não avisa
+function avisosDoServidor(bk,nfe,fis,antes,hoje){
+  var s={backup:'',certs:[],receita:'',pulados:''};
+  if(bk===undefined)s.backup=antes.backup||'';
+  else if(bk&&bk.nuvem){
+    if(bk.destino==='nenhum')s.backup='O backup está desligado na nuvem. Peça a quem cuida da instalação para ligar.';
+    else if(bk.erro)s.backup='O último backup falhou: '+bk.erro;
+    else if(bk.atrasado&&!bk.rodando)s.backup=bk.ultimo?'O backup está atrasado: o último foi em '+new Date(bk.ultimo.em).toLocaleDateString('pt-BR')+'.':'O sistema ainda não fez o primeiro backup.';
+  }else if(bk){
+    if(!bk.pasta)s.backup='O backup fora do computador não está configurado. Escolha um pendrive ou pasta do Google Drive em Configurações.';
+    else if(bk.erro)s.backup='O último backup falhou: '+bk.erro;
+  }
+  // a lista de certificados vem nas duas respostas: a da Receita é só de administrador, a fiscal é de quem usa a nota
+  var L=(nfe&&nfe.certificados)||(fis&&fis.certificados)||null;
+  if(L)s.certs=L.filter(function(c){return c.validade&&diasEntre(hoje,c.validade)<=30}).map(function(c){
+    var d=diasEntre(hoje,c.validade);
+    if(d<0)return 'Certificado digital "'+c.nome+'" venceu em '+fmtDate(c.validade)+'. Renove com a certificadora. Se já renovou, remova o vencido em Configurações.';
+    return 'Certificado digital "'+c.nome+'" vence '+(d===0?'hoje':'em '+d+(d===1?' dia':' dias'))+'. Renove com a certificadora. Se já renovou, remova o antigo em Configurações.';
+  });
+  else if(nfe===undefined||fis===undefined)s.certs=antes.certs||[];
+  if(nfe===undefined)s.receita=antes.receita||'';
+  else if(nfe&&nfe.ligado&&nfe.ultimaRodada&&nfe.ultimaRodada.erro)s.receita='A busca de notas na Receita deu erro: '+nfe.ultimaRodada.erro;
+  if(fis===undefined)s.pulados=antes.pulados||'';
+  else if(fis&&fis.pulados&&fis.pulados.length)s.pulados='NF-e sem uso para inutilizar: nº '+fis.pulados.join(', ')+'.';
+  return s;
 }
 function buscaInicio(q){
   q=normaliza(q);if(!q)return '';
@@ -3104,7 +3132,7 @@ function buscaInicio(q){
   return '<section class="p-sec"><h3>Resultados</h3>'+(R.length?'<div class="ini-lista">'+R.slice(0,12).join('')+'</div>':'<div class="sec-empty">Nada encontrado para "'+esc(S.buscaI)+'".</div>')+'</section>';
 }
 function viewInicio(){
-  avisosServidor();
+  avisosServidor();avisosToast();
   var hr=new Date().getHours(),h='';
   h+=buscaInicio(S.buscaI);
   h+='<div class="tiles">'+tilesInicio().map(function(t){
@@ -7464,7 +7492,7 @@ function sub(nome){
     S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos')avisosRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);if(nome==='medicoes'&&S.lida.medicoes)medAvisaPerdido();if(nome==='medicoes'||nome==='projetos'||nome==='clientes')medRele();if(!(nome==='medicoes'&&S.med))render();
   },function(err){S.err=err&&err.code||'erro';S.lida[nome]=false;S.ready[nome]=true;render()});
 }
-function avisosServidor(){
+function avisosToast(){
   if(!window.KlNet||!window.KlNet.api)return;
   window.KlNet.api('GET','/api/avisos').then(function(r){
     // resposta que não é 200 não mexe em nada: o aviso que está na tela fica (correções 5, A2)
@@ -7509,7 +7537,9 @@ async function init(){
   // marca da câmera ou da galeria: lida agora, avisada com as medições (correções 3, A5)
   medMarcaIni=0;try{medMarcaIni=Number(localStorage.getItem(MED_MARCA_FOTO))||0}catch(e){}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');sub('custosPrevistos');sub('aceitesCliente');sub('medicoes');avisosServidor()}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');sub('custosPrevistos');sub('aceitesCliente');sub('medicoes');avisosToast()}
+  // Início parado na tela: o que mudou no servidor (backup que falhou depois de abrir) aparece sozinho; avisosServidor segura em uma consulta por minuto
+  setInterval(function(){if(S.tab==='inicio'&&!document.hidden)avisosServidor()},15000);
   // a nuvem é descoberta depois (/api/ping): a aba WhatsApp e o que depende dela aparecem quando chega a resposta
   window.addEventListener('kl-nuvem',function(){renderControls();render()});
   window.addEventListener('kl-conexao',custoConexao);

@@ -71,4 +71,6 @@ module.exports = [
     texto: 'No sistema na nuvem, depois de abrir uma vez com internet, a tela abre e recarrega mesmo sem sinal, no celular, no tablet ou no computador. O que você alterar fica guardado no aparelho e é enviado quando a internet voltar.' },
   { id: 27, data: '2026-12-24', para: 'escritorio', titulo: 'Medição da obra no celular',
     texto: 'Na visita, abra o projeto no celular e toque em Medição. Crie os cômodos, anote as paredes, as alturas e as observações e tire fotos com legenda. No sistema na nuvem, dá para medir mesmo sem internet: tudo sobe quando ela voltar.' },
+  { id: 28, data: '2026-12-24', para: 'admin', titulo: 'Avisos de backup, certificado e Receita no Início',
+    texto: 'Na tela Início, em Avisos, você volta a ver quando o backup falhou, atrasou ou não foi configurado, quando o certificado digital venceu ou vence em até 30 dias, e quando a busca de notas na Receita deu erro. Clique no aviso para ir a Configurações.' },
 ];
