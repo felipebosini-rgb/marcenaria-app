@@ -51,4 +51,6 @@ module.exports = [
     texto: 'Quando chega uma nota de compra nova, o custo salvo do projeto continua com os preços que estavam guardados. A tela avisa o que mudou, e você decide se atualiza.' },
   { id: 17, data: '2026-12-23', para: 'escritorio', titulo: 'Troca do orçamento com antes e depois',
     texto: 'Ao importar um orçamento novo num projeto que já tem um, a tela mostra o que vai mudar: o custo antes e depois, o que entrou, saiu ou mudou de quantidade. Nada é trocado até você clicar em Trocar.' },
+  { id: 18, data: '2026-12-24', para: 'escritorio', titulo: 'Custo previsto fechado',
+    texto: 'Na tela Custo você fecha o custo previsto do projeto. Ele fica guardado com a data, quem fechou e o total, e o cartão do projeto mostra esse número. Se o custo mudar depois, a tela avisa, e você pode fechar um novo previsto com motivo.' },
 ];

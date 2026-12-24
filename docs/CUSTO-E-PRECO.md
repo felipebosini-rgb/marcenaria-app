@@ -88,7 +88,16 @@ OpenCutList**: o leitor aceita os nomes acima e, com várias etiquetas na mesma 
 
 ## Custo previsto fechado
 
-Hoje só o servidor fecha o custo previsto. A tela ainda não chama a rota.
+Só o servidor grava o custo previsto. A tela só chama a rota `/api/custo/fechar`.
+
+### Na tela
+- Faixa "Custo previsto", abaixo do quadro do custo: mostra o previsto fechado (data, quem fechou e total) ou "ainda não fechado".
+- Com alterações não fechadas, a faixa mostra o rascunho e o previsto, e o botão vira "Fechar novo previsto".
+- Botão "Fechar custo previsto": abre o painel com o total, o antes e o depois dos preços de hoje e o desenho junto. Com previsto anterior, pede o motivo.
+- Histórico do previsto: um item por fechamento, só para leitura, com total, motivo, diferença para o anterior e a conta.
+- Cartão do projeto: "Custo previsto R$ X"; com " · alterado" quando o custo salvo difere. Sem previsto: "Custo R$ X (não fechado)".
+- Sem internet, o botão Fechar fica desligado com "Precisa de internet para fechar.".
+- Trocar o orçamento importado não mexe no previsto fechado.
 
 ### Como fecha
 - A rota é `POST /api/custo/fechar` (`servidor/server.js`). A conta fica em `servidor/custo-previsto.js`.

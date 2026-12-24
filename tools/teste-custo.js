@@ -540,5 +540,153 @@ ok('escolha 6: matéria-prima sem preço com 6 un × R$ 50 digitados à mão: o 
   assert.deepStrictEqual([cent(r.depois), cent(r.diferenca), cent(r.porQtd), cent(r.porPreco), r.iguais], [30000, 0, 0, 0, 1], JSON.stringify(r));
 });
 
+// ---- custo previsto fechado (parte A): a conta da tela (custoFecharConta, custoDifere) confere com servidor/custo-previsto.js ----
+const srv = require(path.join(__dirname, '..', 'servidor', 'custo-previsto.js'));
+const mapaDe = (mats) => { const o = {}; mats.forEach((m) => { o[m.id] = m; }); return o; };
+// o servidor refaz a conta com o que a tela mandou: sanear, calcular e conferirVisto (o servidor recebe cópias, como no HTTP)
+function fechar(f, mats, valorHoraPadrao) {
+  const calc = srv.calcular(srv.sanear(copia(f.custo)), mapaDe(mats), valorHoraPadrao === undefined ? 45 : valorHoraPadrao, HOJE);
+  srv.conferirVisto(calc, copia(f.visto));
+  return calc;
+}
+const PINO = () => ({ desc: 'Pino', origem: 'manual', tipo: null, materialId: null, qtd: 4, precoManual: 2.5, base: null });
+
+ok('paridade 1: custoFecharConta do projeto do MDF (3.264,80) passa por sanear, calcular e conferirVisto do servidor, e não altera o custo', () => {
+  const mats = cadastro(); const c = carregar(mats, Q); const k = projetoBase(); c.custoCalc(k);
+  const antes = copia(k);
+  const f = c.custoFecharConta(k);
+  assert.deepStrictEqual(copia(k), antes);
+  assert.strictEqual(cent(f.antes), 326480); assert.strictEqual(cent(f.depois), 326480);
+  assert.strictEqual(f.semMateria, 0); assert.strictEqual(f.semPreco, 0); assert.deepStrictEqual(copia(f.excluidas), []);
+  const calc = fechar(f, mats);
+  assert.strictEqual(cent(calc.total), 326480, JSON.stringify(calc.total));
+});
+
+ok('paridade 2: salvo com o MDF a 318 e hoje a 349,80: antes 3.264,80, depois 3.455,60, e o servidor confere com 3.455,60', () => {
+  const mats = cadastro(); const c = carregar(mats, Q); const k = projetoBase(); c.custoCalc(k);
+  mats[0].preco = 349.8;
+  const f = c.custoFecharConta(k);
+  assert.strictEqual(cent(f.antes), 326480); assert.strictEqual(cent(f.depois), 345560);
+  assert.strictEqual(cent(fechar(f, mats).total), 345560);
+});
+
+ok('paridade 3: MDF sem preço (semPreco 1) e um pino com preço digitado à mão: o servidor confere; o MDF entra como R$ 0,00 (total 1.366,80)', () => {
+  const mats = cadastro(); delete mats[0].preco;
+  const c = carregar(mats, Q); const k = projetoBase(); k.itens.push(PINO()); c.custoCalc(k);
+  const f = c.custoFecharConta(k);
+  assert.strictEqual(f.semPreco, 1);
+  const calc = fechar(f, mats);
+  // MDF 0 + fita 120 m × 0,84 + 40 dobradiças × 8,90 + 20 h × 45 + pino 4 × 2,50
+  assert.strictEqual(cent(calc.total), 136680, JSON.stringify(calc.total));
+  assert.strictEqual(calc.incompleto.semPreco, 1);
+});
+
+ok('paridade 4: precoManual de matéria-prima com preço não entra; quantidade 1,23456 à mão vira 1,235 no servidor e confere com o visto', () => {
+  const mats = cadastro(); const c = carregar(mats, Q); const k = projetoBase();
+  k.itens[0].precoManual = 999;
+  const pino = PINO(); pino.qtd = 1.23456; pino.qtdManual = true; k.itens.push(pino); c.custoCalc(k);
+  const f = c.custoFecharConta(k);
+  assert.strictEqual(f.visto.itens[3].qtd, 1.23456);
+  const calc = fechar(f, mats);
+  assert.strictEqual(calc.itens[3].qtd, 1.235);
+  // 1.908 + 100,80 + 356 + 900 + 1,235 × 2,50 (3,09)
+  assert.strictEqual(cent(calc.total), 326789, JSON.stringify(calc.total));
+});
+
+ok('paridade 5: valor da hora nulo: o custo manda null, o servidor usa o padrão 45 e o total é 3.264,80', () => {
+  const mats = cadastro(); const c = carregar(mats, Q); const k = projetoBase(); k.horas.valorHora = null; c.custoCalc(k);
+  const f = c.custoFecharConta(k);
+  assert.strictEqual(f.custo.horas.valorHora, null); assert.strictEqual(f.valorHora, 45);
+  const calc = fechar(f, mats, 45);
+  assert.strictEqual(cent(calc.total), 326480); assert.strictEqual(calc.maoObra.valorHora, 45);
+});
+
+ok('custoFecharConta sem horas: o custo não manda horas; matéria-prima excluída e item ocl sem matéria-prima são contados', () => {
+  const mats = cadastro(); const c = carregar(mats, Q); const k = projetoBase(); k.horas = null;
+  k.itens[0].materialId = 'sumiu';
+  k.itens.push({ desc: 'Peça sem matéria', origem: 'ocl', tipo: 'chapa', materialId: null, base: { area: 1, pecas: 1 } });
+  c.custoCalc(k);
+  const f = c.custoFecharConta(k);
+  assert.strictEqual('horas' in f.custo, false);
+  assert.deepStrictEqual(copia(f.excluidas), ['MDF Branco TX · 18 mm']);
+  assert.strictEqual(f.semMateria, 1);
+});
+
+ok('custoGuarda: a forma de sempre (total, horas com o valor da hora usado, materiais, precosEm, atualizadoEm) e não altera c', () => {
+  const c = carregar(cadastro(), Q); const k = projetoBase(); c.custoCalc(k);
+  const antes = copia(k);
+  const g = copia(c.custoGuarda(k));
+  assert.deepStrictEqual(antes, copia(k));
+  assert.strictEqual(g.total, 3264.8); assert.strictEqual(g.materiais, 2364.8);
+  assert.deepStrictEqual(g.horas, { producao: 20, montagem: 0, valorHora: 45 });
+  assert.strictEqual(g.atualizadoEm, HOJE); assert.strictEqual(g.precosEm, HOJE);
+  assert.strictEqual(g.itens.length, 3); assert.strictEqual(g.itens[0].guardados, undefined);
+});
+
+ok('custoSemPreco: preço 0 no cadastro conta como sem preço (como o servidor); preço digitado à mão não conta', () => {
+  const mats = cadastro(); mats[0].preco = 0;
+  const c = carregar(mats, Q); const k = projetoBase(); c.custoCalc(k);
+  assert.strictEqual(c.custoSemPreco(k), 1);
+  const mats2 = cadastro(); delete mats2[0].preco;
+  const c2 = carregar(mats2, Q); const k2 = projetoBase(); k2.itens[0].precoManual = 50; c2.custoCalc(k2);
+  assert.strictEqual(c2.custoSemPreco(k2), 0);
+});
+
+ok('custoDifere: o rascunho de calcular() não difere do documento de montar; muda quantidade, preço, horas ou descrição = true; só a ordem = false', () => {
+  const mats = cadastro(); const c = carregar(mats, Q);
+  const k = projetoBase(); k.itens.push(PINO()); c.custoCalc(k);
+  const f = c.custoFecharConta(k);
+  const calc = srv.calcular(srv.sanear(copia(f.custo)), mapaDe(mats), 45, HOJE);
+  const doc = srv.montar({ calc: calc, projeto: { valor: 3500 }, projetoId: 'p1', atual: null, id: 'prev1', agora: '2026-12-23T12:00:00.000Z', por: 'Ana' }).ops[0].data;
+  const r = copia(calc.rascunho);
+  assert.strictEqual(c.custoDifere(r, doc), false, 'rascunho do servidor contra o documento');
+  assert.strictEqual(c.custoDifere(k, doc), false, 'custo da tela contra o documento');
+  assert.strictEqual(c.custoDifere(null, doc), false);
+  assert.strictEqual(c.custoDifere(k, null), false);
+  const muda = (fn) => { const x = copia(r); fn(x); return x; };
+  assert.strictEqual(c.custoDifere(muda((x) => { x.itens[0].base.area = 30; }), doc), true, 'quantidade');
+  assert.strictEqual(c.custoDifere(muda((x) => { x.itens[3].precoManual = 3; }), doc), true, 'preço');
+  assert.strictEqual(c.custoDifere(muda((x) => { x.horas.producao = 21; }), doc), true, 'horas');
+  assert.strictEqual(c.custoDifere(muda((x) => { x.itens[0].desc = 'MDF Outro · 18 mm'; }), doc), true, 'descrição');
+  assert.strictEqual(c.custoDifere(muda((x) => { x.itens.reverse(); }), doc), false, 'só a ordem');
+});
+
+ok('A1: matéria-prima que existe e está sem preço hoje entra com a foto de hoje: MDF salvo a 318 e cadastro sem preço → antes 3.264,80, depois 1.356,80, semPreco 1, o servidor confere sem 409', () => {
+  const mats = cadastro(); const c = carregar(mats, Q); const k = projetoBase(); c.custoCalc(k);
+  delete mats[0].preco;
+  const antes = copia(k);
+  const f = c.custoFecharConta(k);
+  assert.deepStrictEqual(copia(k), antes, 'custoFecharConta não altera o custo');
+  assert.strictEqual(cent(f.antes), 326480); assert.strictEqual(cent(f.depois), 135680, JSON.stringify(f.depois));
+  assert.strictEqual(f.semPreco, 1);
+  assert.strictEqual(f.visto.itens[0].preco, 0);
+  assert.strictEqual(cent(fechar(f, mats).total), 135680);
+});
+
+// M1: a tela e o servidor podem diferir 1 centavo no total (arredondamento); com itens e horas iguais, custoDifere dá false
+// a conta de cada caso é só a de um item (1 un × R$ 1,005) ou só a de horas (1,3333 h × R$ 45): nada se soma entre eles
+function casoM1(nome, k, muda, comFolga) {
+  ok(nome, () => {
+    const mats = []; const c = carregar(mats, Q);
+    c.custoCalc(k);
+    const f = c.custoFecharConta(k);
+    const calc = fechar(f, mats);
+    const doc = srv.montar({ calc: calc, projeto: { valor: 3500 }, projetoId: 'p1', atual: null, id: 'prev1', agora: '2026-12-23T12:00:00.000Z', por: 'Ana' }).ops[0].data;
+    assert.strictEqual(Math.abs(cent(k.total) - cent(doc.total)), 1, 'o total da tela (' + k.total + ') e o do servidor (' + doc.total + ') diferem 1 centavo');
+    assert.strictEqual(c.custoDifere(k, doc), false, 'depois de fechar, o rascunho é igual ao previsto');
+    const alterado = (fn) => { const x = copia(k); fn(x); return x; };
+    assert.strictEqual(c.custoDifere(alterado(muda), doc), true, 'mudança de quantidade ou de horas');
+    const com = (d) => { const x = copia(doc); x.total = (Math.round(k.total * 100) + Math.round(d * 100)) / 100; return x; };
+    assert.strictEqual(c.custoDifere(k, com(comFolga[0])), false, 'diferença de ' + comFolga[0] + ' (itens + 1 centavo) cabe na folga');
+    assert.strictEqual(c.custoDifere(k, com(comFolga[1])), true, 'diferença de ' + comFolga[1] + ' passa da folga');
+  });
+}
+casoM1('M1 só 1 un × R$ 1,005: custoDifere = false; quantidade muda = true; total fora da folga (2 centavos) = true',
+  { perda: 15, folga: 10, horas: null, itens: [{ desc: 'Parafuso', origem: 'manual', tipo: null, materialId: null, qtd: 1, precoManual: 1.005, base: null }] },
+  (x) => { x.itens[0].qtd = 2; }, [0.02, 0.05]);
+casoM1('M1 só 1,3333 h × R$ 45: custoDifere = false; horas mudam = true; total fora da folga (1 centavo) = true',
+  { perda: 15, folga: 10, horas: { producao: 1.3333, montagem: 0, valorHora: 45 }, itens: [] },
+  (x) => { x.horas.producao = 2; }, [0.01, 0.02]);
+
 console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Custo do móvel: tudo certo (' + passou + ' testes).');
 process.exit(falhas ? 1 : 0);

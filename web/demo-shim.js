@@ -8,7 +8,7 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos'];
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos', 'custosPrevistos'];
   var CHAVE = 'kl_demo_v4';
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
@@ -343,8 +343,62 @@
   var certs = [{ id: 'sicoob-klistocch', nome: 'sicoob-klistocch', titular: 'KLISTOCCH MOVEIS PLANEJADOS LTDA', validade: dia(240), enviadoEm: dia(-125) }];
   var backup = { pasta: 'E:\\', local: 'C:\\ProgramData\\Klistocch\\dados\\backup', ultimo: new Date(Date.now() - 38 * 60000).toISOString(), fotos: 0, erro: '' };
 
+  // o fechamento do custo previsto, como a rota do servidor: sem recalcular a conta (a demonstração confia no que a tela mostrou)
+  var chavesDemo = {};
+  // a unidade do item sem matéria-prima pelo tipo, como unidadePeloTipo em servidor/custo-previsto.js
+  function unPeloTipo(t) { return t === 'fita' ? 'm' : t === 'ferragem' ? 'un' : t === 'madeira' ? 'm' : 'm2'; }
+  function custoFechaDemo(obj) {
+    if (chavesDemo[obj.chave]) return resp(200, chavesDemo[obj.chave]);
+    var p = cache.projetos[obj.projetoId];
+    if (!p) return resp(404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+    if ((Number(p.v) || 0) !== obj.v) return resp(409, { erro: 'versao', mensagem: 'Este projeto mudou enquanto você olhava. Confira e feche de novo.' });
+    var atual = Object.keys(cache.custosPrevistos).map(function (k) { return Object.assign({ id: k }, cache.custosPrevistos[k]); })
+      .filter(function (x) { return x.projetoId === obj.projetoId && x.substituidoPor == null; })[0] || null;
+    if ((atual ? atual.id : '') !== (obj.previstoVisto || '')) return resp(409, { erro: 'previsto', mensagem: 'Outra pessoa fechou um previsto enquanto você olhava. Confira.' });
+    var motivo = String(obj.motivo || '').trim();
+    if (atual && !motivo) return resp(422, { erro: 'motivo', mensagem: 'Já há um previsto fechado para este projeto. Diga o motivo de fechar outro.' });
+    var c = obj.custo || {}, vis = obj.visto || { total: 0, itens: [] }, lista = c.itens || [];
+    if (!Array.isArray(lista) || vis.itens.length !== lista.length) return resp(409, { erro: 'numeros', mensagem: 'Os números mudaram enquanto você olhava.' });
+    var itens = lista.map(function (it, i) {
+      var mt = it.materialId ? cache.materiais[it.materialId] : null, qtd = Number(vis.itens[i].qtd) || 0, preco = Number(vis.itens[i].preco) || 0;
+      // a unidade, a base, a chapa e o fornecedor saem como em calcular (servidor/custo-previsto.js)
+      var un = mt && mt.unidade ? String(mt.unidade) : it.origem === 'ocl' ? unPeloTipo(it.tipo) : '';
+      var fornecedor = mt && typeof mt.fornecedor === 'string' && mt.fornecedor ? mt.fornecedor : null;
+      var h = mt && Array.isArray(mt.historico) && mt.historico.length ? mt.historico[mt.historico.length - 1] : null;
+      if (mt && mt.precoOrigem === 'nota' && h && typeof h.fornecedor === 'string' && h.fornecedor) fornecedor = h.fornecedor;
+      var chapa = mt && un === 'chapa' ? { comprimento: Number(mt.comprimentoChapa) || 2750, largura: Number(mt.larguraChapa) || 1850 } : null;
+      return { n: i + 1, desc: String(it.desc || ''), tipo: it.tipo || null, origem: it.origem, materialId: it.materialId || null,
+        material: mt ? mt.nome : '', un: un, chapa: chapa, fornecedor: fornecedor,
+        base: it.base ? { area: it.base.area, metros: it.base.metros, pecas: it.base.pecas } : null,
+        qtd: qtd, preco: preco, total: Math.round(qtd * preco * 100) / 100,
+        precoOrigem: it.materialId ? (preco > 0 ? 'manual' : 'sem') : 'digitado', compra: !!it.materialId || it.origem === 'ocl' };
+    });
+    var semMateria = itens.filter(function (x) { return x.origem === 'ocl' && !x.materialId; }).length,
+      semPreco = itens.filter(function (x) { return x.materialId && x.precoOrigem === 'sem'; }).length,
+      // os materiais são a soma dos itens (em centavos, como o servidor); o valor da hora nulo usa o padrão da demo
+      materiais = itens.reduce(function (a, x) { return a + Math.round(x.total * 100); }, 0) / 100;
+    var hr = c.horas || {}, horas = (Number(hr.producao) || 0) + (Number(hr.montagem) || 0),
+      vh = hr.valorHora != null ? Number(hr.valorHora) || 0 : Number(fiscalCfg.precificacao.valorHora) || 0;
+    var ax = cache.axiordosProjetos[obj.projetoId] || {}, vAx = (ax.versoes || []).filter(function (x) { return x && x.id === ax.atual; })[0];
+    var agora = new Date().toISOString(), n = atual ? (Number(atual.n) || 0) + 1 : 1, id = 'cp' + novoId();
+    var doc = { projetoId: obj.projetoId, n: n, fechadoEm: agora, fechadoPor: 'Demonstração', motivo: atual ? motivo : '',
+      substitui: atual ? atual.id : null, substituidoPor: null,
+      desenho: vAx ? { versao: vAx.id, idGravacao: vAx.idGravacao, gravadoEm: vAx.gravadoEm, enviadoEm: vAx.enviadoEm } : null,
+      arquivo: c.arquivo || null, perda: c.perda, folga: c.folga, itens: itens, materiais: materiais,
+      maoObra: { total: Math.round(horas * vh * 100) / 100, horas: horas, valorHora: vh }, total: vis.total,
+      valorProjeto: typeof p.valor === 'number' ? p.valor : null, incompleto: { semMateria: semMateria, semPreco: semPreco } };
+    escrever('set', 'custosPrevistos', id, doc);
+    if (atual) escrever('update', 'custosPrevistos', atual.id, { substituidoPor: id });
+    if (c.horas) c.horas.valorHora = vh;
+    escrever('update', 'projetos', obj.projetoId, { custo: c, v: (Number(p.v) || 0) + 1 });
+    var ok = { ok: true, id: id, n: n, total: doc.total, fechadoEm: agora, previsto: clone(cache.custosPrevistos[id]) };
+    chavesDemo[obj.chave] = ok;
+    return resp(200, ok);
+  }
+
   function api(m, caminho, obj) {
     obj = obj || {};
+    if (caminho === '/api/custo/fechar') return custoFechaDemo(obj);
     if (caminho === '/api/cobranca/emitir') {
       var p = cache.projetos[obj.projetoId], par = parcela(obj.projetoId, obj.indice);
       if (!p || !par) return resp(404, { erro: 'nao_encontrado', mensagem: 'Parcela não encontrada.' });
@@ -445,7 +499,7 @@
   var fiscalCfg = { disponivel: true, ambiente: 1, serie: 1, proximoNumero: 42, certificado: 'sicoob-klistocch', certificadoInfo: { nome: 'sicoob-klistocch', validade: dia(240), cnpj: '11222333000181' },
     emitente: { razaoSocial: 'KLISTOCCH MOVEIS PLANEJADOS LTDA', fantasia: 'Klistocch', cnpj: '11222333000181', ie: '9044016688', crt: 1, endereco: { logradouro: 'Rua Exemplo', numero: '100', complemento: '', bairro: 'Centro', codMunicipio: '4106902', municipio: 'Curitiba', uf: 'PR', cep: '80010010', fone: '' } },
     responsavelTecnico: { cnpj: '', contato: 'Felipe Bosini', email: '', fone: '' }, padroes: { cfop: '5101', csosn: '102', pisCofinsCst: '49', presenca: 1, naturezaOperacao: 'Venda de moveis de fabricacao propria', ncm: { cozinha: '94034000', dormitorio: '94035000', outros: '94036000' } },
-    informacoesComplementares: 'Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI.', inutilizadas: [], pulados: [], rbt12: null, anexo: 'II', aliquotaManual: null, precificacao: { margem: 0.25, comissao: 0.03, frete: 0 },
+    informacoesComplementares: 'Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI.', inutilizadas: [], pulados: [], rbt12: null, anexo: 'II', aliquotaManual: null, precificacao: { margem: 0.25, comissao: 0.03, frete: 0, valorHora: 45 },
     // tabela de impostos e operações (no sistema instalado: servidor/fiscal-regras.js)
     linhas: [{ id: 'padrao', nome: 'Venda de móveis', operacaoId: '*', uf: '*', destino: '*', inicio: '2000-01-01', fim: '', csosn: '102', creditoAliq: null, pisCofinsCst: '49' }],
     operacoes: [{ id: 'venda', nome: 'Venda de móveis', naturezaOperacao: 'Venda de moveis de fabricacao propria', cfopInterna: '5101', cfopContribuinte: '6101', cfopNaoContribuinte: '6107', padrao: true }],
@@ -526,6 +580,7 @@
   var nfeDemo = { ligado: true, cnpj: '11222333000181', uf: 'PR', ambiente: 'producao', certificado: 'sicoob-klistocch', ultimo: { xMotivo: 'Documento localizado' },
     ultimaRodada: { em: new Date(Date.now() - 50 * 60000).toISOString() }, proxima: new Date(Date.now() + 10 * 60000).toISOString(), aguardandoXml: 1, errosCiencia: [], assinaturaDisponivel: true };
   window.KlNet = { done: function () { }, achou: function () { }, agora: function () { notificar(); }, api: api, url: function (p) { return p; }, danfe: danfeDemo,
+    online: function () { return true; }, novaChave: function () { return 'demo' + novoId() + novoId(); }, pendente: function () { return false; },
     enviar: function (arq) { var ext = (String(arq.name).split('.').pop() || '').toLowerCase(), id = 'demo-' + novoId() + '.' + ext; fotosNovas[id] = URL.createObjectURL(arq); return resp(200, { id: id, nome: arq.name, tipo: ext, tamanho: arq.size, enviadoEm: dia(0) }); },
     enviarAxiordos: function () { return resp(409, { erro: 'demo', mensagem: 'Na demonstração não dá para guardar o projeto do Axiordos. No sistema instalado, cada envio vira uma versão guardada.' }); },
     texto: function () { return resp(422, { erro: 'demo', mensagem: 'Na demonstração as notas já vêm prontas. No sistema instalado, o XML é lido e os itens entram na hora.' }); },
