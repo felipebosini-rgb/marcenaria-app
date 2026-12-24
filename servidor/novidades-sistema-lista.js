@@ -53,4 +53,6 @@ module.exports = [
     texto: 'Ao importar um orçamento novo num projeto que já tem um, a tela mostra o que vai mudar: o custo antes e depois, o que entrou, saiu ou mudou de quantidade. Nada é trocado até você clicar em Trocar.' },
   { id: 18, data: '2026-12-24', para: 'escritorio', titulo: 'Custo previsto fechado',
     texto: 'Na tela Custo você fecha o custo previsto do projeto. Ele fica guardado com a data, quem fechou e o total, e o cartão do projeto mostra esse número. Se o custo mudar depois, a tela avisa, e você pode fechar um novo previsto com motivo.' },
+  { id: 19, data: '2026-12-24', para: 'escritorio', titulo: 'Fotos de projeto excluído',
+    texto: 'Ao excluir um projeto, as fotos dele ficam guardadas por 30 dias e depois são apagadas.' },
 ];

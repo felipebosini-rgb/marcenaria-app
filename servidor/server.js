@@ -418,7 +418,7 @@ function limparLixeira() {
 // algum projeto ainda usa esta foto ou este arquivo? (as versões do .axarq do Axiordos também seguram o arquivo)
 function emUso(campo, id) {
   if (campo === 'arquivos' && Object.values(db.cols.axiordosProjetos).some((d) => d && Array.isArray(d.versoes) && d.versoes.some((v) => v && v.id === id))) return true;
-  return Object.values(db.cols.projetos).some((p) => (campo === 'fotos' ? (p.fotos || []).includes(id) : (p.arquivos || []).some((a) => a && a.id === id)));
+  return Object.values(db.cols.projetos).some((p) => (campo === 'fotos' ? (Array.isArray(p.fotos) ? p.fotos : []).includes(id) : (p.arquivos || []).some((a) => a && a.id === id)));
 }
 function backup() { backupLocal(); backupExterno(); limparLixeira(); }
 setTimeout(backup, 5000);
@@ -1681,9 +1681,14 @@ const server = http.createServer(async (req, res) => {
         if (axDoc) lote.push({ op: 'delete', coll: 'axiordosProjetos', id });
         // os previstos do custo do projeto excluído saem no mesmo lote (junto do Axiordos)
         if (m.coll === 'projetos' && m.op === 'delete') for (const cid of custoPrevisto.doProjeto(db.cols.custosPrevistos, id)) lote.push({ op: 'delete', coll: 'custosPrevistos', id: cid });
+        // a lista de fotos do projeto excluído, guardada antes de gravar (a tela não manda; o que vale é o gravado)
+        const projExcluido = m.coll === 'projetos' && m.op === 'delete' && Object.hasOwn(db.cols.projetos, id) ? db.cols.projetos[id] : null;
+        const fotosDoExcluido = projExcluido && Array.isArray(projExcluido.fotos) ? projExcluido.fotos.slice() : [];
         const seq = aplicarVarios(lote, chave ? { chave, alvo, resposta } : null);
         // os arquivos das versões vão para a lixeira depois de gravado (a lixeira guarda 30 dias)
         if (axDoc) for (const v of Array.isArray(axDoc.versoes) ? axDoc.versoes : []) if (v && axiordos.versaoOk(v.id)) paraLixeira(ARQUIVOS, v.id);
+        // as fotos do projeto excluído: só nome no formato de foto do servidor, sem repetir, e só se nenhum outro projeto usa
+        for (const f of new Set(fotosDoExcluido)) if (typeof f === 'string' && /^[a-f0-9]{16}\.(?:jpg|png|webp|gif)$/.test(f) && !emUso('fotos', f)) paraLixeira(FOTOS, f);
         return json(res, 200, resposta(seq));
       }
       if (p === '/api/foto' && req.method === 'POST') {

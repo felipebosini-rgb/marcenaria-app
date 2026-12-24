@@ -1327,8 +1327,6 @@ async function apagar(kind,id){
     await db.doc('compromissos/'+id).delete();
   },'Compromisso excluído.');
   if(kind==='projeto')return save(async function(){
-    var p=projById(id);
-    if(p&&p.fotos&&S.assets){for(var i=0;i<p.fotos.length;i++){try{await S.assets.delete(p.fotos[i])}catch(e){}}}
     var vinc=S.ocorrencias.filter(function(o){return o.projetoId===id});
     for(var j=0;j<vinc.length;j++){await db.doc('ocorrencias/'+vinc[j].id).update({projetoId:null})}
     await db.doc('projetos/'+id).delete();
@@ -1336,7 +1334,6 @@ async function apagar(kind,id){
   if(kind==='cliente')return save(async function(){
     var ps=S.projetos.filter(function(p){return p.clienteId===id});
     for(var a=0;a<ps.length;a++){
-      if(ps[a].fotos&&S.assets){for(var i=0;i<ps[a].fotos.length;i++){try{await S.assets.delete(ps[a].fotos[i])}catch(e){}}}
       await db.doc('projetos/'+ps[a].id).delete();
     }
     var os=S.ocorrencias.filter(function(o){return o.clienteId===id});
