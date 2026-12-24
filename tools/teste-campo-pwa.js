@@ -121,10 +121,16 @@ async function responde(m, caminho) {
     return { status: 200, json: { nuvem: !!m.nuvem, versao: m.versao } };
   }
   if (so === '/api/changes' && m.chave401) return { status: 401, json: { erro: 'chave' } };
-  // alterações com since (correções 6, ponto 1): antes de m.mudancas.seq manda as operações; a partir dele, nenhuma
-  if (so === '/api/changes' && m.mudancas) { const desde = Number((/since=(\d+)/.exec(caminho) || [0, 0])[1]); return { status: 200, json: { seq: m.mudancas.seq, ops: desde < m.mudancas.seq ? m.mudancas.ops : [] } }; }
+  // alterações com since (correções 6, ponto 1; correções 7): como o servidor (server.js, /api/changes), since menor que o
+  // primeiro registro (ou maior que o seq) responde a lista inteira, since=-1 inclusive; antes de m.mudancas.seq manda as
+  // operações; a partir dele, nenhuma
+  if (so === '/api/changes' && m.mudancas) {
+    const desde = Number((/since=(-?\d+)/.exec(caminho) || [0, 0])[1]), mu = m.mudancas, primeiro = mu.primeiro || 1, rec = mu.recorte || 'r1';
+    if (desde < primeiro - 1 || desde > mu.seq) return { status: 200, json: { seq: mu.seq, full: true, cols: mu.cols || {}, recorte: rec, versao: m.versao } };
+    return { status: 200, json: { seq: mu.seq, full: false, recorte: rec, ops: desde < mu.seq ? mu.ops : [] } };
+  }
   if (so === '/api/changes') return (m.login401 || !m.logado) ? { status: 401, json: { erro: 'login' } } : { status: 200, json: { seq: 1, full: true, cols: m.cols || {}, recorte: 'r1', versao: m.versao } };
-  if (so === '/api/all') return { status: 200, json: { seq: 1, cols: m.cols || {}, recorte: 'r1', versao: m.versao } };
+  if (so === '/api/all') return m.mudancas ? { status: 200, json: { seq: m.mudancas.seq, cols: m.mudancas.cols || {}, recorte: m.mudancas.recorte || 'r1' } } : { status: 200, json: { seq: 1, cols: m.cols || {}, recorte: 'r1', versao: m.versao } };
   if (so === '/api/info' && m.infoStatus) return { status: m.infoStatus, json: { erro: 'sem permissão' } };
   if (so === '/api/sessao') return m.sessao();
   if (so === '/api/sair') { if (m.sairFalha) return { status: 503, json: null }; m.logado = false; return { status: 200, json: { ok: true } }; }
@@ -648,7 +654,7 @@ async function testaCorrecoes6() {
   // ponto 1: sessão vencida com gravação na fila. O servidor tem, depois do seq 5, o c1 do colega (seq 7).
   // A leitura pula o c1 (pendente) e volta o seq; depois do envio, a leitura desde 5 traz o c1 do colega.
   const fila1 = [{ op: 'set', coll: 'clientes', id: 'c1', data: { nome: 'Ana local' }, chave: 'opfila6000000001' }];
-  const mudancas1 = { seq: 7, ops: [{ coll: 'clientes', id: 'c1', doc: { nome: 'Carlos do colega' } }] };
+  const mudancas1 = { seq: 7, ops: [{ coll: 'clientes', id: 'c1', doc: { nome: 'Carlos do colega' } }], cols: { clientes: { c1: { nome: 'Carlos do colega' } } } };
   for (const codigo of [200, 403]) {
     const m = await sobe(mundoShim({ nuvem: true, opStatus: codigo === 403 ? 403 : 0, mudancas: mudancas1, estado: estadoComFila6(5, JSON.parse(JSON.stringify(fila1)), { c1: { nome: 'Ana local' } }), kvTela: { nuvem: true, sessao: null } }));
     await esp(200);
@@ -657,8 +663,9 @@ async function testaCorrecoes6() {
     await esp(50);
     const iOp = m.chamadas.indexOf('POST /api/op');
     const depoisOp = iOp >= 0 ? m.chamadas.slice(iOp + 1) : [];
-    confere('correções 6, ponto 1: sessão vencida com fila (/api/op ' + codigo + '): a leitura depois do envio pede since=5 e a tela fica com o c1 do servidor',
-      iOp >= 0 && depoisOp.indexOf('GET /api/changes?since=5') >= 0 && !!c1 && c1.nome === 'Carlos do colega', 'op ' + iOp + ' c1 ' + JSON.stringify(c1) + ' chamadas ' + JSON.stringify(m.chamadas));
+    // correções 7: a leitura depois da fila pede a lista inteira (since=-1), e não mais since=5
+    confere('correções 6, ponto 1: sessão vencida com fila (/api/op ' + codigo + '): a leitura depois do envio pede since=-1 (lista inteira) e a tela fica com o c1 do servidor',
+      iOp >= 0 && depoisOp.indexOf('GET /api/changes?since=-1') >= 0 && !!c1 && c1.nome === 'Carlos do colega', 'op ' + iOp + ' c1 ' + JSON.stringify(c1) + ' chamadas ' + JSON.stringify(m.chamadas));
   }
   // ponto 2: gravação recusada sem sessão. Sem rede no navegador: pede internet. Com rede no navegador e servidor fora: diz que os dados não chegaram.
   const textoSemInternet = 'Entre com internet antes de alterar. Nada foi gravado.';
@@ -675,6 +682,26 @@ async function testaCorrecoes6() {
   confere('correções 6, ponto 2: navegador sem internet, gravação recusada pede internet e não diz que os dados não chegaram', p2a.r === 'sem sessão' && p2a.temSemInternet && !p2a.temNaoChegou, JSON.stringify(p2a));
   const p2b = await recusa(true);
   confere('correções 6, ponto 2: navegador com internet e servidor fora, gravação recusada diz que os dados não chegaram', p2b.r === 'sem sessão' && p2b.temNaoChegou && !p2b.temSemInternet, JSON.stringify(p2b));
+}
+
+// ---------- correções 7 (M2b, 6ª rodada, ponto 1): depois da fila, a leitura pede a lista inteira (since=-1) ----------
+// Conta t1 na cópia e na fila; o servidor (recorte r1) não tem mais o t1. Com /api/op 403, o t1 não pode ficar na tela.
+function estadoContaT1(seq, recorte, fila) {
+  const cache = {}; colsTeste6.forEach((c) => { cache[c] = {}; }); cache.contasPagar = { t1: { descricao: 'Conta da cópia' } };
+  return { cache, queue: fila, recusados: [], seq, recorte, aparelho: 'abcdefghijklmnop', rever: {} };
+}
+async function testaCorrecoes7() {
+  // seq do servidor 7 (mais novo que o do aparelho) e 5 (igual ao do aparelho: o since=seq não traz nada)
+  for (const seqServidor of [7, 5]) {
+    const fila = [{ op: 'set', coll: 'contasPagar', id: 't1', data: { descricao: 'Conta local' }, chave: 'opfila7000000001' }];
+    const m = await sobe(mundoShim({ nuvem: true, opStatus: 403, mudancas: { seq: seqServidor, ops: [], recorte: 'r1', cols: { clientes: {}, contasPagar: {} } }, estado: estadoContaT1(5, 'r0', fila), kvTela: { nuvem: true, sessao: null } }));
+    await esp(200);
+    const db = await m.ctx.claude.use('db');
+    let t1 = null; db.doc('contasPagar/t1').onSnapshot((s) => { t1 = s.exists ? s.data() : null; });
+    await esp(50);
+    confere('correções 7, ponto 1: sessão nula, recorte r0, t1 na cópia e na fila, /api/op 403, servidor r1 sem t1 (seq do servidor ' + seqServidor + '): t1 não está na tela',
+      m.chamadas.indexOf('POST /api/op') >= 0 && t1 === null && m.ctx.KlNet.pendente('contasPagar', 't1') === false, 'seq ' + seqServidor + ' t1 ' + JSON.stringify(t1) + ' chamadas ' + JSON.stringify(m.chamadas));
+  }
 }
 
 (async () => {
@@ -713,6 +740,7 @@ async function testaCorrecoes6() {
   await testaCorrecoes4();
   await testaCorrecoes5();
   await testaCorrecoes6();
+  await testaCorrecoes7();
 
   // ---------- servidor de verdade (nuvem) ----------
   const dados = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-pwa-'));
@@ -749,6 +777,9 @@ async function testaCorrecoes6() {
       if (r.s !== 200 || r.h['cache-control'] !== 'no-store') semCache = false;
     }
     confere('com a chave do campo, as respostas de /api/* vêm com Cache-Control: no-store', semCache, vistos.join(' | '));
+    // correções 7, ponto 1: since=-1 (menor que qualquer registro) responde a lista inteira, como o shim pede depois da fila
+    r = await pedido('GET', '/api/changes?since=-1', undefined, { chave });
+    confere('servidor: GET /api/changes?since=-1 responde a lista inteira (full: true)', r.s === 200 && !!r.j && r.j.full === true, r.s + ' ' + r.t.slice(0, 160));
   } finally {
     proc.kill('SIGTERM');
     await new Promise((ok) => proc.once('exit', ok));

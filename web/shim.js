@@ -819,11 +819,10 @@
       if (telaMem.sairPendente && !(await sairPendenteTenta())) { st.online = false; return; }
       // sessão vencida com fila: a cópia aparece e a edição é aceita antes de a fila toda subir (correções 5, ponto 4)
       if (st.esconde) {
-        var seqAntes = st.seq;
         try { await buscar(); } catch (e) { }
         if (st.auth) return;
-        // o buscar pulou os registros com pendência: volta o seq para a leitura depois da fila trazer o que foi pulado
-        if (st.queue.length && st.seq !== seqAntes) { st.seq = seqAntes; salvar(); }
+        // o buscar pulou os registros com pendência: depois da fila, a lista inteira (since=-1) traz o que foi pulado e tira o que este perfil não vê
+        if (st.queue.length && !st.esconde) { st.seq = -1; salvar(); } // só se o buscar deu certo
       }
       var ok = await enviarFila();
       await buscar();
