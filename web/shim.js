@@ -199,16 +199,18 @@
   var assets = {
     upload: async function (blob, opts) {
       var tipo = (blob && blob.type) || (opts && opts.type) || 'image/jpeg';
+      // a mesma chave vai em toda tentativa (envio direto e fila): se a resposta se perder, o servidor acha a foto que já gravou
+      var chave = novaChave();
       if (st.online && !st.auth) {
         try {
-          var r = await net('POST', '/api/foto', blob, tipo, 25000);
+          var r = await net('POST', APP ? '/api/foto?xop=' + chave : '/api/foto', blob, tipo, 25000, { 'x-op': chave });
           if (r.status === 200 && r.json && r.json.id) return { id: r.json.id };
         } catch (e) { st.online = false; pill(); }
       }
       var tmp = 'tmp-' + novoId();
       await idbPut('fotos', tmp, { blob: blob, type: tipo });
       st.tmp[tmp] = URL.createObjectURL(blob);
-      st.queue.push({ op: 'foto', tmp: tmp });
+      st.queue.push({ op: 'foto', tmp: tmp, chave: chave });
       await salvar(true); pill();
       return { id: tmp };
     },
@@ -291,7 +293,9 @@
         if (q.op === 'foto') {
           var reg = await idbGet('fotos', q.tmp);
           if (!reg) { st.queue.shift(); await salvar(true); continue; }
-          r = await net('POST', '/api/foto', reg.blob, reg.type, 40000);
+          // item antigo sem chave ganha uma e guarda antes do envio; toda tentativa manda a mesma
+          if (!q.chave) { q.chave = novaChave(); await salvar(true); }
+          r = await net('POST', APP ? '/api/foto?xop=' + q.chave : '/api/foto', reg.blob, reg.type, 40000, { 'x-op': q.chave });
           if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); await trocaTmp(q.tmp, r.json.id); continue; }
         } else if (q.op === 'fotodel') {
           r = await net('DELETE', '/api/foto/' + encodeURIComponent(q.id));
