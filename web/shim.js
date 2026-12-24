@@ -11,7 +11,7 @@
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente', 'medicoes'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0 };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -26,16 +26,18 @@
       } catch (e) { ok(); }
     });
   }
+  // sem banco devolve undefined (não há foto). Erro de leitura rejeita: a fila espera e tenta de novo, não descarta.
   function idbGet(store, k) {
-    return new Promise(function (ok) {
+    return new Promise(function (ok, no) {
       if (!idb) return ok(undefined);
-      try { var q = idb.transaction(store).objectStore(store).get(k); q.onsuccess = function () { ok(q.result); }; q.onerror = function () { ok(undefined); }; } catch (e) { ok(undefined); }
+      try { var q = idb.transaction(store).objectStore(store).get(k); q.onsuccess = function () { ok(q.result); }; q.onerror = function () { no(new Error('leitura')); }; } catch (e) { no(e); }
     });
   }
+  // devolve true só quando o banco confirmou a gravação; false em erro, abort ou sem banco
   function idbPut(store, k, v) {
     return new Promise(function (ok) {
-      if (!idb) return ok();
-      try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).put(v, k); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; } catch (e) { ok(); }
+      if (!idb) return ok(false);
+      try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).put(v, k); t.oncomplete = function () { ok(true); }; t.onerror = function () { ok(false); }; t.onabort = function () { ok(false); }; } catch (e) { ok(false); }
     });
   }
   function idbDel(store, k) {
@@ -51,12 +53,22 @@
     });
   }
   var tmrSalva = null;
-  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq, recorte: st.recorte || '' }; }
+  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq, recorte: st.recorte || '', aparelho: st.aparelho, rever: st.rever }; }
   // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
+  // grava o estado já. Quando ele grava, tira do aparelho as fotos que trocaTmp deixou (o estado com o nome do servidor está guardado)
+  function gravaEstado() {
+    // copia a lista antes de gravar: a foto que entrar em apagarFotos durante a gravação não é apagada aqui
+    var sai = st.apagarFotos.slice();
+    return idbPut('kv', 'estado', estado()).then(function (ok) {
+      if (ok) sai.forEach(function (t) { var i = st.apagarFotos.indexOf(t); if (i >= 0) st.apagarFotos.splice(i, 1); idbDel('fotos', t); });
+      return ok;
+    });
+  }
   function salvar(agora) {
     clearTimeout(tmrSalva);
     if (st.saindo) return Promise.resolve(); // saindo da sessão (nuvem): não grava mais nada neste navegador
-    if (agora) return idbPut('kv', 'estado', estado());
+    if (st.semDisco) return Promise.resolve(false); // o estado não foi lido nesta abertura: não grava por cima dele
+    if (agora) return gravaEstado();
     tmrSalva = setTimeout(function () { idbPut('kv', 'estado', estado()); }, 250);
     return Promise.resolve();
   }
@@ -75,6 +87,7 @@
     // sair (nuvem): encerra a sessão e apaga a cópia dos dados guardada neste navegador
     sair: async function () {
       if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
+      if (st.semDisco && !window.confirm('Pode haver alterações guardadas neste aparelho que ainda não chegaram ao servidor. Sair apaga tudo. Sair mesmo assim?')) return;
       st.saindo = true; clearTimeout(tmrSalva);
       try { await net('POST', '/api/sair', '{}', 'application/json', 10000); } catch (e) { }
       try { await idbDel('kv', 'estado'); await idbLimpar('fotos'); } catch (e) { }
@@ -160,7 +173,253 @@
     var r = Object.assign({}, data, { fotos: fotos }); delete r.fotosAdd; delete r.fotosRemove;
     return r;
   }
+  // ---------- ficha de medição: a fila do aparelho (contrato M2a2) ----------
+  // Só a coleção `medicoes`. A fila leva só o que mudou em relação à cópia do aparelho; o servidor (servidor/medicao.js)
+  // confere tudo e decide o conflito por campo. As outras coleções não passam por aqui.
+  var PRE_REVER = 'medicoes/';
+  var RE_FOTO_SERVIDOR = /^[a-f0-9]{16}\.(jpg|png|webp|gif)$/;
+  var RE_APARELHO_TELA = /^[a-z0-9]{16}$/;
+  // a tela pode mandar o item inteiro: estes nomes nunca contam como mudança e não vão para a fila nem para a cópia
+  var MED_DA_TELA = ['rev', 'em', 'por', 'origem', 'antes'];
+  // vão para a fila, não para a cópia
+  var MED_SO_FILA = ['revVista', 'aparelho', 'resolvido', 'medidoEm', 'vistos'];
+  // como o temConteudo do servidor: o que não é medida (o apagado também não conta)
+  var MED_NAO_CONTA = ['t', 'rot', 'de', 'ate', 'tipo', 'apagado'];
+
+  function sorteiaAparelho() {
+    var a = new Uint8Array(16); crypto.getRandomValues(a);
+    return Array.prototype.map.call(a, function (b) { return (b % 36).toString(36); }).join('');
+  }
+  function isObjT(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function temChave(o, k) { return isObjT(o) && Object.prototype.hasOwnProperty.call(o, k); }
+  function inteiroNaoNeg(v) { return typeof v === 'number' && v % 1 === 0 && v >= 0; }
+  function campoDaTela(c) { return MED_DA_TELA.indexOf(c) < 0 && MED_SO_FILA.indexOf(c) < 0; }
+  // null e (apagado) false valem "sem valor", como no servidor
+  function valorMed(c, v) {
+    if (v === null || v === undefined || v === '') return undefined; // texto vazio vale sem valor, como no servidor
+    if (c === 'apagado' && v === false) return undefined;
+    return v;
+  }
+  function igualMed(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    var ka = Object.keys(a), kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    return ka.every(function (k) { return Object.prototype.hasOwnProperty.call(b, k) && igualMed(a[k], b[k]); });
+  }
+  function muda(c, raw, base) { return !igualMed(valorMed(c, raw[c]), valorMed(c, base ? base[c] : undefined)); }
+  function temConteudoTela(raw) {
+    return Object.keys(raw).some(function (c) {
+      return campoDaTela(c) && MED_NAO_CONTA.indexOf(c) < 0 && raw[c] !== null && raw[c] !== undefined;
+    });
+  }
+  function acabamentoJunto(base, novo) {
+    var out = clone(base) || {};
+    Object.keys(novo).forEach(function (k) { if (novo[k] !== null && novo[k] !== undefined) out[k] = novo[k]; });
+    return out;
+  }
+  function acabamentoMudou(atual, novo) { return !igualMed(acabamentoJunto(atual, novo), atual || {}); }
+  // acabamento: só os subcampos que mudaram (o servidor junta por dentro). null não limpa, como acabamentoJunto
+  function acabamentoMudadoDe(atual, novo) {
+    var out = {};
+    Object.keys(novo).forEach(function (k) {
+      if (novo[k] !== null && novo[k] !== undefined && !igualMed(novo[k], (atual || {})[k])) out[k] = clone(novo[k]);
+    });
+    return out;
+  }
+
+  // um item da tela contra a cópia. Devolve { fila, copia }, ou null se o item não entra na fila
+  function medItem(raw, at, aparelho, agora) {
+    var t = raw.t !== undefined && raw.t !== null ? raw.t : (at ? at.t : undefined);
+    if (!at && (t === undefined || (t === 'foto' && typeof raw.foto !== 'string'))) return null; // item sem t, ou foto sem foto, que não está na cópia: o servidor recusaria a gravação inteira
+    var campos = Object.keys(raw).filter(campoDaTela);
+    // volta: item apagado (que não é foto) recebe medida nova sem mandar o apagado: o apagado sai (como o servidor)
+    var volta = !!at && at.apagado === true && t !== 'foto' && !temChave(raw, 'apagado') && temConteudoTela(raw);
+    // item apagado ou novo manda tudo o que a tela mandou; item vivo manda só o que mudou
+    var cheia = !at || at.apagado === true;
+    var mud = campos.filter(function (c) { return c !== 't' && muda(c, raw, at); });
+    var resolvido = Array.isArray(raw.resolvido) ? raw.resolvido : null;
+    if (at && !mud.length && !resolvido && !volta) return null;
+    var envia = (cheia ? campos : mud).filter(function (c) { return c !== 't'; });
+    // vão e ponto: o tipo só vai se mudou ou se a cópia ainda não tem rev (senão desfaria a troca de um colega)
+    if (t === 'vao' || t === 'ponto') {
+      if (!(mud.indexOf('tipo') >= 0) && at && typeof at.rev === 'number') envia = envia.filter(function (c) { return c !== 'tipo'; });
+    }
+    var fila = {};
+    envia.forEach(function (c) { fila[c] = raw[c]; });
+    // cópia sem rev (criada sem rede e ainda não gravada): o tipo vai sempre, o da tela ou o da cópia
+    if ((t === 'vao' || t === 'ponto') && at && typeof at.rev !== 'number' && fila.tipo === undefined) {
+      var tipoCop = raw.tipo !== undefined && raw.tipo !== null ? raw.tipo : at.tipo;
+      if (tipoCop !== undefined) fila.tipo = tipoCop;
+    }
+    if (t !== undefined) fila.t = t;
+    if (t === 'diagonal') {
+      ['de', 'ate'].forEach(function (c) {
+        var v = raw[c] !== undefined ? raw[c] : (at ? at[c] : undefined);
+        if (v !== undefined && v !== null) fila[c] = v;
+      });
+    }
+    fila.revVista = inteiroNaoNeg(raw.revVista) ? raw.revVista : (inteiroNaoNeg(raw.rev) ? raw.rev : (at && inteiroNaoNeg(at.rev) ? at.rev : 0));
+    fila.aparelho = aparelho;
+    fila.medidoEm = typeof raw.medidoEm === 'string' && raw.medidoEm !== (at ? at.medidoEm : undefined) ? raw.medidoEm : agora;
+    if (resolvido) fila.resolvido = raw.resolvido;
+    // cópia: junta o que a tela mandou; rev, origem, em, por e antes ficam como estão
+    var copia = clone(at) || {};
+    campos.forEach(function (c) {
+      var v = valorMed(c, raw[c]);
+      if (v === undefined) delete copia[c]; else copia[c] = clone(raw[c]);
+    });
+    if (t !== undefined) copia.t = t;
+    if (volta) delete copia.apagado;
+    if (resolvido && Array.isArray(copia.antes)) {
+      // só as linhas que a tela já viu (rev menor ou igual à revVista), como o servidor (rev que não é inteiro vale 0)
+      copia.antes = copia.antes.filter(function (l) { return !(l && resolvido.indexOf(l.campo) >= 0 && (inteiroNaoNeg(l.rev) ? l.rev : 0) <= fila.revVista); });
+      if (!copia.antes.length) delete copia.antes;
+    }
+    return { fila: fila, copia: copia };
+  }
+
+  // gravação da ficha (coleção medicoes): a fila leva o que mudou; a cópia do aparelho recebe o que a tela mandou
+  function escreverMedicao(op, id, dados) {
+    if (!st.aparelho) st.aparelho = sorteiaAparelho();
+    var d = clone(dados);
+    if (!isObjT(d)) d = {};
+    var agora = new Date().toISOString();
+    var doc = clone(st.cache.medicoes[id]) || {};
+    var camposComodo = Object.keys(d).filter(function (c) { return c.indexOf('i_') !== 0 && campoDaTela(c); });
+    // cômodo ainda não confirmado (cópia sem v): vão todos os campos como a tela mandou; senão, só os que mudaram
+    var semV = doc.v === undefined;
+    var mudaComodo = semV ? camposComodo : camposComodo.filter(function (c) {
+      if (c === 'acabamento' && isObjT(d.acabamento)) return acabamentoMudou(doc.acabamento, d.acabamento);
+      return muda(c, d, doc);
+    });
+    var fila = {};
+    var copiaItens = {};
+    var nItens = 0;
+    Object.keys(d).forEach(function (k) {
+      if (k.indexOf('i_') !== 0) return;
+      var raw = d[k];
+      if (!isObjT(raw)) { fila[k] = raw; nItens++; return; }
+      if (typeof raw.foto === 'string' && raw.foto.indexOf('tmp-') === 0 && st.trocadas[raw.foto] !== undefined) {
+        // a foto já subiu (nome do servidor) ou não vai subir (o item não entra)
+        if (st.trocadas[raw.foto] === '') { if (st.semFoto[raw.foto]) avisoTela(st.semFoto[raw.foto], 8000); return; }
+        raw.foto = st.trocadas[raw.foto];
+      }
+      var r = medItem(raw, isObjT(doc[k]) ? doc[k] : undefined, st.aparelho, agora);
+      if (!r) return;
+      fila[k] = r.fila; copiaItens[k] = r.copia; nItens++;
+    });
+    if (!mudaComodo.length && !nItens) return Promise.resolve();
+    var vistos = null;
+    if (d.excluido === true) {
+      vistos = {};
+      Object.keys(doc).forEach(function (k) { if (k.indexOf('i_') === 0 && isObjT(doc[k]) && inteiroNaoNeg(doc[k].rev)) vistos[k] = doc[k].rev; });
+    }
+    var dados2 = {};
+    mudaComodo.forEach(function (c) {
+      // acabamento: só os subcampos que mudaram; cômodo sem v, vai como a tela mandou
+      dados2[c] = (c === 'acabamento' && isObjT(d.acabamento) && !semV) ? acabamentoMudadoDe(doc.acabamento, d.acabamento) : d[c];
+    });
+    Object.keys(fila).forEach(function (k) { dados2[k] = fila[k]; });
+    if (vistos) { dados2.aparelho = st.aparelho; dados2.vistos = vistos; }
+    camposComodo.forEach(function (c) {
+      if (c === 'acabamento' && isObjT(d.acabamento)) { doc.acabamento = acabamentoJunto(doc.acabamento, d.acabamento); return; }
+      var v = valorMed(c, d[c]);
+      if (v === undefined) delete doc[c]; else doc[c] = clone(d[c]);
+    });
+    Object.keys(copiaItens).forEach(function (k) { doc[k] = copiaItens[k]; });
+    st.queue.push({ op: op, coll: 'medicoes', id: id, data: dados2, chave: novaChave() });
+    st.cache.medicoes[id] = doc;
+    var gravado = salvar(true).then(function (ok) { if (ok === false) avisoEspaco(); return ok; });
+    notificar(['medicoes']); pill(); setTimeout(function () { tick(true); }, 50);
+    return gravado;
+  }
+
+  // a foto não vai subir (recusada, sumida ou apagada antes de subir). Tira o item dela da cópia e de toda gravação de
+  // medição da fila (o que sobra vazio sai da fila), e tira o nome de fotosAdd e fotos. Nunca recria item da fila.
+  // aviso '' não avisa; com item de medição afetado, avisa uma vez.
+  function esquecerFoto(tmp, aviso) {
+    st.trocadas[tmp] = '';
+    st.semFoto[tmp] = aviso || '';
+    st.queue.forEach(function (o) {
+      if (!isObjT(o.data)) return;
+      ['fotosAdd', 'fotos'].forEach(function (k) { if (Array.isArray(o.data[k])) o.data[k] = o.data[k].filter(function (x) { return x !== tmp; }); });
+    });
+    var marcados = {};
+    var marca = function (cid, k) { marcados[cid] = marcados[cid] || {}; marcados[cid][k] = true; };
+    var docs = st.cache.medicoes;
+    Object.keys(docs).forEach(function (cid) {
+      var doc = docs[cid];
+      if (!isObjT(doc)) return;
+      Object.keys(doc).forEach(function (k) { if (k.indexOf('i_') === 0 && isObjT(doc[k]) && doc[k].foto === tmp) marca(cid, k); });
+    });
+    st.queue.forEach(function (o) {
+      if (o.coll !== 'medicoes' || !isObjT(o.data)) return;
+      Object.keys(o.data).forEach(function (k) { if (k.indexOf('i_') === 0 && isObjT(o.data[k]) && o.data[k].foto === tmp) marca(o.id, k); });
+    });
+    var teve = false;
+    Object.keys(marcados).forEach(function (cid) {
+      var chaves = Object.keys(marcados[cid]);
+      teve = true;
+      chaves.forEach(function (k) { if (isObjT(docs[cid])) delete docs[cid][k]; });
+      st.queue.forEach(function (o) {
+        if (o.coll === 'medicoes' && o.id === cid && isObjT(o.data)) chaves.forEach(function (k) { delete o.data[k]; });
+      });
+    });
+    for (var i = st.queue.length - 1; i >= 0; i--) {
+      var o2 = st.queue[i];
+      if (o2.coll === 'medicoes' && isObjT(o2.data) && !Object.keys(o2.data).some(function (k) { return k !== 'aparelho' && k !== 'vistos'; })) st.queue.splice(i, 1);
+    }
+    if (teve && aviso) avisoTela(aviso, 8000);
+    if (teve) notificar(['medicoes']); // a tela vê a ficha sem o item
+    return teve;
+  }
+
+  // tira da fila esta gravação (por identidade). false se ela já não estava (apagada durante o envio)
+  function tirar(q) {
+    var i = st.queue.indexOf(q);
+    if (i < 0) return false;
+    st.queue.splice(i, 1);
+    return true;
+  }
+  function temMedicaoNaFila() { return st.queue.some(function (o) { return o.coll === 'medicoes'; }); }
+  function pedirRever(id) { st.rever[PRE_REVER + id] = 1; }
+  // cômodo com medida de outro aparelho que esta tela pulou: pede o documento de volta ao servidor, uma vez
+  // depois de falha, espera 30 s, 1 min e 5 min (teto) antes de pedir de novo; sucesso zera. window.KL_REVER_ESPERA (ms) só para teste
+  var ESPERA_REVER = [30000, 60000, 300000];
+  async function buscarRever() {
+    var chaves = Object.keys(st.rever).filter(function (k) { return k.indexOf(PRE_REVER) === 0 && !temPendente('medicoes', k.slice(PRE_REVER.length)); });
+    if (!chaves.length) return;
+    if (Date.now() < st.reverAte) return; // ainda na espera depois de falha
+    var ra = null;
+    try { ra = await net('GET', '/api/all', undefined, undefined, 60000); } catch (e) { ra = null; }
+    if (!ra || ra.status !== 200 || !ra.json || !ra.json.cols) { // falhou: fica para a próxima volta, depois de uma espera
+      var esperas = window.KL_REVER_ESPERA || ESPERA_REVER;
+      st.reverFalhas++;
+      st.reverAte = Date.now() + esperas[Math.min(st.reverFalhas, esperas.length) - 1];
+      return;
+    }
+    st.reverFalhas = 0; st.reverAte = 0;
+    var srv = ra.json.cols.medicoes;
+    if (!isObjT(srv)) srv = {}; // resposta sem medicoes: as cópias desses cômodos saem abaixo
+    chaves.forEach(function (k) {
+      var id = k.slice(PRE_REVER.length);
+      if (temPendente('medicoes', id)) return; // digitada durante o pedido: a cópia fica, a chave continua em rever
+      if (temChave(srv, id)) st.cache.medicoes[id] = srv[id]; else delete st.cache.medicoes[id];
+      delete st.rever[k];
+    });
+    await salvar(true);
+    notificar(['medicoes']);
+  }
+  // lista inteira: cômodo com gravação na fila fica em rever; o que não tem gravação já veio do servidor
+  function revisaRever(novo) {
+    var ids = Object.keys(st.cache.medicoes).concat(Object.keys(novo), Object.keys(st.rever).map(function (k) { return k.slice(PRE_REVER.length); }));
+    ids.forEach(function (id) { if (temPendente('medicoes', id)) pedirRever(id); else delete st.rever[PRE_REVER + id]; });
+  }
+
   function escrever(op, c, id, data) {
+    if (c === 'medicoes' && op !== 'delete') return escreverMedicao(op, id, data);
     if (op === 'delete') delete st.cache[c][id];
     else if (op === 'set') st.cache[c][id] = clone(mesclarFotos({}, data));
     else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(mesclarFotos(st.cache[c][id], data)));
@@ -183,7 +442,16 @@
   };
 
   // ---------- fotos ----------
-  function trocaTmp(tmp, real) {
+  // aviso de espaço: uma vez por abertura da tela. Sem banco nenhum, o aviso é outro. Sem leitura do disco nesta abertura,
+  // o que se faz agora não fica guardado: o aviso manda fechar e abrir a tela de novo
+  function avisoEspaco() {
+    if (st.avisouEspaco) return;
+    st.avisouEspaco = true;
+    if (st.semDisco) { avisoTela('O que você fizer agora não fica guardado neste aparelho. Feche e abra a tela de novo.', 10000); return; }
+    avisoTela(idb ? 'Este aparelho está sem espaço. Não feche a tela até tudo ser enviado.' : 'Este navegador não guarda dados. Não feche a tela até tudo ser enviado.', 10000);
+  }
+  async function trocaTmp(tmp, real) {
+    st.trocadas[tmp] = real;
     st.queue = JSON.parse(JSON.stringify(st.queue).split(tmp).join(real));
     var tocadas = [];
     COLS.forEach(function (c) {
@@ -194,28 +462,52 @@
     });
     if (st.tmp[tmp]) { try { URL.revokeObjectURL(st.tmp[tmp]); } catch (e) { } delete st.tmp[tmp]; }
     // só apaga a foto guardada no aparelho depois que o estado com o id do servidor foi gravado
-    return salvar(true).then(function () { notificar(tocadas); return idbDel('fotos', tmp); });
+    var gravou = await salvar(true);
+    notificar(tocadas);
+    if (gravou) return idbDel('fotos', tmp);
+    // o estado não gravou: a foto fica no aparelho e sai na próxima gravação do estado que der certo
+    st.apagarFotos.push(tmp);
+    if (temMedicaoNaFila()) avisoEspaco();
   }
   var assets = {
     upload: async function (blob, opts) {
       var tipo = (blob && blob.type) || (opts && opts.type) || 'image/jpeg';
       // a mesma chave vai em toda tentativa (envio direto e fila): se a resposta se perder, o servidor acha a foto que já gravou
       var chave = novaChave();
-      if (st.online && !st.auth) {
+      // primeiroNoAparelho (ficha de medição): não tenta o envio direto; a foto vai para o aparelho e para a fila
+      var primeiro = !!(opts && opts.primeiroNoAparelho);
+      if (!primeiro && st.online && !st.auth) {
         try {
           var r = await net('POST', APP ? '/api/foto?xop=' + chave : '/api/foto', blob, tipo, 25000, { 'x-op': chave });
           if (r.status === 200 && r.json && r.json.id) return { id: r.json.id };
         } catch (e) { st.online = false; pill(); }
       }
       var tmp = 'tmp-' + novoId();
-      await idbPut('fotos', tmp, { blob: blob, type: tipo });
+      var guardou = await idbPut('fotos', tmp, { blob: blob, type: tipo });
+      if (primeiro && !guardou) {
+        // o aparelho não guardou (cheio ou janela anônima): com rede, manda agora; sem rede, não aceita a foto
+        var rd = null;
+        if (st.online && !st.auth) {
+          try { rd = await net('POST', APP ? '/api/foto?xop=' + chave : '/api/foto', blob, tipo, 25000, { 'x-op': chave }); }
+          catch (e) { rd = null; st.online = false; pill(); }
+        }
+        if (rd && rd.status === 200 && rd.json && rd.json.id) return { id: rd.json.id };
+        if (rd && recusaDefinitiva(rd.status)) throw new Error((rd.json && (rd.json.mensagem || rd.json.erro)) || 'O servidor recusou a foto.');
+        throw new Error('Não consegui guardar a foto neste aparelho. Libere espaço e tente de novo.');
+      }
       st.tmp[tmp] = URL.createObjectURL(blob);
       st.queue.push({ op: 'foto', tmp: tmp, chave: chave });
-      await salvar(true); pill();
+      var gravouFoto = await salvar(true); pill();
+      if (primeiro && gravouFoto === false) avisoEspaco(); // a foto foi para a fila sem o estado gravado
+      if (primeiro) setTimeout(function () { tick(true); }, 50); // sobe logo, sem a tela esperar
       return { id: tmp };
     },
     delete: async function (id) {
-      if (String(id).indexOf('tmp-') === 0) {
+      id = String(id);
+      // tmp- que já subiu: apaga pelo nome que o servidor deu
+      if (id.indexOf('tmp-') === 0 && st.trocadas[id]) id = st.trocadas[id];
+      if (id.indexOf('tmp-') === 0) {
+        esquecerFoto(id, '');
         st.queue = st.queue.filter(function (q) { return q.tmp !== id; });
         if (st.tmp[id]) { try { URL.revokeObjectURL(st.tmp[id]); } catch (e) { } delete st.tmp[id]; }
         await idbDel('fotos', id); salvar(); pill(); return;
@@ -230,6 +522,7 @@
   };
   window.blobUrl = function (id) {
     id = String(id || '');
+    if (id.indexOf('tmp-') === 0 && st.trocadas[id]) id = st.trocadas[id];
     if (id.indexOf('tmp-') === 0) return st.tmp[id] || '';
     if (APP) return '/blob/' + encodeURIComponent(id);
     var k = chavePc();
@@ -257,18 +550,49 @@
     } catch (e) { }
   }
   async function recusar(q, r) {
-    var item = { em: new Date().toISOString(), status: r.status, motivo: (r.json && (r.json.mensagem || r.json.erro)) || '', op: q.op, coll: q.coll, id: q.id, data: q.data };
+    var mot = (r.json && (r.json.mensagem || r.json.erro)) || '';
+    var item = { em: new Date().toISOString(), status: r.status, motivo: mot, op: q.op, coll: q.coll, id: q.id, data: clone(q.data) };
+    // o que já não estava na fila (apagado durante o envio) não entra em "não aceitos"
+    var estava = tirar(q);
     if (q.op === 'foto') {
-      item.foto = q.tmp; // a foto continua guardada no aparelho
-      // os próximos itens não podem mandar ao servidor o id provisório desta foto
-      st.queue.forEach(function (o) {
-        if (!o.data) return;
-        ['fotosAdd', 'fotos'].forEach(function (k) { if (Array.isArray(o.data[k])) o.data[k] = o.data[k].filter(function (x) { return x !== q.tmp; }); });
-      });
+      item.foto = q.tmp; // a foto continua guardada no aparelho; o item dela sai da ficha e dos próximos envios
+      esquecerFoto(q.tmp, 'Uma foto não foi aceita e saiu da ficha. Ela continua guardada neste aparelho.');
     }
-    st.recusados.push(item);
-    if (st.recusados.length > 100) st.recusados.splice(0, st.recusados.length - 100);
-    st.queue.shift();
+    if (q.coll === 'medicoes' && q.op !== 'foto') {
+      var semComodo = !!r.json && (r.json.erro === 'nao_encontrado' || r.json.erro === 'projeto');
+      var irmas = [];
+      if (semComodo) {
+        // cômodo ou projeto que não existe mais: as gravações deste cômodo na fila saem e viram uma entrada só
+        for (var i = st.queue.length - 1; i >= 0; i--) {
+          if (st.queue[i].coll === 'medicoes' && st.queue[i].id === q.id) { irmas.unshift(st.queue[i]); st.queue.splice(i, 1); }
+        }
+        if (irmas.length) estava = true;
+        item.data = [clone(q.data)].concat(irmas.map(function (x) { return clone(x.data); }));
+      }
+      var saindo = [q.data].concat(irmas.map(function (x) { return x.data; }));
+      var fotos = {};
+      saindo.forEach(function (dados) {
+        if (!isObjT(dados)) return;
+        Object.keys(dados).forEach(function (k) { if (k.indexOf('i_') === 0 && isObjT(dados[k]) && typeof dados[k].foto === 'string') fotos[dados[k].foto] = true; });
+      });
+      Object.keys(fotos).forEach(function (f) {
+        // foto que outra gravação da fila ainda cita fica
+        if (st.queue.some(function (o) { return isObjT(o.data) && JSON.stringify(o.data).indexOf(f) >= 0; })) return;
+        if (RE_FOTO_SERVIDOR.test(f)) {
+          // foto com nome do servidor que só estas gravações citavam: vai para a lixeira (o servidor recusa se ainda estiver em uso)
+          if (!st.queue.some(function (o) { return o.op === 'fotodel' && o.id === f; })) st.queue.push({ op: 'fotodel', id: f });
+        } else if (semComodo && f.indexOf('tmp-') === 0) {
+          // tmp- que só estas gravações citavam: sai da fila e continua guardada no aparelho
+          for (var j = st.queue.length - 1; j >= 0; j--) { if (st.queue[j].op === 'foto' && st.queue[j].tmp === f) st.queue.splice(j, 1); }
+        }
+      });
+      pedirRever(q.id);
+      if (estava) avisoTela('Medida não gravada: ' + (mot || 'o servidor recusou.'), 10000);
+    }
+    if (estava) {
+      st.recusados.push(item);
+      if (st.recusados.length > 100) st.recusados.splice(0, st.recusados.length - 100);
+    }
     await salvar(true);
     if (r.status === 409 && r.json && r.json.erro === 'versao') {
       // a tela passa a mostrar o que está no servidor (se nada mais deste registro espera envio)
@@ -291,21 +615,39 @@
       var q = st.queue[0], r;
       try {
         if (q.op === 'foto') {
-          var reg = await idbGet('fotos', q.tmp);
-          if (!reg) { st.queue.shift(); await salvar(true); continue; }
+          if (st.bancoCaiu) { await abrirIdb(); st.bancoCaiu = !idb; if (!idb) return false; await salvar(true); } // o banco caiu: tenta abrir de novo; se abriu, leva ao disco o que ficou só na memória
+          var reg;
+          try { reg = await idbGet('fotos', q.tmp); } catch (errLeitura) {
+            // erro de leitura não é foto sumida: espera; na 10ª seguida, vê se o banco ainda lê o estado
+            var seguidas = (st.falhasLeitura[q.tmp] || 0) + 1;
+            st.falhasLeitura[q.tmp] = seguidas;
+            if (seguidas < 10) return false;
+            var leEstado = true;
+            try { await idbGet('kv', 'estado'); } catch (e2) { leEstado = false; }
+            if (!leEstado) { idb = null; await abrirIdb(); st.bancoCaiu = !idb; st.falhasLeitura[q.tmp] = 0; return false; }
+            // só este registro não lê: a foto sai da ficha e a gravação vai para não aceitos; o blob fica no aparelho
+            delete st.falhasLeitura[q.tmp];
+            esquecerFoto(q.tmp, 'Uma foto não pôde ser lida neste aparelho e saiu da ficha.');
+            tirar(q);
+            st.recusados.push({ em: new Date().toISOString(), status: 0, motivo: 'foto ilegível neste aparelho', op: 'foto', foto: q.tmp, data: null });
+            if (st.recusados.length > 100) st.recusados.splice(0, st.recusados.length - 100);
+            await salvar(true); pill(); continue;
+          }
+          delete st.falhasLeitura[q.tmp];
+          if (!reg) { esquecerFoto(q.tmp, 'Uma foto não estava mais neste aparelho e saiu da ficha.'); tirar(q); await salvar(true); continue; }
           // item antigo sem chave ganha uma e guarda antes do envio; toda tentativa manda a mesma
           if (!q.chave) { q.chave = novaChave(); await salvar(true); }
           r = await net('POST', APP ? '/api/foto?xop=' + q.chave : '/api/foto', reg.blob, reg.type, 40000, { 'x-op': q.chave });
-          if (r.status === 200 && r.json && r.json.id) { st.queue.shift(); await trocaTmp(q.tmp, r.json.id); continue; }
+          if (r.status === 200 && r.json && r.json.id) { if (!tirar(q)) st.queue.push({ op: 'fotodel', id: r.json.id }); await trocaTmp(q.tmp, r.json.id); continue; }
         } else if (q.op === 'fotodel') {
           r = await net('DELETE', '/api/foto/' + encodeURIComponent(q.id));
-          if (!esperarETentar(r.status)) { st.queue.shift(); await salvar(true); continue; }
+          if (!esperarETentar(r.status)) { tirar(q); await salvar(true); continue; }
         } else {
           // fila de antes da chave de operação: ganha uma agora e guarda (as próximas tentativas mandam a mesma)
           if (!q.chave) { q.chave = novaChave(); await salvar(true); }
           var extra = q.versao != null ? { 'x-op': q.chave, 'x-versao': String(q.versao) } : { 'x-op': q.chave };
           r = await net('POST', APP ? '/api/op?xop=' + q.chave : '/api/op', JSON.stringify({ op: q.op, coll: q.coll, id: q.id, data: q.data }), 'application/json', undefined, extra);
-          if (r.status === 200) { st.queue.shift(); await salvar(true); continue; }
+          if (r.status === 200) { if (q.coll === 'medicoes' && r.json && r.json.v !== r.json.seq) pedirRever(q.id); tirar(q); await salvar(true); continue; }
         }
         if (r && r.status === 401) { st.auth = true; return false; }
         if (r && recusaDefinitiva(r.status)) { await recusar(q, r); pill(); continue; }
@@ -316,8 +658,10 @@
     return true;
   }
   function aplicarOp(o) {
-    if (!st.cache[o.coll] || temPendente(o.coll, o.id)) return; // coleção que esta tela não guarda
+    if (!st.cache[o.coll]) return; // coleção que esta tela não guarda
+    if (temPendente(o.coll, o.id)) { if (o.coll === 'medicoes') pedirRever(o.id); return; } // a mudança de outro aparelho espera em rever
     if (o.doc == null) delete st.cache[o.coll][o.id]; else st.cache[o.coll][o.id] = o.doc;
+    if (o.coll === 'medicoes') delete st.rever[PRE_REVER + o.id];
   }
   async function buscar() {
     var r = await net('GET', '/api/changes?since=' + st.seq);
@@ -328,7 +672,7 @@
       // na nuvem, sem sessão a tela não mostra a cópia guardada neste navegador (se não há nada esperando envio, apaga)
       if (st.login && !st.queue.length && COLS.some(function (c) { return Object.keys(st.cache[c]).length; })) {
         COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false;
-        idbDel('kv', 'estado'); notificar();
+        if (!st.semDisco) idbDel('kv', 'estado'); notificar(); // sem leitura do disco nesta abertura, o que está guardado não se apaga
       }
       if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); }
       return;
@@ -350,6 +694,7 @@
         var novo = (j.cols && j.cols[c]) || {};
         Object.keys(st.cache[c]).forEach(function (id) { if (!(id in novo) && !temPendente(c, id)) { delete st.cache[c][id]; } });
         Object.keys(novo).forEach(function (id) { if (!temPendente(c, id)) st.cache[c][id] = novo[id]; });
+        if (c === 'medicoes') revisaRever(novo);
         tocadas.push(c);
       });
     } else (j.ops || []).forEach(function (o) { aplicarOp(o); if (tocadas.indexOf(o.coll) < 0) tocadas.push(o.coll); });
@@ -358,6 +703,7 @@
     if (mudou) { salvar(); }
     st.online = true;
     if (tocadas.length) notificar(tocadas);
+    try { await buscarRever(); } catch (e) { } // a falha de rede só adia (a chave continua em rever)
   }
   // ---------- versão do programa no servidor (§13.7) ----------
   // Guarda a versão da primeira resposta; quando o servidor é atualizado, a tela recarrega sozinha assim que a fila
@@ -454,7 +800,7 @@
     var on = !!(st.online && !st.auth);
     if (on !== onlineAntes) { onlineAntes = on; try { window.dispatchEvent(new CustomEvent('kl-conexao')); } catch (e) { } }
   }
-  var NOMES = { projetos: 'serviço', clientes: 'cliente', ocorrencias: 'ocorrência', materiais: 'matéria-prima', notas: 'nota', config: 'configuração' };
+  var NOMES = { projetos: 'serviço', clientes: 'cliente', ocorrencias: 'ocorrência', materiais: 'matéria-prima', notas: 'nota', config: 'configuração', medicoes: 'medição' };
   function recusadosHtml() {
     if (!st.recusados.length) return '';
     return '<div style="font-size:13px;border-top:1px solid var(--line,#ddd);padding-top:8px"><b>Não aceitos pelo servidor (' + st.recusados.length + ')</b>' +
@@ -625,19 +971,35 @@
   var caps = { db: db, user: user, assets: assets, downloads: downloads };
   window.claude = { use: function (n) { return Promise.resolve(caps[n] || null); } };
 
+  // lê o estado guardado. Erro: tenta mais 3 vezes, 300 ms entre elas, reabrindo o banco. Sem banco, não é erro (devolve undefined)
+  async function lerEstado() {
+    for (var n = 0; n < 4; n++) {
+      if (n > 0) { await new Promise(function (ok) { setTimeout(ok, 300); }); await abrirIdb(); }
+      try { return { ok: true, v: await idbGet('kv', 'estado') }; } catch (err) { /* tenta de novo */ }
+    }
+    return { ok: false };
+  }
   // ---------- partida ----------
   (async function () {
     campoPwa();
     await abrirIdb();
-    var e = await idbGet('kv', 'estado');
+    var lido = await lerEstado();
+    if (!lido.ok) { st.semDisco = true; avisoTela('Não consegui ler o que está guardado neste aparelho. Feche e abra a tela de novo.', 10000); }
+    var e = lido.ok ? lido.v : undefined;
+    // número do aparelho (ficha de medição): sorteado uma vez e guardado; estado antigo sem ele sorteia e salva
+    var apValido = !!e && RE_APARELHO_TELA.test(String(e.aparelho || ''));
+    st.aparelho = apValido ? e.aparelho : (st.aparelho || sorteiaAparelho());
+    st.rever = e && isObjT(e.rever) ? e.rever : {};
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
       // cache de antes da atualização (falta alguma coleção nova): pede a lista de novo, senão o servidor não manda o que falta
       var faltaColecao = COLS.some(function (c) { return !e.cache[c]; });
       st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = faltaColecao ? 0 : (e.seq || 0); st.recorte = e.recorte || ''; st.temCache = true;
+      // estado antigo sem número de aparelho: grava só agora, com a cópia e a fila já carregadas (antes gravava um estado vazio)
+      if (!apValido) salvar(true);
       for (var i = 0; i < st.queue.length; i++) {
         var q = st.queue[i];
-        if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
+        if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp).catch(function () { return null; }); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
       }
     }
     if (st.temCache) { st.pronto = true; notificar(); }

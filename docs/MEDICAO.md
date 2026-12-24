@@ -83,6 +83,29 @@ Quando um apagar chega atrasado e o item tem medida que quem apagou não viu (um
 - Um projeto aceita até 40 cômodos; acima disso, a criação é recusada.
 - Gravação que só edita item existente nunca é recusada por limite.
 
+## A fila do aparelho
+
+Medida e foto feitas sem internet ficam na fila do aparelho (`web/shim.js`) até o servidor confirmar. A fila é de todo o sistema; estas são as regras da ficha:
+
+- **Número do aparelho:** 16 letras minúsculas ou números, sorteado uma vez e guardado no aparelho. Vai em toda gravação (`aparelho`), e o servidor usa para decidir conflito. Não aparece na tela.
+- **Só o que mudou:** a fila leva só os campos que mudaram em relação à cópia que o aparelho tem (comparação por valor), mais `t`, `revVista`, `aparelho` e `medidoEm`; em diagonal, também `de` e `ate`; em vão e ponto, o `tipo` só se mudou ou se a cópia ainda não tem `rev`. Item que não está na cópia, ou que está apagado, manda tudo o que a tela mandou. `rev`, `em`, `por`, `origem` e `antes` que a tela mandar nunca contam como mudança.
+- **Revisão vista:** `revVista` é a que a tela mandou; sem ela, o `rev` do item que veio na gravação; sem ele, o `rev` da cópia. É ela que o servidor compara para achar conflito.
+- **Cômodo excluído:** a gravação leva `vistos` (a revisão vista de cada item) e `aparelho`, para o servidor saber o que quem excluiu não viu.
+- **Foto primeiro:** a foto vai para o aparelho e para a fila antes de a tela gravar o item. Enquanto ela não subiu, o item leva o nome provisório `tmp-`; quando a foto sobe, a fila troca pelo nome do servidor. Se o aparelho não guardar a foto (sem espaço), ela só sobe direto, com rede; sem rede, a tela recebe o erro e nada entra na fila. Se o estado da fila não gravar, a foto fica no aparelho e o aviso de espaço aparece uma vez por abertura da tela.
+- **Foto que não vai subir:** recusada, sumida do aparelho ou apagada antes de subir. O item dela sai da ficha da medição (e de toda gravação do mesmo cômodo na fila) e a tela avisa. Foto recusada continua guardada no aparelho.
+- **Recusa definitiva (4xx) de medição:** a gravação sai da fila e vai para "Não aceitos", com um aviso. Fotos com nome do servidor que só ela citava vão para a lixeira. Se o cômodo ou o projeto não existe mais, todas as gravações do cômodo na fila viram uma entrada só em "Não aceitos", com um aviso só.
+- **Cópia igual ao servidor:** quando uma mudança de outro aparelho chega enquanto a gravação ainda espera, ou quando o servidor não muda nada, a tela pede o cômodo de volta ao servidor (uma vez) e só troca a cópia quando não há gravação do cômodo na fila.
+- **Campos do cômodo:** a gravação leva só os campos que mudaram. Exceção: cômodo sem `v` (criado sem rede e ainda não confirmado pelo servidor) leva todos os campos que a tela mandou. O `acabamento` leva só os subcampos que mudaram (sem `v`, leva inteiro).
+- **Texto vazio:** `''` em campo de item vale "sem valor", como no servidor.
+- **Item sem `t` fora da cópia:** não entra na fila (o servidor recusaria a gravação inteira). Se nada sobra, a gravação não vai.
+- **Vão e ponto sem `rev` na cópia:** o `tipo` vai sempre, o da tela ou o da cópia.
+- **Linhas de `antes` resolvidas:** quem tira é a cópia do aparelho, não a fila. A cópia tira só as linhas com `rev` menor ou igual à revisão vista (rev que não é inteiro vale 0), como o servidor; a fila leva só os campos `resolvido`.
+- **Ler o que está guardado:** erro na leitura do estado é tentado de novo 3 vezes (300 ms entre elas, reabrindo o banco). Se continuar, a tela não grava o estado nesta abertura, avisa para fechar e abrir de novo, e o que está no disco fica intacto.
+- **Foto que não se lê:** a leitura de uma foto que dá erro 10 vezes seguidas tira a foto da ficha (vai para "Não aceitos" com o motivo "foto ilegível neste aparelho"); o arquivo continua no aparelho. Se o banco também não lê o estado, a fila espera e o banco é aberto de novo.
+- **Aviso de espaço:** aparece uma vez por abertura da tela. Se o estado não grava, a foto fica no aparelho e sai na primeira gravação do estado que der certo. Sem banco nenhum, o aviso diz que o navegador não guarda dados.
+- **Buscar de novo:** o pedido de `/api/all` tem 60 s. Depois de falha, espera 30 s, 1 min e 5 min (teto) antes de tentar de novo; sucesso zera a espera.
+- **Limite:** foto apagada cuja resposta de envio se perdeu fica no servidor sem dono. O aparelho só sabe que ela foi apagada quando o envio responde, então o arquivo não vai para a lixeira nesse caso.
+
 ## O que a ficha NÃO promete
 
 - A prova não pega erro pequeno numa parede só. Se a parede errada tem um erro pequeno, a diagonal pode continuar fechando.
