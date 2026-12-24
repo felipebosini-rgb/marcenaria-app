@@ -632,7 +632,7 @@
     if (/\.pdf$/.test(id)) return fotosEx['ex-cozinha'] || '';
     return '#';
   };
-  window.blobUrl = function (id) { id = String(id || ''); return fotosNovas[id] || fotosEx[id] || fotosEx['ex-cozinha'] || ''; };
+  window.blobUrl = function (id) { id = String(id || ''); if (id.indexOf('demo-') === 0 && !fotosNovas[id]) return ''; return fotosNovas[id] || fotosEx[id] || fotosEx['ex-cozinha'] || ''; };
 
   // ---------- respostas simuladas do servidor (boleto, banco, certificado, backup) ----------
   function resp(status, json) { return new Promise(function (ok) { setTimeout(function () { ok({ status: status, json: json }); }, 450); }); }

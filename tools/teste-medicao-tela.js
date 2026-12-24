@@ -565,7 +565,7 @@ async function nuvemCasos() {
   reg('F1 sem rede: as duas fotos aparecem na ficha', doisNaTela);
   const legIds = await A.evaluate(() => Array.from(document.querySelectorAll('#ficha-med input[data-campo="legenda"]')).map((i) => i.id));
   await A.fill('#' + legIds[0], 'Vista geral'); await A.press('#' + legIds[0], 'Enter');
-  await A.locator('#ficha-med .med-foto-cartao').nth(1).locator('[data-action="med-foto-sug"][data-texto="Parede A"]').click();
+  await A.locator('#ficha-med .med-foto-cartao').nth(1).locator('select[data-foto-item]').selectOption('Parede A');
   await sleep(500);
   await A.reload({ waitUntil: 'load' }); await aguardaTabs(A);
   await abreComodo(A, 'Fotos Sem Rede');
@@ -809,9 +809,12 @@ async function casosFotosDemo(browser, pagina) {
   try {
     await abreFicha(page);
     await criaComodoDemo(page, 'Tres Paredes', 'quatro');
-    const fundos = await page.evaluate(() => Array.from(document.querySelectorAll('#ficha-med .med-parede')).slice(0, 3).map((p) => Math.round(p.getBoundingClientRect().bottom)));
-    console.log('M3b. medida: fundo das três primeiras paredes em 390x844, com a seção Fotos vazia: ' + JSON.stringify(fundos));
-    ok('M3b. as três primeiras paredes inteiras cabem em 390x844', fundos.length === 3 && fundos.every((b) => b <= 844), JSON.stringify(fundos));
+    // meta (contrato M3b, ponto 17 das correções): com o topo da seção Paredes no topo do painel, as três primeiras paredes
+    // inteiras cabem na tela menos a barra fixa (os 96 px que o painel reserva embaixo)
+    const fundos = await page.evaluate(() => { const p = document.querySelector('#ficha-med .panel'), sec = document.getElementById('med-sec-paredes'); p.scrollTop += sec.getBoundingClientRect().top - p.getBoundingClientRect().top; const topo = p.getBoundingClientRect().top; return Array.from(document.querySelectorAll('#ficha-med .med-parede')).slice(0, 3).map((x) => Math.round(x.getBoundingClientRect().bottom - topo)); });
+    const barraFixa = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#ficha-med .panel')).paddingBottom) || 0);
+    console.log('M3b. medida: fundo das três primeiras paredes com a seção Paredes no topo, barra fixa ' + barraFixa + ' px: ' + JSON.stringify(fundos));
+    ok('M3b. as três primeiras paredes inteiras cabem em 390x844, menos a barra fixa', fundos.length === 3 && fundos.every((b) => b <= 844 - barraFixa), JSON.stringify(fundos));
     ok('M3b. "Mais medidas" fica na linha do título de cada parede', (await page.locator('#ficha-med .med-parede .med-cab button[data-action="med-mais"]').count()) === 4);
     await page.fill('#med-i_parede_a-comp', '3520');
     await page.press('#med-i_parede_a-comp', 'Enter');
@@ -828,10 +831,10 @@ async function casosFotosDemo(browser, pagina) {
     await page.setInputFiles('#med-add', [fotoArq('a.png'), fotoArq('b.png')]);
     const duas = await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 8000);
     ok('M3b. duas fotos entram na seção Fotos (demonstração)', duas);
-    await page.locator('#ficha-med .med-foto-cartao').nth(1).locator('[data-action="med-foto-sug"][data-texto="Parede B"]').click();
+    await page.locator('#ficha-med .med-foto-cartao').nth(1).locator('select[data-foto-item]').selectOption('Parede B');
     const legB = await page.locator('#ficha-med .med-foto-cartao').nth(1).locator('input[data-campo="legenda"]').inputValue();
     ok('M3b. sugestão "Parede B" preenche a legenda', legB === 'Parede B', legB);
-    await page.locator('#ficha-med .med-foto-cartao').nth(0).locator('[data-action="med-foto-sug"][data-texto="Vista geral"]').click();
+    await page.locator('#ficha-med .med-foto-cartao').nth(0).locator('select[data-foto-item]').selectOption('Vista geral');
     const legA = await page.locator('#ficha-med .med-foto-cartao').nth(0).locator('input[data-campo="legenda"]').inputValue();
     ok('M3b. sugestão "Vista geral" preenche a legenda', legA === 'Vista geral', legA);
     await page.locator('#ficha-med .med-foto-ver').first().click();

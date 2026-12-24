@@ -566,13 +566,17 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .med-rotulo .med-leitura{margin-top:0;min-height:0}
 .med-leitura:empty{display:none}
 .med-lista{margin-top:12px}
-.med-fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px}
+.med-fotos{display:flex;gap:10px;margin-top:8px;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:4px}
 .med-foto-cartao{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--surface);min-width:0}
 .med-foto-ver{display:block;width:100%;padding:0;border:0;background:none;cursor:pointer}
 .med-foto-ver img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:var(--surface-2)}
 .med-foto-ver img.med-foto-falhou{opacity:.4}
 .med-foto-cartao .med-campo{margin:8px 0 0}
 .med-foto-cartao .med-acoes{margin:4px 0 0}
+.med-fotos>.med-foto-cartao{flex:0 0 160px;scroll-snap-align:start}
+.med-foto-aviso{font-size:13.5px;margin:4px 0 0}
+.med-foto-aviso:empty{display:none}
+.med-sug-sel{display:block;width:100%;min-height:44px;margin-top:8px;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:inherit}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* celular: a página não rola de lado (tabelas, agenda e cronograma rolam dentro do próprio quadro) e os campos têm
    16 px, porque o Safari do iPhone dá zoom ao tocar num campo com letra menor e a página passa a escorregar de lado */
@@ -1500,7 +1504,7 @@ async function act(a,el,e){
     case 'med-foto-cam':medFotoAbre('med-cam');break;
     case 'med-foto-add':medFotoAbre('med-add');break;
     case 'med-foto-ver':medFotoAmplia(el.dataset.item);break;
-    case 'med-foto-sug':medFotoSugestao(el);break;
+    case 'med-foto-ciente':medFotoCiente(el);break;
     case 'med-foto-remover':medFotoRemove(el);break;
     case 'med-sugestao':{var mi=$('#med-nome');if(mi){mi.value=el.dataset.nome||'';mi.focus()}break}
     case 'tab':setTab(el.dataset.tab);break;
@@ -6638,15 +6642,27 @@ function medSelo(c){
   return {cls:'warn',txt:'Não conferida'};
 }
 function medRascs(){var m=S.med,o=[];if(m&&m.rasc)Object.keys(m.rasc).forEach(function(k){o.push(m.rasc[k])});return o}
-function medFaixa(){
-  if(medSemCopia())return 'Entre de novo para continuar. O que digitar agora não será gravado.';
-  var rs=medRascs();
-  if(rs.length)return 'Falta salvar: '+rs.map(function(r){return r.nome}).join(', ')+'. Corrija ou apague o valor.';
+// quantas alterações desta medição o servidor recusou desde que a ficha abriu (na lista: de qualquer cômodo do projeto)
+function medRecusas(){
+  var m=S.med;if(!m||!m.abertaEm||!window.KlNet||typeof KlNet.recusadasDesde!=='function')return 0;
+  var ids=m.comodoId?[m.comodoId]:medComodosDo(m.projetoId).map(function(x){return x.id});
+  return ids.reduce(function(s,id){return s+(Number(KlNet.recusadasDesde('medicoes',id,m.abertaEm))||0)},0);
+}
+// situação da conexão e da fila (contrato M3a, ponto 8)
+function medSituacao(){
   var n=window.KlNet&&KlNet.naFila?KlNet.naFila():0,on=!!(window.KlNet&&KlNet.online&&KlNet.online());
   if(on&&!n)return 'Tudo salvo no servidor.';
   if(on)return 'Enviando '+n+(n===1?' item':' itens')+'…';
   if(n)return n+(n===1?' item guardado':' itens guardados')+' neste aparelho, esperando a internet. Não saia da conta e não limpe o navegador.';
   return 'Sem internet. O que você medir fica guardado neste aparelho.';
+}
+function medFaixa(){
+  if(medSemCopia())return 'Entre de novo para continuar. O que digitar agora não será gravado.';
+  var rs=medRascs();
+  if(rs.length)return 'Falta salvar: '+rs.map(function(r){return r.nome}).join(', ')+'. Corrija ou apague o valor.';
+  if(S.medFotosPreparo>0)return 'Guardando fotos… Não feche a tela.';
+  var t=medSituacao(),nr=medRecusas();
+  return nr?'O servidor não aceitou '+nr+(nr===1?' alteração':' alterações')+' desta medição. Toque no aviso da conexão para ver. '+t:t;
 }
 function medFaixaSelo(){
   var f=$('#med-faixa'),tf=medFaixa();if(f&&f.textContent!==tf)f.textContent=tf;
@@ -6673,7 +6689,7 @@ function medAssinatura(){
   var m=S.med;if(!m)return '';
   var c=m.comodoId?medComodo(m.comodoId):null;
   var mais=c?medLetras(c).map(function(l){return medMaisAberto(medChaveParede(l))?1:0}).join(''):'';
-  if(c)return 'C|'+c.id+'|'+(c.nome||'')+'|'+medSelo(c).txt+'|'+(S.canWrite?1:0)+'|'+(c.forma||'')+'|'+JSON.stringify(c.acabamento||{})+'|'+medLetras(c).join('')+'|'+mais+'|'+medLinhas('altura').join(',')+'|'+medLinhas('nota').join(',')+'|'+medLinhas('foto').join(',')+'|'+(medIdsDo(c,'foto').length>=MED_LIMITE_FOTOS?'F':'')+(medItensVivos(c)>=MED_LIMITE_ITENS?'I':'');
+  if(c)return 'C|'+c.id+'|'+(c.nome||'')+'|'+medSelo(c).txt+'|'+(S.canWrite?1:0)+'|'+(c.forma||'')+'|'+JSON.stringify(c.acabamento||{})+'|'+medLetras(c).join('')+'|'+mais+'|'+medLinhas('altura').join(',')+'|'+medLinhas('nota').join(',')+'|'+medLinhas('foto').join(',')+'|'+(medIdsDo(c,'foto').length>=MED_LIMITE_FOTOS?'F':'')+(medItensVivos(c)>=MED_LIMITE_ITENS?'I':'')+'|E'+medFotoErrosDo(c.id).length;
   return 'L|'+(projById(m.projetoId)?1:0)+'|'+(S.canWrite?1:0)+'|'+(S.lida.medicoes?1:0)+'|'+medComodosVivos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(Number(x.ordem)||0)+'~'+medSelo(x).txt+'~'+medResumo(x)}).join('|');
 }
 function medHTML(){
@@ -6803,9 +6819,10 @@ function medEstrutura(forca){
   if(!S.med){if(el.innerHTML)el.innerHTML='';return}
   if(!forca&&(!S.med.sujo||medOcupado()))return;
   if(!forca&&medSemCopia())return;
-  var pa=el.querySelector('.panel'),rolou=pa?pa.scrollTop:0;
+  var pa=el.querySelector('.panel'),rolou=pa?pa.scrollTop:0,fx0=el.querySelector('.med-fotos'),rolouX=fx0?fx0.scrollLeft:0;
   el.innerHTML=medHTML();
   var pn=el.querySelector('.panel');if(pn)pn.scrollTop=rolou; // o redesenho comum mantém a rolagem
+  var fx1=el.querySelector('.med-fotos');if(fx1){fx1.scrollLeft=S.med.irFoto?fx1.scrollWidth:rolouX;S.med.irFoto=false} // a faixa de fotos mantém a rolagem; foto guardada leva à nova
   S.med.sig=medAssinatura();S.med.sujo=false;
 }
 // chegou dado novo: atualiza só os campos parados, a faixa e o selo; estrutura diferente é refeita logo depois, sem mexer no campo em foco
@@ -6824,10 +6841,10 @@ function medRele(){
 }
 function medRascZera(){if(S.med)S.med.rasc={}}
 // estado que vale só para uma visita ao cômodo (paredes acrescentadas, "mais medidas", avisos aceitos, rascunho)
-function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={};m.rasc={};m.sairAte=0;m.descarta=false;m.alt=null;m.nota=null;m.fotos=null;m.fotosNovas=[];m.novas=[]}
+function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={};m.rasc={};m.sairAte=0;m.descarta=false;m.alt=null;m.nota=null;m.fotos=null;m.novas=[]}
 function medAbre(pid){
   if(S.med)medFecha();
-  S.med={projetoId:pid,comodoId:null,sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[]};
+  S.med={projetoId:pid,comodoId:null,abertaEm:new Date().toISOString(),sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[]};
   medEstrutura(true);
   lockScroll();
 }
@@ -6848,6 +6865,7 @@ function medFecha(){
   var m=S.med;medGravaAberto();
   if(S.med!==m)return; // a gravação já fechou a ficha (ou abriu outra): não fecha de novo
   clearInterval(m.relogio);
+  if(!S.medFotosPreparo)medMarcaFoto(false);
   S.med=null;
   medEstrutura(true);
   lockScroll();
@@ -6864,6 +6882,7 @@ function medAbreComodo(id){
 function medVoltaLista(){
   if(!S.med)return;
   medGravaAberto();
+  if(!S.medFotosPreparo)medMarcaFoto(false);
   S.med.comodoId=null;
   medNovaVisita();
   medEstrutura(true);
@@ -6980,9 +6999,13 @@ function medRemove(el){
     m.sujo=true;medEstrutura(false);
   });
 }
-// ---------- fotos da medição (contrato M3b) ----------
+// ---------- fotos da medição (contrato M3b; correções das fotos, pontos 1 a 15) ----------
 // Tirar ou escolher: o cômodo aberto no toque fica em S.medFotoAlvo e a foto vai para ele, mesmo que a pessoa troque de
 // cômodo enquanto a foto sobe. As entradas de arquivo (#med-cam, #med-add) ficam fora da ficha: o redesenho não as fecha.
+// Uma remessa por vez (medFotoFila). A marca kl_med_foto (só a hora) diz que a câmera ou a galeria estava aberta.
+var medFotoFila=Promise.resolve();
+var MED_MARCA_FOTO='kl_med_foto';
+function medMarcaFoto(ligar){try{if(ligar)localStorage.setItem(MED_MARCA_FOTO,String(Date.now()));else localStorage.removeItem(MED_MARCA_FOTO)}catch(e){}}
 function medLista(t){return t==='altura'?'alt':t==='foto'?'fotos':'nota'}
 function medSugestoesFoto(c){
   var letras=c.forma==='outra'?medLetras(c):['A','B','C','D'],out=[{texto:'Vista geral'}];
@@ -6990,70 +7013,128 @@ function medSugestoesFoto(c){
   ['Ponto de água','Tomadas','Quadro de luz','Janela','Porta'].forEach(function(t){out.push({texto:t})});
   return out;
 }
+function medFotoErrosDo(cid){return (S.medFotoErros&&S.medFotoErros[cid])||[]}
 function medFotosBloco(c){
-  var pode=S.canWrite,vivas=medIdsDo(c,'foto'),ids=medLinhas('foto').filter(function(id){return vivas.indexOf(id)>=0}),n=vivas.length;
+  var pode=S.canWrite,vivas=medIdsDo(c,'foto'),ids=medLinhas('foto').filter(function(id){return vivas.indexOf(id)>=0}),n=vivas.length,erros=medFotoErrosDo(c.id);
   var h='<p class="med-sub small muted">Fotografe as paredes e os pontos, não as pessoas nem documentos.</p>';
-  if(pode&&n<MED_LIMITE_FOTOS&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn primary" type="button" data-action="med-foto-cam">Tirar foto</button><button class="btn primary" type="button" data-action="med-foto-add">Escolher fotos</button></div>';
+  if(erros.length)h+='<div class="med-aviso" role="alert"><span>'+esc(erros.join(' '))+'</span> <button class="btn sm" type="button" data-action="med-foto-ciente" data-cid="'+esc(c.id)+'">Entendi</button></div>';
+  if(pode&&S.assets&&n<MED_LIMITE_FOTOS&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn primary" type="button" data-action="med-foto-cam">Tirar foto</button><button class="btn primary" type="button" data-action="med-foto-add">Escolher fotos</button></div>';
   if(n>=MED_LIMITE_FOTOS)h+='<p class="hint">Este cômodo chegou a 40 fotos. Crie outro cômodo para continuar.</p>';
-  if(!ids.length)h+='<p class="med-vazio">Nenhuma foto ainda.</p>';
   return h+'<div class="med-fotos">'+ids.map(function(id,i){return medFotoHTML(c,id,i+1)}).join('')+'</div>';
 }
+// a legenda é um campo de texto (gravado ao sair, como os outros). Com a legenda vazia ou igual a uma sugestão, aparece o select de sugestões.
 function medFotoHTML(c,id,n){
-  var it=c[id],nome='Foto '+n,novas=!!S.med&&(S.med.fotosNovas||[]).indexOf(id)>=0;
-  var sug=novas?medSugestoesFoto(c).map(function(s){return '<button type="button" class="btn sm" data-action="med-foto-sug" data-item="'+esc(id)+'" data-texto="'+esc(s.texto)+'"'+(s.parede?' data-parede="'+esc(s.parede)+'"':'')+'>'+esc(s.texto)+'</button>'}).join(''):'';
-  return '<div class="med-foto-cartao"><button class="med-foto-ver" type="button" data-action="med-foto-ver" data-item="'+esc(id)+'" aria-label="Ampliar '+esc(nome)+'"><img data-med-foto="'+esc(id)+'" alt="'+esc(nome)+'" src="'+esc(blobUrl(it.foto))+'"></button>'+
-    medCampo(id,'legenda','texto','Legenda',{t:'foto',max:200,nome:nome})+
-    (sug?'<div class="med-sugs">'+sug+'</div>':'')+
+  var it=c[id],nome='Foto '+n,leg=String(it.legenda==null?'':it.legenda).trim(),sugs=medSugestoesFoto(c);
+  var mostra=S.canWrite&&(!leg||sugs.some(function(s){return s.texto===leg}));
+  var sel=mostra?'<select class="med-sug-sel" data-foto-item="'+esc(id)+'" aria-label="Sugestões de legenda da '+esc(nome)+'"><option value="">Escolher legenda…</option>'+sugs.map(function(s){return '<option value="'+esc(s.texto)+'"'+(s.parede?' data-parede="'+esc(s.parede)+'"':'')+'>'+esc(s.texto)+'</option>'}).join('')+'</select>':'';
+  return '<div class="med-foto-cartao"><button class="med-foto-ver" type="button" data-action="med-foto-ver" data-item="'+esc(id)+'" aria-label="Ampliar '+esc(nome)+'"><img data-med-foto="'+esc(id)+'" alt="'+esc(nome)+'" loading="lazy" decoding="async" src="'+esc(blobUrl(it.foto))+'"></button>'+
+    '<p class="med-foto-aviso small muted" role="status"></p>'+
+    medCampo(id,'legenda','texto','Legenda',{t:'foto',max:200,nome:nome})+sel+
     (S.canWrite?'<div class="med-acoes"><button class="btn sm" type="button" data-action="med-foto-remover" data-item="'+esc(id)+'">Remover</button></div>':'')+'</div>';
 }
 function medFotoAbre(idEl){
   var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
-  if(!c||!S.canWrite||!db||!S.assets)return;
+  if(!c){toast('Entre de novo para continuar.');return}
+  if(!S.canWrite||!db||!S.assets)return;
   if(medIdsDo(c,'foto').length>=MED_LIMITE_FOTOS){toast('Este cômodo chegou a 40 fotos. Crie outro cômodo para continuar.');return}
   if(medItensVivos(c)>=MED_LIMITE_ITENS){toast('Este cômodo chegou a 200 itens. Crie outro cômodo para continuar.');return}
   S.medFotoAlvo={projetoId:m.projetoId,comodoId:m.comodoId};
+  medMarcaFoto(true); // antes do click: se a tela recarregar com a câmera ou a galeria abertas, o init avisa
   var el=document.getElementById(idEl);if(el)el.click();
 }
-// uma foto por vez, na ordem; a que falha não impede as outras e a mensagem diz qual foi
-async function medFotoChange(e){
+// quanto ainda cabe no cômodo (fotos e itens vivos); sem cópia do cômodo, conta como vazio
+function medCabe(cid){
+  var c=medComodo(cid)||{},f=Math.max(0,MED_LIMITE_FOTOS-medIdsDo(c,'foto').length),i=Math.max(0,MED_LIMITE_ITENS-medItensVivos(c));
+  return f<=i?{n:f,motivo:'fotos'}:{n:i,motivo:'itens'};
+}
+function medMsgLimite(motivo,ficam){
+  var q=motivo==='fotos'?'Este cômodo chegou a 40 fotos.':'Este cômodo chegou a 200 itens.';
+  return q+' '+(ficam===1?'1 foto ficou':ficam+' fotos ficaram')+' de fora.';
+}
+// cômodo sumido: excluído na cópia, ou fora dela com a lista do servidor já chegada e sem gravação pendente dele
+function medFotoSumiu(cid){
+  var c=medComodo(cid);
+  if(c)return c.excluido===true;
+  var pend=!!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',cid));
+  return S.lida.medicoes===true&&!pend;
+}
+// apagar o arquivo de uma foto que não entrou: sem barulho se falhar
+function medApagaFotoSilencioso(id){try{Promise.resolve(S.assets.delete(id)).catch(function(){})}catch(e){}}
+function medFotoChange(e){
   var inp=e.target,lista=Array.prototype.slice.call(inp.files||[]),alvo=S.medFotoAlvo;
   inp.value='';
-  if(!lista.length||!alvo)return;
-  var cid=alvo.comodoId,c=medComodo(cid);
-  if(!c||!S.canWrite||!db||!S.assets){toast('Não consegui guardar a foto. Abra o cômodo de novo e tente outra vez.');return}
-  var cabem=Math.max(0,MED_LIMITE_FOTOS-medIdsDo(c,'foto').length),entram=lista.slice(0,cabem),ficam=lista.length-entram.length;
-  if(!entram.length){toast('Este cômodo chegou a 40 fotos. Crie outro cômodo para continuar.');return}
-  var falhas=[],feitas=0;
+  if(!lista.length){medMarcaFoto(false);return}
+  if(!alvo){medMarcaFoto(false);toast('Não consegui guardar a foto. Abra o cômodo e tente de novo.');return}
+  if(!S.canWrite||!db||!S.assets){medMarcaFoto(false);toast('Entre de novo para continuar.');return}
+  var cid=alvo.comodoId;
   S.medFotosPreparo=(S.medFotosPreparo||0)+1;
+  medFaixaSelo();
+  var rodar=function(){return medFotoRemessa(cid,lista)};
+  medFotoFila=medFotoFila.then(rodar,rodar);
+}
+// envia uma remessa, foto por foto, na ordem; a que falha não impede as outras (cada uma tem o seu aviso)
+async function medFotoRemessa(cid,lista){
+  var total=lista.length,erros=[],feitas=0,tmps=0,k=0,sumiu=false,limite='';
   try{
-    for(var k=0;k<entram.length;k++){
-      var n=k+1,tot=entram.length;
+    for(k=0;k<total;k++){
+      var n=k+1,r=null;
+      if(medFotoSumiu(cid)){sumiu=true;break}
+      var cab=medCabe(cid);
+      if(cab.n<=0){limite=cab.motivo;break}
       try{
-        toast('Enviando foto '+n+' de '+tot+'…',true);
-        var blob=await prepararFoto(entram[k]),r=await S.assets.upload(blob,{primeiroNoAparelho:true});
-        var atual=medComodo(cid)||c,item=medNovoId(atual),obj={};
+        toast('Enviando foto '+n+' de '+total+'…',true);
+        var blob=await prepararFoto(lista[k]);
+        if(!blob||!blob.type){var semTipo=new Error('formato');semTipo.code='unsupported_type';throw semTipo}
+        r=await S.assets.upload(blob,{primeiroNoAparelho:true});
+        // conferência e gravação juntas, sem await entre elas: o cômodo pode ter sumido ou o limite ter mudado enquanto a foto subia
+        var sumido=medFotoSumiu(cid),cab2=medCabe(cid);
+        if(sumido||cab2.n<=0){medApagaFotoSilencioso(r.id);if(sumido)sumiu=true;else limite=cab2.motivo;break}
+        var atual=medComodo(cid)||{},item=medNovoId(atual),obj={};
         obj[item]={t:'foto',foto:r.id,legenda:null,revVista:0};
-        await db.collection('medicoes').doc(cid).update(obj);
+        await db.collection('medicoes').doc(cid).update(obj); // false aqui não é falha: a foto já está na fila
         feitas++;
-        if(S.med&&S.med.comodoId===cid){S.med.fotosNovas=(S.med.fotosNovas||[]).concat([item]);S.med.sujo=true;medEstrutura(false)}
+        if(String(r.id).indexOf('tmp-')===0)tmps++;
+        if(S.med&&S.med.comodoId===cid){S.med.sujo=true;S.med.irFoto=true;medEstrutura(false)}
       }catch(err){
-        falhas.push('Foto '+n+' de '+tot+': '+(err&&err.code?erroFoto(err):((err&&err.message)||'Não foi possível enviar a foto. Tente de novo.')));
+        if(r&&r.id)medApagaFotoSilencioso(r.id); // a gravação do item falhou: o arquivo sai
+        erros.push('Foto '+n+' de '+total+': '+(err&&err.code?erroFoto(err):((err&&err.message)||'Não foi possível enviar a foto. Tente de novo.')));
       }
     }
-  }finally{S.medFotosPreparo--}
-  var avisos=falhas.slice();
-  if(ficam>0)avisos.push((ficam===1?'1 foto ficou':ficam+' fotos ficaram')+' de fora: este cômodo tem limite de 40 fotos.');
-  if(avisos.length)toast(avisos.join(' '));
-  else if(feitas)toast(feitas===1?'Foto salva.':feitas+' fotos salvas.');
+  }finally{
+    S.medFotosPreparo--;
+    if(!S.medFotosPreparo)medMarcaFoto(false);
+    medFaixaSelo();
+  }
+  var nome=(medComodo(cid)||{}).nome||'Cômodo',aqui=!!S.med&&S.med.comodoId===cid,avisos=erros.slice();
+  if(limite)avisos.push(medMsgLimite(limite,total-k));
+  if(sumiu)toast('O cômodo foi excluído; a foto não foi guardada.',true);
+  if(feitas)toast(tmps?(feitas===1?'Foto guardada neste aparelho. Ela sobe assim que houver internet.':feitas+' fotos guardadas neste aparelho. Elas sobem assim que houver internet.'):(feitas===1?'Foto salva.':feitas+' fotos salvas.'));
+  if(avisos.length){
+    S.medFotoErros=S.medFotoErros||{};
+    S.medFotoErros[cid]=medFotoErrosDo(cid).concat(avisos);
+    if(aqui){S.med.sujo=true;medEstrutura(false)}else toast(nome+': '+avisos.join(' '),true);
+  }
 }
-// toque numa sugestão: uma gravação só, com a legenda; "Parede X" também grava a parede (as outras sugestões não mexem nela)
-function medFotoSugestao(el){
-  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,item=el.dataset.item,it=c&&item?c[item]:null;
+function medFotoCiente(el){var cid=el.dataset.cid;if(S.medFotoErros&&cid)delete S.medFotoErros[cid];medEstrutura(true)}
+// revVista da legenda: o data-rev do campo no momento em que o select recebe o primeiro toque ou o foco
+function medFotoSelRev(s){
+  if(s.dataset.rev!==undefined)return;
+  var inp=document.getElementById('med-'+s.dataset.fotoItem+'-legenda');
+  s.dataset.rev=inp&&inp.dataset.rev!==undefined?String(Number(inp.dataset.rev)||0):'0';
+}
+function medEhSelFoto(t){return !!t&&t.tagName==='SELECT'&&!!t.dataset&&t.dataset.fotoItem!==undefined}
+// legenda por seleção, uma gravação só: "Parede X" grava a letra; as outras sugestões gravam parede:null. Valor vazio é ignorado.
+function medFotoSugestao(s){
+  var texto=String(s.value||''),item=s.dataset.fotoItem;
+  if(!texto)return;
+  var opt=s.options[s.selectedIndex],parede=opt&&opt.dataset.parede?opt.dataset.parede:null;
+  s.value='';s.blur();
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,it=c&&item?c[item]:null;
+  var rev=s.dataset.rev!==undefined?(Number(s.dataset.rev)||0):medRevDe(it);
+  delete s.dataset.rev;
   if(!c||!S.canWrite||!db||!it||typeof it!=='object'||it.t!=='foto'||it.apagado===true)return;
-  var texto=el.dataset.texto||'',inp=document.getElementById('med-'+item+'-legenda'),k=item+'.legenda',cid=m.comodoId;
-  var rev=inp&&document.activeElement!==inp&&inp.dataset.rev!==undefined?(Number(inp.dataset.rev)||0):medRevDe(it);
-  var upd={t:'foto',revVista:rev,legenda:texto};
-  if(el.dataset.parede)upd.parede=el.dataset.parede;
+  var cid=m.comodoId,k=item+'.legenda',inp=document.getElementById('med-'+item+'-legenda');
+  var upd={t:'foto',revVista:rev,legenda:texto,parede:parede};
   delete m.rasc[k];
   if(inp){inp.value=texto;inp.dataset.ini=texto;var cc=inp.closest('.med-campo');if(cc)medSetTxt(cc,'.med-erro','')}
   var obj={};obj[item]=upd;
@@ -7061,7 +7142,7 @@ function medFotoSugestao(el){
     if(!ok){if(S.med===m&&m.comodoId===cid){m.rasc[k]={texto:texto,ini:'',rev:rev,msg:'Não foi possível salvar. Tente de novo.',nome:'Foto'};if(inp)medCampoAtualiza(inp)}else toast('A legenda "'+texto+'" não foi gravada.',true)}
   });
 }
-// remover: dois toques. Lê o nome da foto antes, grava o item como apagado e só depois pede a remoção do arquivo.
+// remover: dois toques. Grava primeiro (o item sai da cópia) e redesenha, como em medRemove; na falha só redesenha. Só depois pede a remoção do arquivo.
 function medFotoRemove(el){
   var m=S.med,item=el.dataset.item,c=m&&m.comodoId?medComodo(m.comodoId):null,it=c&&item?c[item]:null;
   if(!m||!c||!S.canWrite||!it||typeof it!=='object'||it.t!=='foto'||it.apagado===true)return;
@@ -7073,11 +7154,11 @@ function medFotoRemove(el){
   }
   var foto=String(it.foto||''),cid=m.comodoId,obj={};
   obj[item]={t:'foto',apagado:true};
-  m.fotos=(m.fotos||[]).filter(function(x){return x!==item});
-  m.fotosNovas=(m.fotosNovas||[]).filter(function(x){return x!==item});
+  delete m.rasc[item+'.legenda'];
+  var pr=save(function(){return db.collection('medicoes').doc(cid).update(obj)});
   medEstrutura(true);
-  save(function(){return db.collection('medicoes').doc(cid).update(obj)}).then(function(ok){
-    if(!ok){if(S.med===m&&m.comodoId===cid){m.fotos=(m.fotos||[]).concat([item]);m.sujo=true;medEstrutura(false)}else toast('A foto não foi removida. Tente de novo.',true);return}
+  pr.then(function(ok){
+    if(!ok){if(S.med===m&&m.comodoId===cid){m.sujo=true;medEstrutura(false)}else toast('A foto não foi removida. Tente de novo.',true);return}
     if(foto)Promise.resolve().then(function(){return S.assets.delete(foto)}).catch(function(){toast('A foto saiu da medição, mas o arquivo não foi apagado. Tente de novo mais tarde.')});
   });
 }
@@ -7091,7 +7172,7 @@ function medFotoAmplia(item){
     '<p id="med-foto-msg" class="hint" role="status"></p>'+
     '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div></div>');
   var im=document.getElementById('med-foto-grande');
-  if(im)im.addEventListener('error',function(){var p=document.getElementById('med-foto-msg');if(p)p.textContent=window.KlNet&&KlNet.online&&!KlNet.online()?'Sem internet para mostrar esta foto.':'Não consegui abrir esta foto.'});
+  if(im)im.addEventListener('error',function(){im.classList.add('med-foto-falhou');var p=document.getElementById('med-foto-msg');if(p)p.textContent=window.KlNet&&KlNet.online&&!KlNet.online()?'Sem internet para mostrar esta foto.':'Não consegui abrir esta foto.'});
 }
 // o nome provisório (tmp-) troca quando a foto sobe: só o src muda, a linha e a assinatura são as mesmas
 function medFotosAtualiza(){
@@ -7101,17 +7182,31 @@ function medFotosAtualiza(){
     if(u&&im.getAttribute('src')!==u){im.classList.remove('med-foto-falhou');im.setAttribute('src',u)}
   });
 }
-// foto que não abriu na tela tenta de novo quando a conexão volta
+// foto que não abriu tenta de novo quando a conexão volta (a da ficha e a da janela ampliada)
 function medTentaFotos(){
-  document.querySelectorAll('#ficha-med img.med-foto-falhou').forEach(function(im){
+  document.querySelectorAll('#ficha-med img.med-foto-falhou,#med-foto-grande.med-foto-falhou').forEach(function(im){
     var s=im.getAttribute('src');im.classList.remove('med-foto-falhou');
+    var cartao=im.closest('.med-foto-cartao'),av=cartao&&cartao.querySelector('.med-foto-aviso');if(av)av.textContent='';
+    var pm=document.getElementById('med-foto-msg');if(im.id==='med-foto-grande'&&pm)pm.textContent='';
     if(s){im.removeAttribute('src');im.setAttribute('src',s)}
   });
 }
-document.addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='IMG'&&t.dataset&&t.dataset.medFoto)t.classList.add('med-foto-falhou')},true);
+document.addEventListener('error',function(e){
+  var t=e.target;
+  if(t&&t.tagName==='IMG'&&t.dataset&&t.dataset.medFoto){
+    t.classList.add('med-foto-falhou');
+    var cartao=t.closest('.med-foto-cartao'),av=cartao&&cartao.querySelector('.med-foto-aviso');
+    if(av)av.textContent=window.KlNet&&KlNet.online&&!KlNet.online()?'Sem internet para mostrar.':'Não consegui abrir.';
+  }
+},true);
+document.addEventListener('pointerdown',function(e){if(medEhSelFoto(e.target))medFotoSelRev(e.target)},true);
+document.addEventListener('focusin',function(e){if(medEhSelFoto(e.target))medFotoSelRev(e.target)});
+document.addEventListener('change',function(e){if(medEhSelFoto(e.target))medFotoSugestao(e.target)});
 window.addEventListener('kl-conexao',medTentaFotos);
 document.getElementById('med-add').addEventListener('change',medFotoChange);
 document.getElementById('med-cam').addEventListener('change',medFotoChange);
+// cancelar a câmera ou a galeria apaga a marca (ponto 1)
+['med-add','med-cam'].forEach(function(id){document.getElementById(id).addEventListener('cancel',function(){medMarcaFoto(false)})});
 function medModalComodo(){var c=S.med&&S.med.comodoId?medComodo(S.med.comodoId):null;if(c&&S.canWrite)medJanela(c)}
 function medRadio(f,nome){var r=f.querySelector('input[name="'+nome+'"]:checked');return r?r.value:''}
 // janela de novo cômodo (c vazio) ou de edição (c = o cômodo). O id novo é sorteado ao abrir.
@@ -7315,6 +7410,9 @@ async function init(){
   window.addEventListener('kl-conexao',aceiteConexao);
   window.addEventListener('kl-conexao',medRele);
   render();
+  // marca da câmera ou da galeria (ponto 1): recarregou com ela aberta e a marca tem menos de 30 min, avisa; a mais velha só some
+  var marca=0;try{marca=Number(localStorage.getItem(MED_MARCA_FOTO))||0}catch(e){}
+  if(marca){medMarcaFoto(false);if(Date.now()-marca<30*60*1000)toast('A tela recarregou enquanto a câmera ou a galeria estava aberta. A última foto pode não ter sido guardada. Abra a Medição e confira.',true)}
 }
 init();
 })();
