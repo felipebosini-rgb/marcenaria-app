@@ -4,7 +4,7 @@
 // Usa vários projetos porque cada um aceita só 20 cômodos. Portas próprias: servidor 19740 a 19779, repassador 22780 a 22859.
 // Precisa do Playwright (não entra no CI, que não tem navegador): sem ele, diz NÃO EXECUTADO e sai com 0.
 // Navegador: KL_CHROME=/caminho/do/chrome se o Playwright não trouxer o seu.
-// Uso: node tools/teste-medicao-fotos-tela.js
+// Uso: node tools/teste-medicao-fotos-tela.js   (SO=T3,T8 roda só esses T, para conserto)
 'use strict';
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs');
@@ -186,6 +186,7 @@ async function criaComodoSemRede(page, nome, pid) {
   await page.check('input[name="ac_paredes"][value="acabadas"]');
   await page.check('input[name="ac_piso"][value="acabado"]');
   await page.check('input[name="forma"][value="quatro"]');
+  await fechaToastFixo(page); // o toast fixo (aviso ou falha) cobre "Criar cômodo": a pessoa toca nele antes (B3)
   await page.click('#modal button[type=submit]');
   await page.waitForFunction((n) => { const h = document.querySelector('#ficha-med .med-titulo h2'); return !!h && h.textContent.trim() === n; }, nome, { timeout: 15000 });
 }
@@ -215,6 +216,14 @@ const imgsIds = (page) => page.evaluate(() => Array.from(document.querySelectorA
 const faixa = (page) => page.evaluate(() => { const f = document.getElementById('med-faixa'); return f ? f.textContent : ''; });
 const toastDe = (page) => page.evaluate(() => { const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent : ''; });
 const temTexto = (page, texto, ms) => espera(() => page.evaluate((x) => document.body.innerText.indexOf(x) >= 0, texto), ms || 15000);
+// o toast fixo cobre botões: a pessoa toca nele e ele fecha (A2 das correções 4)
+async function fechaToastFixo(page) {
+  const t = page.locator('#toast.toast-fixo:not([hidden])');
+  if ((await t.count()) > 0) {
+    await t.first().click({ timeout: 5000 });
+    await espera(() => page.evaluate(() => { const x = document.getElementById('toast'); return !x || x.hidden; }), 5000);
+  }
+}
 // adiciona fotos pelo botão Escolher fotos (a ficha já aberta)
 async function escolheFotos(page, arquivos) {
   await page.click('#ficha-med [data-action="med-foto-add"]');
@@ -237,7 +246,12 @@ async function limpaT() {
   soltaPresas(M.ctl);
   for (const c of M.abertos.splice(0)) { try { await c.close(); } catch (e) { /* já fechado */ } }
 }
+// SO=T3,T8 roda só esses T; sem a variável, roda todos
+const SO = process.env.SO ? new Set(process.env.SO.split(',').map((s) => s.trim()).filter(Boolean)) : null;
+let rodados = 0;
 async function bloco(nome, fn) {
+  if (SO && !SO.has(nome.split(' ')[0])) return;
+  rodados++;
   const t0 = Date.now();
   await limpaT();
   try { await fn(); } catch (e) { falhas++; console.log('FALHOU ' + nome + ' (execução): ' + String(e.message).slice(0, 400)); }
@@ -304,13 +318,15 @@ async function T3() {
   const bot = '#ficha-med [data-action="med-foto-remover"]';
   await p.locator(bot).first().click(); await p.locator(bot).first().click();
   const sumiu = await espera(async () => (await nImgs(p)) === 0, 8000);
+  // a remoção na fila grava depois do estado: espera a fila zerar antes de religar (B1)
+  const filaZero = await espera(() => p.evaluate(() => !!window.KlNet && KlNet.naFila() === 0), 15000);
   M.ctl.cortado = false; await a.ctx.setOffline(false);
   const tudo = await espera(() => faixa(p).then((t) => /Tudo salvo no servidor/.test(t)), 30000);
   await sleep(1000);
   const d = id ? await lerDoc(M.PSERV, M.cookie, id) : null;
   ok('T3 remover na fila: a foto sai da tela, nenhum POST /api/foto e nenhum item no servidor',
-    sumiu && tudo && contaRota(M.ctl, 'POST /api/foto 200') - base === 0 && !!d && fotosDoc(d).length === 0,
-    'sumiu=' + sumiu + ' tudo=' + tudo + ' posts=' + (contaRota(M.ctl, 'POST /api/foto 200') - base));
+    sumiu && filaZero && tudo && contaRota(M.ctl, 'POST /api/foto 200') - base === 0 && !!d && fotosDoc(d).length === 0,
+    'sumiu=' + sumiu + ' filaZero=' + filaZero + ' tudo=' + tudo + ' posts=' + (contaRota(M.ctl, 'POST /api/foto 200') - base));
   // com a foto em envio: o envio fica preso no repassador; remover; soltar; o arquivo tem de sair do servidor
   M.ctl.idsFoto = [];
   M.ctl.segurar = true;
@@ -337,9 +353,10 @@ async function T4() {
   const segundaPresa = await espera(async () => (await presas(p)) === 1, 15000);
   const doisPresas = umaPresa && segundaPresa;
   await solta(p);
-  const naFila = await espera(() => p.evaluate(() => !!window.KlNet && KlNet.naFila() === 2), 10000);
+  // duas fotos são quatro itens na fila: cada foto e o item dela (B2)
+  const naFila = await espera(() => p.evaluate(() => !!window.KlNet && KlNet.naFila() === 4), 10000);
   const valorFila = await p.evaluate(() => (window.KlNet && KlNet.naFila ? KlNet.naFila() : null));
-  ok('T4 soltar sem sessão: as duas fotos ficam na fila (naFila()===2)', doisPresas && login && naFila, 'presas=' + doisPresas + ' login=' + login + ' naFila=' + valorFila);
+  ok('T4 soltar sem sessão: as duas fotos ficam na fila (naFila()===4: foto e item de cada uma)', doisPresas && login && naFila, 'presas=' + doisPresas + ' login=' + login + ' naFila=' + valorFila);
   await entra(p, USUARIO, SENHA); await aguardaTabs(p);
   const d = id ? await doc(id, (x) => fotosDoc(x).length === 2, 25000) : null;
   ok('T4 entrar de novo: as duas fotos estão no servidor', !!d && fotosDoc(d).length === 2, d ? fotosDoc(d).length : 'sem cômodo');
@@ -425,9 +442,11 @@ async function T7() {
   const txt = () => ({ name: 'nota.txt', mimeType: 'text/plain', buffer: Buffer.from('isto nao e foto') });
   await escolheFotos(p, [txt()]);
   const msg = await temTexto(p, 'Foto 1 de 1: Formato de foto', 15000);
+  // a caixa de erro entra no próximo redesenho (até 2 s): espera por ela com condição (B4)
+  const caixa = await espera(() => p.evaluate(() => { const x = document.querySelector('#ficha-med .med-aviso'); return !!x && /Formato de foto/.test(x.textContent); }), 6000);
   const semEnviando = await p.evaluate(() => !/Enviando foto/.test((document.getElementById('toast') || {}).textContent || ''));
   const aviso = await p.evaluate(() => { const x = document.querySelector('#ficha-med .med-aviso'); return x ? x.textContent : ''; });
-  ok('T7 nota.txt sozinho: sem "Enviando" no toast e o erro na ficha', msg && semEnviando && /Formato de foto/.test(aviso), 'msg=' + msg + ' semEnviando=' + semEnviando + ' aviso=' + aviso.slice(0, 120));
+  ok('T7 nota.txt sozinho: sem "Enviando" no toast e o erro na ficha', msg && caixa && semEnviando && /Formato de foto/.test(aviso), 'msg=' + msg + ' caixa=' + caixa + ' semEnviando=' + semEnviando + ' aviso=' + aviso.slice(0, 120));
   const ateEntendi = await p.evaluate(() => !!document.querySelector('#ficha-med .med-aviso'));
   await p.click('#ficha-med [data-action="med-foto-ciente"]');
   const saiu = await espera(() => p.evaluate(() => !document.querySelector('#ficha-med .med-aviso')), 8000);
@@ -437,7 +456,7 @@ async function T7() {
   await segura(p);
   await escolheFotos(p, [fotoArq('segunda.png')]);
   const presa = await espera(async () => (await presas(p)) === 1, 15000);
-  const visivel = await p.evaluate(() => { const x = document.querySelector('#ficha-med .med-aviso'); return !!x && /Formato de foto/.test(x.textContent); });
+  const visivel = await espera(() => p.evaluate(() => { const x = document.querySelector('#ficha-med .med-aviso'); return !!x && /Formato de foto/.test(x.textContent); }), 6000);
   await solta(p);
   const chegou = await espera(async () => (await nImgs(p)) === 1, 15000);
   ok('T7 a falha da remessa 1 segue visível com a remessa 2 em preparo', presa && visivel && chegou, 'presa=' + presa + ' visivel=' + visivel + ' chegou=' + chegou);
@@ -461,16 +480,21 @@ async function T8() {
   const chegou1 = await doc(id, (d) => d[f1] && d[f1].legenda === 'Parede do colega', 15000);
   await p.locator('#ficha-med select[data-foto-item]').nth(0).selectOption('Porta');
   const d1 = await doc(id, (d) => d[f1] && d[f1].legenda === 'Porta', 15000);
-  ok('T8 legenda do colega chega; a escolha depois do foco grava "Porta" e "antes" leva o valor do colega',
-    !!chegou1 && !!d1 && d1[f1].antes === 'Parede do colega', d1 ? JSON.stringify(d1[f1]) : 'sem cômodo');
+  // "antes" é uma lista de linhas {campo, valor, rev}: a legenda do colega está lá como linha de campo 'legenda' (B5)
+  const antes1 = d1 && d1[f1] && Array.isArray(d1[f1].antes) ? d1[f1].antes : [];
+  ok('T8 legenda do colega chega; a escolha depois do foco grava "Porta" e "antes" tem a legenda do colega',
+    !!chegou1 && !!d1 && antes1.some((l) => l.campo === 'legenda' && l.valor === 'Parede do colega'), d1 ? JSON.stringify(d1[f1]) : 'sem cômodo');
   await p.locator('#ficha-med select[data-foto-item]').nth(1).focus();
   await p.locator('#ficha-med select[data-foto-item]').nth(1).evaluate((s) => s.blur());
   await q.locator('#ficha-med input[data-campo="legenda"]').nth(1).fill('Janela');
   await q.locator('#ficha-med input[data-campo="legenda"]').nth(1).press('Enter');
   const chegou2 = await doc(id, (d) => d[f2] && d[f2].legenda === 'Janela', 15000);
+  // a escolha só depois de "Janela" aparecer na tela de A (B5)
+  const janelaNaTela = await espera(() => p.evaluate(() => Array.from(document.querySelectorAll('#ficha-med input[data-campo="legenda"]')).some((i) => i.value === 'Janela')), 15000);
   await p.locator('#ficha-med select[data-foto-item]').nth(1).selectOption('Porta');
   const d2 = await doc(id, (d) => d[f2] && d[f2].legenda === 'Porta', 15000);
-  ok('T8 foco sem escolha, "Janela" do colega, depois "Porta": "antes" vazio', !!chegou2 && !!d2 && !d2[f2].antes, d2 ? JSON.stringify(d2[f2]) : 'sem cômodo');
+  const antes2 = d2 && d2[f2] && Array.isArray(d2[f2].antes) ? d2[f2].antes : [];
+  ok('T8 foco sem escolha, "Janela" do colega na tela, depois "Porta": "antes" sem linha de legenda', !!chegou2 && janelaNaTela && !!d2 && !antes2.some((l) => l.campo === 'legenda'), d2 ? JSON.stringify(d2[f2]) : 'sem cômodo');
 }
 
 // T9: "Vista geral" (sem parede) e duas sugestões de parede no mesmo envio de três fotos, na ordem da tela
@@ -478,14 +502,18 @@ async function T9() {
   const a = await aparelho(USUARIO), p = a.page;
   const id = await criaComodo(p, 'Tres Envio');
   const base = contaRota(M.ctl, 'POST /api/foto 200');
-  await escolheFotos(p, [fotoArq('x1.png'), fotoArq('x2.png'), fotoArq('x3.png')]);
+  const bufs = [novaPng(), novaPng(), novaPng()];
+  await escolheFotos(p, [fotoArq('x1.png', bufs[0]), fotoArq('x2.png', bufs[1]), fotoArq('x3.png', bufs[2])]);
   const tres = await espera(async () => (await nImgs(p)) === 3, 30000);
   await p.locator('#ficha-med select[data-foto-item]').nth(0).selectOption('Vista geral');
   await p.locator('#ficha-med select[data-foto-item]').nth(1).selectOption('Parede B');
   const ids = await imgsIds(p);
   const d = await doc(id, (x) => fotosDoc(x).length === 3 && fotosDoc(x).some((k) => x[k].legenda === 'Parede B' && x[k].parede === 'B'), 20000);
   const vista = d ? fotosDoc(d).find((k) => d[k].legenda === 'Vista geral') : null;
-  const ordenada = ids.length === 3 && ids.slice().sort().join() === ids.join();
+  // a ordem prova-se pelos bytes: a 1ª, a 2ª e a 3ª imagens da tela são x1, x2 e x3 (B6)
+  const bytesNaTela = [];
+  if (d) for (const i of ids) { const f = d[i] ? d[i].foto : null; bytesNaTela.push(f ? (await pedidoBin(M.PSERV, M.cookie, '/blob/' + encodeURIComponent(f))).b : null); }
+  const ordenada = ids.length === 3 && bytesNaTela.length === 3 && bytesNaTela.every((b, i) => !!b && b.equals(bufs[i]));
   const mesmaLista = !!d && ids.slice().sort().join() === fotosDoc(d).slice().sort().join();
   ok('T9 três fotos num envio: "Vista geral" sem parede, "Parede B" com a letra, na ordem da tela',
     tres && !!d && !!vista && d[vista].parede == null && ordenada && mesmaLista && contaRota(M.ctl, 'POST /api/foto 200') - base === 3,
@@ -508,23 +536,27 @@ async function T10() {
   ok('T10 com foto em preparo klAlteracaoPendente é verdadeiro; soltar desliga', ligado && desligou, 'ligado=' + ligado + ' desligou=' + desligou);
 }
 
-// T11: a imagem falha (sem rede); a ficha mostra o aviso; voltando a rede, a imagem volta e o aviso some
+// T11: corte de verdade (sem rede e cortado) com a foto já no servidor: a ficha diz "Sem internet para mostrar."; religar dispara kl-conexao, a imagem volta e o aviso some (B7)
 async function T11() {
   const a = await aparelho(USUARIO), p = a.page;
   await criaComodo(p, 'Imagem Falha');
   await escolheFotos(p, [fotoArq('imagem.png')]);
   await espera(async () => (await nImgs(p)) === 1, 15000);
-  await p.route('**/blob/**', (r) => r.abort());
-  await fechaFicha(p);
+  await espera(() => faixa(p).then((t) => /Tudo salvo no servidor/.test(t)), 30000); // a foto tem de estar no servidor antes do corte
+  M.ctl.cortado = true; await a.ctx.setOffline(true);
+  // recarrega sem rede: a imagem sai da memória do navegador e a ficha tem de buscar /blob/ de novo (a foto é do servidor)
+  await p.reload({ waitUntil: 'load' }); await aguardaTabs(p);
   await abreComodo(p, 'Imagem Falha');
   const falhou = await espera(() => p.evaluate(() => !!document.querySelector('#ficha-med img.med-foto-falhou')), 15000);
   const aviso = await p.evaluate(() => { const x = document.querySelector('#ficha-med .med-foto-aviso'); return x ? x.textContent : ''; });
-  await p.unroute('**/blob/**');
-  await p.evaluate(() => window.dispatchEvent(new Event('online')));
+  await p.evaluate(() => { window.__kc = 0; window.addEventListener('kl-conexao', function () { window.__kc++; }); });
+  M.ctl.cortado = false; await a.ctx.setOffline(false);
+  const religou = await espera(() => p.evaluate(() => window.__kc > 0), 20000);
   const volta = await espera(() => p.evaluate(() => { const i = document.querySelector('#ficha-med img[data-med-foto]'); return !!i && !i.classList.contains('med-foto-falhou') && i.naturalWidth > 0; }), 20000);
   const semAviso = await p.evaluate(() => { const x = document.querySelector('#ficha-med .med-foto-aviso'); return !x || x.textContent === ''; });
-  ok('T11 imagem com erro: aviso na ficha; ao religar, imagem de volta e aviso vazio', falhou && aviso.length > 0 && volta && semAviso,
-    'falhou=' + falhou + ' aviso=' + aviso + ' volta=' + volta + ' semAviso=' + semAviso);
+  ok('T11 sem rede a imagem falha e a ficha diz "Sem internet para mostrar."; ao religar, imagem de volta e aviso vazio',
+    falhou && aviso.indexOf('Sem internet para mostrar.') >= 0 && religou && volta && semAviso,
+    'falhou=' + falhou + ' aviso=' + aviso + ' religou=' + religou + ' volta=' + volta + ' semAviso=' + semAviso);
 }
 
 // T12: limite de 40 fotos (39 pela API e duas numa remessa) e de 200 itens (199 anotações e duas fotos): a segunda fica de fora e a mensagem diz qual limite
@@ -578,8 +610,8 @@ async function T13() {
   await criaComodoSemRede(p, 'Comodo Recusado');
   await p.route('**/api/op**', recusa);
   await a.ctx.setOffline(false);
-  await p.click('#ficha-med [data-action="med-voltar"]');
-  const naLista = await temTexto(p, 'O servidor não aceitou', 25000);
+  // sem clicar em "‹ Cômodos": a tela volta sozinha à lista (lista = sem .med-titulo, que só existe dentro de um cômodo) e mostra a faixa dela (B8)
+  const naLista = await espera(() => p.evaluate(() => { const f = document.getElementById('med-faixa'); return !!f && !document.querySelector('#ficha-med .med-titulo') && /O servidor não aceitou/.test(f.textContent); }), 25000);
   await p.unroute('**/api/op**');
   ok('T13 medida recusada: a faixa do cômodo diz que o servidor não aceitou', naFaixa, 'faixa=' + (await faixa(p)).slice(0, 160));
   ok('T13 cômodo criado sem rede e recusado: a faixa da lista diz que o servidor não aceitou', naLista);
@@ -611,18 +643,70 @@ async function T14() {
   ok('T14 a faixa de fotos rola para o lado e a página não se mexe', rolagem.achou && rolagem.passa && rolagem.rolou && rolagem.paginaX === 0, JSON.stringify(rolagem));
 }
 
-// T15: a gravação de medida falha depois de a pessoa sair do cômodo: o aviso sai com o nome do cômodo e o texto
+// demonstração (um arquivo, sem servidor): cria o cômodo pela janela e liga os ganchos da gravação e das exclusões de arquivo (T15 e T17)
+async function abreDemoComodo(tmp, nomeComodo) {
+  const demo = path.join(tmp, 'demo.html');
+  execFileSync(process.execPath, [path.join(RAIZ, 'tools', 'demo.js'), demo], { stdio: 'ignore' });
+  const ctx = await M.browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  M.abertos.push(ctx);
+  const page = await ctx.newPage();
+  page.on('dialog', (d) => d.dismiss());
+  await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  await page.goto('file://' + demo);
+  await page.waitForSelector('#tab-inicio');
+  await sleep(800);
+  await page.click('#tab-projetos');
+  await page.waitForSelector('[data-action="medicao"][data-id="p4"]', { timeout: 8000 });
+  await page.click('[data-action="medicao"][data-id="p4"]');
+  await page.waitForSelector('#ficha-med .med-ov', { timeout: 5000 });
+  await page.click('[data-action="med-novo"]');
+  await page.waitForSelector('#modal form[data-form="med-comodo"]', { timeout: 8000 });
+  await page.fill('#med-nome', nomeComodo);
+  await page.check('input[name="ac_paredes"][value="acabadas"]');
+  await page.check('input[name="ac_piso"][value="acabado"]');
+  await page.check('input[name="forma"][value="quatro"]');
+  await page.click('#modal button[type=submit]');
+  await page.waitForFunction((n) => { const h = document.querySelector('#ficha-med .med-titulo h2'); return !!h && h.textContent.trim() === n; }, nomeComodo, { timeout: 15000 });
+  // ganchos só desta cópia de teste: conta as exclusões de arquivo e troca a gravação do item
+  await page.evaluate(() => Promise.all([window.KL_CAPS.use('db'), window.KL_CAPS.use('assets')]).then(function (r) {
+    var d = r[0], a = r[1];
+    window.__modoUp = 'normal'; window.__dels = 0;
+    var del = a.delete; a.delete = function () { window.__dels++; return del.apply(a, arguments); };
+    var col = d.collection;
+    d.collection = function (n) {
+      var c = col.call(d, n);
+      if (n !== 'medicoes') return c;
+      return { doc: function (id) {
+        var x = c.doc(id);
+        return { id: x.id, set: function () { return x.set.apply(x, arguments); },
+          update: function (o) {
+            if (window.__modoUp === 'rejeita1s') return new Promise(function (_, rej) { setTimeout(function () { rej(new Error('Falha de teste na gravação')); }, 1000); });
+            if (window.__modoUp === 'rejeita') return Promise.reject(new Error('Falha de teste na gravação'));
+            if (window.__modoUp === 'false') return Promise.resolve(false);
+            return x.update(o).then(function (v) { window.__gravou = true; return v; }); } };
+      } };
+    };
+  }));
+  return page;
+}
+
+// T15 (demonstração): a gravação que rejeita um segundo depois, com a pessoa já fora do cômodo: o aviso sai com o nome e o texto (B9)
 async function T15() {
-  const a = await aparelho(USUARIO), p = a.page;
-  await criaComodo(p, 'Falha Sair');
-  await p.route('**/api/op**', (r) => { if (r.request().method() === 'POST' && (r.request().postData() || '').indexOf('"medicoes"') >= 0) return r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ erro: 'teste', mensagem: 'Medida recusada no teste.' }) }); return r.continue(); });
-  await p.fill('#med-i_parede_a-comp', '2000');
-  await p.click('#ficha-med [data-action="med-voltar"]');
-  await fechaFicha(p);
-  const aviso = await espera(() => p.evaluate(() => /Falha Sair[\s\S]*(não aceitou|Não foi possível|não foi possível)/.test(document.body.innerText)), 20000);
-  const texto = await p.evaluate(() => document.body.innerText.slice(0, 300));
-  await p.unroute('**/api/op**');
-  ok('T15 gravação que falha depois de sair do cômodo: o aviso tem o nome do cômodo e o texto', aviso, texto.replace(/\s+/g, ' ').slice(0, 200));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-medicao-fotos-falha-'));
+  try {
+    const page = await abreDemoComodo(tmp, 'Falha Sair');
+    await page.evaluate(() => { window.__modoUp = 'rejeita1s'; });
+    await page.fill('#med-i_parede_a-comp', '2000');
+    await page.press('#med-i_parede_a-comp', 'Enter');
+    await page.click('#ficha-med [data-action="med-voltar"]');
+    await fechaFicha(page);
+    const aviso = 'Parede A: "2000" não foi gravado.';
+    const viu = await espera(() => page.evaluate((x) => document.body.innerText.indexOf(x) >= 0, aviso), 20000);
+    const texto = viu ? '' : await page.evaluate(() => document.body.innerText.slice(0, 300));
+    ok('T15 gravação que rejeita depois de sair do cômodo: aviso "' + aviso + '"', viu, texto.replace(/\s+/g, ' ').slice(0, 200));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // T16: a primeira remessa nunca responde; o prazo (KL_MED_PRAZO=500) libera a fila e a segunda entra; a primeira segue sem descartar nada
@@ -641,44 +725,7 @@ async function T16() {
 async function T17() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-medicao-fotos-demo-'));
   try {
-    const demo = path.join(tmp, 'demo.html');
-    execFileSync(process.execPath, [path.join(RAIZ, 'tools', 'demo.js'), demo], { stdio: 'ignore' });
-    const ctx = await M.browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    M.abertos.push(ctx);
-    const page = await ctx.newPage();
-    page.on('dialog', (d) => d.dismiss());
-    await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
-    await page.goto('file://' + demo);
-    await page.waitForSelector('#tab-inicio');
-    await sleep(800);
-    await page.click('#tab-projetos');
-    await page.waitForSelector('[data-action="medicao"][data-id="p4"]', { timeout: 8000 });
-    await page.click('[data-action="medicao"][data-id="p4"]');
-    await page.waitForSelector('#ficha-med .med-ov', { timeout: 5000 });
-    await page.click('[data-action="med-novo"]');
-    await page.waitForSelector('#modal form[data-form="med-comodo"]', { timeout: 8000 });
-    await page.fill('#med-nome', 'Demo Fotos');
-    await page.check('input[name="ac_paredes"][value="acabadas"]');
-    await page.check('input[name="ac_piso"][value="acabado"]');
-    await page.check('input[name="forma"][value="quatro"]');
-    await page.click('#modal button[type=submit]');
-    await page.waitForFunction(() => { const h = document.querySelector('#ficha-med .med-titulo h2'); return !!h && h.textContent.trim() === 'Demo Fotos'; }, null, { timeout: 15000 });
-    // ganchos só desta cópia de teste: conta as exclusões de arquivo e troca a gravação do item
-    await page.evaluate(() => Promise.all([window.KL_CAPS.use('db'), window.KL_CAPS.use('assets')]).then(function (r) {
-      var d = r[0], a = r[1];
-      window.__modoUp = 'normal'; window.__dels = 0;
-      var del = a.delete; a.delete = function () { window.__dels++; return del.apply(a, arguments); };
-      var col = d.collection;
-      d.collection = function (n) {
-        var c = col.call(d, n);
-        if (n !== 'medicoes') return c;
-        return { doc: function (id) {
-          var x = c.doc(id);
-          return { id: x.id, set: function () { return x.set.apply(x, arguments); },
-            update: function (o) { if (window.__modoUp === 'rejeita') return Promise.reject(new Error('Falha de teste na gravação')); if (window.__modoUp === 'false') return Promise.resolve(false); return x.update(o); } };
-        } };
-      };
-    }));
+    const page = await abreDemoComodo(tmp, 'Demo Fotos');
     // a) gravação rejeitada: o aviso sai e o arquivo é apagado uma vez
     await page.evaluate(() => { window.__modoUp = 'rejeita'; window.__dels = 0; });
     await page.click('#ficha-med [data-action="med-foto-add"]');
@@ -697,7 +744,8 @@ async function T17() {
     if (!temBlob) {
       ok('T17 blobUrl que lança uma vez não apaga arquivo', false, 'blobUrl não é global na demonstração: o teste não consegue trocá-la');
     } else {
-      await page.evaluate(() => { var bu = window.blobUrl, jaFalhou = false; window.blobUrl = function () { if (!jaFalhou) { jaFalhou = true; throw new Error('blobUrl de teste'); } return bu.apply(this, arguments); }; });
+      // só lança depois que a gravação da foto resolveu: é o trecho em que o A4 protege o arquivo (B10)
+      await page.evaluate(() => { var bu = window.blobUrl, jaFalhou = false; window.__gravou = false; window.blobUrl = function () { if (window.__gravou && !jaFalhou) { jaFalhou = true; throw new Error('blobUrl de teste, depois da gravação'); } return bu.apply(this, arguments); }; });
       await page.click('#ficha-med [data-action="med-foto-add"]');
       await page.setInputFiles('#med-add', [fotoArq('blob.png')]);
       await sleep(3000);
@@ -812,7 +860,8 @@ async function sobeNuvem() {
     try { if (M.browser) await M.browser.close(); } catch (e) { /* já fechado */ }
     for (const p of M.procs) { try { p.kill(); } catch (e) { /* já saiu */ } }
   }
+  if (SO && rodados === 0) { falhas++; console.log('FALHOU SO=' + process.env.SO + ': nenhum T com esse nome'); }
   const seg = Math.round((Date.now() - inicioExecucao) / 1000);
-  console.log((falhas ? falhas + ' falha(s)' : 'todos os T passaram') + ' em ' + seg + ' s');
+  console.log((falhas ? falhas + ' falha(s)' : (SO ? 'T escolhidos passaram' : 'todos os T passaram')) + ' em ' + seg + ' s');
   process.exit(falhas ? 1 : 0);
 })();

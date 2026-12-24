@@ -268,7 +268,9 @@ ol.visitas li{margin-bottom:2px}
 .prev{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .prev img{width:64px;height:64px;object-fit:cover;border-radius:4px;border:1px solid var(--line)}
 
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:50;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:4px;font-size:14px;max-width:min(92vw,520px);text-align:center}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:50;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:4px;font-size:14px;max-width:min(92vw,520px);text-align:center;pointer-events:none}
+.toast.toast-fixo{pointer-events:auto;cursor:pointer;padding-right:34px}
+.toast.toast-fixo::after{content:"\2715";position:absolute;right:12px;top:50%;transform:translateY(-50%);opacity:.75}
 .loading{padding:40px 0;text-align:center;color:var(--ink-2)}
 /* módulos: configurações, agenda, cronograma, pagamentos, whatsapp */
 a.btn{display:inline-flex;align-items:center;text-decoration:none}
@@ -1109,8 +1111,11 @@ function renderContent(){
 var tt=null;
 function toast(msg,sticky){
   var t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(tt);
+  t.classList.toggle('toast-fixo',!!sticky); // fixo: um toque nele fecha (correções 4, A2)
   if(!sticky)tt=setTimeout(function(){t.hidden=true},3800);
 }
+// toque num toast fixo o fecha (correções 4, A2)
+document.addEventListener('click',function(e){var t=e.target;if(t&&t.id==='toast'&&t.classList.contains('toast-fixo')){clearTimeout(tt);t.hidden=true;t.classList.remove('toast-fixo')}});
 function erro(e){
   var c=e&&e.code;
   if(c==='quota_exceeded')return 'O limite de armazenamento foi atingido.';
@@ -6841,7 +6846,10 @@ function medRele(){
     if(c&&c.excluido){medGravaAberto();var perdi=medCitaPerdido();m.comodoId=null;medRascZera();medNovaVisita();medEstrutura(true);medTopo();toast('Este cômodo foi excluído por outra pessoa.'+perdi,!!perdi)}
     else if(!c&&S.lida.medicoes&&!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',m.comodoId))){var perdi2=medCitaPerdido();m.comodoId=null;medRascZera();medNovaVisita();medEstrutura(true);medTopo();toast('Este cômodo foi apagado.'+perdi2,!!perdi2)}
   }
-  if(medSemCopia()){medFaixaSelo();return}
+  if(medSemCopia()){
+    // o rascunho que não saiu fica guardado para o login (correções 4, A5)
+    if(m.rasc)Object.keys(m.rasc).forEach(function(k){var r=m.rasc[k];medGuardaPerdido(medFraseNaoGravado(r.nome||'Medida',String(r.texto==null?'':r.texto).trim()))});
+    medFaixaSelo();return}
   medAtualizaCampos();
   medFaixaSelo();
   if(medAssinatura()!==m.sig){m.sujo=true;setTimeout(function(){medEstrutura(false)},0)}
@@ -6849,7 +6857,7 @@ function medRele(){
 function medRascZera(){if(S.med)S.med.rasc={}}
 // texto que não saiu por sessão vencida: fica na aba (sessionStorage) até as medições chegarem de novo (contrato M3a, ponto 3; correções 2, ponto 1)
 function medGuardaPerdido(texto){
-  try{var antes=sessionStorage.getItem('kl_med_perdido');sessionStorage.setItem('kl_med_perdido',antes?antes+' '+texto:texto)}catch(e){}
+  try{var antes=sessionStorage.getItem('kl_med_perdido')||'';if((' '+antes+' ').indexOf(' '+texto+' ')>=0)return;sessionStorage.setItem('kl_med_perdido',antes?antes+' '+texto:texto)}catch(e){}
 }
 // lê e apaga o que ficou guardado; mostra uma vez, depois que a sessão voltou
 function medAvisaPerdido(){
@@ -6929,7 +6937,7 @@ function medSaiBloqueado(el){
   if(el){
     if(el.getAttribute('data-rot0')===null)el.setAttribute('data-rot0',el.textContent);
     el.textContent='Sair sem salvar';
-    setTimeout(function(){if(el.isConnected&&el.getAttribute('data-rot0')!==null){el.textContent=el.getAttribute('data-rot0');el.removeAttribute('data-rot0')}},4000);
+    clearTimeout(m.sairT);m.sairT=setTimeout(function(){if(el.isConnected&&el.getAttribute('data-rot0')!==null){el.textContent=el.getAttribute('data-rot0');el.removeAttribute('data-rot0')}},4000);
   }
   var primeiro=Object.keys(m.rasc)[0],campo=primeiro?document.getElementById('med-'+primeiro.replace('.','-')):null;
   if(campo&&campo.scrollIntoView)campo.scrollIntoView({block:'center'});
@@ -7145,11 +7153,15 @@ async function medFotoRemessa(cid,lista){
     medFaixaSelo();
   }
   var nome=(medComodo(cid)||{}).nome||'Cômodo',aqui=!!S.med&&S.med.comodoId===cid,avisos=erros.slice();
+  // a remessa seguinte trocaria este aviso na tela: ele fica guardado até a última remessa (correções 4, A3)
+  if(sumiu&&S.medFotosPreparo)S.medFotoResto=(S.medFotoResto?S.medFotoResto+' ':'')+nome+': O cômodo foi excluído; a foto não foi guardada.';
+  var resto=S.medFotosPreparo?'':(S.medFotoResto||'');
+  if(!S.medFotosPreparo)S.medFotoResto='';
   if(limite)avisos.push(medMsgLimite(limite,total-k));
   // um texto só: o que foi guardado e o aviso do cômodo excluído (o segundo toast apagava o primeiro, ponto 9)
   var txtOk=feitas?(tmps?(feitas===1?'Foto guardada neste aparelho. Ela sobe assim que houver internet.':feitas+' fotos guardadas neste aparelho. Elas sobem assim que houver internet.'):(feitas===1?'Foto salva.':feitas+' fotos salvas.')):'',
     txtSumiu=sumiu?'O cômodo foi excluído; a foto não foi guardada.':'';
-  var partes=[txtOk,txtSumiu].filter(Boolean);
+  var partes=[txtOk,txtSumiu,resto].filter(Boolean);
   if(avisos.length){
     S.medFotoErros=S.medFotoErros||{};
     S.medFotoErros[cid]=medFotoErrosDo(cid).concat(avisos);
@@ -7157,7 +7169,7 @@ async function medFotoRemessa(cid,lista){
     partes.push((aqui?'':nome+': ')+avisos.join(' '));
   }
   // um toast só para a remessa inteira: o de "Enviando…" sai aqui mesmo quando uma foto falhou (correções 3, A2)
-  if(partes.length)toast(partes.join(' '),sumiu||(avisos.length>0&&!aqui));
+  if(partes.length)toast(partes.join(' '),sumiu||!!resto||(avisos.length>0&&!aqui));
 }
 function medFotoCiente(el){var cid=el.dataset.cid;if(S.medFotoErros&&cid)delete S.medFotoErros[cid];medEstrutura(true)}
 // revVista da legenda: o data-rev do campo no momento em que o select recebe o primeiro toque ou o foco
@@ -7339,8 +7351,10 @@ function medGravaCampo(el){
   if(!c){
     // sessão vencida (ponto 3): o que foi digitado não sai; a pessoa é avisada e o texto fica no campo
     if(m.comodoId&&el.dataset.ini!==undefined&&el.value.trim()!==String(el.dataset.ini).trim()){
-      toast((el.dataset.nome||'Medida')+': "'+el.value.trim()+'" não foi gravado. Entre de novo e digite outra vez.',true);
-      medGuardaPerdido((el.dataset.nome||'Medida')+': "'+el.value.trim()+'" não foi gravado.');
+      // a mesma frase de medFraseNaoGravado (campo esvaziado tem a sua, correções 4, A4)
+      var frase=medFraseNaoGravado(el.dataset.nome||'Medida',String(el.value==null?'':el.value).trim());
+      toast(frase+' Entre de novo e digite outra vez.',true);
+      medGuardaPerdido(frase);
       el.dataset.ini=el.value;
     }
     return;
@@ -7448,7 +7462,17 @@ function avisosServidor(){
   if(!window.KlNet||!window.KlNet.api)return;
   window.KlNet.api('GET','/api/avisos').then(function(r){
     var L=(r&&r.status===200&&r.json&&r.json.avisos)||[];
-    if(L.length)toastJunta('Atenção: '+L.map(function(a){return a.texto}).join(' '),true);
+    var aviso=L.length?'Atenção: '+L.map(function(a){return a.texto}).join(' '):'';
+    // a lista é a mesma da vez anterior: o toast já mostra; nada se junta de novo (correções 4, A1)
+    if(aviso===S.avTxt)return;
+    var antigo=S.avTxt||'';S.avTxt=aviso;
+    // a lista mudou: tira do toast visível o aviso antigo antes de juntar o novo
+    var el=$('#toast');
+    if(antigo&&el&&!el.hidden&&el.textContent.indexOf(antigo)>=0){
+      var resto=el.textContent.replace(antigo,'').replace(/\s+/g,' ').trim();
+      if(resto)toast(resto,true);else{clearTimeout(tt);el.hidden=true}
+    }
+    if(aviso)toastJunta(aviso,true);
   },function(){});
 }
 async function init(){

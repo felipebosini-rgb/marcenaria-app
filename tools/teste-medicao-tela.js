@@ -33,7 +33,7 @@ function trocaPermissao(html, somenteLeitura) {
 function ganchos(html) {
   const de = 'var S={';
   if (html.split(de).length !== 2) throw new Error('trecho do estado não achado na demonstração');
-  return html.replace(de, 'window.__estado=function(){return S};window.__medRele=function(){return medRele()};' + de);
+  return html.replace(de, 'window.__estado=function(){return S};window.__medRele=function(){return medRele()};window.__toast=function(m,s){return toast(m,s)};' + de);
 }
 function preparaPagina(tmp, somenteLeitura) {
   const demo = path.join(tmp, 'demo.html');
@@ -383,6 +383,13 @@ async function nuvemCasos() {
   reg('5. o "junto ao piso" de 1800 não volta na tela ao medir de novo', voltou5 === '', 'campo=' + voltou5);
   const pa5b = (medOps(ctl)[n5b] || {}).data;
   reg('5. medir de novo manda null em compBaixo, compAlto e obs', !!pa5b && !!pa5b.i_parede_a && pa5b.i_parede_a.compBaixo === null && pa5b.i_parede_a.compAlto === null && pa5b.i_parede_a.obs === null && pa5b.i_parede_a.comp === 2000, JSON.stringify(pa5b));
+  await fechaFicha(A);
+
+  // correções 4, A8 (caso 5, outra forma): o pedido manda compBaixo null para um cômodo que o servidor nunca teve com esse campo; o servidor aceita e não guarda valor
+  const id5c = await criaComodo(A, ctl, 'Corredor Nulo', PROJETO2);
+  const pedido5c = await pedido(PSERV, 'POST', '/api/op', { op: 'set', coll: 'medicoes', id: id5c, data: { i_parede_a: { t: 'parede', rot: 'A', comp: 2000, compBaixo: null, compAlto: null, obs: null } } }, { cookie, 'x-op': 'op-med-5c' });
+  const doc5c = id5c ? await doc(id5c, (d) => d.i_parede_a && d.i_parede_a.comp === 2000) : null;
+  reg('correções 4 (A8, caso 5). pedido com compBaixo null: 200, e o servidor não guarda valor no "junto ao piso"', pedido5c.s === 200 && !!doc5c && doc5c.i_parede_a && doc5c.i_parede_a.compBaixo == null, pedido5c.s + ' ' + JSON.stringify(doc5c && doc5c.i_parede_a));
   await fechaFicha(A);
 
   // caso 7: duas pessoas; B digita na parede C enquanto A grava a parede A
@@ -905,6 +912,8 @@ async function capturas(browser, pagina) {
         await page.screenshot({ path: path.join(dir, 'lista-' + largura + '-' + nomeTema + '.png') });
         await page.locator('#ficha-med .med-comodo', { hasText: 'Cozinha' }).first().click({ timeout: 5000 });
         await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 8000);
+        // as fotos visíveis têm de estar carregadas (naturalWidth > 0), não só no HTML (correções 4, A8)
+        if (!(await espera(() => page.evaluate(() => { const v = Array.prototype.filter.call(document.querySelectorAll('#ficha-med img[data-med-foto]'), (i) => i.offsetParent !== null); return v.length > 0 && v.every((i) => i.complete && i.naturalWidth > 0); }), 8000))) { falhas++; console.log('FALHOU captura: alguma foto visível não carregou'); }
         await page.screenshot({ path: path.join(dir, 'comodo-' + largura + '-' + nomeTema + '.png') });
         console.log('captura: lista e cômodo, ' + largura + ' px, ' + nomeTema);
       } finally { await ctx.close(); }
@@ -913,8 +922,8 @@ async function capturas(browser, pagina) {
 }
 
 // ---------- correções da revisão do M3a (achados 1 a 7, 9, 12 e 13), cada bloco na demonstração; o número é o do achado ----------
-async function bloco(browser, pagina, fn) {
-  const { ctx, page, erros } = await abreContexto(browser, pagina, 390, 844);
+async function bloco(browser, pagina, fn, largura = 390, altura = 844) {
+  const { ctx, page, erros } = await abreContexto(browser, pagina, largura, altura);
   try { await abreFicha(page); await fn(page, erros); } catch (e) { falhas++; console.log('FALHOU execução do bloco: ' + String(e.message).slice(0, 300)); } finally { await ctx.close(); }
 }
 async function casosCorrecoes(browser, pagina) {
@@ -1091,7 +1100,6 @@ async function casosCorrecoes(browser, pagina) {
     ok('correções 2 (11, caso 5). sem erro de JavaScript (Remover e medir de novo)', erros.length === 0, erros.join(' | '));
   });
 
-  // correções 2, ponto 2: o aviso de "Está certo" sobrevive ao redesenho; ver o bloco acima
   // achado 13: "Está certo" de 352 não vale para 300 que chegou depois
   await bloco(browser, pagina, async (page, erros) => {
     await criaComodoDemo(page, 'Certo Valor', 'quatro');
@@ -1104,6 +1112,55 @@ async function casosCorrecoes(browser, pagina) {
     ok('M3a-rev 13. "Está certo" de 352 não vale para o 300 que chegou depois', aviso300);
     ok('M3a-rev 13. sem erro de JavaScript ("Está certo")', erros.length === 0, erros.join(' | '));
   });
+}
+
+// ---------- correções 4 (M3, quarta rodada): A1 (aviso do servidor) e A2 (toast fixo) ----------
+async function casosCorrecoes4(browser, pagina) {
+  // A1: /api/avisos com um aviso; Início → Projetos → Início três vezes: "Atenção:" uma vez só, e o aviso da câmera continua
+  {
+    const { ctx, page, erros } = await abreContexto(browser, pagina, 390, 844);
+    try {
+      await page.evaluate(() => {
+        const original = KlNet.api;
+        window.__avisos = [{ texto: 'Certificado digital de teste vence em 5 dias.' }];
+        KlNet.api = function (m, p) { if (p === '/api/avisos') return Promise.resolve({ status: 200, json: { avisos: window.__avisos } }); return original.apply(this, arguments); };
+        __toast('A tela recarregou enquanto a câmera ou a galeria estava aberta. Abra a Medição e confira.', true);
+      });
+      const volta = async () => { await page.click('#tab-projetos'); await sleep(300); await page.click('#tab-inicio'); await sleep(500); };
+      for (let i = 0; i < 3; i++) await volta();
+      const txt1 = await page.evaluate(() => document.getElementById('toast').textContent);
+      ok('correções 4 (A1). três voltas a Início: "Atenção:" uma vez só', (txt1.match(/Atenção:/g) || []).length === 1, txt1);
+      ok('correções 4 (A1). o aviso da câmera continua na tela depois das voltas', txt1.indexOf('A tela recarregou enquanto a câmera') >= 0, txt1);
+      await page.evaluate(() => { window.__avisos = [{ texto: 'Janela nova do aviso.' }]; });
+      await volta();
+      const txt2 = await page.evaluate(() => document.getElementById('toast').textContent);
+      ok('correções 4 (A1). lista nova: sai o aviso antigo, entra o novo, e a câmera continua', txt2.indexOf('Certificado digital') < 0 && txt2.indexOf('Janela nova do aviso.') >= 0 && (txt2.match(/Atenção:/g) || []).length === 1 && txt2.indexOf('A tela recarregou enquanto a câmera') >= 0, txt2);
+      ok('correções 4 (A1). sem erro de JavaScript (avisos)', erros.length === 0, erros.join(' | '));
+    } catch (e) { falhas++; console.log('FALHOU execução do bloco: ' + String(e.message).slice(0, 300)); } finally { await ctx.close(); }
+  }
+
+  // A2: toast fixo sobre a janela de novo cômodo: tocar nele fecha, e "Criar cômodo" funciona depois
+  await bloco(browser, pagina, async (page, erros) => {
+    await page.click('[data-action="med-novo"]');
+    await page.waitForSelector('#modal form[data-form="med-comodo"]', { timeout: 5000 });
+    const comum = await page.evaluate(() => { __toast('Aviso comum de teste.'); return getComputedStyle(document.getElementById('toast')).pointerEvents; });
+    ok('correções 4 (A2). toast comum não engole toque (pointer-events none)', comum === 'none', comum);
+    await page.evaluate(() => __toast('Aviso fixo de teste sobre a janela.', true));
+    const cobre = await page.evaluate(() => { const t = document.getElementById('toast').getBoundingClientRect(); const b = document.querySelector('#modal button[type=submit]').getBoundingClientRect(); return t.left < b.right && t.right > b.left && t.top < b.bottom && t.bottom > b.top; });
+    ok('correções 4 (A2). o toast fixo cobre o botão de criar (é o caso do defeito)', cobre);
+    const cruz = await page.evaluate(() => [getComputedStyle(document.getElementById('toast'), '::after').content, document.getElementById('toast').textContent]);
+    ok('correções 4 (A2). o ✕ vem por CSS e o texto do toast não muda', /2715|✕/.test(cruz[0]) && cruz[1] === 'Aviso fixo de teste sobre a janela.', JSON.stringify(cruz));
+    await page.click('#toast');
+    ok('correções 4 (A2). tocar no toast fixo o fecha', await page.evaluate(() => document.getElementById('toast').hidden === true));
+    await page.fill('#med-nome', 'Cômodo Depois Do Toast');
+    await page.check('input[name="ac_paredes"][value="acabadas"]');
+    await page.check('input[name="ac_piso"][value="acabado"]');
+    await page.check('input[name="forma"][value="quatro"]');
+    await page.click('#modal button[type=submit]');
+    const criou = await espera(() => page.evaluate(() => { const h = document.querySelector('#ficha-med .med-titulo h2'); return !!h && h.textContent.trim() === 'Cômodo Depois Do Toast'; }), 5000);
+    ok('correções 4 (A2). depois do toque, "Criar cômodo" funciona', criou);
+    ok('correções 4 (A2). sem erro de JavaScript (toast fixo)', erros.length === 0, erros.join(' | '));
+  }, 360, 640); // 360 x 640: o toast fixo cobre o botão (no 390 x 844 da demonstração não cobre)
 }
 
 // ---------- D2 (correções 3): testes que faltavam nos pontos das rodadas anteriores, na demonstração ----------
@@ -1200,6 +1257,7 @@ async function casosD2(browser, pagina) {
     await casosExtras(demo, pagina, tmp);
     await casosFotosDemo(demo, pagina);
     await casosCorrecoes(demo, pagina);
+    await casosCorrecoes4(demo, pagina);
     await casosD2(demo, pagina);
     await capturas(demo, pagina);
   } catch (e) {

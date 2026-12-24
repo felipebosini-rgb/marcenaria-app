@@ -2,7 +2,7 @@
 
 A ficha de medição guarda, por cômodo, as medidas tiradas na obra: paredes, alturas, vãos, pontos (água, esgoto, tomada), obstáculos, fotos e notas. Com as medidas, o sistema faz as contas que pegam erro de trena antes do corte: o esquadro do cômodo, o vão mínimo, o pé-direito mínimo e a soma dos trechos de cada parede.
 
-**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela da obra existe** (no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as alturas do piso ao teto (até 3), escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Ainda não estão na tela: diagonais, vãos, pontos, obstáculos, conferir, excluir cômodo e imprimir. A tela do escritório para conferir vem depois.
+**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela de medir existe** (no sistema do escritório, também no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as alturas do piso ao teto (até 3), escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Ainda não estão na tela: diagonais, vãos, pontos, obstáculos, conferir, excluir cômodo e imprimir. A tela do escritório para conferir vem depois.
 
 ## Servidor: como a ficha chega e o que o servidor faz
 
@@ -79,6 +79,7 @@ Quando um apagar chega atrasado e o item tem medida que quem apagou não viu (um
 ## Limites
 
 - A tela para em **200 itens** e **40 fotos** por cômodo, e mostra um aviso.
+- A tela para em **20 cômodos** por projeto e avisa que ele já tem 20 (o servidor aceita 40).
 - O servidor só recusa quando entra item novo (o total de itens cresce) e a ficha passa do dobro: mais de 400 itens não apagados, mais de 80 fotos não apagadas ou mais de 1000 itens contando os apagados. Para os 400 itens e as 80 fotos, a recusa só vale quando o item novo entra vivo (no caso da foto, quando é foto viva): um item novo que já nasce apagado é aceito mesmo com 400 vivos, e uma parede nova é aceita numa ficha que já tem 81 fotos. Medir de novo um item apagado não é recusado por isso, mesmo com 400 itens vivos.
 - Um projeto aceita até 40 cômodos; acima disso, a criação é recusada.
 - Gravação que só edita item existente nunca é recusada por limite.
