@@ -67,6 +67,11 @@
     done: function (id, status, texto) { var p = pend[id]; if (!p) return; delete pend[id]; clearTimeout(p.t); p.ok({ status: status, texto: texto || '' }); },
     achou: function (addr) { if (achouCb) { var f = achouCb; achouCb = null; f(addr); } },
     agora: function () { tick(true); },
+    // a tela pergunta se há conexão com o servidor (e sessão) e pede uma chave de operação nova
+    online: function () { return st.online && !st.auth; },
+    novaChave: novaChave,
+    // há alteração deste registro ainda na fila, sem resposta do servidor (o fechar do custo espera)
+    pendente: function (c, id) { return temPendente(c, id); },
     // sair (nuvem): encerra a sessão e apaga a cópia dos dados guardada neste navegador
     sair: async function () {
       if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
@@ -424,7 +429,7 @@
 
   // ---------- indicador e tela de conexão ----------
   function cfgApp() { try { return JSON.parse(window.KlApp.cfg()); } catch (e) { return { addr: '', key: '' }; } }
-  var btn = null;
+  var btn = null, onlineAntes = null;
   function pill() {
     if (!document.body) return;
     if (!btn) {
@@ -441,6 +446,9 @@
     if (n) txt += ' · ' + n + (n === 1 ? ' pendente' : ' pendentes');
     if (st.recusados.length) { txt += ' · ' + st.recusados.length + ' não aceito' + (st.recusados.length === 1 ? '' : 's'); if (cor === '#2e9d57') cor = '#d98a1c'; }
     btn.innerHTML = '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + cor + ';margin-right:8px"></span>' + txt;
+    // a tela do custo religa o botão de fechar quando a conexão volta (sem redesenhar a tabela)
+    var on = !!(st.online && !st.auth);
+    if (on !== onlineAntes) { onlineAntes = on; try { window.dispatchEvent(new CustomEvent('kl-conexao')); } catch (e) { } }
   }
   var NOMES = { projetos: 'serviço', clientes: 'cliente', ocorrencias: 'ocorrência', materiais: 'matéria-prima', notas: 'nota', config: 'configuração' };
   function recusadosHtml() {

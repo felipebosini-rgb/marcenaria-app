@@ -338,6 +338,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .tbl th{text-align:left;font:600 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);padding:6px 8px;border-bottom:1px solid var(--line)}
 .tbl td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
 .tbl .r{text-align:right}.num{font-variant-numeric:tabular-nums}
+.cs-hist table{overflow-wrap:normal}.cs-hist .num{white-space:nowrap}
 .tbl tr.click{cursor:pointer}.tbl tr.click:hover td{background:var(--surface-2,rgba(0,0,0,.03))}
 .up{color:var(--bad)}.down{color:var(--ok,#2e7d4f)}
 .pl-t{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
@@ -352,6 +353,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .custo .tbl .cs-qtd{width:90px}.custo .tbl .cs-preco{width:100px}
 .custo-res{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px}
 .custo-res div{display:flex;flex-direction:column;gap:2px}.custo-res b{font-size:18px}
+#custo-previsto p{margin:0 0 6px}#custo-previsto p:last-child{margin-bottom:0}
 .custo .cs-h{margin:14px 0 4px;font-size:15px}.custo .comp-t td:nth-child(3){width:70px}.custo .comp-t tr.tot td{border-top:2px solid var(--line);font-weight:700}
 .lnk{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;cursor:pointer;font:inherit}
 .count.warn{background:var(--warn-bg,#f6e7c8);color:var(--warn,#8a5a00)}
@@ -668,7 +670,7 @@ function segDoProjeto(p){if(p&&SEGMENTOS[p.segmento])return p.segmento;var l=seg
 // "a marcenaria", "a estofaria" ou "a empresa" (com os dois), para os textos da tela
 function oNegocio(){return doisSegs()?'a empresa':temSeg('estofaria')?'a estofaria':'a marcenaria'}
 
-var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],ready:{clientes:false,projetos:false,ocorrencias:false},
+var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],custosPrevistos:[],ready:{clientes:false,projetos:false,ocorrencias:false},
   tab:'inicio',filtro:'todos',busca:'',buscaP:'',clienteId:null,verTodosFin:false,canWrite:true,assets:null,
   dbOk:true,err:null,fotoTarget:null,busy:false,booting:true,cfg:null,cfgDoc:false,semana:0,mes:0,diaSel:'',agView:'mes',downloads:null,wa:null,pgValor:0};
 var db=null, D=null;
@@ -1443,6 +1445,9 @@ async function act(a,el,e){
     case 'custo-auto':if(S.custo){custoLe();var ia=S.custo.c.itens[Number(el.dataset.i)];if(ia)delete ia.qtdManual;custoDesenha()}break;
     case 'custo-precos':if(S.custo){custoLe();var uma=custoNomesUnidade(S.custo.c);custoAtualizaPrecos(S.custo.c);S.custo.manter=false;custoDesenha();if(uma)toast('Preços atualizados. A unidade de '+uma+' mudou: confira a quantidade digitada.',true);else toast('Preços atualizados. Salve para valer.')}break;
     case 'custo-manter':if(S.custo){custoLe();S.custo.manter=true;custoDesenha()}break;
+    case 'custo-fechar':if(S.custo)custoIniciaFechar();break;
+    case 'custo-fechar-sim':custoConfirmaFechar();break;
+    case 'custo-fechar-nao':custoCancelaFechar();break;
     case 'arquivos':modalArquivos(id);break;
     case 'arq-abrir-pc':arqAbrirPc(el);break;
     case 'arq-del':arqDel(el);break;
@@ -1549,6 +1554,8 @@ document.addEventListener('change',function(e){
   if(t.id==='xml-in'){var fx=Array.prototype.slice.call(t.files);t.value='';if(fx.length)importarXml(fx);return}
   if(t.id==='arq-in'){var fa=Array.prototype.slice.call(t.files),pa=t.dataset.p;t.value='';if(fa.length)arqEnvia(pa,fa);return}
   if(t.id==='ocl-in'){var fo=t.files[0];t.value='';if(fo&&S.custo)oclImporta(fo);return}
+  // o motivo do previsto: só guarda o valor. Redesenhar aqui recriaria o painel e o botão Fechar sumiria antes do clique
+  if(S.custo&&S.custo.fechar&&t.id==='cs-motivo'){S.custo.fechar.motivo=t.value;return}
   if(S.custo&&t.closest&&t.closest('#custo-form')){
     var tr=t.closest('tr[data-i]'),it=tr?S.custo.c.itens[Number(tr.dataset.i)]:null;
     if(it&&t.classList.contains('cs-mat'))it.materialId=t.value||null;
@@ -2370,7 +2377,7 @@ function modBtns(p){
   if(S.canWrite&&modOn('agenda')&&(p.status==='producao'||p.status==='instalacao'))h+='<button class="btn sm" data-action="agendar" data-id="'+esc(p.id)+'">Agendar</button>';
   if(!window.KL_CAMPO){
     h+='<button class="btn sm" data-action="arquivos" data-id="'+esc(p.id)+'">Arquivos'+((p.arquivos||[]).length?' ('+p.arquivos.length+')':'')+'</button>';
-    if(S.canWrite&&temPerm('proj.custo'))h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+(p.custo&&p.custo.total?'Custo '+money(p.custo.total):'Custo')+'</button>';
+    if(S.canWrite&&temPerm('proj.custo'))h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+custoRotuloCartao(p)+'</button>';
     if(S.canWrite&&modOn('fiscal')&&p.status!=='orcamento')h+='<button class="btn sm" data-action="nota" data-id="'+esc(p.id)+'">Nota fiscal '+notaBadge(p)+'</button>';
   }
   return h;
@@ -2400,6 +2407,12 @@ function notaBadge(p){
 function nfGuarda(n){
   if(!n||!n.id)return;S.notasFiscais=(S.notasFiscais||[]).filter(function(x){return x.id!==n.id}).concat([n]);
   if(window.KlNet&&window.KlNet.agora)window.KlNet.agora();render();
+}
+// o botão Custo do cartão: o previsto fechado (com "alterado" se o custo salvo difere dele em centavos), ou o custo salvo
+function custoRotuloCartao(p){
+  var prev=previstoAtual(p.id),tot=p.custo&&p.custo.total;
+  if(prev)return 'Custo previsto '+money(prev.total)+(custoDifere(p.custo,prev)?' · alterado':'');
+  return tot?'Custo '+money(tot)+' (não fechado)':'Custo';
 }
 function nfUrl(p){return window.KlNet&&window.KlNet.url?window.KlNet.url(p):p}
 function nfApi(m,path,obj){
@@ -3691,12 +3704,13 @@ function custoCalc(c){
   c.valorHora=vh;c.horasTot=pos(hs.producao)+pos(hs.montagem);c.maoObra=Math.round(c.horasTot*vh*100)/100;
   c.total=Math.round((c.materiais+c.maoObra)*100)/100;return c;
 }
-// quantas matérias-primas distintas entram como R$ 0,00 por falta de preço (chamar depois de custoCalc): sem preço na foto e sem precoManual > 0 em algum item dela
+// quantas matérias-primas distintas entram como R$ 0,00 por falta de preço (chamar depois de custoCalc): preço zero ou sem preço
+// em algum item dela (como o servidor, que conta o preço 0 do cadastro como sem preço)
 function custoSemPreco(c){
   var vistos=Object.create(null),n=0;
   c.itens.forEach(function(it){
     if(!it.materialId||vistos[it.materialId])return;
-    if(!(it.precoSalvo&&typeof it.precoSalvo.preco==='number')&&!(Number(it.precoManual)>0)){vistos[it.materialId]=true;n++}
+    if(!(Number(it.preco)>0)){vistos[it.materialId]=true;n++}
   });
   return n;
 }
@@ -3878,13 +3892,59 @@ function custoComparaImporta(c,novos){
   r.porQtd=cQtd/100;r.porPreco=cPreco/100;
   return r;
 }
+// o que o projeto guarda do custo (salvar e fechar previsto usam a mesma forma). Não altera c.
+function custoGuarda(c){
+  var guarda={itens:c.itens.map(function(i){var o={desc:i.desc,origem:i.origem,materialId:i.materialId||null,qtd:i.qtd,tipo:i.tipo||null};if(i.base)o.base=i.base;if(i.qtdManual)o.qtdManual=true;if(i.precoManual)o.precoManual=i.precoManual;if(i.nomeSk)o.nomeSk=i.nomeSk;if(i.precoSalvo)o.precoSalvo=i.precoSalvo;return o}),
+    perda:c.perda,folga:c.folga,mult:c.mult,total:c.total,atualizadoEm:todayISO(),precosEm:custoPrecosEm(c),arquivo:c.arquivo||null};
+  // mão de obra com o valor da hora usado (mudar o padrão da empresa depois não mexe neste projeto); RT do projeto
+  if(c.horas)guarda.horas={producao:c.horas.producao||0,montagem:c.horas.montagem||0,valorHora:c.valorHora||0};
+  if(c.horas||c.maoObra)guarda.materiais=c.materiais;
+  if(c.rt!=null)guarda.rt=c.rt;
+  return guarda;
+}
+// o que a tela manda para fechar o custo previsto, conferido como o servidor (não altera c). Trabalha numa cópia:
+// os preços de hoje, sem o precoManual das matérias-primas (o servidor ignora) e com o valor da hora como a pessoa deixou
+function custoFecharConta(c){
+  var cp=JSON.parse(JSON.stringify(c));delete cp.guardados;
+  custoAtualizaPrecos(cp);
+  // matéria-prima que existe mas está sem preço hoje entra com a foto de hoje (sem preço: R$ 0,00), não com a antiga
+  cp.itens.forEach(function(it){var m=it.materialId?matById(it.materialId):null;if(m){it.precoSalvo=fotoPreco(m,it.materialId);if(cp.guardados)delete cp.guardados[it.materialId]}});
+  cp.itens.forEach(function(it){if(it.materialId)delete it.precoManual});
+  custoCalc(cp);
+  var custo=custoGuarda(cp);
+  // valor da hora: o número digitado, ou null (o padrão da empresa, que o servidor usa)
+  if(custo.horas)custo.horas.valorHora=cp.horas&&cp.horas.valorHora!=null?Number(cp.horas.valorHora):null;
+  return {
+    custo:custo,
+    visto:{total:cp.total,itens:cp.itens.map(function(it){return {qtd:it.qtd,preco:it.preco}})},
+    antes:c.total,depois:cp.total,materiais:cp.materiais,maoObra:cp.maoObra,horasTot:cp.horasTot,valorHora:cp.valorHora,
+    semMateria:cp.itens.filter(function(it){return it.origem==='ocl'&&!it.materialId}).length,
+    semPreco:custoSemPreco(cp),
+    excluidas:cp.itens.filter(function(it){return it.materialId&&!matById(it.materialId)}).map(function(it){return it.desc})
+  };
+}
+// o rascunho está diferente do previsto fechado (prev: o documento do servidor)? Compara em inteiros, sem importar a ordem
+// dos itens. Não altera custo. Sem custo (ou sem itens) ou sem prev: false.
+function custoDifere(custo,prev){
+  if(!custo||!custo.itens||!prev)return false;
+  var cp=JSON.parse(JSON.stringify(custo));delete cp.guardados;custoCalc(cp);
+  var mo=prev.maoObra||{};
+  if(Math.round(cp.horasTot*1000)!==Math.round((Number(mo.horas)||0)*1000))return true;
+  if(cp.horasTot>0&&Math.round(cp.valorHora*10000)!==Math.round((Number(mo.valorHora)||0)*10000))return true;
+  var chave=function(it){return JSON.stringify([Array.from(String(it.desc==null?'':it.desc)).slice(0,120).join(''),it.materialId||null,Math.round((Number(it.qtd)||0)*1000),Math.round((Number(it.preco)||0)*10000)])};
+  var A=cp.itens.map(chave).sort(),B=(prev.itens||[]).map(chave).sort();
+  if(A.length!==B.length)return true;
+  for(var i=0;i<A.length;i++)if(A[i]!==B[i])return true;
+  // com os mesmos itens e horas, o total pode diferir até (itens + 1) centavos: a mesma folga de conferirVisto do servidor
+  return Math.abs(Math.round(cp.total*100)-Math.round(Number(prev.total)*100))>cp.itens.length+1;
+}
 /*@@CUSTO-FIM@@*/
 function modalCusto(pid){
   var p=projById(pid);if(!p)return;
   var c=JSON.parse(JSON.stringify(p.custo||{itens:[],perda:15,folga:10,mult:2.2}));
   if(c.perda==null)c.perda=15;if(c.folga==null)c.folga=10;if(!c.mult)c.mult=2.2;
   var hs=c.horas||{};
-  S.custo={pid:pid,c:c,legado:p.custo?custoLegado(p.custo):null,manter:false};
+  S.custo={pid:pid,c:c,legado:p.custo?custoLegado(p.custo):null,manter:false,v:Number(p.v)||0,base:JSON.stringify(p.custo||null)};
   openModal('<form data-form="custo" id="custo-form" class="custo"><h2>Custo do projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p>'+
     '<div class="banner"><span>No SketchUp, exporte a lista de corte do OpenCutList em CSV e importe aqui. Os preços vêm das matérias-primas (notas de compra).</span>'+
     '<label class="btn sm">Importar CSV do OpenCutList<input type="file" id="ocl-in" accept=".csv,.txt,text/csv" hidden></label></div>'+
@@ -3900,11 +3960,17 @@ function modalCusto(pid){
 }
 function custoDesenha(){
   var box=$('#custo-box');if(!box||!S.custo)return;
+  custoHistLembra();
+  custoTravaCampos(!!S.custo.fechar);
+  // o motivo digitado sobrevive a qualquer redesenho do painel de fechar
+  var mo=$('#cs-motivo');if(S.custo.fechar&&mo)S.custo.fechar.motivo=mo.value;
   var c=custoCalc(S.custo.c),p=projById(S.custo.pid)||{},ms=S.materiais.slice().sort(porNome);
   var semMat=c.itens.filter(function(i){return i.origem==='ocl'&&!i.materialId}).length;
   var h=precosHTML(c);
   // troca pendente: o painel no lugar da tabela, dos ambientes, do resultado e da composição
   if(S.custo.troca){box.innerHTML=h+trocaHTML(c);return}
+  // fechamento pendente: o mesmo painel no lugar da tabela (sem o aviso de preços, que mudaria a conta no meio)
+  if(S.custo.fechar){box.innerHTML=custoFecharHTML(c);custoRolaFechar();return}
   if(!c.itens.length)h+='<div class="sec-empty">Nenhum item ainda. Importe o CSV do OpenCutList ou adicione itens.</div>';
   else{
     h+='<div class="tbl-wrap"><table class="tbl custo-t"><thead><tr><th>Item</th><th>Matéria-prima</th><th class="r">Qtd</th><th class="r">Preço</th><th class="r">Total</th><th></th></tr></thead><tbody>';
@@ -3931,6 +3997,8 @@ function custoDesenha(){
     '<div><span class="small muted">Valor do projeto</span><b class="num">'+(v?money(v):'—')+'</b></div>'+
     '<div><span class="small muted">Margem</span><b class="num '+(v&&marg<0?'down':'')+'">'+(v?money(marg)+' · '+n2(marg/v*100,1)+'%':'—')+'</b></div>'+
     precoSugeridoHTML(c,comp)+'</div>';
+  // a faixa e o histórico ficam numa área só: chegando previsto com a janela aberta, custoAtualizaFaixa troca só essa área
+  h+='<div id="custo-prev-area">'+custoPrevistoHTML(c)+custoHistoricoHTML()+'</div>';
   if(comp)h+=composicaoHTML(comp);
   box.innerHTML=h;
 }
@@ -3940,10 +4008,10 @@ function semPrecoTxt(n){return n===1?'1 matéria-prima sem preço ou excluída e
 function precoTxt(v){return Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:4})}
 function precoUnTxt(v,u){var un=u?(UNIDADES[u]||u):'';return (v==null?'sem preço':precoTxt(v))+(un&&v!=null?' por '+esc(un):'')}
 // uma linha do aviso: o que mudou em cada matéria-prima do custo
-function custoLinhaMudanca(x){
+function custoLinhaMudanca(x,fechando){
   var aviso=x.unidadeMudou?' A unidade mudou: confira a quantidade.':'',t;
   if(x.tipo==='excluida')t=x.antes==null?(x.zerado?'matéria-prima excluída do cadastro e sem preço salvo: está em R$ 0,00. Escolha outra.':'matéria-prima excluída do cadastro. O item usa o preço digitado à mão.'):'matéria-prima excluída do cadastro. O preço salvo foi mantido.';
-  else if(x.tipo==='semPreco')t='sem preço hoje. O preço salvo foi mantido.';
+  else if(x.tipo==='semPreco')t=fechando===true?'sem preço hoje: entra como R$ 0,00.':'sem preço hoje. O preço salvo foi mantido.';
   else if(x.antes!==x.agora)t=precoUnTxt(x.antes,x.unAntes)+' → '+precoUnTxt(x.agora,x.unAgora)+'.'+aviso;
   else if(x.unidadeMudou)t='a unidade mudou: confira a quantidade.';
   else t='o tamanho da chapa mudou.';
@@ -4038,24 +4106,15 @@ function custoLe(){
 async function subCusto(f){
   if(!S.custo)return false;
   if(S.custo.troca){custoAvisoTroca();return false}
+  if(S.custo.fechar){toast('Feche ou volte do previsto antes de salvar o custo.',true);return false}
   custoLe();
   var c=custoCalc(S.custo.c),pid=S.custo.pid;
   if(c.horasTot>0&&!c.valorHora){toast('Há horas de mão de obra sem valor da hora. Digite o valor da hora'+(S.precif?'':' ou espere o padrão da empresa carregar')+'.',true);return false}
   // projeto salvo antes dos preços guardados: salvar troca o custo salvo pelo de hoje, e a pessoa confirma
   var lg=S.custo.legado,semAgora=custoSemPreco(c);
   if(lg&&Math.round(c.total*100)!==Math.round(lg.salvo*100)&&!window.confirm('O custo salvo deste projeto é '+money(lg.salvo)+'. Salvar agora muda para '+money(c.total)+', com os preços de hoje. '+(semAgora?semPrecoTxt(semAgora)+' ':'')+'Salvar?'))return false;
-  var guarda={itens:c.itens.map(function(i){var o={desc:i.desc,origem:i.origem,materialId:i.materialId||null,qtd:i.qtd,tipo:i.tipo||null};if(i.base)o.base=i.base;if(i.qtdManual)o.qtdManual=true;if(i.precoManual)o.precoManual=i.precoManual;if(i.nomeSk)o.nomeSk=i.nomeSk;if(i.precoSalvo)o.precoSalvo=i.precoSalvo;return o}),
-    perda:c.perda,folga:c.folga,mult:c.mult,total:c.total,atualizadoEm:todayISO(),precosEm:custoPrecosEm(c),arquivo:c.arquivo||null};
-  // mão de obra com o valor da hora usado (mudar o padrão da empresa depois não mexe neste projeto); RT do projeto
-  if(c.horas)guarda.horas={producao:c.horas.producao||0,montagem:c.horas.montagem||0,valorHora:c.valorHora||0};
-  if(c.horas||c.maoObra)guarda.materiais=c.materiais;
-  if(c.rt!=null)guarda.rt=c.rt;
-  // lembra o nome do material do SketchUp na matéria-prima escolhida
-  c.itens.forEach(function(i){
-    if(i.origem!=='ocl'||!i.materialId||!i.nomeSk)return;var m=matById(i.materialId);if(!m)return;
-    var ns=m.nomesSketchup||[];if(ns.some(function(x){return normaliza(x)===normaliza(i.nomeSk)}))return;
-    db.doc('materiais/'+m.id).update({nomesSketchup:ns.concat([i.nomeSk])});m.nomesSketchup=ns.concat([i.nomeSk]);
-  });
+  var guarda=custoGuarda(c);
+  custoLembraNomes(c);
   var ok=await save(function(){return db.doc('projetos/'+pid).update({custo:guarda})},'Custo salvo: '+money(c.total)+'.');
   if(ok)S.custo=null;
   return ok;
@@ -4098,6 +4157,7 @@ function trocaHTML(c){
     (m.iguais?'<p class="small muted">'+m.iguais+(m.iguais===1?' material sem mudança.':' materiais sem mudança.')+'</p>':'')+
     (m.qtdManual?'<p class="small">'+(m.qtdManual===1?'1 quantidade digitada à mão será descartada.':m.qtdManual+' quantidades digitadas à mão serão descartadas.')+'</p>':'')+
     '<p class="small muted">Itens à mão e mão de obra não mudam.</p>'+
+    (previstoAtual(S.custo.pid)?'<p class="small">O previsto fechado ('+money(previstoAtual(S.custo.pid).total)+') não muda. Depois de trocar, feche outro.</p>':'')+
     '<div class="actions"><button type="button" class="btn primary" id="custo-troca-sim" data-action="custo-troca-sim">Trocar</button><button type="button" class="btn" id="custo-troca-nao" data-action="custo-troca-nao">Manter o atual</button></div>'+
     '</div></div>';
 }
@@ -4110,6 +4170,269 @@ function custoTroca(){
   S.custo.troca=null;custoDesenha();toast(t.arquivo.linhas+' peças lidas, '+t.itens.length+' materiais.');
 }
 function custoCancelaTroca(){S.custo.troca=null;custoDesenha();toast('Nada foi trocado.')}
+
+/* ----- custo previsto fechado (contrato PR 4, parte B): a tela manda o que a pessoa viu; o servidor refaz a conta e confere ----- */
+// os previstos do projeto, do mais novo para o mais antigo
+function previstosDo(pid){return (S.custosPrevistos||[]).filter(function(x){return x&&x.projetoId===pid}).sort(function(a,b){return (Number(b.n)||0)-(Number(a.n)||0)})}
+// o previsto atual: o que não foi substituído por outro (o de maior n)
+function previstoAtual(pid){return previstosDo(pid).filter(function(x){return x.substituidoPor==null})[0]||null}
+// fechar agora gravaria o custo antes das alterações do projeto que ainda estão na fila: avisa e não envia
+function custoPendenteAviso(pid){
+  var k=window.KlNet;if(!k||typeof k.pendente!=='function'||!k.pendente('projetos',pid))return false;
+  toast('Aguarde: ainda há alterações deste projeto sendo enviadas. Veja o indicador de conexão.');
+  if(typeof k.agora==='function')k.agora();
+  return true;
+}
+// sem conexão (ou sem sessão) só quando o shim diz isso; sem o shim, a tela trata como ligada
+function custoSemRede(){var k=window.KlNet;return !!(k&&typeof k.online==='function'&&!k.online())}
+// data e hora de um fechamento, na hora local do aparelho (14h10)
+function custoQuandoTxt(iso){var d=new Date(iso);if(isNaN(d.getTime()))return '—';return pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()+' às '+pad(d.getHours())+'h'+pad(d.getMinutes())}
+function custoDataTxt(iso){var d=new Date(iso);if(isNaN(d.getTime()))return '—';return pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()}
+// alguma matéria-prima do custo mudou de preço no cadastro?
+function custoPrecoMudou(c){return custoCompara(c).some(function(x){return x.tipo==='mudou'})}
+// o desenho guardado do Axiordos é outro que o do previsto?
+function custoDesenhoMudou(pid,prev){var ax=axDoc(pid),atual=(ax&&ax.atual)||null,antes=(prev&&prev.desenho&&prev.desenho.versao)||null;return atual!==antes}
+// aviso no alto do painel (txt já está em HTML seguro: passe por esc() o que vem de dado)
+function custoAvisoHTML(txt){return '<div class="banner warn" id="custo-fechar-aviso" role="alert" style="overflow-wrap:anywhere"><span>'+txt+'</span></div>'}
+// um aviso novo no painel de fechar: a tela vai até ele na próxima vez que desenha o painel
+function custoAvisoNovo(F,txt){F.aviso=custoAvisoHTML(txt);F.novoAviso=true}
+// o painel de fechar: ao abrir, a tela vai até o painel; a cada aviso novo, vai até o aviso
+function custoRolaFechar(){
+  var F=S.custo&&S.custo.fechar;if(!F)return;
+  var alvo=F.novoAviso?'#custo-fechar-aviso':(F.rolar?'#custo-fechar':'');
+  F.novoAviso=false;F.rolar=false;
+  var el=alvo?$(alvo):null;if(el)el.scrollIntoView({block:'nearest'});
+}
+// o custo de cada matéria-prima do SketchUp: lembra o nome na matéria-prima escolhida (o salvar e o fechar gravam igual)
+function custoLembraNomes(c){
+  c.itens.forEach(function(i){
+    if(i.origem!=='ocl'||!i.materialId||!i.nomeSk)return;var m=matById(i.materialId);if(!m)return;
+    var ns=m.nomesSketchup||[];if(ns.some(function(x){return normaliza(x)===normaliza(i.nomeSk)}))return;
+    db.doc('materiais/'+m.id).update({nomesSketchup:ns.concat([i.nomeSk])});m.nomesSketchup=ns.concat([i.nomeSk]);
+  });
+}
+// faixa logo depois do resultado: o previsto fechado e se o rascunho está diferente dele
+function custoPrevistoHTML(c){
+  var pid=S.custo.pid,prev=previstoAtual(pid),pode=temPerm('proj.custo')&&S.canWrite,off=custoSemRede(),p=projById(pid)||{},
+    difere=prev?custoDifere(S.custo.c,prev):false,
+    h='<div class="banner" id="custo-previsto" style="overflow-wrap:anywhere"><div style="flex-basis:100%">';
+  if(!prev)h+='<p>Custo previsto ainda não fechado.</p>';
+  else{
+    h+='<p>Previsto fechado em '+custoQuandoTxt(prev.fechadoEm)+(prev.fechadoPor?' por '+esc(prev.fechadoPor):'')+': <b class="num">'+money(prev.total)+'</b></p>';
+    if(difere)h+='<p>Há alterações não fechadas: <b class="num">'+money(c.total)+'</b> (previsto: <b class="num">'+money(prev.total)+'</b>)</p>';
+    if(custoDesenhoMudou(pid,prev))h+='<p class="small">O desenho mudou depois deste previsto.</p>';
+  }
+  if(pode&&(!prev||difere)){
+    var rot=custoPrecoMudou(c)?'Atualizar preços e fechar':(prev?'Fechar novo previsto':'Fechar custo previsto');
+    h+='<div class="actions"><button type="button" class="btn" id="custo-fechar-btn" data-action="custo-fechar"'+(off?' disabled':'')+'>'+rot+'</button></div>'+
+      '<p class="small muted" id="custo-off"'+(off?'':' hidden')+'>Precisa de internet para fechar.</p>';
+  }
+  return h+'</div></div>';
+}
+// o histórico do previsto: um <details> por fechamento, do mais novo para o mais antigo, só para leitura
+// o que estava aberto fica em S.custo.hist (lido do quadro antes de cada redesenho) e volta aberto
+function custoHistLembra(){
+  var d=$('#custo-hist');if(!d||!S.custo)return;
+  S.custo.hist={aberto:d.open,ids:Array.prototype.filter.call(d.querySelectorAll('details[data-id]'),function(x){return x.open}).map(function(x){return x.getAttribute('data-id')})};
+}
+function custoHistoricoHTML(){
+  var L=previstosDo(S.custo.pid);if(!L.length)return '';
+  var H=S.custo.hist||{aberto:false,ids:[]};
+  return '<details id="custo-hist" class="cs-hist" style="margin-top:12px;overflow-wrap:anywhere"'+(H.aberto?' open':'')+'><summary>Histórico do previsto ('+L.length+')</summary>'+
+    L.map(function(x){return custoFechamentoHTML(x,(H.ids||[]).indexOf(x.id)>=0)}).join('')+'</details>';
+}
+// um fechamento do histórico: quem, quando, total, motivo, diferença para o anterior e a conta (só leitura)
+function custoFechamentoHTML(x,aberto){
+  var ant=x.substitui?(S.custosPrevistos||[]).find(function(y){return y&&y.id===x.substitui}):null,
+    ns=function(v){return v==null?'—':esc(String(v))},
+    mo=x.maoObra||{},inc=x.incompleto||{},
+    // o servidor conta itens sem preço; a tela conta as matérias-primas distintas delas
+    nSem=custoSemPrecoDistintas((x.itens||[]).filter(function(it){return it.precoOrigem==='sem'}).map(function(it){return it.materialId})),
+    h='<details class="cs-prev" data-id="'+esc(x.id)+'" style="margin:8px 0"'+(aberto?' open':'')+'><summary>Previsto nº '+ns(x.n)+' · '+custoQuandoTxt(x.fechadoEm)+(x.fechadoPor?' por '+esc(x.fechadoPor):'')+' · <b class="num">'+money(x.total)+'</b></summary>';
+  h+='<p class="small">'+(x.motivo?'Motivo: '+esc(x.motivo):(ant?'Sem motivo.':'Primeiro previsto deste projeto.'))+'</p>';
+  if(ant)h+='<p class="small">Diferença para o anterior ('+money(ant.total)+'): <b class="num">'+trocaSinal((Math.round(Number(x.total)*100)-Math.round(Number(ant.total)*100))/100)+'</b></p>';
+  h+='<p class="small">Materiais <b class="num">'+money(x.materiais)+'</b>'+(mo.total?' + mão de obra <b class="num">'+money(mo.total)+'</b> ('+n2(Number(mo.horas)||0,1)+' h × '+money(mo.valorHora||0)+')':'')+'. Perda no corte '+ns(x.perda)+'%, folga da fita '+ns(x.folga)+'%.</p>';
+  h+='<p class="small">'+(x.arquivo&&x.arquivo.nome?'Arquivo do orçamento: '+esc(x.arquivo.nome)+(x.arquivo.linhas?' ('+ns(x.arquivo.linhas)+' peças)':''):'Sem arquivo importado.')+'</p>';
+  h+='<p class="small">'+(x.desenho&&x.desenho.enviadoEm?'Desenho do Axiordos: versão enviada em '+custoDataTxt(x.desenho.enviadoEm)+'.':'Sem desenho do Axiordos.')+'</p>';
+  if(inc.semMateria||nSem)h+='<p class="small" style="color:var(--bad)">'+(inc.semMateria?ns(inc.semMateria)+(inc.semMateria===1?' item do desenho sem matéria-prima':' itens do desenho sem matéria-prima')+'. ':'')+(nSem?ns(nSem)+(nSem===1?' matéria-prima sem preço':' matérias-primas sem preço')+'.':'')+'</p>';
+  h+='<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Item</th><th>Matéria-prima</th><th class="r">Qtd</th><th class="r">Preço</th><th class="r">Total</th></tr></thead><tbody>'+
+    (x.itens||[]).map(function(it){
+      var mat=it.materialId?(it.material?esc(it.material):'matéria-prima excluída'):(it.origem==='ocl'?'<span style="color:var(--bad)">sem matéria-prima</span>':'à mão'),
+        pr=it.precoOrigem==='sem'?'<span style="color:var(--bad)">sem preço</span>':'<span class="num">'+precoTxt(it.preco)+'</span>';
+      return '<tr><td>'+esc(it.desc||'')+'</td><td>'+mat+'</td><td class="r num">'+n2(Number(it.qtd)||0,3)+' '+esc(trocaUnPl(UNIDADES[it.un]||it.un||'',Number(it.qtd)))+'</td><td class="r">'+pr+'</td><td class="r num"><b>'+money(it.total)+'</b></td></tr>';
+    }).join('')+'</tbody></table></div></details>';
+  return h;
+}
+// o painel de fechar no lugar da tabela: o total, o antes e o depois, o motivo e o desenho que vai junto
+function custoFecharHTML(c){
+  var SC=S.custo,F=SC.fechar,cn=F.conta,pid=SC.pid,prev=F.prevVisto?(S.custosPrevistos||[]).filter(function(x){return x&&x.id===F.prevVisto})[0]||null:null,ax=axDoc(pid)||{},
+    vers=Array.isArray(ax.versoes)?ax.versoes:[],
+    atualV=ax.atual?vers.find(function(v){return v&&v.id===ax.atual}):null,
+    par=ax.atual?vers.filter(function(v){return v&&v.id!==ax.atual&&v.paralela===true}):[],
+    h=F.aviso||'',dd=atualV?new Date(atualV.enviadoEm):null,
+    rotulo=F.enviando?'Fechando…':(F.espera?'Atualizando…':'Fechar previsto');
+  h+='<div id="custo-fechar" style="overflow-wrap:anywhere"><h3>'+(prev?'Fechar novo previsto?':'Fechar o custo previsto?')+'</h3>'+
+    '<div class="custo-res"><div><span class="small muted">Total do previsto</span><b class="num">'+money(cn.depois)+'</b></div></div>'+
+    '<p class="small">Materiais <b class="num">'+money(cn.materiais)+'</b>'+(cn.maoObra?' + mão de obra <b class="num">'+money(cn.maoObra)+'</b> ('+n2(cn.horasTot,1)+' h × '+money(cn.valorHora)+')':'')+'</p>';
+  var lg=SC.legado,mudou=Math.round(cn.antes*100)!==Math.round(cn.depois*100);
+  // projeto antigo: o salvo contra o de hoje (o custo na tela não é o que foi salvo)
+  if(lg)h+='<p>Custo salvo: <b class="num">'+money(lg.salvo)+'</b> → com os preços de hoje: <b class="num">'+money(cn.depois)+'</b> ('+trocaSinal(Math.round(cn.depois*100)/100-Math.round(Number(lg.salvo)*100)/100)+')</p>'+
+    '<p class="small">Este custo foi salvo antes de o sistema guardar os preços.</p>';
+  else if(mudou)h+='<p>Custo na tela <b class="num">'+money(cn.antes)+'</b> → com os preços de hoje <b class="num">'+money(cn.depois)+'</b> ('+trocaSinal(Math.round(cn.depois*100)/100-Math.round(cn.antes*100)/100)+')</p>';
+  if(mudou){var L=custoCompara(c);if(L.length)h+='<ul class="small">'+L.map(function(x){return custoLinhaMudanca(x,true)}).join('')+'</ul>';}
+  // o anterior é o que a pessoa viu ao abrir (F.prevVisto), não o atual ao vivo; o motivo aparece por ele
+  if(F.prevVisto){
+    var dif=prev?(Math.round(cn.depois*100)-Math.round(Number(prev.total)*100))/100:0;
+    h+=(prev?'<p>Previsto atual: <b class="num">'+money(prev.total)+'</b> → novo: <b class="num">'+money(cn.depois)+'</b> ('+trocaSinal(dif)+')</p>':'')+
+      fld('cs-motivo','Motivo','<input id="cs-motivo" type="text" maxlength="200" value="'+esc(F.motivo||'')+'">');
+  }
+  if(cn.semMateria)h+='<p class="small" style="color:var(--bad)">'+(cn.semMateria===1?'1 item do desenho sem matéria-prima entra como R$ 0,00.':cn.semMateria+' itens do desenho sem matéria-prima entram como R$ 0,00.')+'</p>';
+  if(cn.semPreco)h+='<p class="small" style="color:var(--bad)">'+semPrecoTxt(cn.semPreco)+'</p>';
+  if(cn.semMateria||cn.semPreco)h+='<p class="small">Pode fechar assim: ficam marcados como incompletos.</p>';
+  if(atualV){
+    h+='<p class="small">Desenho guardado junto: versão enviada em '+custoDataTxt(atualV.enviadoEm)+'.</p>';
+    if(!isNaN(dd.getTime())&&c.arquivo&&c.arquivo.em&&toISO(dd)>c.arquivo.em)h+='<p class="small">O desenho é mais novo que o orçamento importado.</p>';
+  }else h+='<p class="small">Não há desenho do Axiordos guardado.</p>';
+  if(par.length)h+='<p class="small">Há versões do desenho esperando escolha.</p>';
+  h+='<p class="small muted">Depois de fechado, este valor não muda quando chegar nota nova.</p><div class="actions">';
+  if(F.abrir)h+='<button type="button" class="btn primary" data-action="custo" data-id="'+esc(pid)+'">Abrir de novo</button>';
+  else h+='<button type="button" class="btn primary" id="custo-fechar-sim" data-action="custo-fechar-sim"'+((F.enviando||F.espera)?' disabled':'')+'>'+rotulo+'</button>';
+  return h+'<button type="button" class="btn" id="custo-fechar-nao" data-action="custo-fechar-nao"'+(F.enviando?' disabled':'')+'>Voltar</button></div></div>';
+}
+// quantas matérias-primas distintas (materialId) estão sem preço; ids vazios não contam
+function custoSemPrecoDistintas(ids){
+  var s={};ids.forEach(function(id){if(id)s[id]=true});return Object.keys(s).length;
+}
+// chegou previsto com a janela aberta e sem o painel de fechar: troca só a faixa e o histórico, a tabela fica como está
+function custoAtualizaFaixa(){
+  var area=$('#custo-prev-area');if(!area||!S.custo||S.custo.fechar)return;
+  custoLe();custoHistLembra();
+  area.innerHTML=custoPrevistoHTML(custoCalc(S.custo.c))+custoHistoricoHTML();
+}
+// liga e desliga o que fica fora da caixa do custo enquanto o painel de fechar está aberto (o motivo fica livre)
+function custoTravaCampos(t){
+  var f=$('#custo-form'),box=$('#custo-box');if(!f||!box)return;
+  Array.prototype.forEach.call(f.querySelectorAll('input,select,button[data-action="custo-add"],button[data-action="custo-vh-padrao"],button[type="submit"]'),function(el){
+    if(!box.contains(el))el.disabled=!!t;
+  });
+  // o Cancelar do modal fica desligado só durante o envio do fechamento
+  var cn=f.querySelector('button[data-action="close-modal"]');if(cn)cn.disabled=!!(S.custo&&S.custo.fechar&&S.custo.fechar.enviando);
+}
+// a conexão voltou ou caiu: só o botão da faixa e a dica mudam (sem redesenhar a tabela)
+function custoConexao(){
+  var b=$('#custo-fechar-btn'),hint=$('#custo-off');if(!b)return;
+  var off=custoSemRede();b.disabled=off;if(hint)hint.hidden=!off;
+}
+// o clique em Fechar: confere a troca pendente, as horas, as matérias-primas excluídas e se há o que fechar
+function custoIniciaFechar(){
+  var SC=S.custo;
+  if(SC.troca){custoAvisoTroca();return}
+  if(SC.fechar)return;
+  if(custoPendenteAviso(SC.pid))return;
+  var p=projById(SC.pid);if(p&&JSON.stringify(p.custo||null)===SC.base)SC.v=Number(p.v)||0;
+  custoLe();
+  var c=custoCalc(SC.c);
+  if(c.horasTot>0&&!c.valorHora){toast('Há horas de mão de obra sem valor da hora. Digite o valor da hora'+(S.precif?'':' ou espere o padrão da empresa carregar')+'.',true);return}
+  var conta=custoFecharConta(SC.c);
+  if(conta.excluidas.length){toast('Escolha outra matéria-prima para: '+conta.excluidas.join(', ')+'.',true);return}
+  if(!conta.visto.itens.length&&!(conta.horasTot>0)){toast('Não há nada para fechar.',true);return}
+  var atual=previstoAtual(SC.pid);
+  SC.fechar={sc:SC,conta:conta,chave:window.KlNet.novaChave(),prevVisto:atual?atual.id:'',motivo:'',aviso:'',espera:false,abrir:false,enviando:false,t:null,rolar:true,novoAviso:false};
+  custoDesenha();
+}
+// Voltar: o painel some e a tabela volta, com o que a pessoa digitou
+function custoCancelaFechar(){
+  if(!S.custo||!S.custo.fechar)return;
+  clearTimeout(S.custo.fechar.t);S.custo.fechar=null;custoDesenha();
+}
+// Fechar previsto: manda o que a pessoa viu; o servidor refaz a conta e confere (a chave é a mesma até a resposta chegar)
+function custoConfirmaFechar(){
+  var SC=S.custo,F=SC&&SC.fechar;
+  if(!F||F.enviando||F.espera)return;
+  if(custoPendenteAviso(SC.pid))return;
+  var mo=$('#cs-motivo');if(mo)F.motivo=mo.value;
+  var motivo=String(F.motivo||'').trim();
+  if(F.prevVisto&&!motivo){toast('Diga o motivo de fechar outro previsto.',true);var f=$('#cs-motivo');if(f)f.focus();return}
+  if(!window.KlNet||typeof window.KlNet.api!=='function'){toast('Recurso indisponível nesta tela.',true);return}
+  F.enviando=true;F.aviso='';custoDesenha();
+  window.KlNet.api('POST','/api/custo/fechar',{projetoId:SC.pid,chave:F.chave,v:SC.v,previstoVisto:F.prevVisto||'',visto:F.conta.visto,motivo:motivo,custo:F.conta.custo})
+    .then(function(r){custoRespostaFechar(F,r)},function(){custoRespostaFechar(F,null)});
+}
+// a resposta do servidor: 200 grava o previsto; 409 numeros mostra o que mudou; 409 versao ou previsto espera o projeto chegar
+function custoRespostaFechar(F,r){
+  F.enviando=false;
+  // o motivo digitado até agora sobrevive à resposta (o redesenho do painel não o perde)
+  var moT=$('#cs-motivo');if(moT&&S.custo&&S.custo.fechar===F)F.motivo=moT.value;
+  var SC=S.custo,mesma=!!(SC&&F.sc===SC&&$('#custo-box')),painel=mesma&&SC.fechar===F,j=r&&r.json,st=r?r.status:0,cod=j&&j.erro;
+  if(st===200&&j&&j.previsto){
+    var novo=j.previsto;novo.id=j.id;
+    var L=(S.custosPrevistos||[]).filter(function(x){return x.id!==novo.id});
+    L.forEach(function(x){if(F.prevVisto&&x.id===F.prevVisto)x.substituidoPor=novo.id});
+    L.push(novo);S.custosPrevistos=L;
+    custoLembraNomes(F.conta.custo);
+    if(window.KlNet)window.KlNet.agora();
+    toast('Custo previsto fechado: '+money(novo.total)+'.');
+    if(painel){S.custo=null;closeModal();render()}
+    else if(mesma&&!SC.fechar)custoDesenha();
+    return;
+  }
+  if(st===409&&cod==='numeros'&&j.calculado){
+    if(!painel){toast('O previsto não foi fechado.',true);return}
+    var calc=j.calculado,cn=F.conta,velho=cn.visto.itens,antes=cn.visto.total,mud=[];
+    var novos=(calc.itens||[]).map(function(x){return {qtd:x.qtd,preco:x.preco,desc:x.desc}});
+    if(velho.length===novos.length)novos.forEach(function(x,i){
+      var a=velho[i],pa=[];
+      if(Math.round(a.qtd*1000)!==Math.round(x.qtd*1000))pa.push('quantidade '+n2(a.qtd,3)+' → '+n2(x.qtd,3));
+      if(Math.round(a.preco*10000)!==Math.round(x.preco*10000))pa.push('preço '+precoTxt(a.preco)+' → '+precoTxt(x.preco));
+      if(pa.length)mud.push('<li>'+esc(x.desc)+': '+esc(pa.join(', '))+'</li>');
+    });
+    // os números são os do servidor: a tela não recalcula, senão a confirmação nunca fecha
+    cn.visto={total:calc.total,itens:novos.map(function(x){return {qtd:x.qtd,preco:x.preco}})};
+    cn.depois=calc.total;cn.materiais=calc.materiais;cn.maoObra=calc.maoObra.total;cn.horasTot=calc.maoObra.horas;cn.valorHora=calc.maoObra.valorHora;
+    cn.semMateria=calc.incompleto.semMateria;
+    // o resumo do servidor não traz a matéria-prima de cada item: a do custo enviado, na mesma ordem
+    cn.semPreco=custoSemPrecoDistintas((calc.itens||[]).map(function(x,i){var ci=cn.custo.itens[i];return x.precoOrigem==='sem'&&ci?ci.materialId:null}));
+    custoAvisoNovo(F,'Os números mudaram enquanto você olhava: <b class="num">'+money(antes)+'</b> → <b class="num">'+money(calc.total)+'</b>. Confira e confirme de novo.'+(mud.length?'<ul class="small">'+mud.join('')+'</ul>':''));
+    F.chave=window.KlNet.novaChave();
+    custoDesenha();return;
+  }
+  if(st===409&&(cod==='versao'||cod==='previsto')){
+    if(!painel){toast('O previsto não foi fechado.',true);return}
+    F.espera=true;custoAvisoNovo(F,esc(j.mensagem||'O projeto mudou. Confira e feche de novo.'));
+    clearTimeout(F.t);F.t=setTimeout(function(){if(F.espera&&S.custo&&S.custo.fechar===F){F.espera=false;custoAvisoNovo(F,esc('Não consegui atualizar o projeto. Tente de novo.'));custoDesenha()}},8000);
+    custoDesenha();
+    if(window.KlNet)window.KlNet.agora();
+    custoSincronizou();
+    return;
+  }
+  if(st>=400&&st<500){
+    // recusa: a chave muda só em 400, 409 e 422; nas outras respostas a mesma chave segue
+    if(!painel){toast('O previsto não foi fechado.',true);return}
+    if(st===400||st===409||st===422)F.chave=window.KlNet.novaChave();
+    custoAvisoNovo(F,esc((j&&j.mensagem)||'Não foi possível fechar o custo. Confira e tente de novo.'));custoDesenha();
+    return;
+  }
+  // sem resposta ou 5xx: a mesma chave, para o servidor não gravar duas vezes
+  if(!painel){toast('Não deu para confirmar se o previsto foi fechado. Abra o custo e confira.',true);return}
+  custoAvisoNovo(F,esc('Sem resposta do servidor. Clique de novo: não fecha duas vezes.'));custoDesenha();
+}
+// chegou projeto ou previsto novo enquanto o fechamento espera: adota a versão nova se o custo do projeto é o mesmo que a pessoa viu
+function custoSincronizou(){
+  var SC=S.custo,F=SC&&SC.fechar;
+  if(!F||!F.espera)return;
+  var p=projById(SC.pid);if(!p)return;
+  var v=Number(p.v)||0,at=previstoAtual(SC.pid),atId=at?at.id:'',antes=F.prevVisto||'';
+  if(v===SC.v&&atId===antes)return;
+  F.espera=false;clearTimeout(F.t);
+  if(JSON.stringify(p.custo||null)!==SC.base){
+    F.abrir=true;custoAvisoNovo(F,esc('O custo deste projeto mudou no servidor. Abra de novo para ver; o que você mudou aqui não foi salvo.'));
+  }else{
+    var mudouPrev=atId!==antes;
+    SC.v=v;F.prevVisto=atId;F.chave=window.KlNet.novaChave();
+    custoAvisoNovo(F,esc(mudouPrev?'Outra pessoa fechou um previsto enquanto você olhava. Confira e confirme de novo.':'O projeto mudou em outro ponto. Confira e confirme de novo.'));
+  }
+  custoDesenha();
+}
 
 /* ----- arquivos do projeto ----- */
 var ICONE={skp:'SketchUp',layout:'LayOut',pdf:'PDF',jpg:'Imagem',jpeg:'Imagem',png:'Imagem',webp:'Imagem',dwg:'DWG',dxf:'DXF',obj:'3D',dae:'3D',csv:'Planilha',xlsx:'Planilha',zip:'ZIP'};
@@ -4562,7 +4885,7 @@ function novEntendi(el){
 function sub(nome){
   db.collection(nome).onSnapshot(function(snap){
     S[nome]=snap.docs.map(function(d){var o=Object.assign({},d.data());o.id=d.id;return o});
-    S.ready[nome]=true;if(nome==='axiordosProjetos')axRedesenha();render();
+    S.ready[nome]=true;if(nome==='axiordosProjetos')axRedesenha();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
   },function(err){S.err=err&&err.code||'erro';S.ready[nome]=true;render()});
 }
 function avisosServidor(){
@@ -4594,9 +4917,10 @@ async function init(){
   setTimeout(novidadesSistema,800);
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');avisosServidor()}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');sub('custosPrevistos');avisosServidor()}
   // a nuvem é descoberta depois (/api/ping): a aba WhatsApp e o que depende dela aparecem quando chega a resposta
   window.addEventListener('kl-nuvem',function(){renderControls();render()});
+  window.addEventListener('kl-conexao',custoConexao);
   render();
 }
 init();
