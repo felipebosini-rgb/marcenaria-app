@@ -10,3 +10,16 @@ node_modules/
 web/fonts/
 nuvem/.env
 nuvem/publicado/
+# repositório público: segredo e certificado nunca entram (o do teste é autoassinado)
+.env
+.env.*
+!.env.exemplo
+*.pfx
+*.p12
+*.pem
+*.key
+*.p8
+*.jks
+*.keystore
+!tools/teste-certificado.pfx
+demo/

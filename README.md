@@ -15,8 +15,8 @@ Nasceu do Klistocch (github.com/felipebosini-rgb/klistocch), o sistema da Klisto
 
 **Novidades do sistema**: ao entrar, cada pessoa vê uma vez, numa caixa, o que melhorou ou foi corrigido desde a última vez. **A cada PR com melhoria ou correção que alguém vá notar, acrescente uma entrada** em [`servidor/novidades-sistema-lista.js`](servidor/novidades-sistema-lista.js) (instruções no topo do arquivo; `node tools/teste-novidades-sistema.js` confere a lista). Mudança só de bastidor não entra.
 
-Testes (feitos para o CI em ARM64, `ubuntu-24.04-arm`; enquanto ele estiver parado, rodam localmente, ver `CLAUDE.md`): a lista completa está em [`.github/workflows/testes.yml`](.github/workflows/testes.yml); a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.
+Testes (rodam no GitHub Actions em ARM64, `ubuntu-24.04-arm`, e localmente, ver `CLAUDE.md`): a lista completa está em [`.github/workflows/testes.yml`](.github/workflows/testes.yml); a imagem Docker (`linux/arm64`) é testada por `tools/fumaca-nuvem.sh`.
 
 ## Licença
 
-Código proprietário: todos os direitos reservados. Se o repositório estiver público, é só para consulta. Veja [LICENSE](LICENSE).
+Código proprietário: todos os direitos reservados. O repositório é público só para consulta. Veja [LICENSE](LICENSE).
