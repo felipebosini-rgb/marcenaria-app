@@ -965,12 +965,15 @@ async function conferePorRota(cid, ressalvas) {
     });
     await A.bloco('G10 sem rede com a lista aberta: Apagar de vez desliga com o motivo; volta e liga', async () => {
       const pid = A.projetoDaVez();
-      await A.semeiaComodo('Cozinha G10', pid, {}, ITENS_COZINHA());
+      const cidG10 = await A.semeiaComodo('Cozinha G10', pid, {}, ITENS_COZINHA());
       const ap = await A.aparelho(A.USUARIO), p = ap.page;
       await abreComodoDe(p, pid, 'Cozinha G10');
       await excluiPelaTela(p);
       await p.waitForSelector('.med-excluidos', { timeout: 15000 });
       await abreExcluidos(p);
+      // G10 (correção A13): a exclusão chega ao servidor e a fila zera antes de cortar a rede
+      await A.doc(cidG10, (x) => x.excluido === true);
+      await A.espera(async () => (await p.evaluate(() => KlNet.naFila())) === 0, 20000);
       await ap.ctx.setOffline(true);
       const motivo = await A.espera(async () => (await p.evaluate(() => (document.querySelector('.med-excluidos') || {}).textContent || '')).indexOf('Para apagar é preciso internet.') >= 0, 15000);
       const desligado = await p.evaluate(() => { const b = document.querySelector('[data-action="med-apagar"]'); return !!b && b.disabled === true; });
@@ -1001,6 +1004,193 @@ async function conferePorRota(cid, ressalvas) {
       A.ok('K16 redesenho por dado novo: nenhum pedido de escolha, fila vazia', depois === antes && naFila === 0, JSON.stringify({ antes, depois, foco, naFila }));
     });
 
+    // ---------- Rodada At (correcoes2-m5, A que faltou): janelas de conferir (V18 a V23), K4 com Manter, K8 com Voltar, K14 em dois conflitos, K17 ----------
+    const formTexto = (p) => p.evaluate(() => { const f = document.querySelector('#modal #med-conf-form'); return f ? f.textContent : ''; });
+    const contaConferir = () => A.M.ctl.rotas.filter((x) => x.indexOf('/api/medicao/conferir') >= 0).length;
+    const botaoOk = (p) => p.evaluate(() => { const b = document.getElementById('med-conf-ok'); return !!b && !b.disabled && b.style.display !== 'none'; });
+    await A.bloco('V18 Beto muda a parede A com a janela aberta: aparece o que mudou, tocar onde estava Conferir não envia, e Conferir depois grava a versão nova', async () => {
+      const cid = await A.semeiaComodo('Cozinha V18', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } }));
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V18');
+      await abreConferir(p);
+      const antes = contaConferir();
+      await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3600 }, A.M.cookieBeto);
+      const mostrou = await A.espera(async () => (await formTexto(p)).indexOf('3520 mm virou 3600 mm, por Beto') >= 0, 15000);
+      const viNoLugar = await p.evaluate(() => { const v = document.getElementById('med-conf-vi'), o = document.getElementById('med-conf-ok'); return !!v && v.style.display !== 'none' && !!o && o.style.display === 'none'; });
+      await p.evaluate(() => { const o = document.getElementById('med-conf-ok'); if (o) o.click(); });
+      await A.sleep(2000);
+      const toast = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
+      A.ok('V18 a janela diz "3520 mm virou 3600 mm, por Beto" e troca o botão Conferir por Vi a mudança', mostrou && viNoLugar, JSON.stringify({ mostrou, viNoLugar, janela: (await formTexto(p)).slice(0, 300) }));
+      A.ok('V18 tocar onde estava Conferir: 0 pedidos e o aviso "Toque em Vi a mudança"', contaConferir() === antes && toast.indexOf('Toque em Vi a mudança') >= 0, JSON.stringify({ pedidos: contaConferir() - antes, toast }));
+      await p.click('#med-conf-vi');
+      const liga = await A.espera(() => botaoOk(p), 5000);
+      await p.click('#med-conf-ok');
+      await A.sleep(3000);
+      const d = await A.doc(cid, (x) => x.estado === 'conferida' && !!x.i_parede_a && x.i_parede_a.comp === 3600);
+      const toast2 = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
+      console.log('DIAG V18 lista: ' + await p.evaluate(() => { const l = document.getElementById('med-conf-mudou'); return l ? l.textContent.slice(0, 400) : 'sem lista'; }) + ' | vi=' + await p.evaluate(() => (document.getElementById('med-conf-vi') || {}).style.display) + ' ok=' + await p.evaluate(() => (document.getElementById('med-conf-ok') || {}).style.display));
+      A.ok('V18 depois de Vi a mudança, Conferir grava a versão nova (comp 3600)', liga && !!d && contaConferir() - antes === 1, JSON.stringify({ liga, d: d && d.i_parede_a, estado: d && d.estado, pedidos: contaConferir() - antes, rotasConf: A.M.ctl.rotas.filter((x) => x.indexOf('/api/medicao/conferir') >= 0).slice(-2), toast2, mudancasNaJanela: await p.evaluate(() => { const l = document.getElementById('med-conf-mudou'); return l ? l.textContent.slice(0, 300) : 'sem lista'; }) }));
+    });
+    await A.bloco('V19 Beto só acrescenta anotação: nenhuma mensagem de mudança, e Conferir passa', async () => {
+      const cid = await A.semeiaComodo('Cozinha V19', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V19');
+      await abreConferir(p);
+      await A.escreveSemVer(cid, 'i_nota0001', { t: 'nota', texto: 'Anotação de teste V19' }, A.M.cookieBeto);
+      const chegou = await A.doc(cid, (x) => !!x.i_nota0001 && x.i_nota0001.texto === 'Anotação de teste V19');
+      await A.sleep(3000);
+      const txt = await formTexto(p);
+      const ok1 = await botaoOk(p);
+      A.ok('V19 anotação de Beto: a janela não diz que a ficha mudou e Conferir segue ligado', !!chegou && txt.indexOf('A ficha mudou') < 0 && ok1, JSON.stringify({ chegou: !!chegou, ok1, txt: txt.slice(0, 200) }));
+      await p.click('#med-conf-ok');
+      const d = await A.doc(cid, (x) => x.estado === 'conferida');
+      A.ok('V19 Conferir passa e grava a ficha conferida', !!d, JSON.stringify({ conferida: !!d }));
+    });
+    await A.bloco('V20 com o foco num campo, Beto acrescenta uma janela: Marcar como conferida mostra o aviso e a janela nova; o segundo toque abre', async () => {
+      const cid = await A.semeiaComodo('Cozinha V20', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V20');
+      await A.esperaCampo(p, A.sel('i_altu0001', 'comp'));
+      await p.focus(A.sel('i_altu0001', 'comp'));
+      await A.escreveSemVer(cid, 'i_vaojan01', { t: 'vao', tipo: 'janela', parede: 'A', dist: 300, largura: 1200, altura: 1100 }, A.M.cookieBeto);
+      await A.doc(cid, (x) => !!x.i_vaojan01);
+      await A.sleep(2500);
+      const foco = await A.focado(p);
+      await p.click('#med-conferir [data-action="med-conferir"]');
+      const aviso = await A.espera(async () => (await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '')).indexOf('A ficha mudou. Olhe de novo antes de conferir.') >= 0, 10000);
+      const abriu1 = await p.evaluate(() => !!document.querySelector('#modal #med-conf-form'));
+      const janelaNova = await A.esperaCampo(p, A.sel('i_vaojan01', 'largura'));
+      A.ok('V20 primeiro toque: aviso, janela não abre e a janela nova aparece', aviso && !abriu1 && janelaNova, JSON.stringify({ foco, aviso, abriu1, janelaNova }));
+      await p.click('#med-conferir [data-action="med-conferir"]');
+      const abriu2 = await A.espera(() => p.evaluate(() => !!document.querySelector('#modal #med-conf-form')), 15000);
+      A.ok('V20 segundo toque abre a janela de conferir', abriu2, JSON.stringify({ abriu2 }));
+    });
+    await A.bloco('V21 com /api/changes segurado, conferir muda o selo na hora', async () => {
+      const cid = await A.semeiaComodo('Cozinha V21', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V21');
+      await abreConferir(p);
+      const selo = () => p.evaluate(() => (document.getElementById('med-selo') || {}).textContent || '');
+      const antes = await selo();
+      await A.espera(() => botaoOk(p), 5000);
+      A.M.ctl.segura = /\/api\/changes/;
+      let feito = false, depois = '';
+      try {
+        await p.click('#med-conf-ok');
+        feito = await A.espera(async () => /conferid/i.test(await selo()), 8000);
+        depois = await selo();
+      } finally { A.M.ctl.segura = null; }
+      await A.sleep(2000);
+      const dd = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+      const toast2 = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
+      A.ok('V21 com /api/changes segurado, o selo vira conferida na hora', !/conferid/i.test(antes) && feito, JSON.stringify({ antes, depois, estadoNoServidor: dd && dd.estado, rotasConf: A.M.ctl.rotas.filter((x) => x.indexOf('/api/medicao/conferir') >= 0).slice(-2), toast2 }));
+    });
+    await A.bloco('V22 sessão vencida com a janela aberta: a janela e a ressalva escrita continuam', async () => {
+      // conflito aberto (como o V4) pede ressalva com texto; a sessão vence com a janela aberta
+      const cid = await A.semeiaComodo('Cozinha V22', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_c: { t: 'parede', rot: 'C', comp: 3250 } }));
+      await A.escreveSemVer(cid, 'i_parede_c', { comp: 3520 }, A.M.cookieBeto);
+      const ap = await A.aparelho(A.USUARIO), p = ap.page;
+      await A.abreComodo(p, 'Cozinha V22');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      await p.fill('#med-conf-form textarea[data-conta]', 'Ressalva teste V22');
+      await ap.ctx.clearCookies();
+      await p.evaluate(() => { if (window.KlNet && KlNet.api) KlNet.api('GET', '/api/sessao'); });
+      await A.sleep(4000);
+      const ainda = await p.evaluate(() => { const f = document.querySelector('#modal #med-conf-form'); const t = f && f.querySelector('textarea[data-conta]'); return { janela: !!f, texto: t ? t.value : null }; });
+      A.ok('V22 sessão vencida: a janela continua e a ressalva escrita está lá', ainda.janela && ainda.texto === 'Ressalva teste V22', JSON.stringify(ainda));
+    });
+    await A.bloco('V23 toque duplo em Vi a mudança: nenhum pedido de conferir e a ficha segue não conferida', async () => {
+      const cid = await A.semeiaComodo('Cozinha V23', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } }));
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V23');
+      await abreConferir(p);
+      const antes = contaConferir();
+      await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3600 }, A.M.cookieBeto);
+      await A.espera(async () => (await formTexto(p)).indexOf('3520 mm virou 3600 mm') >= 0, 15000);
+      await p.dblclick('#med-conf-vi');
+      await A.sleep(3000);
+      const doc = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+      A.ok('V23 duplo toque em Vi a mudança: 0 pedidos de conferir e a ficha segue não conferida', contaConferir() - antes === 0 && !!doc && doc.estado !== 'conferida', JSON.stringify({ pedidos: contaConferir() - antes, estado: doc && doc.estado }));
+    });
+    await A.bloco('K4m dedo no botão Manter: Beto grava 3600 antes do toque acabar; vale 3520 e 3600 fica em antes', async () => {
+      const { cid, p } = await cenarioC('Conflito K4m', 3250, 3520);
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      const rev0 = await A.revDe(p, A.sel('i_parede_c', 'comp'));
+      const seletor = '#med-contas button[data-acao="manter"][data-item="i_parede_c"]';
+      await p.locator(seletor).scrollIntoViewIfNeeded();
+      const bb = await p.locator(seletor).boundingBox();
+      await p.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+      await p.mouse.down();
+      await A.escreveSemVer(cid, 'i_parede_c', { comp: 3600 }, A.M.cookieBeto);
+      const chegou = await A.esperaRevNova(p, A.sel('i_parede_c', 'comp'), rev0);
+      await p.mouse.up();
+      const d = await A.doc(cid, (x) => !!x.i_parede_c && x.i_parede_c.comp === 3520 && (x.i_parede_c.antes || []).some((l) => l && l.campo === 'comp' && l.valor === 3600));
+      await A.sleep(1500);
+      A.ok('K4m vale 3520 no servidor e 3600 fica em antes', chegou && !!d, JSON.stringify({ d: d && d.i_parede_c, rotas: A.M.ctl.rotas.slice(-3), ops: A.opsDoItem('i_parede_c').length }));
+      A.ok('K4m a tela mostra 3600 como o outro valor', await esperaTexto(p, '3600 mm'), await A.contasTexto(p));
+    });
+    await A.bloco('K8v sem rede: Voltar vai uma vez, mesmo com recarregar e religar', async () => {
+      const { cid, p } = await cenarioC('Conflito K8v', 3250, 3520);
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      const antes = A.opsDoItem('i_parede_c').length;
+      let sem = null, erroRecarga = '';
+      A.M.ctl.cortado = true;
+      try {
+        await p.click(seletorAcao('voltar', 'i_parede_c', 'comp'));
+        await A.sleep(2000);
+        try {
+          await p.reload({ timeout: 20000, waitUntil: 'load' });
+          await A.aguardaTabs(p);
+          await A.abreComodo(p, 'Conflito K8v');
+          sem = await p.evaluate(() => ({ vals: Array.from(document.querySelectorAll('#med-paredes input')).map((i) => i.value), texto: (document.getElementById('med-contas') || {}).textContent || '', botoes: document.querySelectorAll('#med-contas [data-action="med-resolve"]').length }));
+        } catch (e) { erroRecarga = String(e.message).slice(0, 200); }
+      } finally { A.M.ctl.cortado = false; }
+      A.ok('K8v (T2) recarga sem rede: 3250 na tela, sem botões de escolha', !!sem && sem.botoes === 0 && sem.vals.indexOf('3250') >= 0 && sem.texto.indexOf('tinha anotado') < 0, JSON.stringify({ sem: sem && { botoes: sem.botoes, txt: sem.texto.slice(0, 120) }, erroRecarga }));
+      await A.sleep(6000);
+      const ops = A.opsDoItem('i_parede_c');
+      const ult = ops[ops.length - 1] || {};
+      const d = await A.doc(cid, (x) => temComp(x, 3250));
+      A.ok('K8v Voltar sem rede: chega um pedido, com comp 3250 e resolvido', ops.length - antes === 1 && ult.comp === 3250 && JSON.stringify(ult.resolvido) === '["comp"]' && !!d, JSON.stringify({ pedidos: ops.length - antes, ult, d: d && d.i_parede_c }));
+    });
+    await A.bloco('K14b dois conflitos seguidos: cada escolha vai uma vez, e o valor final é o da última escolha', async () => {
+      const { cid, p } = await cenarioC('Conflito K14b', 3250, 3520);
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      const antes = A.opsDoItem('i_parede_c').length;
+      await p.dblclick(seletorAcao('voltar', 'i_parede_c', 'comp'));
+      await A.doc(cid, (x) => temComp(x, 3250));
+      await A.sleep(1000);
+      await A.escreveSemVer(cid, 'i_parede_c', { comp: 3600 }, A.M.cookieBeto);
+      const segundo = await A.espera(async () => (await botoes(p, 'i_parede_c')).some((s) => s.indexOf('voltar:') === 0), 15000);
+      const bt = await botoes(p, 'i_parede_c');
+      const volta = bt.filter((s) => s.indexOf('voltar:') === 0)[0] || '';
+      if (segundo) await p.dblclick(seletorAcao('voltar', 'i_parede_c', 'comp'));
+      await A.sleep(3000);
+      const pedidos = A.opsDoItem('i_parede_c').length - antes;
+      const d = await A.doc(cid, (x) => !!x.i_parede_c && String(x.i_parede_c.comp) === volta.split(':')[1]);
+      A.ok('K14b dois conflitos: duas escolhas, um pedido cada, e o valor é o da última escolha', segundo && pedidos === 2 && !!d, JSON.stringify({ segundo, pedidos, volta, bt, pedidosDoItem: A.opsDoItem('i_parede_c').slice(antes), d: d && d.i_parede_c }));
+    });
+    await A.bloco('K17 legenda "Parede K" voltada: não dá 422 e a parede fica nula', async () => {
+      const cid = await A.semeiaComodo('Cozinha K17', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const ana = await A.aparelho(A.USUARIO), p = ana.page;
+      await A.abreComodo(p, 'Cozinha K17');
+      const subiu = await sobeFotos(p, cid, 1);
+      const foto0 = await A.doc(cid, (x) => Object.keys(x).some((k) => k.indexOf('i_') === 0 && !!x[k] && x[k].t === 'foto' && !!x[k].foto));
+      const idF = foto0 ? Object.keys(foto0).filter((k) => k.indexOf('i_') === 0 && !!foto0[k] && foto0[k].t === 'foto' && !!foto0[k].foto)[0] : null;
+      if (!subiu || !idF) throw new Error('a foto de teste não chegou ao servidor');
+      const nomeF = foto0[idF].foto;
+      await A.escreveSemVer(cid, idF, { t: 'foto', foto: nomeF, legenda: 'Parede K' }, A.M.cookie);
+      const doc0 = await A.doc(cid, (x) => !!x[idF] && x[idF].legenda === 'Parede K');
+      await A.escreveSemVer(cid, idF, { t: 'foto', foto: nomeF, legenda: 'Parede B' }, A.M.cookieBeto);
+      const apareceu = await A.espera(async () => (await botoes(p, idF)).some((s) => s.indexOf('voltar:Parede K') >= 0), 15000);
+      const r0 = A.M.ctl.rotas.length;
+      if (apareceu) await p.click(seletorAcao('voltar', idF, 'legenda'));
+      await A.sleep(3000);
+      const erro422 = A.M.ctl.rotas.slice(r0).some((x) => / 422$/.test(x));
+      const d = await A.doc(cid, (x) => !!x[idF] && x[idF].legenda === 'Parede K');
+      A.ok('K17 legenda "Parede K" voltada: sem 422 e a parede fica nula', !!doc0 && apareceu && !erro422 && !!d && !d[idF].parede, JSON.stringify({ apareceu, erro422, d: d && d[idF], rotas: A.M.ctl.rotas.slice(r0), contas: (await A.contasTexto(p)).slice(0, 400), botoesFoto: await botoes(p, idF) }));
+    });
   } catch (e) {
     A.falhaExecucao(e.message);
   } finally {

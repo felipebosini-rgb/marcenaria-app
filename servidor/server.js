@@ -1995,7 +1995,7 @@ const server = http.createServer(async (req, res) => {
             if (pM.v !== docM.v) return json(res, 409, { erro: 'versao', mensagem: 'Este cômodo mudou enquanto você olhava. Confira antes de apagar.' });
             const fotosM = [...new Set(medicao.fotosDaMedicao(docM, true))];
             aplicarVarios([{ op: 'delete', coll: 'medicoes', id: idM }], { chave: pM.chave, alvo: alvoM, resposta: { ok: true, id: idM } });
-            console.log('[medição] cômodo apagado de vez: ' + idM + ' projeto ' + docM.projetoId + ' fotos ' + fotosM.length + ' por ' + porM);
+            console.log('[medição] cômodo apagado de vez: ' + idM + ' projeto ' + docM.projetoId + ' fotos ' + fotosM.length + ' por ' + porM + ' em ' + agoraM);
             // as fotos vão para a lixeira depois de gravado, se nenhum outro lugar as usa
             for (const f of fotosM) if (typeof f === 'string' && /^[a-f0-9]{16}\.(?:jpg|png|webp|gif)$/.test(f) && !emUso('fotos', f)) paraLixeira(FOTOS, f);
             return json(res, 200, { ok: true, id: idM });

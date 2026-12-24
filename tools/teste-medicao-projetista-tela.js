@@ -119,6 +119,65 @@ const abreVista = async (page, pid) => {
     if (!A.temPlaywright()) await A.termina(true);
 
     await A.sobeNuvem({ pserv: 23380 + Math.floor(Math.random() * 40), pproxy: 23420 + Math.floor(Math.random() * 40) });
+    // ----- E5b: quadro do Axiordos e selo no cartão (contrato M5, E5b). Rodam antes dos outros blocos; cada um usa projetos seus -----
+    // retângulo 3520 x 2610 com as duas diagonais de 4382: sem diagonais o servidor põe ressalva automática de esquadro (medicao.js, conferir)
+const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 }, i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2610 }, i_altu0001: { t: 'altura', comp: 2600 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4382 }, i_diagonal_2_4: { t: 'diagonal', de: 2, ate: 4, comp: 4382 } };
+    const abreQuadro = async (page, pid) => {
+      await page.click('#tab-projetos', { timeout: 15000 });
+      const sel = '[data-action="arquivos"][data-id="' + pid + '"]';
+      await page.waitForSelector(sel, { state: 'attached', timeout: 15000 });
+      await page.evaluate((s) => document.querySelector(s).click(), sel);
+      await page.waitForSelector('#ax-quadro[data-p="' + pid + '"]', { timeout: 10000 });
+    };
+    const linhaAx = (page) => page.evaluate(() => { const e = document.getElementById('ax-med'); return e ? e.textContent : null; });
+    const seloCartao = (page, pid) => page.evaluate((p) => { const b = document.querySelector('[data-action="medicao"][data-id="' + p + '"]'); if (!b) return null; const s = b.nextElementSibling; return { botao: b.textContent.trim(), selo: s && s.classList.contains('badge') ? s.textContent.trim() : null }; }, pid);
+    const cartaoDo = async (page, pid) => { await page.click('#tab-projetos', { timeout: 15000 }); await page.waitForSelector('[data-action="medicao"][data-id="' + pid + '"]', { timeout: 15000 }); return seloCartao(page, pid); };
+    const confereBeto = async (cid, ressalvas) => { const d = await A.doc(cid, (x) => !!x.i_altu0001); return A.pedido(A.M.PSERV, 'POST', '/api/medicao/conferir', { chave: A.chaveOp(), id: cid, v: d ? d.v : 0, ressalvas: ressalvas || [] }, { cookie: A.M.cookieBeto }); };
+
+    // Q8 (E5b): quadro com as frases; a linha muda quando Beto confere, sem fechar o quadro; Abrir ficha abre
+    await A.bloco('Q8 quadro do Axiordos: frases da medição, linha muda quando Beto confere, Abrir ficha abre', async () => {
+      const pid = A.PROJETOS[0];
+      const cozinha = await A.semeiaComodo('Cozinha Q8', pid, { acabamento: { paredes: 'falta' } }, quatroParedes);
+      const sala = await A.semeiaComodo('Sala Q8', pid, {}, quatroParedes);
+      const ana = await A.aparelho(A.USUARIO);
+      await abreQuadro(ana.page, pid);
+      const frase = (t) => A.espera(async () => ((await linhaAx(ana.page)) || '').indexOf(t) >= 0, 15000);
+      const f1 = await frase('Medição: 2 cômodos, 2 não conferidos');
+      const cartaoAntes = await seloCartao(ana.page, pid);
+      const c1 = await confereBeto(sala, []);
+      const f2 = await frase('Medição: 2 cômodos, 1 não conferido');
+      const c2 = await confereBeto(cozinha, [{ conta: 'paredes_acabadas', texto: 'Ressalva Q8' }]);
+      const f3 = await frase('Medição: 2 cômodos, 1 com ressalva');
+      const aberto = await ana.page.evaluate(() => !!document.getElementById('ax-quadro'));
+      await ana.page.click('#ax-med [data-action="med-vista"]', { timeout: 10000 });
+      const abriu = await A.espera(async () => ana.page.evaluate(() => !!document.getElementById('med-vista')), 15000);
+      A.ok('Q8 quadro: frases, linha muda com a conferência de Beto sem fechar o quadro, Abrir ficha abre', f1 && !!cartaoAntes && cartaoAntes.selo === '2 não conferidos' && c1.s === 200 && f2 && c2.s === 200 && f3 && aberto && abriu, JSON.stringify({ f1, cartaoAntes, c1: c1.s, f2, c2: c2.s, f3, aberto, abriu }));
+    });
+
+    // Q9 (E5b): selo no cartão: "com ressalva" e "conferida"
+    await A.bloco('Q9 cartão do projeto: "com ressalva" e "conferida" conforme a conferência', async () => {
+      const ana = await A.aparelho(A.USUARIO);
+      const pid1 = A.PROJETOS[1];
+      const cz = await A.semeiaComodo('Cozinha Q9', pid1, {}, quatroParedes);
+      const sl = await A.semeiaComodo('Sala Q9', pid1, {}, quatroParedes);
+      const k1 = await confereBeto(cz, []);
+      const k2 = await confereBeto(sl, []);
+      await cartaoDo(ana.page, pid1);
+      const conferida = await A.espera(async () => ((await seloCartao(ana.page, pid1)) || {}).selo === 'conferida', 15000);
+      const comRessalva = await A.espera(async () => ((await seloCartao(ana.page, A.PROJETOS[0])) || {}).selo === 'com ressalva', 15000);
+      A.ok('Q9 cartão: "conferida" quando tudo confere, "com ressalva" quando há ressalva', k1.s === 200 && k2.s === 200 && conferida && comRessalva, JSON.stringify({ k1: k1.s, k2: k2.s, conferida, comRessalva, s1: await seloCartao(ana.page, pid1), s0: await seloCartao(ana.page, A.PROJETOS[0]) }));
+    });
+
+    // Q10 (E5b): projeto sem medição: cartão só com "Medição" e quadro sem linha
+    await A.bloco('Q10 projeto sem medição: cartão só com "Medição" e quadro sem linha', async () => {
+      const pid = A.PROJETOS[2];
+      const ana = await A.aparelho(A.USUARIO);
+      const cartao = await cartaoDo(ana.page, pid);
+      await abreQuadro(ana.page, pid);
+      const linha = await linhaAx(ana.page);
+      A.ok('Q10 projeto sem medição: cartão "Medição" sem selo e quadro sem linha', !!cartao && cartao.botao === 'Medição' && cartao.selo === null && linha === '', JSON.stringify({ cartao, linha }));
+    });
+
     // P0: fumaça da tela: semeia a cozinha, abre a ficha e confere o título
     await A.bloco('P0 fumaça: cozinha semeada, ficha aberta, título confere', async () => {
       A.ok('P0 Beto tem sessão de escritório (cookie de Beto criado)', !!A.M.cookieBeto, A.M.cookieBeto);
@@ -324,16 +383,63 @@ const abreVista = async (page, pid) => {
       const fid = await subeFoto();
       await A.semeiaComodo('Cozinha P14', pid, {}, { i_foto0001: { t: 'foto', foto: fid, legenda: 'Parede do fogão', parede: 'B' } });
       const ana = await A.aparelho(A.USUARIO);
+      await fotosNaoAbrem(ana.page); // as fotos dão 404 de verdade (B2); nada é trocado à mão
       await abreVista(ana.page, pid);
       const aviso = () => ana.page.evaluate(() => { const av = document.querySelector('#med-vista .med-foto-aviso'); return av ? av.textContent : null; });
       const legenda = (await textoDe(ana.page, 'Cozinha P14')) || '';
-      await ana.page.evaluate(() => document.querySelector('#med-vista img[data-med-foto]').setAttribute('src', '/nao-existe-foto.png'));
       const com404 = await A.espera(async () => (await aviso()) === 'Não consegui abrir.', 15000);
       await ana.ctx.setOffline(true);
-      await ana.page.evaluate(() => document.querySelector('#med-vista img[data-med-foto]').setAttribute('src', '/nao-existe-foto-2.png'));
+      await ana.page.evaluate(() => window.dispatchEvent(new Event('kl-conexao'))); // a própria tela tenta de novo as fotos que falharam (medTentaFotos)
       const semRede = await A.espera(async () => (await aviso()) === 'Sem internet para mostrar.', 15000);
       await ana.ctx.setOffline(false);
       A.ok('P14 aviso com 404 e sem rede; a legenda "Parede B · Parede do fogão" continua', com404 && semRede && legenda.indexOf('Parede B · Parede do fogão') >= 0, JSON.stringify({ com404, semRede, legenda: legenda.slice(0, 120) }));
+    });
+
+    // P15 (B1, B4): quatro paredes mostram A a D mesmo sem medida; vão mínimo sem número é "—"; o croqui tem o esquema das letras
+    await A.bloco('P15 ficha: quatro paredes de A a D, vão mínimo "—", esquema no croqui', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha P15', pid, {}, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } });
+      await A.semeiaComodo('Outra P15', pid, { forma: 'outra' }, { i_parede_b: { t: 'parede', rot: 'B', obs: 'Tem tomada' } });
+      await A.semeiaComodo('Croqui P15', pid, { paredes: 'croqui' }, { i_altu0001: { t: 'altura', comp: 2600 } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const chegou = await A.espera(async () => (await textoDe(ana.page, 'Croqui P15')) !== null, 15000);
+      const r = await ana.page.evaluate(() => {
+        const sec = (n) => Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === n);
+        const linhas = (n) => { const s = sec(n); return s ? Array.from(s.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((td) => td.textContent)).filter((l) => l.length === 6 && /^[A-H]$/.test(l[0])) : []; };
+        const cz = linhas('Cozinha P15'), ou = linhas('Outra P15'), cr = sec('Croqui P15');
+        return {
+          letrasQuatro: cz.map((l) => l[0]).join(''), vaoA: cz[0] ? cz[0][4] : null, vaoB: cz[1] ? cz[1][4] : null,
+          letrasOutra: ou.map((l) => l[0]).join(''), vaoOutra: ou[0] ? ou[0][4] : null, obsOutra: ou[0] ? ou[0][5] : null,
+          esquemaCroqui: !!cr && !!cr.querySelector('.med-esq-svg'), textoCroqui: !!cr && cr.textContent.indexOf('As medidas das paredes deste cômodo estão no desenho do Axiordos') >= 0,
+        };
+      });
+      A.ok('P15 quatro paredes A a D, vão mínimo "—" sem número, obs-só na outra forma, esquema no croqui', chegou && r.letrasQuatro === 'ABCD' && r.vaoA === '3520' && r.vaoB === '—' && r.letrasOutra === 'B' && r.vaoOutra === '—' && r.obsOutra === 'Tem tomada' && r.esquemaCroqui && r.textoCroqui, JSON.stringify({ chegou, ...r }));
+    });
+
+    // P16 (B2): a rolagem lateral de uma tabela e a foto de um cômodo sobrevivem quando outro cômodo muda
+    await A.bloco('P16 ficha: outro cômodo mudar não refaz a rolagem nem as fotos de quem não mudou', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      const cozinha = await A.semeiaComodo('Cozinha P16', pid, {}, Object.assign({ i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda P16', parede: 'A' } }, A.itensTodos()));
+      const sala = await A.semeiaComodo('Sala P16', pid, {}, { i_altu0001: { t: 'altura', comp: 2650 } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await A.espera(async () => (await textoDe(ana.page, 'Sala P16')) !== null, 15000);
+      const antes = await ana.page.evaluate((cid) => {
+        const s = document.querySelector('#med-vista section[data-c="' + cid + '"]');
+        const w = s && Array.from(s.querySelectorAll('.tbl-wrap')).find((x) => x.scrollWidth > x.clientWidth);
+        if (!w) return { rolagem: false, img: false };
+        w.scrollLeft = 40; window.__w16 = w; window.__img16 = document.querySelector('#med-vista img[data-med-foto]');
+        return { rolagem: w.scrollLeft === 40, img: !!window.__img16 };
+      }, cozinha);
+      await A.escreveSemVer(sala, 'i_altu0001', { t: 'altura', comp: 2700 }, A.M.cookieBeto);
+      const mudou = await A.espera(async () => ((await textoDe(ana.page, 'Sala P16')) || '').indexOf('2700') >= 0, 15000);
+      const depois = await ana.page.evaluate(() => ({
+        rolagem: !!window.__w16 && window.__w16.isConnected && window.__w16.scrollLeft === 40,
+        mesmaImg: !!window.__img16 && window.__img16 === document.querySelector('#med-vista img[data-med-foto]'),
+      }));
+      A.ok('P16 rolagem lateral e foto de Cozinha P16 sobrevivem à mudança de Sala P16', antes.rolagem && antes.img && mudou && depois.rolagem && depois.mesmaImg, JSON.stringify({ antes, mudou, depois }));
     });
 
     // ----- E5a: impressão da ficha (contrato M5, E5a) -----
