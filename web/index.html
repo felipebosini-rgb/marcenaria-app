@@ -6833,6 +6833,8 @@ function contasDaMedicao(doc, tolerancia) {
 
   for (const k of chaves) {
     const it = vivos[k];
+    if (it.t === 'parede' && doc.paredes === 'croqui') continue;
+    if (it.t === 'diagonal' && (doc.paredes === 'croqui' || doc.forma !== 'quatro')) continue;
     const linhas = antesQueConflitam(it);
     if (!linhas.length) continue;
     const medida = MEDIDA_TIPOS.has(it.t)

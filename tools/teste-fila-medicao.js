@@ -363,6 +363,35 @@ async function caso5(p) {
     JSON.stringify(A.copia.sala000005 && A.copia.sala000005.i_vao0001a) + ' | ' + JSON.stringify(B.copia.sala000005 && B.copia.sala000005.i_vao0001a));
 }
 
+// ---------- caso 5c (contrato M5, R1): resolvido com o valor da cópia leva o valor, mesmo igual a ela ----------
+// A grava 900 (rev 2); B vê e grava 950 (rev 3); A, sem rede e com a cópia na rev 2, resolve "largura" com 900.
+// O 900 tem de ir mesmo igual à cópia; o 950 de B vai para antes.
+async function caso5c(p) {
+  await rede(p, 'POST', '/api/op', { op: 'set', coll: 'medicoes', id: 'sala000026', data: comodo('sala000026', { nome: 'Sala',
+    i_vao0001a: { t: 'vao', tipo: 'porta', parede: 'A', largura: 800 } }) });
+  const A = dispositivo(p, 'a5c'), B = dispositivo(p, 'b5c');
+  await prepara(A); await prepara(B);
+  await A.db.doc('medicoes/sala000026').update({ i_vao0001a: { t: 'vao', largura: 900 } });
+  await sync(A);
+  await sync(B);
+  A.r.offline = true;
+  await B.db.doc('medicoes/sala000026').update({ i_vao0001a: { t: 'vao', largura: 950 } });
+  await sync(B);
+  const revA = A.copia.sala000026.i_vao0001a.rev;
+  confere('preparo caso 5c: a cópia de A está na revisão 2, com largura 900',
+    revA === 2 && A.copia.sala000026.i_vao0001a.largura === 900, JSON.stringify(A.copia.sala000026 && A.copia.sala000026.i_vao0001a));
+  await A.db.doc('medicoes/sala000026').update({ i_vao0001a: { t: 'vao', largura: 900, resolvido: ['largura'], revVista: revA } });
+  A.r.offline = false;
+  await sync(A);
+  const srv = await srvDoc(p, 'sala000026');
+  confere('caso 5c: resolvido igual à cópia leva o 900 no servidor; o 950 de B vai para antes',
+    !!srv && srv.i_vao0001a.largura === 900 && (srv.i_vao0001a.antes || []).some((l) => l.campo === 'largura' && l.valor === 950),
+    JSON.stringify(srv && srv.i_vao0001a));
+  confere('caso 5c: a cópia de A recebe o 950 em antes',
+    (A.copia.sala000026.i_vao0001a.antes || []).some((l) => l.campo === 'largura' && l.valor === 950),
+    JSON.stringify(A.copia.sala000026 && A.copia.sala000026.i_vao0001a));
+}
+
 // ---------- caso 6 ----------
 async function caso6(p) {
   await rede(p, 'POST', '/api/op', { op: 'set', coll: 'medicoes', id: 'sala000006', data: comodo('sala000006', { nome: 'Lavanderia', i_parede_a: { t: 'parede', comp: 1000 } }) });
@@ -1042,7 +1071,7 @@ async function caso25(p) {
     const preparo = await rede(p, 'POST', '/api/op', { op: 'set', coll: 'projetos', id: 'pr1', data: { nome: 'Projeto 1', status: 'producao', valor: 100 } });
     confere('preparo: projeto pr1 gravado no servidor', preparo.s === 200, preparo.t);
     const casos = [
-      ['caso 1', caso1], ['caso 2', caso2], ['caso 3', caso3], ['caso 4', caso4], ['caso 5', caso5], ['caso 6', caso6],
+      ['caso 1', caso1], ['caso 2', caso2], ['caso 3', caso3], ['caso 4', caso4], ['caso 5', caso5], ['caso 5c', caso5c], ['caso 6', caso6],
       ['caso 7', caso7], ['caso 8', caso8], ['caso 9', caso9], ['caso 10', caso10], ['caso 11', caso11], ['caso 12', caso12],
       ['caso 13', caso13], ['caso 14', caso14], ['caso 15', caso15],
       ['caso 14b', caso14b], ['caso 16', caso16], ['caso 17', caso17], ['caso 18', caso18], ['caso 19', caso19], ['caso 20', caso20], ['caso 21', caso21],

@@ -404,6 +404,8 @@ function contasDaMedicao(doc, tolerancia) {
 
   for (const k of chaves) {
     const it = vivos[k];
+    if (it.t === 'parede' && doc.paredes === 'croqui') continue;
+    if (it.t === 'diagonal' && (doc.paredes === 'croqui' || doc.forma !== 'quatro')) continue;
     const linhas = antesQueConflitam(it);
     if (!linhas.length) continue;
     const medida = MEDIDA_TIPOS.has(it.t)
@@ -464,8 +466,10 @@ function processaItem(nome, raw, atualItem, ctx) {
     mudancas.push({ campo, antigoTem: tinha, antigo: conteudoAtual[campo], novoTem, novo: v });
   }
 
+  // trocar o tipo de um item que outro celular removeu, sem ter visto a remoção, também o traz de volta (contrato M5)
+  const trocouTipo = !!atualItem && mudancas.some((m) => m.campo === 'tipo') && atrasadoNoCampo(atualItem, 'apagado', revVista, aparelho);
   // medida nova em item apagado (que não é foto) volta: o apagado sai do item
-  if (atualItem && tipo !== 'foto' && atualItem.apagado === true && !Object.hasOwn(d, 'apagado') && temConteudo(d, tipo)) {
+  if (atualItem && tipo !== 'foto' && atualItem.apagado === true && !Object.hasOwn(d, 'apagado') && (temConteudo(d, tipo) || trocouTipo)) {
     mudancas.push({ campo: 'apagado', antigoTem: true, antigo: true, novoTem: false });
   }
   // apagar atrasado: se o item tem medida que a pessoa não viu, ele continua vivo e o apagar vai para antes.

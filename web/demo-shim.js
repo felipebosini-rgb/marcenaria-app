@@ -9,7 +9,7 @@
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos', 'custosPrevistos', 'medicoes', 'aceitesCliente'];
-  var CHAVE = 'kl_demo_v8'; // v8: medição com portas, pontos, viga, diagonais e a Sala com erro de trecho (M4b)
+  var CHAVE = 'kl_demo_v9'; // v9: medição com versão (v), a porta da Cozinha com conflito de altura, Despensa excluída e as rotas de conferir, desfazer e apagar (M5 R2)
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -55,22 +55,29 @@
   // altura, uma janela, uma porta, dois pontos e uma viga (M4b, ponto 20). A Sala tem um erro de trecho (1740 no lugar de
   // 1470) para o aviso aparecer. Nunca no p4, que o teste do M3 exige sem cômodo.
   function medicoesEx() {
+    var D = new Date(Date.now() - 3 * 3600000).toISOString(), E = new Date(Date.parse(D) + 3600000).toISOString();
     return {
-      cozinhamed: { projetoId: 'p1', nome: 'Cozinha', ordem: 1, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'acabado' }, estado: 'nao_conferida',
+      cozinhamed: { v: 1, projetoId: 'p1', nome: 'Cozinha', ordem: 1, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'acabado' }, estado: 'nao_conferida',
         i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 },
         i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 },
         i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4410 }, i_diagonal_2_4: { t: 'diagonal', de: 2, ate: 4, comp: 4348 },
         i_altura01: { t: 'altura', comp: 2598 },
         i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1470, altura: 1100, peitoril: 1000 },
-        i_vaopor01: { t: 'vao', tipo: 'porta', parede: 'B', dist: 300, largura: 800, resto: 1510, altura: 2100 },
+        i_vaopor01: { t: 'vao', tipo: 'porta', parede: 'B', dist: 300, largura: 800, resto: 1510, altura: 2100, rev: 2,
+          origem: { altura: { rev: 2, aparelho: 'demoaparelho0001', em: E, por: 'João', medidoEm: E } },
+          antes: [{ campo: 'altura', valor: 2050, rev: 2, em: D, por: 'Maria', medidoEm: D }] },
         i_pontom01: { t: 'ponto', tipo: 'tomada', parede: 'C', dist: 1200, altura: 300 },
         i_pontag01: { t: 'ponto', tipo: 'agua_fria', parede: 'D', dist: 500, altura: 600 },
         i_viga0001: { t: 'obstaculo', desc: 'Viga', parede: 'C', dist: 200, largura: 300, alturaPiso: 2250, altura: 340, sai: 150 },
         i_foto0001: { t: 'foto', foto: 'ex-cozinha', legenda: 'Vista geral' }, i_foto0002: { t: 'foto', foto: 'ex-cozinha', legenda: 'Parede A', parede: 'A' } },
-      salamedid2: { projetoId: 'p1', nome: 'Sala', ordem: 2, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'falta' }, estado: 'nao_conferida',
+      salamedid2: { v: 1, projetoId: 'p1', nome: 'Sala', ordem: 2, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'falta' }, estado: 'nao_conferida',
         i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2600 },
         i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 },
-        i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1740, altura: 1100, peitoril: 1000 } }
+        i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1740, altura: 1100, peitoril: 1000 } },
+      despensad3: { v: 1, projetoId: 'p1', nome: 'Despensa', ordem: 3, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'falta' }, estado: 'nao_conferida',
+        excluido: true, excluidoPor: 'Maria', excluidoEm: D, chegouDepois: false,
+        i_parede_a: { t: 'parede', rot: 'A', comp: 1800 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2600 },
+        i_parede_c: { t: 'parede', rot: 'C', comp: 1800 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 } }
     };
   }
   function semente() {
@@ -594,29 +601,67 @@
     }
     return data;
   }
-  // medição (demo): junta um nível dentro de cada item (e acabamento); null apaga o campo; valor novo em item apagado tira o apagado
+  // medição (demo, como servidor/medicao.js): junta um nível dentro de cada item (e acabamento); null apaga o campo;
+  // valor novo em item apagado tira o apagado. Campos de controle (revVista, aparelho, resolvido, vistos) nunca entram no documento;
+  // resolvido tira de antes as linhas desses campos; todo item gravado ganha rev mais 1; excluido grava quem e quando.
+  // Volta sozinha: conferida e mudou medida (valor diferente, item que não é foto nem nota) ou forma, paredes ou acabamento.
+  var MED_CONTROLE = ['revVista', 'aparelho', 'resolvido', 'vistos'];
   function juntaMed(atual, data) {
-    var out = Object.assign({}, atual || {});
+    var antes = atual || {};
+    var out = Object.assign({}, antes);
+    var agora = new Date().toISOString();
+    var mudou = false;
     Object.keys(data || {}).forEach(function (k) {
       var v = data[k];
+      if (k === 'excluido') {
+        if (v === true) { out.excluido = true; out.excluidoEm = agora; out.excluidoPor = 'Demonstração'; }
+        else { delete out.excluido; delete out.excluidoEm; delete out.excluidoPor; delete out.chegouDepois; }
+        return;
+      }
+      if (MED_CONTROLE.indexOf(k) >= 0) return;
       if (v === null || v === undefined) { delete out[k]; return; }
       if (k.indexOf('i_') === 0 && typeof v === 'object' && !Array.isArray(v)) {
-        var novo = Object.assign({}, out[k] && typeof out[k] === 'object' ? out[k] : {});
-        Object.keys(v).forEach(function (f) { if (v[f] === null || v[f] === undefined) delete novo[f]; else novo[f] = v[f]; });
+        var velho = out[k] && typeof out[k] === 'object' ? out[k] : {};
+        var novo = Object.assign({}, velho);
+        var tipo = v.t || velho.t;
+        Object.keys(v).forEach(function (f) {
+          if (MED_CONTROLE.indexOf(f) >= 0) return;
+          if (v[f] === null || v[f] === undefined) delete novo[f]; else novo[f] = v[f];
+          // compara valor, não presença: gravar o mesmo valor não é mudança
+          if (JSON.stringify(velho[f]) !== JSON.stringify(novo[f]) && tipo !== 'foto' && tipo !== 'nota') mudou = true;
+        });
         // tipo, de e ate não trazem medida: não tiram o apagado (como no servidor, M4b ponto 20)
-        var mandou = Object.keys(v).some(function (f) { return f !== 'apagado' && f !== 't' && f !== 'rot' && f !== 'tipo' && f !== 'de' && f !== 'ate' && v[f] !== null && v[f] !== undefined && v[f] !== false; });
+        var mandou = Object.keys(v).some(function (f) { return MED_CONTROLE.indexOf(f) < 0 && f !== 'apagado' && f !== 't' && f !== 'rot' && f !== 'tipo' && f !== 'de' && f !== 'ate' && v[f] !== null && v[f] !== undefined && v[f] !== false; });
         if (v.apagado === undefined && mandou) delete novo.apagado;
+        // resolvido: a pessoa escolheu o valor; a linha de antes desses campos sai (lista vazia some)
+        if (Array.isArray(v.resolvido) && Array.isArray(novo.antes)) {
+          novo.antes = novo.antes.filter(function (l) { return v.resolvido.indexOf(l.campo) < 0; });
+          if (!novo.antes.length) delete novo.antes;
+        }
+        novo.rev = (velho.rev || 0) + 1;
         out[k] = novo; return;
       }
       if (k === 'acabamento' && typeof v === 'object' && !Array.isArray(v)) { out[k] = Object.assign({}, out[k] || {}, v); return; }
       out[k] = v;
     });
+    ['forma', 'paredes', 'acabamento'].forEach(function (k) { if (JSON.stringify(antes[k]) !== JSON.stringify(out[k])) mudou = true; });
+    if (antes.estado === 'conferida' && mudou) {
+      out.estado = 'nao_conferida';
+      out.conferencia = null;
+      out.historico = historicoComLinha(out, { em: agora, por: 'Demonstração', o: 'voltou', motivo: 'Medida' });
+    }
     return out;
   }
+  function historicoComLinha(doc, linha) { return (Array.isArray(doc.historico) ? doc.historico : []).concat([linha]).slice(-20); }
   function escrever(op, c, id, data) {
     if (op === 'delete') delete cache[c][id];
+    else if (c === 'medicoes') {
+      var anterior = cache[c][id];
+      var doc = juntaMed(op === 'set' ? {} : anterior, data);
+      doc.v = op === 'set' ? 1 : ((anterior && anterior.v) || 0) + 1; // a versão sobe a cada gravação
+      cache[c][id] = doc;
+    }
     else if (op === 'set') cache[c][id] = regras({}, data);
-    else if (c === 'medicoes') cache[c][id] = juntaMed(cache[c][id], data);
     else cache[c][id] = Object.assign({}, cache[c][id] || {}, regras(cache[c][id], data));
     guarda(); notificar([c]);
     return Promise.resolve();
@@ -711,9 +756,28 @@
     return resp(200, ok);
   }
 
+  // rotas de medição (contrato M5, R2): as respostas de servidor/server.js; a demonstração não tem login, então não confere quem faz
+  function medicaoDemo(acao, obj) {
+    var id = String(obj.id || ''), doc = cache.medicoes[id], agora = new Date().toISOString(), por = 'Demonstração';
+    if (!doc || (doc.excluido === true && acao !== 'apagar')) return resp(404, { erro: 'nao_encontrado', mensagem: 'Cômodo não encontrado.' });
+    if (obj.v !== doc.v) return resp(409, { erro: 'versao', mensagem: 'A ficha mudou. Confira de novo.' });
+    if (acao === 'apagar') { escrever('delete', 'medicoes', id); return resp(200, { ok: true, id: id }); }
+    if (acao === 'conferir') {
+      var temAltura = Object.keys(doc).some(function (k) { return k.indexOf('i_') === 0 && doc[k] && doc[k].t === 'altura' && doc[k].apagado !== true; });
+      if (!temAltura) return resp(422, { erro: 'incompleta', mensagem: 'Falta medir: pelo menos uma altura.' });
+      var ressalvas = Array.isArray(obj.ressalvas) ? obj.ressalvas : [];
+      escrever('update', 'medicoes', id, { estado: 'conferida', conferencia: { em: agora, por: por, ressalvas: ressalvas }, historico: historicoComLinha(doc, { em: agora, por: por, o: 'conferiu', motivo: '' }) });
+      return resp(200, { ok: true, id: id, estado: 'conferida', medicao: clone(cache.medicoes[id]) });
+    }
+    var motivo = String(obj.motivo || '').trim();
+    if (!motivo) return resp(422, { erro: 'motivo', mensagem: 'Diga o motivo para desfazer a conferência.' });
+    escrever('update', 'medicoes', id, { estado: 'nao_conferida', conferencia: null, historico: historicoComLinha(doc, { em: agora, por: por, o: 'desfez', motivo: motivo }) });
+    return resp(200, { ok: true, id: id, estado: 'nao_conferida', medicao: clone(cache.medicoes[id]) });
+  }
   function api(m, caminho, obj) {
     obj = obj || {};
     if (caminho === '/api/custo/fechar') return custoFechaDemo(obj);
+    if (caminho === '/api/medicao/conferir' || caminho === '/api/medicao/desfazer' || caminho === '/api/medicao/apagar') return medicaoDemo(caminho.slice('/api/medicao/'.length), obj);
     if (caminho.indexOf('/api/aceite/') === 0) return aceiteDemo(m, caminho, obj);
     if (caminho === '/api/cobranca/emitir') {
       var p = cache.projetos[obj.projetoId], par = parcela(obj.projetoId, obj.indice);
