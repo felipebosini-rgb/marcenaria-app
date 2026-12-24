@@ -1163,7 +1163,7 @@ function openModal(html){
   if(f&&!(window.matchMedia&&matchMedia('(pointer:coarse)').matches))f.focus();
   S.modalFoto=modalCampos();
 }
-function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;avFecha();if($('#folha-lista'))listaFolhaSai();lockScroll()}
+function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;S.medConf=null;avFecha();if($('#folha-lista'))listaFolhaSai();lockScroll()}
 // valores dos campos da janela aberta: a recarga por versão nova (web/shim.js) não joga fora formulário com alteração
 function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
 window.klAlteracaoPendente=function(){if(S.med)return true;if((S.medFotosPreparo||0)>0)return true;if(aceitePedidoMontado())return true;var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
@@ -1521,7 +1521,7 @@ async function act(a,el,e){
     case 'med-novo':medNovo();break;
     case 'med-mais':{var mk=el.dataset.chave;if(S.med&&!medSemCopia()){S.med.mais[mk]=!medMaisAberto(mk);medEstrutura(true)}break}
     case 'med-certo':{var ck=el.dataset.chave;if(S.med&&el.dataset.v!==undefined)S.med.certo[ck]=Number(el.dataset.v);var bx=el.closest('.med-aviso');if(bx&&bx.parentNode)bx.parentNode.removeChild(bx);break}
-    case 'med-conferir':medAbreConferir();break;
+    case 'med-conferir':medAbreConferir();break;case 'med-desfazer':medAbreDesfazer();break;
     case 'med-contas':{var sc=document.getElementById('med-sec-contas');if(sc&&sc.scrollIntoView)sc.scrollIntoView({block:'start'});var h3=sc&&sc.querySelector('h3');if(h3&&h3.focus)h3.focus({preventScroll:true});break}
     case 'med-parede-mais':medNovaParede();break;
     case 'med-altura-mais':medNovaLinha('altura');break;
@@ -1732,7 +1732,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario,'ac-wa':subWaUsuario,'med-comodo':subMedComodo,'med-conferir':subMedConferir})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario,'ac-wa':subWaUsuario,'med-comodo':subMedComodo,'med-conferir':subMedConferir,'med-desfazer':subMedDesfazer})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -7167,8 +7167,35 @@ function medEstrutura(forca){
   medContasAtualiza();
 }
 // chegou dado novo: atualiza só os campos parados, a faixa e o selo; estrutura diferente é refeita logo depois, sem mexer no campo em foco
+// a janela de conferir ou desfazer acompanha a ficha que chega (contrato M5, E2b, ponto 8): fecha quando a ficha já está no outro estado ou o cômodo sumiu; refaz só o que mudou
+function medConfRele(){
+  var cf=S.medConf;if(!cf)return;
+  if(cf.resposta){closeModal();return}
+  var c=medComodo(cf.cid);
+  if(!c||c.excluido){closeModal();return}
+  if(cf.enviando)return;
+  if(cf.tipo==='desfazer'){
+    if(c.estado!=='conferida'){toast('A ficha já está não conferida.');closeModal();return}
+    if(c.v!==cf.v){cf.v=c.v;cf.msg='A ficha mudou enquanto a janela estava aberta. Confira de novo.';medGuardaTextos();openModal(medConfModalHTML())}
+    return;
+  }
+  if(c.estado==='conferida'){
+    var cf2=c.conferencia;
+    toast(cf.tentou||!cf2?'Medição conferida.':'Conferida por '+(cf2.por||'—')+' em '+custoQuandoTxt(cf2.em)+'.');
+    closeModal();return;
+  }
+  var sig=medSigConf(c);
+  if(c.v===cf.v&&sig===cf.sig)return;
+  var fal=!!medFaltas(c),era=cf.falta;
+  medGuardaTextos();
+  cf.v=c.v;cf.sig=sig;cf.falta=fal;cf.exigidos=medExigidos(c);
+  cf.msg='A ficha mudou enquanto a janela estava aberta. Confira os avisos de novo.';
+  if(fal||era){openModal(medConfModalHTML());return}
+  medConfListaAtualiza();
+}
 function medRele(){
   var m=S.med;if(!m)return;
+  medConfRele();
   if(S.lida.projetos&&!projById(m.projetoId)){medFecha();toast('Este projeto foi excluído.');return}
   if(m.comodoId){
     var c=medComodo(m.comodoId);
@@ -7655,18 +7682,18 @@ function medContasAtualiza(){
   if(tx&&tx.textContent!==txt)tx.textContent=txt;
   if(viva&&viva.textContent!==txt)viva.textContent=txt;
   if(bt){var vis=n?'visible':'hidden';if(bt.style.visibility!==vis)bt.style.visibility=vis}
-  var sec=document.getElementById('med-conferir');if(sec)medSetHTML(sec,medConferirHTML(c));
+  var sec=document.getElementById('med-conferir');if(sec){var ab=!!(sec.querySelector('details')&&sec.querySelector('details').open);medSetHTML(sec,medConferirHTML(c));var dt=sec.querySelector('details');if(dt&&ab)dt.open=true}
 }
 // com toque em curso, a conta espera o toque acabar (medSolta); fora dele, muda na hora
 function medContasSe(){if(!medToque)medContasAtualiza()}
 // ---------- conferência da medição (contrato M5, E2a: pontos 1 a 7) ----------
 // selo e frase de quem conferiu; sem histórico, "Ninguém conferiu ainda."
 function medSeloDet(c){
-  var h=Array.isArray(c.historico)?c.historico:[],ult=h.length?h[h.length-1]:null,mot=function(x){return x&&x.motivo?': '+x.motivo:''};
+  var h=Array.isArray(c.historico)?c.historico:[],ult=h.length?h[h.length-1]:null,mot=medMotivoTxt;
   if(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',c.id))return 'Há medidas deste aparelho esperando subir.';
   if(c.estado==='conferida'&&c.conferencia)return 'Conferida por '+(c.conferencia.por||'—')+' em '+custoQuandoTxt(c.conferencia.em)+'.';
-  if(ult&&ult.o==='voltou')return 'Voltou para não conferida em '+custoQuandoTxt(ult.em)+mot(ult)+'.';
-  if(ult&&ult.o==='desfez')return 'A conferência foi desfeita por '+(ult.por||'—')+' em '+custoQuandoTxt(ult.em)+mot(ult)+'.';
+  if(ult&&ult.o==='voltou')return 'Voltou para não conferida em '+custoQuandoTxt(ult.em)+mot(ult);
+  if(ult&&ult.o==='desfez')return 'A conferência foi desfeita por '+(ult.por||'—')+' em '+custoQuandoTxt(ult.em)+mot(ult);
   return 'Ninguém conferiu ainda.';
 }
 // o que impede conferir agora, na ordem do contrato; '' quando pode
@@ -7703,30 +7730,74 @@ function medExigidos(c){
   return out;
 }
 // seção "Medição conferida" da ficha: selo, quem conferiu, ressalvas e o botão (sem desfazer: E2b)
+// frase do motivo: ": texto." (o ponto não se repete quando o motivo já termina com ponto)
+function medMotivoTxt(x){var t=x&&x.motivo?String(x.motivo).trim():'';if(t&&x.o==='voltou'&&x.por&&!/\bmudou\b/.test(t))t=x.por+' mudou '+t;return t?': '+(/[.!?]$/.test(t)?t:t+'.'):'.'}
+// uma linha do histórico da ficha (contrato M5, E2b, ponto 1)
+function medLinhaHist(x){
+  var q=x&&x.por?x.por:'—',t=custoQuandoTxt(x.em);
+  if(x.o==='conferiu')return 'Conferida por '+q+' em '+t+'.';
+  if(x.o==='voltou')return 'Voltou para não conferida em '+t+medMotivoTxt(x);
+  if(x.o==='desfez')return 'Desfeita por '+q+' em '+t+medMotivoTxt(x);
+  return t+'.';
+}
+// seção "Medição conferida": selo, quem conferiu, ressalvas, o botão (conferir ou desfazer) e o histórico (contrato M5, E2a e E2b)
 function medConferirHTML(c){
   var sl=medSelo(c),rs=c.conferencia&&Array.isArray(c.conferencia.ressalvas)?c.conferencia.ressalvas:[],h='<p><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span> <span class="small">'+esc(medSeloDet(c))+'</span></p>';
   rs.forEach(function(r){h+='<p class="small">Ressalva: '+esc(r&&r.texto?r.texto:'')+'</p>'});
-  if(S.canWrite&&S.med&&c.estado!=='conferida'){
+  if(S.canWrite&&S.med){
     var motivo=medNaoPode(c);
-    h+='<button class="btn primary" type="button" data-action="med-conferir"'+(motivo?' disabled':'')+'>Marcar como conferida</button>';
+    if(c.estado!=='conferida')h+='<button class="btn primary" type="button" data-action="med-conferir"'+(motivo?' disabled':'')+'>Marcar como conferida</button>';
+    else h+='<button class="btn" type="button" data-action="med-desfazer"'+(motivo?' disabled':'')+'>Desfazer a conferência</button>';
     if(motivo)h+='<p class="small muted">'+esc(motivo)+'</p>';
   }
+  var hist=Array.isArray(c.historico)?c.historico.slice().reverse():[];
+  if(hist.length)h+='<details class="med-hist"><summary>Histórico ('+hist.length+')</summary>'+hist.map(function(x){return '<p class="small">'+esc(medLinhaHist(x))+'</p>'}).join('')+'</details>';
   return h;
 }
-// conteúdo da janela "Marcar como conferida" (contrato M5, E2a, ponto 5)
+// conteúdo da janela: "Marcar como conferida" (conferir) ou "Desfazer a conferência" (desfazer); as caixas têm id e medConfListaAtualiza refaz só o que mudou (contrato M5, E2a e E2b)
+// dica da janela: o que fazer com os avisos que pedem ressalva
+function medConfDica(cf){
+  if(!cf.exigidos.length)return '';
+  var conf=cf.exigidos.some(function(x){return x.conta.indexOf('conflito:')===0});
+  return conf?'Volte à ficha e escolha o valor, ou escreva a ressalva.':'Escreva a ressalva, com pelo menos 10 letras.';
+}
+// o que a janela pede: se mudar, a lista de avisos ou a falta mudou
+function medSigConf(c){return JSON.stringify(medExigidos(c))+'|'+medFaltas(c)}
+// guarda o que a pessoa já escreveu nas caixas, antes de a janela mudar
+function medGuardaTextos(){
+  var cf=S.medConf;if(!cf)return;
+  Array.prototype.forEach.call(document.querySelectorAll('#med-conf-form textarea'),function(t){var k=t.dataset.conta||(t.name==='motivo'?'motivo':'');if(k)cf.textos[k]=t.value});
+}
 function medConfModalHTML(){
   var cf=S.medConf,c=medComodo(cf.cid),nome=c?c.nome:'Cômodo',fal=c?medFaltas(c):'';
+  var msg='<div id="med-conf-msg" class="med-erro" role="alert"'+(cf.msg?'':' style="display:none"')+'>'+esc(cf.msg||'')+'</div>';
+  if(cf.tipo==='desfazer')return '<form data-form="med-desfazer" data-id="'+esc(cf.cid)+'" id="med-conf-form" novalidate><h2>Desfazer a conferência: '+esc(nome)+'</h2><p class="lead">A medição volta para não conferida. O motivo fica no histórico.</p>'+msg+'<label class="med-ressalva"><span>Por que desfazer?</span><textarea name="motivo" maxlength="200" rows="3">'+esc(cf.textos.motivo||'')+'</textarea></label><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">Desfazer a conferência</button></div></form>';
   if(fal)return '<h2>Marcar como conferida: '+esc(nome)+'</h2><p class="lead">'+esc(fal)+'</p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div>';
-  var h='<form data-form="med-conferir" data-id="'+esc(cf.cid)+'" id="med-conf-form" novalidate><h2>Marcar como conferida: '+esc(nome)+'</h2><p class="lead">Confira no local, com as paredes acabadas. O seu nome fica registrado.</p>';
-  if(cf.msg)h+='<div class="med-erro" role="alert">'+esc(cf.msg)+'</div>';
-  var conf=false;
-  cf.exigidos.forEach(function(x){
-    if(x.conta.indexOf('conflito:')===0)conf=true;
-    h+='<label class="med-ressalva"><span>'+esc(x.texto)+'</span><textarea data-conta="'+esc(x.conta)+'" maxlength="500" rows="3">'+esc(cf.textos[x.conta]||'')+'</textarea></label>';
-  });
-  if(cf.exigidos.length)h+='<p class="small muted">'+(conf?'Volte à ficha e escolha o valor, ou escreva a ressalva.':'Escreva a ressalva, com pelo menos 10 letras.')+'</p>';
-  h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(cf.exigidos.length?'Conferir com ressalva':'Conferir')+'</button></div></form>';
+  var h='<form data-form="med-conferir" data-id="'+esc(cf.cid)+'" id="med-conf-form" novalidate><h2>Marcar como conferida: '+esc(nome)+'</h2><p class="lead">Confira no local, com as paredes acabadas. O seu nome fica registrado.</p>'+msg+'<div id="med-conf-contas">';
+  cf.exigidos.forEach(function(x){h+='<label class="med-ressalva"><span>'+esc(x.texto)+'</span><textarea data-conta="'+esc(x.conta)+'" maxlength="500" rows="3">'+esc(cf.textos[x.conta]||'')+'</textarea></label>'});
+  h+='</div><p class="small muted" id="med-conf-dica"'+(cf.exigidos.length?'':' style="display:none"')+'>'+esc(medConfDica(cf))+'</p><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit" id="med-conf-ok">'+(cf.exigidos.length?'Conferir com ressalva':'Conferir')+'</button></div></form>';
   return h;
+}
+// atualiza a janela sem recriar as caixas que continuam: a caixa em foco é o mesmo nó (contrato M5, E2b, ponto 8)
+function medConfListaAtualiza(){
+  var cf=S.medConf,box=document.getElementById('med-conf-contas');if(!cf||!box)return;
+  var want={};cf.exigidos.forEach(function(x){want[x.conta]=x.texto});
+  Array.prototype.slice.call(box.querySelectorAll('label')).forEach(function(lab){
+    var t=lab.querySelector('textarea'),k=t?t.dataset.conta:'';
+    if(!(k in want))box.removeChild(lab);
+    else{var sp=lab.querySelector('span');if(sp.textContent!==want[k])sp.textContent=want[k]}
+  });
+  cf.exigidos.forEach(function(x){
+    var ja=Array.prototype.some.call(box.querySelectorAll('textarea'),function(t){return t.dataset.conta===x.conta});
+    if(ja)return;
+    var lab=document.createElement('label');lab.className='med-ressalva';
+    var sp=document.createElement('span');sp.textContent=x.texto;
+    var ta=document.createElement('textarea');ta.setAttribute('data-conta',x.conta);ta.setAttribute('maxlength','500');ta.setAttribute('rows','3');ta.value=cf.textos[x.conta]||'';
+    lab.appendChild(sp);lab.appendChild(ta);box.appendChild(lab);
+  });
+  var msg=document.getElementById('med-conf-msg');if(msg){msg.textContent=cf.msg||'';msg.style.display=cf.msg?'':'none'}
+  var d=document.getElementById('med-conf-dica');if(d){d.textContent=medConfDica(cf);d.style.display=cf.exigidos.length?'':'none'}
+  var ok=document.getElementById('med-conf-ok');if(ok)ok.textContent=cf.exigidos.length?'Conferir com ressalva':'Conferir';
 }
 // abre a janela: só se pode conferir agora; a chave nasce com a janela
 function medAbreConferir(){
@@ -7734,8 +7805,27 @@ function medAbreConferir(){
   if(!c||!S.canWrite)return;
   var motivo=medNaoPode(c);
   if(motivo){toast(motivo);return}
-  S.medConf={cid:c.id,v:c.v,chave:KlNet.novaChave(),textos:{},msg:'',exigidos:medExigidos(c)};
+  S.medConf={cid:c.id,v:c.v,chave:KlNet.novaChave(),textos:{},msg:'',exigidos:medExigidos(c),tipo:'conferir',sig:medSigConf(c),falta:!!medFaltas(c),tentou:false,resposta:false,enviando:false};
   openModal(medConfModalHTML());
+}
+// abre a janela "Desfazer a conferência": o motivo vai para o histórico (contrato M5, E2b, ponto 9)
+function medAbreDesfazer(){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!c||!S.canWrite)return;
+  var motivo=medNaoPode(c);
+  if(motivo){toast(motivo);return}
+  S.medConf={cid:c.id,v:c.v,chave:KlNet.novaChave(),textos:{},msg:'',exigidos:[],tipo:'desfazer',sig:'',falta:false,tentou:false,resposta:false,enviando:false};
+  openModal(medConfModalHTML());
+}
+// envio da janela de desfazer (form data-form="med-desfazer"): a mesma tabela de respostas da conferência
+async function subMedDesfazer(f){
+  var cf=S.medConf;if(!cf||!f.isConnected)return false;
+  var t=f.querySelector('textarea[name="motivo"]'),motivo=t?t.value.trim():'';
+  cf.textos.motivo=t?t.value:'';
+  cf.msg='';cf.tentou=true;cf.enviando=true;
+  var r=null;
+  try{r=await KlNet.api('POST','/api/medicao/desfazer',{chave:cf.chave,id:cf.cid,v:cf.v,motivo:motivo})}catch(e){r=null}finally{cf.enviando=false}
+  return medRespostaConferir(cf,f,r);
 }
 function medGuardaDoc(doc){if(doc&&doc.id)S.medicoes=(S.medicoes||[]).map(function(x){return x&&x.id===doc.id?doc:x})}
 // envio da janela (form data-form="med-conferir"): só devolve true, e a janela fecha, quando a conferência valeu ou o cômodo sumiu
@@ -7754,11 +7844,13 @@ async function subMedConferir(f){
   if(!window.KlNet||typeof KlNet.api!=='function'){toast('Recurso indisponível nesta tela.',true);return false}
   cf.msg='';
   var r=null;
-  try{r=await KlNet.api('POST','/api/medicao/conferir',{chave:cf.chave,id:cf.cid,v:cf.v,ressalvas:ress})}catch(e){r=null}
+  cf.tentou=true;cf.enviando=true;
+  try{r=await KlNet.api('POST','/api/medicao/conferir',{chave:cf.chave,id:cf.cid,v:cf.v,ressalvas:ress})}catch(e){r=null}finally{cf.enviando=false}
   return medRespostaConferir(cf,f,r);
 }
 // a resposta de /api/medicao/conferir (contrato M5, E2a, ponto 7): 200 fecha; o resto fica aberto; rede ou 500 guardam a mesma chave
 function medRespostaConferir(cf,f,r){
+  if(r)cf.tentou=false;
   var st=r?r.status:0,j=r&&r.json,mens=j&&j.mensagem?String(j.mensagem):'',ag=function(){if(window.KlNet&&KlNet.agora)KlNet.agora()};
   if(!r||st>=500){toast('Não consegui falar com o servidor. Tente de novo.',true);return false}
   if(st===401){toast('Sua sessão terminou. Entre de novo.',true);return false}
@@ -7766,9 +7858,11 @@ function medRespostaConferir(cf,f,r){
   if(st===200&&j&&j.medicao){
     medGuardaDoc(j.medicao);
     var rs=j.medicao.conferencia&&Array.isArray(j.medicao.conferencia.ressalvas)?j.medicao.conferencia.ressalvas:[];
-    toast(rs.length?'Medição conferida com ressalva.':'Medição conferida.');
+    cf.resposta=true;
+    toast(cf.tipo==='desfazer'?'Conferência desfeita.':j.medicao.estado!=='conferida'?'A ficha mudou depois da conferência. Confira de novo.':rs.length?'Medição conferida com ressalva.':'Medição conferida.');
     ag();medRele();
-    return !!f.isConnected;
+    if(f.isConnected)closeModal();
+    return false;
   }
   if(st===404||(st===409&&j&&j.erro==='nao_conferida')){toast(mens||'Não foi possível conferir. Tente de novo.',true);ag();return !!f.isConnected}
   // 409 de versão, 422 e qualquer outra resposta: fica aberta, com chave nova
@@ -7780,6 +7874,8 @@ function medRespostaConferir(cf,f,r){
   else cf.msg=mens||'Não foi possível conferir. Tente de novo.';
   cf.chave=KlNet.novaChave();ag();
   if(!f.isConnected)return false;
+  // 409 e 422: a lista muda sem recriar as caixas que continuam (contrato M5, E2b, ponto 3)
+  if(cf.tipo!=='desfazer'&&document.getElementById('med-conf-contas')){medConfListaAtualiza();return false}
   openModal(medConfModalHTML());
   return false;
 }

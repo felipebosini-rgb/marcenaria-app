@@ -415,6 +415,201 @@ async function conferePorRota(cid, ressalvas) {
       const d = await A.doc(cid, (x) => temComp(x, 3250) && x.estado === 'nao_conferida');
       A.ok('K3 Voltar: comp 3250 e a ficha volta a não conferida', !!d, JSON.stringify(d && { estado: d.estado, comp: d.i_parede_c }));
     });
+    // ---------- E2b: desfazer, histórico e a janela que acompanha a ficha (contrato M5, E2b; V3, V5, V6 a V10, V13, V16, V17) ----------
+    const enviaConf = (p) => p.click('#med-conf-ok', { timeout: 15000 });
+    const preenche = async (p, txt) => { for (const t of await p.$$('#med-conf-form textarea[data-conta]')) await t.fill(txt); };
+    const pedidosConferir = () => A.M.ctl.rotas.filter((r) => r.indexOf('POST /api/medicao/conferir') === 0).length;
+    const historicoDe = async (cid) => ((await A.lerDoc(A.M.PSERV, A.M.cookie, cid)).historico || []).map((h) => h.o);
+    const msgDaJanela = (p) => p.evaluate(() => (document.getElementById('med-conf-msg') || {}).textContent || '');
+    const faltaJanela = async (nome, opcoes, itens) => {
+      const cid = await A.semeiaComodo(nome, A.projetoDaVez(), opcoes, itens);
+      const doc = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+      const r = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/conferir', { chave: A.chaveOp(), id: cid, v: doc.v, ressalvas: [] }, { cookie: A.M.cookie });
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, nome);
+      await p.click('#med-conferir [data-action="med-conferir"]', { timeout: 15000 });
+      await p.waitForSelector('#modal h2', { timeout: 15000 });
+      return { r, janela: await p.evaluate(() => (document.getElementById('modal') || {}).textContent || '') };
+    };
+
+    await A.bloco('V3 três campos: 9 letras não envia; com 10 confere e o servidor guarda as três ressalvas', async () => {
+      const cid = await A.semeiaComodo('Cozinha V3', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 }, i_parede_a: { t: 'parede', rot: 'A', comp: 3790 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4400 }, i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, altura: 1000 } }));
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V3');
+      await abreConferir(p);
+      const n = (await textosDaJanela(p)).length;
+      const antes = pedidosConferir();
+      await preenche(p, 'abcdefghi');
+      await enviaConf(p);
+      await p.waitForTimeout(800);
+      A.ok('V3 a janela tem três campos e 9 letras não envia', n === 3 && pedidosConferir() === antes && !!(await p.$('#med-conf-form')), JSON.stringify({ n, pedidos: pedidosConferir() - antes }));
+      await preenche(p, 'abcdefghij');
+      await enviaConf(p);
+      const d = await A.doc(cid, (x) => x.estado === 'conferida');
+      A.ok('V3 com 10 letras o servidor guarda as três ressalvas', !!d && (d.conferencia.ressalvas || []).length === 3, JSON.stringify(d && d.conferencia));
+    });
+    await A.bloco('V5 quatro paredes sem B e D: a janela mostra a falta que o servidor responde (422)', async () => {
+      const r = await faltaJanela('Cozinha V5b', {}, { i_altu0001: { t: 'altura', comp: 2600 }, i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_c: { t: 'parede', rot: 'C', comp: 2600 } });
+      const m = r.r.j && r.r.j.mensagem;
+      A.ok('V5 quatro paredes: o servidor responde 422 com "as paredes B, D"', r.r.s === 422 && m === 'Falta medir: as paredes B, D.', JSON.stringify({ s: r.r.s, m }));
+      A.ok('V5 quatro paredes: a janela mostra a mesma falta', r.janela.indexOf(m) >= 0, r.janela.slice(0, 200));
+    });
+    await A.bloco('V5 croqui sem altura: a janela mostra a mesma falta que o servidor responde', async () => {
+      const r = await faltaJanela('Cozinha V5c', { paredes: 'croqui' }, {});
+      const m = r.r.j && r.r.j.mensagem;
+      A.ok('V5 croqui: 422 com "pelo menos uma altura"', r.r.s === 422 && m === 'Falta medir: pelo menos uma altura.', JSON.stringify({ s: r.r.s, m }));
+      A.ok('V5 croqui: a janela mostra a mesma falta', r.janela.indexOf(m) >= 0, r.janela.slice(0, 200));
+    });
+    await A.bloco('V5 outra forma sem parede: a janela mostra a mesma falta que o servidor responde', async () => {
+      const r = await faltaJanela('Cozinha V5d', { forma: 'outra' }, {});
+      const m = r.r.j && r.r.j.mensagem;
+      A.ok('V5 outra forma: 422 com altura e parede', r.r.s === 422 && m === 'Falta medir: pelo menos uma altura; pelo menos uma parede.', JSON.stringify({ s: r.r.s, m }));
+      A.ok('V5 outra forma: a janela mostra a mesma falta', r.janela.indexOf(m) >= 0, r.janela.slice(0, 200));
+    });
+    await A.bloco('V6 colega muda uma parede com a janela aberta: aparece a mensagem, a caixa em foco é a mesma e o texto fica', async () => {
+      const cid = await A.semeiaComodo('Cozinha V6', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, ITENS_SEM_DIAG());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V6');
+      await abreConferir(p);
+      await preenche(p, 'Medi com trena e confirmei');
+      await p.evaluate(() => { window.__caixa = document.querySelector('#med-conf-form textarea'); window.__caixa.focus(); });
+      await A.escreveSemVer(cid, 'i_parede_a', { comp: 3600 }, A.M.cookieBeto);
+      const msg = await A.espera(async () => (await msgDaJanela(p)).indexOf('A ficha mudou enquanto a janela estava aberta') >= 0, 15000);
+      const mesma = await p.evaluate(() => document.querySelector('#med-conf-form textarea') === window.__caixa);
+      const texto = await p.evaluate(() => (document.querySelector('#med-conf-form textarea') || {}).value || '');
+      A.ok('V6 mensagem, mesmo nó na caixa em foco e texto mantido', msg && mesma && texto.indexOf('Medi com trena') === 0, JSON.stringify({ msg, mesma, texto: texto.slice(0, 30) }));
+      await preenche(p, 'Confirmei de novo com o cliente');
+      await enviaConf(p);
+      const d = await A.doc(cid, (x) => x.estado === 'conferida');
+      A.ok('V6 conferir de novo passa', !!d, JSON.stringify(d && d.estado));
+    });
+    await A.bloco('V7 o servidor muda antes do conferir: 409 com mensagem e textos mantidos; com a cópia chegando, enviar de novo passa', async () => {
+      const cid = await A.semeiaComodo('Cozinha V7', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, ITENS_SEM_DIAG());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V7');
+      await abreConferir(p);
+      await preenche(p, 'Texto que fica depois do 409');
+      A.M.ctl.segura = /\/api\/changes/;
+      A.M.ctl.antes = { re: /medicao\/conferir/, fn: () => A.escreveSemVer(cid, 'i_parede_a', { comp: 3600 }, A.M.cookieBeto) };
+      try {
+        await enviaConf(p);
+        const m409 = await A.espera(async () => (await msgDaJanela(p)).indexOf('A ficha mudou') >= 0, 15000);
+        const texto = await p.evaluate(() => (document.querySelector('#med-conf-form textarea') || {}).value || '');
+        A.ok('V7 409: a mensagem aparece e o texto continua', m409 && texto.indexOf('Texto que fica') === 0, JSON.stringify({ m409, texto: texto.slice(0, 30) }));
+        A.M.ctl.segura = null;
+        const chegou = await A.espera(async () => (await msgDaJanela(p)).indexOf('enquanto a janela estava aberta') >= 0, 15000);
+        await preenche(p, 'Confirmei com a cópia nova');
+        await enviaConf(p);
+        const d = await A.doc(cid, (x) => x.estado === 'conferida');
+        A.ok('V7 com a cópia chegando, enviar de novo passa', chegou && !!d, JSON.stringify({ chegou, estado: d && d.estado }));
+      } finally { A.M.ctl.segura = null; A.M.ctl.antes = null; }
+    });
+    await A.bloco('V8 a resposta se perde: a janela fica aberta com a mensagem; tocar de novo manda a mesma chave, fecha e há uma linha conferiu', async () => {
+      const cid = await A.semeiaComodo('Cozinha V8', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V8');
+      await abreConferir(p);
+      A.M.ctl.segura = /\/api\/changes/;
+      A.M.ctl.perde = /medicao\/conferir/;
+      try {
+        await enviaConf(p);
+        const falhou = await A.espera(async () => (await p.evaluate(() => document.body.textContent)).indexOf('Não consegui falar com o servidor. Tente de novo.') >= 0, 15000);
+        const aberta = !!(await p.$('#med-conf-form'));
+        await enviaConf(p);
+        const fechou = await A.espera(async () => !(await p.$('#med-conf-form')), 15000);
+        const hist = await historicoDe(cid);
+        A.ok('V8 a resposta se perde: a janela fica aberta com a mensagem', falhou && aberta, JSON.stringify({ falhou, aberta }));
+        A.ok('V8 tocar de novo: a janela fecha e há uma linha conferiu', fechou && hist.filter((o) => o === 'conferiu').length === 1, JSON.stringify({ fechou, hist }));
+      } finally { A.M.ctl.segura = null; A.M.ctl.perde = null; }
+    });
+    await A.bloco('V8 sem segurar a sincronização: a janela fecha sozinha com Medição conferida e há uma linha conferiu', async () => {
+      const cid = await A.semeiaComodo('Cozinha V8b', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V8b');
+      await abreConferir(p);
+      A.M.ctl.perde = /medicao\/conferir/;
+      try {
+        await enviaConf(p);
+        const fechou = await A.espera(async () => !(await p.$('#med-conf-form')), 20000);
+        const hist = await historicoDe(cid);
+        A.ok('V8b a janela fecha sozinha e há uma linha conferiu', fechou && hist.filter((o) => o === 'conferiu').length === 1, JSON.stringify({ fechou, hist }));
+      } finally { A.M.ctl.perde = null; }
+    });
+    await A.bloco('V9 conferida, muda a parede A: a ficha volta sozinha para não conferida, com quem mudou', async () => {
+      const cid = await A.semeiaComodo('Cozinha V9', A.projetoDaVez(), {}, ITENS_COZINHA());
+      await conferePorRota(cid, []);
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V9');
+      await A.escreveSemVer(cid, 'i_parede_a', { comp: 3600 }, A.M.cookieBeto);
+      const d = await A.doc(cid, (x) => x.estado === 'nao_conferida');
+      const ult = d && Array.isArray(d.historico) && d.historico.length ? d.historico[d.historico.length - 1] : null;
+      A.ok('V9 o servidor volta para não conferida com a linha voltou', !!d && !!ult && ult.o === 'voltou', JSON.stringify({ ult }));
+      const tela = await A.espera(async () => (await textoDaSecao(p)).indexOf('Voltou para não conferida') >= 0, 15000);
+      A.ok('V9 a tela mostra a volta e quem mudou', tela && (await textoDaSecao(p)).indexOf('Beto') >= 0, (await textoDaSecao(p)).slice(0, 200));
+    });
+    await A.bloco('V10 desfazer: sem motivo o servidor recusa com a mensagem; com motivo, volta para não conferida e fica no histórico', async () => {
+      const cid = await A.semeiaComodo('Cozinha V10', A.projetoDaVez(), {}, ITENS_COZINHA());
+      await conferePorRota(cid, []);
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V10');
+      await p.click('#med-conferir [data-action="med-desfazer"]', { timeout: 15000 });
+      await p.waitForSelector('#med-conf-form[data-form="med-desfazer"]', { timeout: 15000 });
+      await p.click('#med-conf-form button[type="submit"]');
+      const msg = await A.espera(async () => (await msgDaJanela(p)).indexOf('Diga o motivo para desfazer a conferência.') >= 0, 15000);
+      const aberta = !!(await p.$('#med-conf-form'));
+      await p.fill('#med-conf-form textarea[name="motivo"]', 'Medida da parede A estava errada');
+      await p.click('#med-conf-form button[type="submit"]');
+      const d = await A.doc(cid, (x) => x.estado === 'nao_conferida');
+      const ult = d && Array.isArray(d.historico) && d.historico.length ? d.historico[d.historico.length - 1] : null;
+      A.ok('V10 sem motivo: a janela fica aberta com a mensagem do servidor', msg && aberta, JSON.stringify({ msg, aberta }));
+      A.ok('V10 com motivo: não conferida e a linha desfez com o motivo', !!d && !!ult && ult.o === 'desfez' && ult.motivo === 'Medida da parede A estava errada', JSON.stringify(ult));
+      const tela = await A.espera(async () => (await textoDaSecao(p)).indexOf('A conferência foi desfeita por') >= 0, 15000);
+      A.ok('V10 a tela mostra a conferência desfeita', tela, (await textoDaSecao(p)).slice(0, 200));
+    });
+    await A.bloco('V13 390 px: a janela de conferir com três campos cabe, sem rolagem lateral', async () => {
+      await A.semeiaComodo('Cozinha V13', A.projetoDaVez(), { acabamento: { paredes: 'falta', piso: 'acabado' } }, Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 }, i_parede_a: { t: 'parede', rot: 'A', comp: 3790 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4400 }, i_vaojan01: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, altura: 1000 } }));
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await p.setViewportSize({ width: 390, height: 844 });
+      try {
+        await A.abreComodo(p, 'Cozinha V13');
+        await abreConferir(p);
+        const n = (await textosDaJanela(p)).length;
+        const rol = await p.evaluate(() => { const m = document.getElementById('modal'); return { rolagem: document.documentElement.scrollWidth > window.innerWidth + 1, modal: m ? m.scrollWidth > m.clientWidth + 1 : false }; });
+        A.ok('V13 390 px: a janela tem três campos e sem rolagem lateral', n === 3 && !rol.rolagem && !rol.modal, JSON.stringify({ n, rol }));
+      } finally { await p.setViewportSize({ width: 1280, height: 800 }); }
+    });
+    await A.bloco('V16 Beto confere com a janela de Ana aberta: a janela de Ana fecha e há uma linha conferiu', async () => {
+      const cid = await A.semeiaComodo('Cozinha V16', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V16');
+      await abreConferir(p);
+      const doc = await A.lerDoc(A.M.PSERV, A.M.cookieBeto, cid);
+      const r = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/conferir', { chave: A.chaveOp(), id: cid, v: doc.v, ressalvas: [] }, { cookie: A.M.cookieBeto });
+      const fechou = await A.espera(async () => !(await p.$('#med-conf-form')), 15000);
+      const hist = await historicoDe(cid);
+      A.ok('V16 Beto confere: a janela de Ana fecha sozinha e há uma linha conferiu', r.s === 200 && fechou && hist.filter((o) => o === 'conferiu').length === 1, JSON.stringify({ s: r.s, fechou, hist }));
+    });
+    await A.bloco('V17 403, 401 e 409 nao_conferida: a janela mostra a mensagem da tabela (o servidor é trocado por resposta falsa)', async () => {
+      const cid = await A.semeiaComodo('Cozinha V17', A.projetoDaVez(), {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Cozinha V17');
+      await abreConferir(p);
+      const casos = [
+        { s: 403, corpo: { erro: 'permissao', mensagem: 'Sem permissão para conferir esta medição.' }, texto: 'Sem permissão para conferir esta medição.', aberta: true },
+        { s: 401, corpo: { erro: 'sessao', mensagem: 'Sessão vencida.' }, texto: 'Sua sessão terminou. Entre de novo.', aberta: true },
+        { s: 409, corpo: { erro: 'nao_conferida', mensagem: 'A ficha não está conferida.' }, texto: 'A ficha não está conferida.', aberta: false },
+      ];
+      for (const c of casos) {
+        await p.route('**/api/medicao/conferir', (rota) => rota.fulfill({ status: c.s, contentType: 'application/json', body: JSON.stringify(c.corpo) }));
+        try {
+          await enviaConf(p);
+          const viu = await A.espera(async () => (await p.evaluate(() => document.body.textContent)).indexOf(c.texto) >= 0, 15000);
+          const aberta = !!(await p.$('#med-conf-form'));
+          A.ok('V17 ' + c.s + ': a tela mostra a mensagem e a janela ' + (c.aberta ? 'fica aberta' : 'fecha'), viu && aberta === c.aberta, JSON.stringify({ viu, aberta }));
+        } finally { await p.unroute('**/api/medicao/conferir'); }
+      }
+    });
+
   } catch (e) {
     A.falhaExecucao(e.message);
   } finally {
