@@ -58,6 +58,11 @@ const mes = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()
   await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p4', data: { clienteId: 'c1', nome: 'Mantém o preço', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 }, precoSalvo: { materialId: 'm1', nome: 'MDF Branco TX', preco: 90, unidade: 'm2', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 180 } } });
   await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p5', data: { clienteId: 'c1', nome: 'Puxador excluído', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'Puxador Inox', origem: 'ocl', tipo: 'ferragem', materialId: 'mx', qtd: 3, base: { pecas: 3 }, precoSalvo: { materialId: 'mx', nome: 'Puxador Inox', preco: 12, unidade: 'un', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 36 } } });
   await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p6', data: { clienteId: 'c1', nome: 'Reimportar CSV', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 }, precoSalvo: { materialId: 'm1', nome: 'MDF Branco TX', preco: 90, unidade: 'm2', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 180 } } });
+  // p7: troca do orçamento (o MDF de 2 m² a R$ 100, com o CSV do teste de troca); p8: só item à mão, sem item do CSV
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p7', data: { clienteId: 'c1', nome: 'Troca do orçamento', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 }, precoSalvo: { materialId: 'm1', nome: 'MDF Branco TX', preco: 100, unidade: 'm2', em: '2026-12-01' } }], perda: 0, folga: 0, mult: 2.2, precosEm: '2026-12-01', atualizadoEm: '2026-12-01', total: 200 } } });
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p8', data: { clienteId: 'c1', nome: 'Só item à mão', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'Puxador', origem: 'manual', materialId: null, qtd: 3, precoManual: 40 }], perda: 15, folga: 10, mult: 2.2, total: 120 } } });
+  // p9: projeto antigo (sem a foto dos preços), com o MDF de 2 m² salvo a R$ 90 = R$ 180; hoje a R$ 100 = R$ 200
+  await pedido('POST', '/api/op', { op: 'set', coll: 'projetos', id: 'p9', data: { clienteId: 'c1', nome: 'Antigo com troca', valor: 900, status: 'orcamento', custo: { itens: [{ desc: 'MDF Branco TX', origem: 'ocl', tipo: 'chapa', materialId: 'm1', qtd: 2, base: { area: 2 } }], perda: 0, folga: 0, mult: 2.2, total: 180 } } });
   r = await pedido('POST', '/api/financeiro/config', { precificacao: { margem: 0.2, comissao: 0.05, frete: 0, valorHora: 50 } });
   ok('preparo: valor da hora e margem gravados', r.s === 200 && r.j.precificacao.valorHora === 50, r.t);
 
@@ -183,6 +188,9 @@ const mes = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()
   await abrir('p6');
   await page.setInputFiles('#ocl-in', csv);
   await sleep(800);
+  ok('reimportar: o painel de troca aparece antes de trocar', await page.evaluate(() => !!document.querySelector('#custo-troca')));
+  await page.click('#custo-troca-sim');
+  await sleep(300);
   ok('reimportar: a linha do MDF segue a R$ 90,00 (preço salvo), não a R$ 100,00 de hoje', await page.evaluate(() => {
     const linha = document.querySelector('.custo-t tbody tr');
     return !!linha && /R\$\s?90,00/.test(linha.children[3].textContent) && !/100,00/.test(linha.children[3].textContent);
@@ -192,6 +200,109 @@ const mes = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()
   r = await pedido('GET', '/api/all');
   const g7 = r.j && r.j.cols.projetos.p6.custo;
   ok('reimportar: salvar guarda o preço salvo (R$ 90,00) e o total é a quantidade × R$ 90,00', g7 && g7.itens.length === 1 && g7.itens[0].precoSalvo.preco === 90 && g7.total === Math.round(g7.itens[0].qtd * 90 * 100) / 100, JSON.stringify(g7));
+
+  // troca do orçamento importado (p7): com itens do CSV no custo, o painel aparece e nada muda até Trocar
+  const antesP7 = JSON.stringify((await pedido('GET', '/api/all')).j.cols.projetos.p7);
+  const csv7 = path.join(DADOS, 'troca-p7.csv');
+  fs.writeFileSync(csv7, 'Número;Nome;Quantidade;Comprimento de corte;Largura de corte;Material;Tipo de material\nA-01-01;Lateral;1;2750;1850;MDF Branco TX;Chapa\n');
+  const csv7b = path.join(DADOS, 'troca-p7-b.csv');
+  fs.writeFileSync(csv7b, 'Número;Nome;Quantidade;Comprimento de corte;Largura de corte;Material;Tipo de material\nA-01-01;Lateral;1;1000;1000;MDF Branco TX;Chapa\n');
+  await abrir('p7');
+  const quadroAntes = await page.evaluate(() => document.querySelector('#custo-box').textContent);
+  await page.setInputFiles('#ocl-in', csv7);
+  await sleep(500);
+  ok('troca: com itens do CSV no custo, o painel aparece no lugar da tabela', await page.evaluate(() => {
+    const p = document.querySelector('#custo-troca');
+    return !!p && /Trocar o orçamento importado\?/.test(p.textContent) && /Custo antes/.test(p.textContent) && /200,00/.test(p.textContent) && !document.querySelector('.custo-t');
+  }));
+  ok('troca: o painel mostra antes, depois, as diferenças e a linha do MDF com os números certos', await page.evaluate(() => {
+    const t = (document.querySelector('#custo-troca') || {}).textContent || '';
+    return /Custo antes\s*R\$\s?200,00\s*→\s*depois\s*R\$\s?509,00\s*\(\+R\$\s?309,00\)/.test(t) && /Diferença por quantidade:\s*\+R\$\s?309,00/.test(t) && /Diferença por preço:\s*\+R\$\s?0,00\s*\(os preços guardados foram mantidos\)/.test(t) && /MDF Branco TX:\s*2 m²\s*→\s*5,09 m²,\s*\+R\$\s?309,00/.test(t) && /Mudaram/.test(t) && !/Entraram|Saíram/.test(t) && /Itens à mão e mão de obra não mudam/.test(t);
+  }));
+  ok('troca: 390 px sem rolagem horizontal com o painel aberto (página e .modal)', await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    return document.documentElement.scrollWidth <= window.innerWidth && !!m && m.scrollWidth <= m.clientWidth;
+  }));
+  await page.setInputFiles('#ocl-in', csv7b);
+  await sleep(500);
+  ok('troca: outro CSV substitui o pendente (o painel passa a mostrar o novo, de R$ 100,00)', await page.evaluate(() => {
+    const t = (document.querySelector('#custo-troca') || {}).textContent || '';
+    return /Novo: troca-p7-b\.csv/.test(t) && /depois\s*R\$\s?100,00/.test(t) && !/troca-p7\.csv/.test(t);
+  }));
+  await page.setInputFiles('#ocl-in', csv7);
+  await sleep(500);
+  await page.fill('#cs-perda', '15');
+  await page.dispatchEvent('#cs-perda', 'change');
+  await sleep(300);
+  // com perda de 15%, o custo na tela é R$ 230,00 (2 m²) e o arquivo dá 5,85 m² = R$ 585,00: +R$ 355,00
+  ok('troca: mudar a perda com o painel aberto recalcula o painel (R$ 230,00 → R$ 585,00, +R$ 355,00)', await page.evaluate(() => /Custo antes\s*R\$\s?230,00\s*→\s*depois\s*R\$\s?585,00\s*\(\+R\$\s?355,00\)/.test((document.querySelector('#custo-troca') || {}).textContent || '')));
+  await page.fill('#cs-perda', '0');
+  await page.dispatchEvent('#cs-perda', 'change');
+  await sleep(300);
+  await page.evaluate(() => document.querySelector('#custo-form [data-action="custo-add"]').click());
+  await sleep(200);
+  ok('troca: + Item com a troca pendente não acrescenta item (o painel segue e a tabela não aparece)', await page.evaluate(() => !!document.querySelector('#custo-troca') && !document.querySelector('.custo-t') && /Primeiro escolha: Trocar ou Manter o atual\./.test(document.body.textContent)));
+  // o aviso só conta se for deste clique: o texto do #toast é limpo antes (o "+ Item" acima já mostrou a mesma frase)
+  await page.evaluate(() => { document.querySelector('#toast').textContent = ''; });
+  await page.click('#custo-form button[type=submit]');
+  await sleep(500);
+  r = await pedido('GET', '/api/all');
+  ok('troca: salvar com a troca pendente não grava e avisa', JSON.stringify(r.j.cols.projetos.p7) === antesP7 && await page.evaluate(() => /Primeiro escolha: Trocar ou Manter o atual\./.test(document.querySelector('#toast').textContent) && !!document.querySelector('#custo-troca')));
+  await page.click('#custo-troca-nao');
+  await sleep(300);
+  ok('manter o atual: a tabela volta com o custo de antes (R$ 200,00) e o quadro é o mesmo de antes', await page.evaluate((a) => !document.querySelector('#custo-troca') && !!document.querySelector('.custo-t') && cents(document.querySelector('.custo-res div:nth-child(1) b').textContent) === 20000 && document.querySelector('#custo-box').textContent === a, quadroAntes));
+  await page.setInputFiles('#ocl-in', csv7);
+  await sleep(500);
+  await page.click('#custo-troca-sim');
+  await sleep(300);
+  ok('trocar: a tabela volta sem o painel e o custo muda (é maior que R$ 200,00)', await page.evaluate(() => !document.querySelector('#custo-troca') && !!document.querySelector('.custo-t') && cents(document.querySelector('.custo-res div:nth-child(1) b').textContent) > 20000));
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g8 = r.j && r.j.cols.projetos.p7.custo;
+  ok('salvar depois de trocar: grava o arquivo novo, o MDF de 5,09 m² a R$ 100,00 (total R$ 509,00)', g8 && g8.arquivo && g8.arquivo.nome === 'troca-p7.csv' && g8.total === 509 && g8.itens.length === 1 && g8.itens[0].precoSalvo.preco === 100, JSON.stringify(g8));
+  // projeto sem item do CSV: importa direto, sem painel
+  await abrir('p8');
+  await page.setInputFiles('#ocl-in', csv7);
+  await sleep(500);
+  ok('sem itens do CSV no custo: importa direto, sem painel', await page.evaluate(() => !document.querySelector('#custo-troca') && !!document.querySelector('.custo-t')));
+  ok('sem itens do CSV no custo: o item à mão (Puxador) continua e o total é o do arquivo com perda de 15% mais o item (R$ 705,00)', await page.evaluate(() => [...document.querySelectorAll('.custo-t .cs-desc')].some((i) => i.value === 'Puxador') && cents(document.querySelector('.custo-res div:nth-child(1) b').textContent) === 70500));
+  await page.evaluate(() => document.querySelector('#custo-form [data-action="close-modal"]').click());
+  await sleep(300);
+
+  // preço salvo diferente do cadastro: a troca mantém os R$ 90,00 guardados (o cadastro está a R$ 100,00)
+  await abrir('p4');
+  await page.setInputFiles('#ocl-in', csv7);
+  await sleep(500);
+  ok('troca com preço salvo diferente do cadastro: o MDF segue a R$ 90,00 (antes R$ 180,00, depois R$ 458,10, só por quantidade)', await page.evaluate(() => {
+    const t = (document.querySelector('#custo-troca') || {}).textContent || '';
+    return /Custo antes\s*R\$\s?180,00\s*→\s*depois\s*R\$\s?458,10/.test(t) && /Diferença por preço:\s*\+R\$\s?0,00\s*\(os preços guardados foram mantidos\)/.test(t);
+  }));
+  await page.evaluate(() => document.querySelector('#custo-troca-nao').click());
+  await sleep(300);
+  await page.evaluate(() => document.querySelector('#custo-form [data-action="close-modal"]').click());
+  await sleep(300);
+
+  // projeto antigo (p9, sem a foto dos preços): o painel diz o custo na tela e o salvo; Trocar e salvar grava o total de hoje
+  await abrir('p9');
+  ok('projeto antigo: o aviso mostra o custo salvo (R$ 180,00) e o da tela agora (R$ 200,00)', await page.evaluate(() => {
+    const a = document.querySelector('#custo-precos');
+    return !!a && /Custo salvo/.test(a.textContent) && /180,00/.test(a.textContent) && /Com os preços de hoje, na tela agora:\s*R\$\s?200,00/.test(a.textContent);
+  }));
+  await page.setInputFiles('#ocl-in', csv7);
+  await sleep(500);
+  ok('projeto antigo com troca: o painel mostra o custo na tela (R$ 200,00 → R$ 509,00) e o salvo (R$ 180,00), sem "os preços guardados foram mantidos"', await page.evaluate(() => {
+    const t = (document.querySelector('#custo-troca') || {}).textContent || '';
+    return /Custo na tela, com os preços de hoje:\s*R\$\s?200,00\s*→\s*R\$\s?509,00\s*\(\+R\$\s?309,00\)/.test(t) && /Custo salvo deste projeto:\s*R\$\s?180,00/.test(t) && !/guardados foram mantidos/.test(t);
+  }));
+  await page.click('#custo-troca-sim');
+  await sleep(300);
+  page.once('dialog', (d) => d.accept());
+  await page.click('#custo-form button[type=submit]');
+  await sleep(800);
+  r = await pedido('GET', '/api/all');
+  const g9 = r.j && r.j.cols.projetos.p9.custo;
+  ok('projeto antigo com troca: salvar confirma a mudança e grava o arquivo novo, com total R$ 509,00', g9 && g9.total === 509 && g9.arquivo && g9.arquivo.nome === 'troca-p7.csv', JSON.stringify(g9));
 
   ok('sem erros de JavaScript na página', erros.length === 0, erros.join(' | '));
   console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.\n' + log.slice(-800) : 'Tela do custo: tudo certo (' + passou + ' testes).');

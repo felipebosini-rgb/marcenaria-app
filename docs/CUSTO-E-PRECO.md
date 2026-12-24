@@ -68,3 +68,20 @@ em centavos pelo maior resto. "Geral" junta a mão de obra, os itens à mão e a
 ambiente é o preço sugerido repartido pelo custo. **A coluna de etiqueta ainda não foi conferida num CSV real do
 OpenCutList**: o leitor aceita os nomes acima e, com várias etiquetas na mesma peça, usa a primeira. "Cozinha" e
 "cozinha" contam como o mesmo ambiente.
+
+## Trocar o orçamento importado
+- Importar um CSV do OpenCutList num projeto que já tem itens dele não troca o orçamento na hora. A tela mostra um painel
+  no lugar da tabela, dos ambientes, do resultado e da composição: o arquivo atual e o novo, o custo antes e depois, a
+  diferença por quantidade e por preço, e o que entrou, saiu ou mudou (de quantidade, ou só de valor). Itens à mão e
+  mão de obra não mudam.
+- **Trocar** aplica o arquivo novo (o custo só é gravado ao salvar). **Manter o atual** não muda nada. Com o painel
+  aberto, não dá para salvar nem adicionar item: a tela avisa e leva até o painel. Outro CSV escolhido substitui o pendente.
+- A matéria-prima escolhida na tela continua, mesmo que tenha saído do cadastro (a foto dela fica no custo). Um item sem
+  matéria-prima continua com o preço digitado à mão. A matéria-prima que continua mantém o preço guardado (ver
+  "Preços salvos"), e a conta por preço usa o preço de antes. A quantidade digitada à mão é descartada pela do arquivo,
+  e o painel diz quantas.
+- Projeto antigo (salvo antes de o custo guardar a foto dos preços): o painel mostra o custo na tela, com os preços de
+  hoje, e o custo salvo. Não fala em preços guardados, porque não há.
+- Projeto sem itens do CSV recebe o orçamento direto, sem painel.
+- A conta fica em `oclItens`, `custoComItens`, `oclGrupos` e `custoComparaImporta`, no bloco testado por
+  `tools/teste-custo.js`; o painel é testado no navegador por `tools/teste-custo-tela.js`.

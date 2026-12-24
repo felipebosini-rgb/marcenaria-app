@@ -369,5 +369,176 @@ ok('preços salvos 11: MDF excluída com precoManual 50 no item: custoSemPreco 0
   assert.deepStrictEqual(Array.from(c.custoCompara(k2), (x) => [x.tipo, x.zerado]), [['excluida', true]]);
 });
 
+// ---- troca do orçamento importado: o que muda antes de trocar (custoComparaImporta não altera o custo) ----
+// novos = os itens do OpenCutList do arquivo novo (mesma forma que oclItens devolve)
+ok('troca 1: MDF de 25,5 m² para 30 m² (perda 15): 6 → 7 chapas, porQtd 318, porPreco 0, diferença 318, 1 em mudaram; c não muda', () => {
+  const c = carregar(cadastro(), Q);
+  const k = projetoBase(); c.custoCalc(k);
+  const antes = copia(k);
+  const novos = projetoBase().itens; novos[0].base = { area: 30, pecas: 20 };
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(r.antes), cent(r.depois), r.diferenca, r.porQtd, r.porPreco], [326480, 358280, 318, 318, 0], JSON.stringify(r));
+  assert.deepStrictEqual(Array.from(r.mudaram, (x) => [x.nome, x.un, x.qtdAntes, x.qtdDepois, x.totalAntes, x.totalDepois]), [['MDF Branco TX', 'chapa', 6, 7, 1908, 2226]]);
+  assert.deepStrictEqual([r.entraram.length, r.sairam.length, r.iguais], [0, 0, 2]);
+  assert.deepStrictEqual(copia(k), antes);
+});
+
+ok('troca 2: MDF guardado a 318 e cadastro a 349,80: o mesmo resultado (preço salvo mantido)', () => {
+  const mats = cadastro();
+  const c = carregar(mats, Q);
+  const k = projetoBase(); c.custoCalc(k);
+  const gravado = copia(k);
+  mats[0].preco = 349.8;
+  const vivo = copia(gravado); c.custoCalc(vivo);
+  assert.strictEqual(cent(vivo.total), 326480);
+  const novos = projetoBase().itens; novos[0].base = { area: 30, pecas: 20 };
+  const r = c.custoComparaImporta(vivo, novos);
+  assert.deepStrictEqual([cent(r.depois), r.porQtd, r.porPreco, r.diferenca], [358280, 318, 0, 318], JSON.stringify(r));
+  assert.strictEqual(r.mudaram.length, 1);
+});
+
+ok('troca 3: sai a dobradiça, entra a corrediça (com matéria-prima) e um parafuso sem matéria-prima: tudo em porQtd, soma exata; semPreco só no parafuso', () => {
+  const mats = cadastro(); mats.push({ id: 'cor', nome: 'Corrediça 45 cm', unidade: 'un', preco: 20 });
+  const c = carregar(mats, Q);
+  const k = projetoBase(); c.custoCalc(k);
+  const novos = projetoBase().itens.slice(0, 2);
+  novos.push({ desc: 'Corrediça 45 cm', origem: 'ocl', tipo: 'ferragem', materialId: 'cor', base: { pecas: 4 } });
+  novos.push({ desc: 'Parafuso 4x40', origem: 'ocl', tipo: 'ferragem', materialId: null, base: { pecas: 100 } });
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual(Array.from(r.sairam, (x) => x.nome), ['Dobradiça 35 mm']);
+  assert.deepStrictEqual(Array.from(r.entraram, (x) => [x.nome, x.semPreco]), [['Corrediça 45 cm', false], ['Parafuso 4x40', true]]);
+  assert.deepStrictEqual([r.mudaram.length, r.iguais, r.porPreco], [0, 2, 0]);
+  assert.deepStrictEqual([cent(r.porQtd), cent(r.diferenca)], [-27600, -27600], JSON.stringify(r));
+});
+
+ok('troca 4: dois itens com a mesma matéria-prima viram uma linha só, somada (5 + 2 chapas = 7)', () => {
+  const c = carregar(cadastro(), Q);
+  const k = projetoBase(); c.custoCalc(k);
+  const novos = projetoBase().itens; novos[0].base = { area: 20, pecas: 10 };
+  novos.splice(1, 0, { desc: 'MDF Branco TX · 18 mm (peça)', origem: 'ocl', tipo: 'chapa', materialId: 'mdf', base: { area: 5.5, pecas: 5 } });
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual(Array.from(r.mudaram, (x) => [x.qtdAntes, x.qtdDepois, cent(x.totalDepois)]), [[6, 7, 222600]]);
+  assert.deepStrictEqual([r.entraram.length, r.sairam.length, r.iguais], [0, 0, 2]);
+});
+
+ok('troca 5: item à mão e mão de obra entram nos dois totais e ficam fora das listas', () => {
+  const c = carregar(cadastro(), Q);
+  const k = projetoBase(); k.itens.push({ desc: 'Frete', origem: 'manual', materialId: null, qtd: 1, precoManual: 150 }); c.custoCalc(k);
+  const novos = projetoBase().itens; novos[0].base = { area: 30, pecas: 20 };
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(r.antes), cent(r.depois), r.diferenca], [341480, 373280, 318]);
+  assert.ok(![...r.entraram, ...r.sairam, ...r.mudaram].some((x) => x.nome === 'Frete'));
+  assert.strictEqual(r.iguais, 2);
+});
+
+ok('troca 6: quantidade digitada à mão conta em qtdManual (e a troca a substitui pela do arquivo)', () => {
+  const c = carregar(cadastro(), Q);
+  const k = projetoBase(); k.itens[0].qtd = 5; k.itens[0].qtdManual = true; k.itens[2].qtd = 40; k.itens[2].qtdManual = true; c.custoCalc(k);
+  const r = c.custoComparaImporta(k, projetoBase().itens);
+  assert.strictEqual(r.qtdManual, 2);
+  assert.deepStrictEqual(Array.from(r.mudaram, (x) => [x.nome, x.qtdAntes, x.qtdDepois]), [['MDF Branco TX', 5, 6]]);
+});
+
+// ---- troca: a conta por preço usa o preço de antes; a escolha e o preço à mão que a pessoa já fez continuam ----
+ok('troca 7: fita a R$ 0,8433 por metro, de 10,3 m para 120,5 m (sem perda nem folga): antes 8,69, depois 101,62, porQtd 92,93, porPreco 0', () => {
+  const c = carregar([{ id: 'fita', nome: 'Fita de borda', unidade: 'm', preco: 0.8433 }], Q);
+  const k = { perda: 0, folga: 0, itens: [{ desc: 'Fita: Fita de borda', origem: 'ocl', tipo: 'fita', materialId: 'fita', base: { metros: 10.3 } }] };
+  c.custoCalc(k);
+  const novos = [{ desc: 'Fita: Fita de borda', origem: 'ocl', tipo: 'fita', materialId: 'fita', base: { metros: 120.5 } }];
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(r.antes), cent(r.depois), cent(r.porQtd), cent(r.porPreco)], [869, 10162, 9293, 0], JSON.stringify(r));
+});
+
+ok('troca 8: quantidade antiga digitada à mão em 0 e novo de 7 chapas a R$ 318: porQtd 2.226,00, porPreco 0, qtdManual 1', () => {
+  const c = carregar(cadastro(), Q);
+  const k = projetoBase(); k.itens[0].qtd = 0; k.itens[0].qtdManual = true; c.custoCalc(k);
+  const novos = projetoBase().itens; novos[0].base = { area: 30, pecas: 20 };
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(r.porQtd), cent(r.porPreco), r.qtdManual], [222600, 0, 1], JSON.stringify(r));
+  assert.deepStrictEqual(Array.from(r.mudaram, (x) => [x.qtdAntes, x.qtdDepois]), [[0, 7]]);
+});
+
+ok('troca 9: item sem matéria-prima com preço à mão de R$ 1,00 para R$ 1,50, 100 → 120 un: porQtd 20,00, porPreco 60,00, soma = diferença 80,00', () => {
+  const c = carregar([], Q);
+  const k = { perda: 0, folga: 0, itens: [{ desc: 'Parafuso 4x40', origem: 'ocl', tipo: 'ferragem', materialId: null, precoManual: 1, base: { pecas: 100 } }] };
+  c.custoCalc(k);
+  assert.strictEqual(cent(k.total), 10000);
+  const novos = [{ desc: 'Parafuso 4x40', origem: 'ocl', tipo: 'ferragem', materialId: null, precoManual: 1.5, base: { pecas: 120 } }];
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(r.porQtd), cent(r.porPreco), cent(r.diferenca)], [2000, 6000, 8000], JSON.stringify(r));
+  assert.strictEqual(r.mudaram.length, 1);
+});
+
+const CSV_MDF = 'Material;Tipo de material;Quantidade;Comprimento de corte;Largura de corte;Espessura\nMDF Branco TX;Painel;6;2750;1850;18\n';
+ok('escolha 1: MDF escolhido à mão e depois excluído do cadastro: o mesmo CSV mantém a matéria-prima, o preço (R$ 318,00) e o total (R$ 2.226,00); diferença 0', () => {
+  const mats = cadastro(); const c = carregar(mats, Q);
+  const k = { perda: 15, folga: 10, mult: 2.2, itens: c.oclItens(c.lerOpenCutList(CSV_MDF), null) };
+  k.itens[0].materialId = 'mdf'; // a escolha da tela (ainda não salva): o nome do SketchUp não casa com o cadastro
+  c.custoCalc(k);
+  assert.strictEqual(cent(k.total), 222600, JSON.stringify(k.itens));
+  mats.splice(0, 1); // o MDF sai do cadastro
+  const novos = c.oclItens(c.lerOpenCutList(CSV_MDF), k);
+  assert.strictEqual(novos[0].materialId, 'mdf');
+  const d = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(d.antes), cent(d.depois), cent(d.diferenca), cent(d.porQtd), cent(d.porPreco), d.mudaram.length, d.iguais], [222600, 222600, 0, 0, 0, 0, 1], JSON.stringify(d));
+});
+
+ok('escolha 2: preço digitado à mão de item do CSV sem matéria-prima continua (R$ 1,50 × 100 = R$ 150,00) e não muda na troca', () => {
+  const c = carregar([], Q);
+  const csv = 'Material;Tipo de material;Quantidade\nParafuso 4x40;Ferragem;100';
+  const k = { perda: 0, folga: 0, itens: c.oclItens(c.lerOpenCutList(csv), null) };
+  k.itens[0].precoManual = 1.5; c.custoCalc(k);
+  assert.strictEqual(cent(k.total), 15000);
+  const novos = c.oclItens(c.lerOpenCutList(csv), k);
+  assert.strictEqual(novos[0].precoManual, 1.5);
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(r.diferenca), cent(r.porQtd), cent(r.porPreco), r.iguais], [0, 0, 0, 1], JSON.stringify(r));
+});
+
+ok('escolha 3: fita ligada a matéria-prima em m² não dá NaN (base.area é 0)', () => {
+  const c = carregar([{ id: 'fm2', nome: 'Fita em m²', unidade: 'm2', preco: 5 }], Q);
+  const csv = 'Material;Tipo de material;Quantidade;Comprimento de corte;Largura de corte;Espessura;Borda Ymin\nMDF Branco TX;Painel;1;1000;500;18;Fita Branca';
+  const fita = c.oclItens(c.lerOpenCutList(csv), null).find((i) => i.tipo === 'fita');
+  assert.ok(fita, 'sem fita');
+  assert.strictEqual(fita.base.area, 0);
+  fita.materialId = 'fm2';
+  const k = { perda: 15, folga: 10, itens: [fita] };
+  c.custoCalc(k);
+  assert.ok(Number.isFinite(k.total) && k.itens[0].qtd === 0, JSON.stringify(k));
+});
+
+ok('escolha 4: projeto antigo com matéria-prima excluída e sem foto com preço; MDF recadastrado a R$ 318,00 com o nome do SketchUp: troca para ele, 30 m² com perda 15 → 7 chapas, R$ 2.226,00', () => {
+  const mats = [{ id: 'mdf2', nome: 'MDF Branco TX', unidade: 'chapa', preco: 318, comprimentoChapa: 2750, larguraChapa: 1850, nomesSketchup: ['MDF Branco TX · 18 mm'] }];
+  const c = carregar(mats, Q);
+  const csv = 'Material;Tipo de material;Quantidade;Comprimento de corte;Largura de corte;Espessura\nMDF Branco TX;Painel;6;2750;1850;18\n';
+  const k = { perda: 15, folga: 10, mult: 2.2, itens: c.oclItens(c.lerOpenCutList(csv), null) };
+  k.itens[0].materialId = 'mdf-excluida'; // o id antigo não existe mais no cadastro, e o item não tem preço salvo nem digitado
+  c.custoCalc(k);
+  const novos = c.oclItens(c.lerOpenCutList(csv), k);
+  assert.strictEqual(novos[0].materialId, 'mdf2', JSON.stringify(novos));
+  const d = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(d.depois), d.entraram.length, d.entraram[0].qtdDepois], [222600, 1, 7], JSON.stringify(d));
+});
+
+ok('escolha 5: matéria-prima excluída sem nome que case no cadastro: o item volta ao id antigo (não some)', () => {
+  const c = carregar([], Q);
+  const csv = 'Material;Tipo de material;Quantidade;Comprimento de corte;Largura de corte;Espessura\nMDF Branco TX;Painel;6;2750;1850;18\n';
+  const k = { perda: 15, folga: 10, itens: [{ desc: 'MDF Branco TX · 18 mm', origem: 'ocl', tipo: 'chapa', materialId: 'mdf-excluida', base: { area: 30.525, pecas: 6 } }] };
+  const novos = c.oclItens(c.lerOpenCutList(csv), k);
+  assert.strictEqual(novos[0].materialId, 'mdf-excluida');
+});
+
+ok('escolha 6: matéria-prima sem preço com 6 un × R$ 50 digitados à mão: o mesmo CSV troca com diferença 0 e total R$ 300,00', () => {
+  const c = carregar([{ id: 'pux', nome: 'Puxador Inox', unidade: 'un' }], Q);
+  const csv = 'Material;Tipo de material;Quantidade\nPuxador Inox;Ferragem;6';
+  const k = { perda: 0, folga: 0, itens: c.oclItens(c.lerOpenCutList(csv), null) };
+  k.itens[0].materialId = 'pux'; k.itens[0].precoManual = 50; c.custoCalc(k);
+  assert.strictEqual(cent(k.total), 30000, JSON.stringify(k.itens));
+  const novos = c.oclItens(c.lerOpenCutList(csv), k);
+  assert.strictEqual(novos[0].precoManual, 50, JSON.stringify(novos));
+  const r = c.custoComparaImporta(k, novos);
+  assert.deepStrictEqual([cent(r.depois), cent(r.diferenca), cent(r.porQtd), cent(r.porPreco), r.iguais], [30000, 0, 0, 0, 1], JSON.stringify(r));
+});
+
 console.log(falhas ? falhas + ' falha(s) de ' + (falhas + passou) + '.' : 'Custo do móvel: tudo certo (' + passou + ' testes).');
 process.exit(falhas ? 1 : 0);
