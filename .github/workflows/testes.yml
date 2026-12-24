@@ -52,6 +52,8 @@ jobs:
           node tools/teste-fotos-projeto-excluido.js servidor
           node tools/teste-contrato-axiordos.js
           node tools/teste-axiordos-versoes.js servidor
+          node tools/teste-aceite.js
+          node tools/teste-aceite-servidor.js servidor
           node tools/teste-fiscal-regras.js
           node tools/teste-ficha-operacao.js
           node tools/teste-dinheiro.js

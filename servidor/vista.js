@@ -67,6 +67,9 @@ function criar(cols, modulo) {
     axiordosProjetos: () => true,
     // o previsto do custo (custo-previsto.js): quem tem proj.custo vê tudo; os outros, só a lista sem dinheiro
     custosPrevistos: (p) => p.has('proj.custo') || semDinheiro,
+    // o pedido de aprovação do cliente (aceite.js): quem é do escritório vê (nome e telefone das pessoas, texto do cliente,
+    // valor do projeto); o celular da obra não recebe a coleção
+    aceitesCliente: () => true,
   };
   const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;
