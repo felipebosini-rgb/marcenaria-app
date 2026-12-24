@@ -30,6 +30,7 @@ const diarioMod = require('./diario');
 const axiordos = require('./axiordos');
 const custoPrevisto = require('./custo-previsto');
 const aceite = require('./aceite');
+const medicao = require('./medicao');
 const whatsappMod = require('./whatsapp');
 // módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
 const modulos = require('./modulos').criar(process.env);
@@ -49,7 +50,7 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente', 'medicoes'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // novidadesVistas: até qual novidade do sistema cada pessoa já viu (novidades-sistema.js); nunca vai à tela (vista).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
@@ -61,6 +62,7 @@ const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'not
 // aceitesCliente: o pedido de aprovação do cliente (aceite.js); grava só pelas rotas /api/aceite
 // custosPrevistos: o custo previsto fechado de cada projeto (custo-previsto.js); grava só por /api/custo/fechar.
 // Quem não tem proj.custo recebe a lista sem dinheiro (vista.js); o celular da obra não recebe a coleção.
+// medicoes: a ficha de medição (medicao.js) é gravada pela tela por /api/op, com conferência do módulo; por isso NÃO está em SO_SERVIDOR.
 const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
@@ -146,7 +148,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -421,7 +423,14 @@ function limparLixeira() {
 function emUso(campo, id) {
   if (campo === 'arquivos' && aceite.pedidoComArquivo(db.cols.aceitesCliente, id)) return true;
   if (campo === 'arquivos' && Object.values(db.cols.axiordosProjetos).some((d) => d && Array.isArray(d.versoes) && d.versoes.some((v) => v && v.id === id))) return true;
+  // a foto de um item de medição (inclusive de cômodo excluído) também segura o arquivo
+  if (campo === 'fotos' && Object.values(db.cols.medicoes).some((d) => d && typeof d === 'object' && medicao.fotosDaMedicao(d).includes(id))) return true;
   return Object.values(db.cols.projetos).some((p) => (campo === 'fotos' ? (Array.isArray(p.fotos) ? p.fotos : []).includes(id) : (p.arquivos || []).some((a) => a && a.id === id)));
+}
+// foto que está numa medição e em nenhum projeto: o celular da obra não recebe (a medição é só do escritório)
+function fotoSoDeMedicao(id) {
+  const emMedicao = Object.values(db.cols.medicoes).some((d) => d && typeof d === 'object' && medicao.fotosDaMedicao(d, true).includes(id));
+  return emMedicao && !Object.values(db.cols.projetos).some((p) => p && Array.isArray(p.fotos) && p.fotos.includes(id));
 }
 function backup() { backupLocal(); backupExterno(); limparLixeira(); }
 setTimeout(backup, 5000);
@@ -997,7 +1006,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
-      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/axiordos') || p.startsWith('/api/custo') || p.startsWith('/api/aceite') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/axiordos') || p.startsWith('/api/custo') || p.startsWith('/api/aceite') || p.startsWith('/api/medicao') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // ---------- novidades do sistema (caixa ao entrar) ----------
       // na nuvem, por login; no computador (sem login), um registro só para o escritório; no celular do marceneiro, o
@@ -1828,6 +1837,35 @@ const server = http.createServer(async (req, res) => {
             m.data = { fotosAdd: m.data.fotosAdd };
           }
         }
+        // ficha de medição (medicao.js): o módulo confere e monta a gravação; aqui entram o id, o projeto e as fotos.
+        // Sem mudança, a chave de operação é guardada e a resposta devolve a versão atual (nada grava).
+        if (m.coll === 'medicoes') {
+          const atualM = Object.hasOwn(db.cols.medicoes, id) ? db.cols.medicoes[id] : null;
+          // cômodo importado pode ter outro id (até 64 letras, números, _ e -); cômodo novo tem o id de novoId (10 caracteres)
+          if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || (!atualM && !/^[a-z0-9]{10}$/.test(id))) return json(res, 400, { erro: 'op' });
+          const dadosM = m.op === 'delete' ? {} : m.data;
+          const projetoIdM = typeof dadosM.projetoId === 'string' ? dadosM.projetoId : '';
+          const porM = NUVEM ? (req.usuario.nome || req.usuario.usuario) : (local(req) ? 'Computador do sistema' : 'Outro computador');
+          let rM = null;
+          try {
+            rM = medicao.gravar(atualM, m.op, dadosM, {
+              agora: new Date().toISOString(), por: porM,
+              projetoExiste: Object.hasOwn(db.cols.projetos, projetoIdM),
+              comodosNoProjeto: Object.values(db.cols.medicoes).filter((d) => d && d.projetoId === projetoIdM && d.excluido !== true).length,
+              fotoExiste: (nome) => fs.existsSync(path.join(FOTOS, nome)),
+            });
+          } catch (e) {
+            if (e instanceof medicao.ErroMedicao) return json(res, e.status, { erro: e.codigo, mensagem: e.message, ...e.extra });
+            throw e;
+          }
+          if (!rM.mudou) {
+            const vM = atualM.v;
+            const seqM = chave ? aplicarVarios([], { chave, alvo, resposta: (s) => ({ seq: s, v: vM }) }) : db.seq;
+            return json(res, 200, { seq: seqM, v: vM });
+          }
+          const seqM = aplicarVarios([{ op: rM.op, coll: 'medicoes', id, data: rM.data }], chave ? { chave, alvo, resposta: (s) => ({ seq: s, v: s }) } : null);
+          return json(res, 200, { seq: seqM, v: seqM });
+        }
         if (m.coll === 'compromissos' && m.op !== 'delete') {
           const atual = db.cols.compromissos[id];
           if (m.op === 'update' && !atual) return json(res, 404, { erro: 'nao_encontrado', mensagem: 'Este compromisso foi apagado. Nada foi gravado.' });
@@ -1876,9 +1914,13 @@ const server = http.createServer(async (req, res) => {
           for (const cid of aceite.comprovantesDe(pa)) comprovantesAceite.push(cid);
           lote.push({ op: 'delete', coll: 'aceitesCliente', id: aid });
         }
+        // as fichas de medição do projeto excluído (cômodos excluídos inclusive) saem no mesmo lote; as fotos delas entram na limpeza
+        const medicoesDoExcluido = m.coll === 'projetos' && m.op === 'delete' ? Object.keys(db.cols.medicoes).filter((k) => db.cols.medicoes[k] && db.cols.medicoes[k].projetoId === id) : [];
+        for (const mid of medicoesDoExcluido) lote.push({ op: 'delete', coll: 'medicoes', id: mid });
         // a lista de fotos do projeto excluído, guardada antes de gravar (a tela não manda; o que vale é o gravado)
         const projExcluido = m.coll === 'projetos' && m.op === 'delete' && Object.hasOwn(db.cols.projetos, id) ? db.cols.projetos[id] : null;
-        const fotosDoExcluido = projExcluido && Array.isArray(projExcluido.fotos) ? projExcluido.fotos.slice() : [];
+        const fotosDoExcluido = (projExcluido && Array.isArray(projExcluido.fotos) ? projExcluido.fotos.slice() : [])
+          .concat(medicoesDoExcluido.flatMap((mid) => medicao.fotosDaMedicao(db.cols.medicoes[mid], true)));
         // arquivos que só o pedido ainda leva (tirados do projeto depois do pedido): os que seguem no projeto não entram
         const arquivosSoDoPedido = [];
         if (m.coll === 'projetos' && m.op === 'delete') {
@@ -1897,6 +1939,57 @@ const server = http.createServer(async (req, res) => {
         for (const f of new Set(fotosDoExcluido)) if (typeof f === 'string' && /^[a-f0-9]{16}\.(?:jpg|png|webp|gif)$/.test(f) && !emUso('fotos', f)) paraLixeira(FOTOS, f);
         return json(res, 200, resposta(seq));
       }
+      // ficha de medição (medicao.js): conferir, desfazer e apagar de vez, no molde de /api/aceite. Chave repetida devolve a
+      // resposta guardada; a gravação e a chave vão no mesmo lote (aplicarVarios). Nenhum await depois de ler o corpo.
+      if (p.startsWith('/api/medicao/') && req.method === 'POST') {
+        const acaoM = p.slice('/api/medicao/'.length);
+        if (!['conferir', 'desfazer', 'apagar'].includes(acaoM)) return json(res, 404, { erro: 'rota' });
+        if (acaoM === 'apagar' && !podeConfigurar(req, papelDe)) {
+          return json(res, 403, { erro: 'so_admin', mensagem: NUVEM ? 'Só um administrador apaga um cômodo medido.' : 'Só o computador do servidor apaga um cômodo medido.' });
+        }
+        let pM = null;
+        try { pM = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'); }
+        catch (e) { if (!(e instanceof SyntaxError)) throw e; pM = null; } // 413 e 408 vão ao handler geral; só JSON ruim vira 400
+        if (!pM || typeof pM !== 'object' || Array.isArray(pM) || typeof pM.chave !== 'string' || !CHAVE_OP.test(pM.chave) ||
+          typeof pM.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(pM.id) ||
+          (acaoM !== 'desfazer' && !Number.isSafeInteger(pM.v))) {
+          return json(res, 400, { erro: 'pedido', mensagem: 'Pedido sem os dados certos.' });
+        }
+        const idM = pM.id, alvoM = 'medicao-' + acaoM + '/' + idM;
+        const antigaM = db.cols.chavesOp[pM.chave];
+        if (antigaM) {
+          if (antigaM.alvo !== alvoM) return json(res, 409, { erro: 'chave_repetida', mensagem: 'Esta chave de operação já foi usada em outro registro. Nada foi gravado.' });
+          const corpoM = Object.assign({}, antigaM.corpo || { ok: true });
+          if (Object.hasOwn(db.cols.medicoes, idM)) corpoM.medicao = db.cols.medicoes[idM];
+          res.setHeader('X-Op-Repetida', '1');
+          return json(res, antigaM.status || 200, corpoM);
+        }
+        const docM = Object.hasOwn(db.cols.medicoes, idM) ? db.cols.medicoes[idM] : null;
+        const porM = NUVEM ? (req.usuario.nome || req.usuario.usuario) : (local(req) ? 'Computador do sistema' : 'Outro computador');
+        const agoraM = new Date().toISOString();
+        try {
+          if (acaoM === 'apagar') {
+            if (!docM) return json(res, 404, { erro: 'nao_encontrado', mensagem: 'Cômodo não encontrado.' });
+            if (pM.v !== docM.v) return json(res, 409, { erro: 'versao', mensagem: 'Este cômodo mudou enquanto você olhava. Confira antes de apagar.' });
+            const fotosM = [...new Set(medicao.fotosDaMedicao(docM, true))];
+            aplicarVarios([{ op: 'delete', coll: 'medicoes', id: idM }], { chave: pM.chave, alvo: alvoM, resposta: { ok: true, id: idM } });
+            // as fotos vão para a lixeira depois de gravado, se nenhum outro lugar as usa
+            for (const f of fotosM) if (typeof f === 'string' && /^[a-f0-9]{16}\.(?:jpg|png|webp|gif)$/.test(f) && !emUso('fotos', f)) paraLixeira(FOTOS, f);
+            return json(res, 200, { ok: true, id: idM });
+          }
+          const tolM = ((db.cols.config || {}).geral || {}).medicaoTolerancia;
+          const rM = acaoM === 'conferir'
+            ? medicao.conferir(docM, { versao: pM.v, ressalvas: pM.ressalvas }, { agora: agoraM, por: porM, tolerancia: tolM })
+            : medicao.desfazer(docM, { motivo: pM.motivo }, { agora: agoraM, por: porM });
+          const corpoOk = { ok: true, id: idM, estado: medicao.seloDaMedicao(rM.doc) };
+          aplicarVarios([{ op: 'update', coll: 'medicoes', id: idM, data: rM.data }], { chave: pM.chave, alvo: alvoM, resposta: corpoOk });
+          return json(res, 200, Object.assign({}, corpoOk, { medicao: db.cols.medicoes[idM] }));
+        } catch (e) {
+          if (e instanceof medicao.ErroMedicao) return json(res, e.status, Object.assign({ erro: e.codigo, mensagem: e.message }, e.extra));
+          if (e && e.codigo && e.status) return json(res, e.status, { erro: e.codigo, mensagem: e.message });
+          throw e;
+        }
+      }
       if (p === '/api/foto' && req.method === 'POST') {
         const tipo = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
         const ext = EXT_TIPO[tipo];
@@ -1910,12 +2003,13 @@ const server = http.createServer(async (req, res) => {
       let m2 = p.match(/^\/api\/foto\/([a-f0-9]{16}\.(?:jpg|png|webp|gif))$/);
       if (m2 && req.method === 'DELETE') {
         if (campo) return json(res, 403, { erro: 'so_escritorio' });
-        if (emUso('fotos', m2[1])) return json(res, 409, { erro: 'em_uso', mensagem: 'A foto ainda está em um projeto.' });
+        if (emUso('fotos', m2[1])) return json(res, 409, { erro: 'em_uso', mensagem: 'A foto ainda está em um projeto ou em uma medição.' });
         paraLixeira(FOTOS, m2[1]);
         return json(res, 200, { ok: true });
       }
       m2 = p.match(/^\/blob\/([a-f0-9]{16}\.(?:jpg|png|webp|gif))$/);
       if (m2 && req.method === 'GET') {
+        if (campo && fotoSoDeMedicao(m2[1])) return json(res, 403, { erro: 'so_escritorio' });
         const arq = path.join(FOTOS, m2[1]);
         if (!fs.existsSync(arq)) { res.writeHead(404); return res.end(); }
         if (naoMudou(req, res, m2[1])) return;

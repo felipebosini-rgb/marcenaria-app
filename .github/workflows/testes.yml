@@ -54,6 +54,8 @@ jobs:
           node tools/teste-axiordos-versoes.js servidor
           node tools/teste-aceite.js
           node tools/teste-aceite-servidor.js servidor
+          node tools/teste-medicao.js
+          node tools/teste-medicao-servidor.js servidor
           node tools/teste-fiscal-regras.js
           node tools/teste-ficha-operacao.js
           node tools/teste-dinheiro.js

@@ -70,6 +70,9 @@ function criar(cols, modulo) {
     // o pedido de aprovação do cliente (aceite.js): quem é do escritório vê (nome e telefone das pessoas, texto do cliente,
     // valor do projeto); o celular da obra não recebe a coleção
     aceitesCliente: () => true,
+    // a ficha de medição (medicao.js): o escritório vê; não há dinheiro na ficha. O celular da obra não recebe a coleção
+    // (colsCampo em server.js), e a regra fica escrita aqui para a decisão ser visível e testada.
+    medicoes: () => true,
   };
   const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;

@@ -2,7 +2,46 @@
 
 A ficha de medição guarda, por cômodo, as medidas tiradas na obra: paredes, alturas, vãos, pontos (água, esgoto, tomada), obstáculos, fotos e notas. Com as medidas, o sistema faz as contas que pegam erro de trena antes do corte: o esquadro do cômodo, o vão mínimo, o pé-direito mínimo e a soma dos trechos de cada parede.
 
-**Estado atual:** por enquanto existem só as regras e as contas, testadas em `tools/teste-medicao.js`. Nada no programa usa o módulo `servidor/medicao.js` ainda: não há rota, tela nem gravação real.
+**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **Ainda não há tela:** a tela da obra e a do escritório vêm nos PRs seguintes.
+
+## Servidor: como a ficha chega e o que o servidor faz
+
+- **Gravação:** por `POST /api/op` com `coll: 'medicoes'`. O servidor não aceita `delete` (403: o cômodo se exclui marcando `excluido`, e se apaga de vez pela rota abaixo). `set` em documento que já existe não apaga item; `update` em documento inexistente dá 404.
+- **Id:** cômodo novo tem 10 letras minúsculas ou números (`^[a-z0-9]{10}$`), o mesmo formato do `novoId` da tela. Cômodo que já existe (inclusive importado com outro id) aceita o id dele, de até 64 letras, números, `_` e `-` (`^[A-Za-z0-9_-]{1,64}$`). Id novo fora do formato dá 400.
+- **Projeto:** o cômodo só nasce num projeto que existe (422 `projeto`). Um projeto aceita até 40 cômodos.
+- **Fotos:** foto de item tem de existir no servidor (422 `foto` se não existir). Ver a seção de fotos abaixo.
+- **Sem mudança:** uma gravação que não muda nada devolve 200 com a mesma versão `v` do documento, e a chave de operação fica guardada (vale também depois de religar).
+- **Chave de operação:** a mesma chave duas vezes devolve a resposta guardada com `X-Op-Repetida: 1`.
+- **Autor e data:** `criadoEm`, `criadoPor`, `estado`, `rev`, `em` e `por` vêm sempre do servidor; o que a tela mandar nesses campos é ignorado.
+
+### Rotas de conferência (`POST /api/medicao/<ação>`)
+
+Corpo sempre com `chave` (formato de chave de operação) e `id` (letras, números, `_` e `-`, até 64 caracteres: o formato do id acima, sem exigir que o cômodo exista). Chave ou id mal formados (com ponto, barra, vazio, número ou mais de 64 caracteres) dão 400 `pedido`. Id bem formado que não existe dá 404 `nao_encontrado`. Ação desconhecida dá 404 `rota`. A chave fica ligada ao alvo `medicao-<ação>/<id>`: a mesma chave em outro alvo dá 409 `chave_repetida`.
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `conferir` | `v` (versão que a pessoa viu), `ressalvas` | `{ ok, id, estado }` e `medicao` (o documento). `estado` é `conferida`, `conferida_ressalva` ou `nao_conferida`. |
+| `desfazer` | `motivo` (obrigatório) | igual ao `conferir` |
+| `apagar` | `v` (versão que a pessoa viu) | `{ ok, id }`. Só administrador na nuvem, ou o computador do servidor. |
+
+- `conferir` refaz as contas no servidor. Cada conta que pede ressalva (diagonal que não fecha, trechos que não somam, paredes não acabadas, conflito de medida) precisa de uma ressalva escrita com pelo menos 10 letras; sem ela, 422 `ressalva` com a lista `contas`. A tolerância vem de `config.geral.medicaoTolerancia` (5 mm se faltar ou for inválida).
+- Versão diferente da atual em `conferir` ou `apagar`: 409 `versao`.
+- Mudar medida numa ficha conferida volta a ficha para "não conferida" e grava a linha `voltou` no histórico (no mesmo lote).
+- `desfazer` sem motivo: 422 `motivo`.
+
+## Quem vê
+
+- **Escritório** (sessão na nuvem, ou o computador do servidor): vê a coleção inteira (`medicoes: () => true` em `servidor/vista.js`). Não há dinheiro na ficha. Na instalação local, outro computador com a chave do escritório também é escritório: vê as medições, mas não apaga de vez (`apagar` dá 403 `so_admin`).
+- **Celular da obra** (chave de campo): não recebe a coleção em `/api/all` nem em `/api/changes`; `/api/op` e as três rotas de conferência dão 403 (`so_escritorio`).
+- **Foto de medição no celular da obra:** `GET /blob/<nome>` dá 403 quando a foto está em alguma medição e em nenhum projeto. Foto que também está em um projeto continua saindo.
+
+## Fotos: apagar e limpeza
+
+- `DELETE /api/foto/<nome>` dá 409 enquanto a foto estiver em um projeto ou em um item de medição não apagado (inclusive de cômodo excluído).
+- Apagar um item de foto só marca o item e libera a foto. O arquivo só vai para a lixeira quando a tela pede `DELETE /api/foto`, ou quando o cômodo ou o projeto é apagado.
+- **Apagar de vez um cômodo** (`/api/medicao/apagar`): o documento sai e as fotos dele (inclusive as de itens apagados) vão para a lixeira, se nenhum projeto nem outro cômodo as usa. A lixeira guarda 30 dias.
+- **Excluir o projeto:** os cômodos dele (inclusive os excluídos) saem no mesmo lote do projeto, e as fotos deles seguem a mesma regra de lixeira.
+- A cópia no backup externo não some com a lixeira: ver a seção 4.10 do plano (LGPD).
 
 ## Medidas e unidade
 
