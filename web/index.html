@@ -133,7 +133,7 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 .chip[aria-pressed="true"] b{color:inherit;opacity:.85}
 
 /* campos e botões */
-input[type=text],input[type=password],input[type=email],input[type=search],input[type=tel],input[type=number],input[type=date],select,textarea,input:not([type]){
+input[type=text],input[type=password],input[type=email],input[type=search],input[type=tel],input[type=number],input[type=date],input[type=datetime-local],select,textarea,input:not([type]){
   width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:4px;background:var(--surface);min-height:40px}
 textarea{resize:vertical}
 input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -508,6 +508,9 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .pl:first-of-type{border-top:0}
 .pl > span{flex:1 1 150px}
 .pl > b{font-variant-numeric:tabular-nums}
+/* aprovação do cliente: a caixa fica à esquerda do texto, sem encolher, e a linha tem alvo de toque de 40 px */
+.pl.aceite-pl{min-height:40px}
+.pl.aceite-pl > input{flex:0 0 auto;width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .sched{font-size:13.5px}
 /* computador: a ficha do cliente fica ao lado da lista, sem cobrir a tela */
 @media (min-width:1100px){
@@ -1008,7 +1011,7 @@ function temModulo(m){return !!S.modulos&&S.modulos.indexOf(m)>=0}
 var PERM_MODULO={'whatsapp.aprovar':'atendente'};
 function permVisivel(id){return !PERM_MODULO[id]||temModulo(PERM_MODULO[id])}
 function temPerm(x){if(!window.KL_NUVEM)return true;if(!S.perms){permsCarregar();return false}return S.perms.indexOf(x)>=0}
-function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.modulos=Array.isArray(r.json.modulos)?r.json.modulos:[];S.finRes=null;S.precif=null;renderControls();render()}else S.permsPedido=false},function(){S.permsPedido=false})}
+function permsCarregar(){if(S.permsPedido||!window.KlNet||!window.KlNet.api)return;S.permsPedido=true;window.KlNet.api('GET','/api/sessao').then(function(r){if(r.status===200&&r.json&&Array.isArray(r.json.perms)){S.perms=r.json.perms;S.modulos=Array.isArray(r.json.modulos)?r.json.modulos:[];S.admin=r.json.admin===true;S.finRes=null;S.precif=null;renderControls();render();aceiteRedesenha()}else S.permsPedido=false},function(){S.permsPedido=false})}
 function render(){
   derive();
   if(S.tab==='agenda'&&!modOn('agenda')){S.tab=window.KL_CAMPO?'campo':'clientes';renderControls()}
@@ -1077,7 +1080,7 @@ function openModal(html){
 function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;if($('#folha-lista'))listaFolhaSai();lockScroll()}
 // valores dos campos da janela aberta: a recarga por versão nova (web/shim.js) não joga fora formulário com alteração
 function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
-window.klAlteracaoPendente=function(){var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
+window.klAlteracaoPendente=function(){if(aceitePedidoMontado())return true;var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
 function fld(id,label,inner,hint){return '<div class="fld"><label for="'+id+'">'+label+'</label>'+inner+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'}
 // campo de senha com botão de olho: a pessoa escolhe ver o que digitou. Volta a ocultar ao enviar (senhaOculta).
 var OLHO_SVG='<svg class="olho" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'+
@@ -1438,8 +1441,8 @@ async function act(a,el,e){
       break}
     case 'del':{
       if(!el.dataset.armed){
-        el.dataset.armed='1';el.dataset.t=el.textContent;el.textContent='Confirmar exclusão';
-        setTimeout(function(){if(el.isConnected){delete el.dataset.armed;el.textContent=el.dataset.t}},4000);
+        el.dataset.armed='1';el.dataset.t=el.textContent;el.textContent='Confirmar exclusão';var avEx=aceiteAvisoExclusao(el.dataset.kind,id);if(avEx)el.parentNode.insertAdjacentHTML('beforebegin','<p class="banner warn" data-aceite-excl>'+esc(avEx)+'</p>');
+        setTimeout(function(){if(el.isConnected){delete el.dataset.armed;el.textContent=el.dataset.t;var fx=el.closest('form');if(fx)fx.querySelectorAll('[data-aceite-excl]').forEach(function(n){n.remove()})}},4000);
         break}
       var okd=await apagar(el.dataset.kind,id);if(okd)closeModal();break}
     case 'whats':{var pw=projById(id);if(pw)modalWhats(pw.clienteId,pw.id);break}
@@ -1500,6 +1503,15 @@ async function act(a,el,e){
     case 'arquivos':modalArquivos(id);break;
     case 'arq-abrir-pc':arqAbrirPc(el);break;
     case 'arq-del':arqDel(el);break;
+    case 'aceite-pedir':aceitePedir(el.dataset.p);break;
+    case 'aceite-fechar':aceiteIrConfirmar();break;
+    case 'aceite-voltar':aceiteVoltar();break;
+    case 'aceite-confirmar':aceiteConfirma();break;
+    case 'aceite-responder':aceiteResponder(id);break;
+    case 'aceite-cancelar':aceiteCancelar(id);break;
+    case 'aceite-anular':aceiteAnular(id);break;
+    case 'aceite-resp-enviar':aceiteRespostaEnvia();break;
+    case 'aceite-motivo-enviar':aceiteMotivoEnvia();break;
     case 'ax-usar':axUsar(el);break;
     case 'abrir-arquivo':abrirArquivoCampo(el);break;
     case 'buscar-cep':buscarCep(el.dataset.px);break;
@@ -4904,14 +4916,14 @@ function tamTxt(b){return b>1048576?n2(b/1048576,1)+' MB':n2(b/1024,0)+' KB'}
 function modalArquivos(pid){
   var p=projById(pid);if(!p)return;
   var L=p.arquivos||[];
-  openModal('<h2>Arquivos do projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p>'+axQuadro(p)+
+  openModal('<h2>Arquivos do projeto</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p>'+axQuadro(p)+aceiteQuadro(p)+
     (L.length?L.map(function(a){
       var ver=/^(pdf|jpg|jpeg|png|webp)$/.test(a.tipo);
       return '<div class="pl"><span class="pl-t"><b>'+esc(a.nome)+'</b><span class="small muted">'+(ICONE[a.tipo]||a.tipo)+' · '+tamTxt(a.tamanho||0)+' · '+fmtDate(a.enviadoEm)+'</span></span>'+
         ((a.tipo==='skp'||a.tipo==='layout')&&!naNuvem()?'<button class="btn sm primary" data-action="arq-abrir-pc" data-id="'+esc(a.id)+'" data-nome="'+esc(a.nome)+'">Abrir no SketchUp</button>':'')+
         (ver?'<a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome))+'" target="_blank" rel="noopener">Ver</a>':'')+
         '<a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome,true))+'" download="'+esc(a.nome)+'">Baixar</a>'+
-        (S.canWrite?'<button class="btn sm" data-action="arq-del" data-p="'+esc(pid)+'" data-id="'+esc(a.id)+'" aria-label="Remover">×</button>':'')+'</div>';
+        (aceiteDoArquivo(pid,a.id)?aceiteNoPedido(pid,a.id):(S.canWrite?'<button class="btn sm" data-action="arq-del" data-p="'+esc(pid)+'" data-id="'+esc(a.id)+'" aria-label="Remover">×</button>':''))+'</div>';
     }).join(''):'<div class="sec-empty">Nenhum arquivo. Envie o projeto do SketchUp e, para o celular da obra, o PDF do LayOut ou as imagens das cenas.</div>')+
     (S.canWrite?'<div class="actions"><label class="btn primary">Enviar arquivos<input type="file" id="arq-in" data-p="'+esc(pid)+'" multiple hidden accept=".skp,.layout,.pdf,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.obj,.dae,.csv,.xlsx,.zip"></label><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>':'')+
     '<p class="hint">O celular da obra não abre arquivos do SketchUp no Android (a Trimble tirou o SketchUp Viewer da loja). Para a obra, envie também o PDF do LayOut ou as imagens das cenas.</p>');
@@ -4928,9 +4940,11 @@ async function arqEnvia(pid,files){
   if(novos.length){
     var p=projById(pid);
     await save(function(){return db.doc('projetos/'+pid).update({arquivos:(p.arquivos||[]).concat(novos)})},novos.length+(novos.length>1?' arquivos enviados.':' arquivo enviado.'));
-    modalArquivos(pid);
+    if(arqAberta(pid))modalArquivos(pid);
   }
 }
+// a janela de arquivos deste projeto ainda está na tela (o campo de envio tem o id do projeto)
+function arqAberta(pid){var q=$('#arq-in');return !!q&&q.dataset.p===pid}
 function arqAbrirPc(el){
   cobrApi('POST','/api/arquivo/'+encodeURIComponent(el.dataset.id)+'/abrir',{}).then(function(r){
     if(r){toast('Abrindo no SketchUp…');return}
@@ -4940,6 +4954,8 @@ function arqAbrirPc(el){
 }
 async function arqDel(el){
   var pid=el.dataset.p,id=el.dataset.id,p=projById(pid);if(!p)return;
+  var noPedido=aceiteDoArquivo(pid,id);
+  if(noPedido){toast('Este arquivo está no pedido nº '+noPedido.n+' e não pode ser apagado.',true);modalArquivos(pid);return}
   if(!window.confirm('Remover este arquivo do projeto?'))return;
   await save(function(){return db.doc('projetos/'+pid).update({arquivos:(p.arquivos||[]).filter(function(a){return a.id!==id})})},'Arquivo removido.');
   cobrApi('DELETE','/api/arquivo/'+encodeURIComponent(id));
@@ -5063,6 +5079,639 @@ function axUsar(el){
     toast((r.json&&r.json.mensagem)||'Não foi possível escolher esta versão.',true);
   },function(){if(el.isConnected)el.disabled=false;toast('Sem conexão com o servidor. Tente de novo quando a internet voltar.',true)});
 }
+/* ----- aprovação do cliente (contrato 1b; servidor: servidor/aceite.js, rotas /api/aceite) ----- */
+var AJ=null; // janela "Pedir aprovação" aberta, ou null
+var ACEITE_ARQ_TIPOS=/^(pdf|jpg|jpeg|png|webp)$/;
+var ACEITE_VINCULO={cliente:'cliente',conjuge:'cônjuge',arquiteto:'arquiteto',outro:'outro'};
+var ACEITE_CANAL={whatsapp:'WhatsApp',pessoalmente:'pessoalmente',telefone:'telefone',email:'e-mail',outro:'outro'};
+var ACEITE_ESTADO={aberto:'aguardando resposta',aprovado:'aprovado pelo cliente',mudanca:'cliente pediu mudança',cancelado:'cancelado',anulado:'resposta anulada'};
+var ACEITE_SEM_CONEXAO='Sem conexão com o servidor. Isto só funciona com conexão.';
+var ACEITE_SEM_RESPOSTA='Sem resposta do servidor. Clique de novo: não fecha duas vezes.';
+var ACEITE_SEM_RESPOSTA_GRAVA='Sem resposta do servidor. Clique de novo: não grava duas vezes.';
+var ACEITE_SEM_CONFIRMA='Não deu para confirmar se foi gravado. Abra os arquivos do projeto e confira.';
+var ACEITE_ESPERA_MS=8000; // quanto a janela espera o dado novo depois de um 409
+function aceiteOnline(){return !!(window.KlNet&&window.KlNet.online&&window.KlNet.online())}
+function aceiteLista(){return Array.isArray(S.aceitesCliente)?S.aceitesCliente:[]}
+// pedidos do projeto, do maior número para o menor
+function aceiteDoProjeto(pid){return aceiteLista().filter(function(d){return d&&d.projetoId===pid}).sort(function(a,b){return b.n-a.n})}
+// o pedido que vale: o de maior número que não está cancelado nem anulado
+function aceiteVale(L){for(var i=0;i<L.length;i++){var e=L[i].estado;if(e==='aberto'||e==='aprovado'||e==='mudanca')return L[i]}return null}
+// o último pedido não cancelado (o anulado conta): é o que o servidor confere ao fechar e o único que aceita a resposta certa
+function aceiteUltimo(L){for(var i=0;i<L.length;i++)if(L[i].estado!=='cancelado')return L[i];return null}
+function aceiteRespondeuEm(d){return (d&&d.resposta||{}).respondeuEm}
+function aceiteDM(iso){var d=new Date(iso);return isNaN(d.getTime())?'-':pad(d.getDate())+'/'+pad(d.getMonth()+1)}
+function aceiteDMHM(iso){var d=new Date(iso);return isNaN(d.getTime())?'-':pad(d.getDate())+'/'+pad(d.getMonth()+1)+' às '+pad(d.getHours())+':'+pad(d.getMinutes())}
+function aceiteDiaISO(iso){var d=new Date(iso);return isNaN(d.getTime())?'':d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function aceiteVersoes(pid){var ax=axDoc(pid);return ax&&Array.isArray(ax.versoes)?ax.versoes.filter(function(v){return v&&typeof v==='object'}):[]}
+function aceiteElegiveis(p){return (p.arquivos||[]).filter(function(a){return a&&ACEITE_ARQ_TIPOS.test(a.tipo)})}
+function aceiteValorOk(p){return typeof p.valor==='number'&&isFinite(p.valor)&&p.valor>0}
+// o anexo que está em algum pedido do projeto (qualquer estado): o de maior número
+function aceiteDoArquivo(pid,arqId){var m=null;aceiteLista().forEach(function(d){if(d&&d.projetoId===pid&&Array.isArray(d.arquivos)&&d.arquivos.some(function(a){return a&&a.id===arqId})&&(!m||d.n>m.n))m=d});return m}
+function aceiteNoPedido(pid,arqId){var d=aceiteDoArquivo(pid,arqId);return d?'<span class="small muted">'+esc('No pedido nº '+d.n)+'</span>':''}
+// o que a tela viu no último pedido, na versão atual e no valor (quando a janela abriu; o servidor confere)
+function aceiteVistos(pid){
+  var u=aceiteUltimo(aceiteDoProjeto(pid)),p=projById(pid)||{},ax=axDoc(pid)||{};
+  return {ultimoVisto:u?{id:u.id,estado:u.estado}:null,atualVista:ax.atual||'',valorVisto:typeof p.valor==='number'&&isFinite(p.valor)?p.valor:null};
+}
+// linhas da situação do projeto, pelo pedido que vale
+function aceiteLinhas(L){
+  var v=aceiteVale(L),apr=L.filter(function(d){return d.estado==='aprovado'});
+  if(!v)return ['O cliente ainda não aprovou este projeto.'];
+  if(v.estado==='aberto'){
+    var t=['Pedido nº '+v.n+' aguardando resposta, fechado em '+aceiteDMHM(v.criadoEm)+' por '+(v.criadoPor||'-')+'.'];
+    if(apr.length)t.push('Aprovado antes: pedido nº '+apr[0].n+', em '+aceiteDM(aceiteRespondeuEm(apr[0]))+'.');
+    return t;
+  }
+  if(v.estado==='aprovado')return ['Aprovado pelo cliente em '+aceiteDM(aceiteRespondeuEm(v))+', pedido nº '+v.n+'.'];
+  var m=['O cliente pediu mudança no pedido nº '+v.n+'.'];
+  if(apr.length)m.push('O último aprovado é o nº '+apr[0].n+'.');
+  return m;
+}
+function aceiteBotao(acao,d,rotulo,off){return '<button class="btn sm" data-action="'+acao+'" data-id="'+esc(d.id)+'" data-v="'+(Number(d.v)||0)+'"'+off+'>'+rotulo+'</button>'}
+// bloco "Aprovação do cliente" da janela de arquivos; sem a conexão, os botões ficam desligados
+function aceiteMiolo(p){
+  var L=aceiteDoProjeto(p.id),v=aceiteVale(L),u=aceiteUltimo(L),on=aceiteOnline(),off=on?'':' disabled',
+      anular=!naNuvem()||S.admin===true,h='<h3>Aprovação do cliente</h3>';
+  h+='<p>'+aceiteLinhas(L).map(esc).join('<br>')+'</p>';
+  var b='';
+  if(S.canWrite){
+    b+='<button class="btn sm primary" data-action="aceite-pedir" data-p="'+esc(p.id)+'"'+off+'>'+(u?'Fechar outro pedido':'Pedir aprovação')+'</button>';
+    if(v&&v.estado==='aberto'){b+=aceiteBotao('aceite-responder',v,'Registrar resposta',off);b+=aceiteBotao('aceite-cancelar',v,'Cancelar pedido',off)}
+    if(v&&(v.estado==='aprovado'||v.estado==='mudanca')&&anular)b+=aceiteBotao('aceite-anular',v,'Anular resposta',off);
+    if(u&&u.estado==='anulado')b+=aceiteBotao('aceite-responder',u,'Registrar a resposta certa',off);
+  }
+  h+='<div class="card-actions">'+b+'</div>';
+  if(S.canWrite&&!on)h+='<p class="small">'+esc(ACEITE_SEM_CONEXAO)+'</p>';
+  if(L.length)h+='<details><summary>Histórico ('+L.length+')</summary>'+L.map(function(d){return aceiteHistorico(d)}).join('')+'</details>';
+  return h;
+}
+function aceiteQuadro(p){return window.KL_CAMPO?'':'<div id="aceite-quadro" data-p="'+esc(p.id)+'">'+aceiteMiolo(p)+'</div>'}
+// redesenha só o bloco (a janela de arquivos continua aberta e a <details> fica como estava)
+function aceiteRedesenha(){
+  var q=$('#aceite-quadro');if(!q)return;
+  var p=projById(q.dataset.p);if(!p)return;
+  var det=q.querySelector('details'),aberto=!!(det&&det.open);
+  q.innerHTML=aceiteMiolo(p);
+  var novo=q.querySelector('details');if(novo&&aberto)novo.open=true;
+}
+// um pedido no histórico: número, estado, quem fechou, arquivos, desenho, valor e resposta
+function aceiteHistorico(d){
+  var h='<div class="pl"><div class="pl-t"><b>'+esc('Pedido nº '+d.n+' · '+(ACEITE_ESTADO[d.estado]||d.estado))+'</b>'+
+    '<div class="small muted">'+esc('Fechado em '+axData(d.criadoEm)+(d.criadoPor?' por '+d.criadoPor:''))+'</div>';
+  var arqs=Array.isArray(d.arquivos)?d.arquivos:[];
+  h+='<div class="small">'+(arqs.length?'Arquivos: '+arqs.map(function(a){return esc(a.nome)+' <a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome))+'" target="_blank" rel="noopener">Ver</a>'}).join(' · '):'Sem arquivos')+'</div>';
+  h+='<div class="small">'+(d.desenho?esc('Desenho: versão enviada em '+axData(d.desenho.enviadoEm)):'Sem desenho')+'</div>';
+  h+='<div class="small">'+(typeof d.valor==='number'?esc('Valor mostrado: '+money(d.valor)):'Valor não mostrado')+'</div>';
+  if(d.resposta){
+    var r=d.resposta;
+    h+='<div class="small">'+esc('Resposta: '+(r.quem||'-')+' ('+(ACEITE_VINCULO[r.vinculo]||r.vinculo||'-')+'), por '+(ACEITE_CANAL[r.canal]||r.canal||'-')+', em '+axData(r.respondeuEm)+'. Registrada por '+(r.registradoPor||'-')+' em '+axData(r.registradoEm)+'.')+'</div>';
+    if(r.transcrito)h+='<div class="small">'+esc('Transcrito por '+(r.registradoPor||'-'))+'</div>';
+    if(r.foraDaLista)h+='<div class="small">Fora da lista do pedido.</div>';
+    if(r.textoCliente)h+='<div class="small">'+esc('"'+r.textoCliente+'"')+'</div>';
+    h+='<div class="small">'+(r.comprovante?'Comprovante anexado.':'Sem comprovante'+(r.semComprovante?': '+esc(r.semComprovante):'.'))+'</div>';
+  }
+  if(d.cancelado)h+='<div class="small">'+esc('Cancelado em '+axData(d.cancelado.em)+(d.cancelado.por?' por '+d.cancelado.por:'')+': '+(d.cancelado.motivo||''))+'</div>';
+  if(d.anulado)h+='<div class="small">'+esc('Resposta anulada em '+axData(d.anulado.em)+(d.anulado.por?' por '+d.anulado.por:'')+': '+(d.anulado.motivo||''))+'</div>';
+  (Array.isArray(d.respostasAnuladas)?d.respostasAnuladas:[]).forEach(function(x){
+    var rr=x.resposta||{};
+    h+='<div class="small">'+esc('Resposta anterior, de '+(rr.quem||'-')+' em '+axData(rr.respondeuEm)+'.'+(x.anulado?' Anulada em '+axData(x.anulado.em)+(x.anulado.por?' por '+x.anulado.por:'')+': '+(x.anulado.motivo||''):''))+'</div>';
+  });
+  return h+'</div></div>';
+}
+// guarda o pedido que o servidor devolveu, na hora, e manda o bloco de conexão sincronizar
+function aceiteGuarda(id,pedido){
+  if(!id||!pedido)return;
+  S.aceitesCliente=aceiteLista().filter(function(d){return d.id!==id}).concat([Object.assign({},pedido,{id:id})]);
+  aceiteRedesenha();
+  if(window.KlNet)window.KlNet.agora();
+}
+// envio de uma rota de aprovação com o corpo (que leva a chave). Sem resposta, devolve status 0.
+function aceiteEnvia(rota,corpo){
+  return window.KlNet.api('POST',rota,corpo).then(function(r){return r},function(){return {status:0,json:null}});
+}
+// mensagem para quem está na tela: a do servidor quando há, senão a padrão
+function aceiteMensagem(r,padrao){return r&&r.json&&r.json.mensagem?String(r.json.mensagem):padrao}
+
+/* ----- janela "Pedir aprovação" ----- */
+function aceitePedir(pid){
+  var p=projById(pid);if(!p||!S.canWrite||window.KL_CAMPO)return;
+  if(!aceiteOnline()){toast(ACEITE_SEM_CONEXAO,true);return}
+  var ax=axDoc(pid)||{},vers=aceiteVersoes(pid);
+  // a janela guarda o que a pessoa viu quando abriu (ver aceiteVistos); o servidor confere isso, não o do clique
+  AJ={pid:pid,passo:'montar',marcados:[],versao:vers.some(function(v){return v.id===ax.atual})?ax.atual:'',semDesenho:false,valor:false,obs:'',
+    ver:aceiteVistos(pid),chave:null,sig:null,enviando:false,espera:false,t:null,erro:'',aviso:'',pendente:false};
+  openModal('<div id="aceite-janela"></div>');
+  aceiteJanelaDesenha();
+  aceiteFocaPrimeiro('#aceite-janela');
+}
+// primeiro desenho de uma janela da aprovação: foco no título (Pedir) ou no primeiro campo (as outras), e a base do aviso de alteração pendente
+function aceiteFocaPrimeiro(sel){
+  var el=$(sel);if(!el)return;
+  if(!(window.matchMedia&&matchMedia('(pointer:coarse)').matches)){
+    if(sel==='#aceite-janela')aceiteFocaTitulo(); // a janela Pedir começa no título: as caixas de arquivo não são puladas
+    else{var f=el.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=file]),textarea,select');if(f)f.focus({preventScroll:true})}
+  }
+  S.modalFoto=modalCampos();
+}
+// o título recebe o foco quando a etapa da janela muda (confirmar e voltar)
+function aceiteFocaTitulo(){var t=$('#aceite-janela h2');if(t)t.focus()}
+function aceiteAbertaJanela(J){return AJ===J&&!!$('#aceite-janela')}
+function aceiteJanelaDesenha(){
+  var J=AJ,el=$('#aceite-janela');if(!J||!el)return;
+  aceiteRedesenhaCom(el,J.passo==='confirmar'?aceiteConfirmaHTML(J):aceiteMontarHTML(J));
+}
+// passa para a tela o que está marcado agora (só quando a tela mostra a etapa de montar)
+function aceiteJanelaLe(J){
+  var el=$('#aceite-janela');if(!J||!el||!el.querySelector('[data-passo=montar]'))return;
+  J.marcados=Array.prototype.map.call(el.querySelectorAll('input[name=aceite-arq]:checked'),function(i){return i.value});
+  var r=el.querySelector('input[name=aceite-ver]:checked');if(r)J.versao=r.value;
+  var sd=el.querySelector('#aceite-sem-desenho');if(sd)J.semDesenho=sd.checked;
+  var va=el.querySelector('#aceite-valor');if(va)J.valor=va.checked&&!va.disabled;
+  var ob=el.querySelector('#aceite-obs');if(ob)J.obs=ob.value;
+  if(aceiteVersoes(J.pid).length)J.semDesenho=false;
+}
+// motivo para não fechar ainda (ou '' se pode)
+function aceiteErroMontar(J){
+  var vers=aceiteVersoes(J.pid);
+  if(!J.marcados.length)return 'Marque pelo menos um arquivo para o cliente.';
+  if(vers.some(function(v){return v.paralela===true}))return 'Escolha antes qual versão vale.';
+  if(!vers.length){if(!J.semDesenho)return 'Marque a caixa para fechar sem desenho, ou envie o projeto do Axiordos antes.'}
+  else if(!J.versao)return 'Escolha a versão do desenho.';
+  return '';
+}
+// aviso por arquivo marcado mais antigo que a versão escolhida (só alerta; o anexo só tem o dia)
+function aceiteAlertas(J,p,vers){
+  if(!vers.length||J.semDesenho||!J.versao)return '';
+  var v=vers.filter(function(x){return x.id===J.versao})[0];if(!v)return '';
+  var dia=aceiteDiaISO(v.enviadoEm);if(!dia)return '';
+  return aceiteElegiveis(p).filter(function(a){return J.marcados.indexOf(a.id)>=0&&a.enviadoEm&&a.enviadoEm<dia}).map(function(a){
+    var msg=a.tipo==='pdf'?'Este arquivo é mais antigo que o desenho. Confira se é da versão certa.':'Esta imagem é mais antiga que o desenho. Confira se é da versão certa.';
+    return '<div class="banner warn"><b>'+esc(a.nome)+'</b>: '+esc(msg)+'</div>';
+  }).join('');
+}
+function aceiteErroHTML(J){
+  var h='';
+  if(J.aviso)h+='<div class="banner warn">'+esc(J.aviso)+'</div>';
+  if(J.erro)h+='<div class="banner warn" role="alert">'+esc(J.erro)+'</div>';
+  if(!aceiteOnline())h+='<p class="small">'+esc(ACEITE_SEM_CONEXAO)+'</p>';
+  else if(J.passo==='montar'){var m=aceiteErroMontar(J);if(m)h+='<p class="small muted">'+esc(m)+'</p>'}
+  return h;
+}
+// botão Fechar sozinho, para a janela que não tem o que fazer
+function aceiteFecharHTML(){return '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>'}
+// envio sem resposta pendente: o servidor pode já ter cancelado o pedido aberto, então o aviso de cancelamento sai (J.pendente, não J.erro: Voltar apaga o erro e o aviso não pode voltar)
+function aceiteEnvioPendente(J){return !!J.sig&&!!J.pendente}
+function aceitePara(p){
+  var cli=(S.clientes||[]).filter(function(c){return c.id===p.clienteId})[0]||{};
+  return esc(nomeCliente(p.clienteId))+(cli.telefone?' · '+esc(cli.telefone):' <span class="small">O cliente está sem telefone no cadastro.</span>');
+}
+function aceiteMontarHTML(J){
+  var p=projById(J.pid);if(!p)return '<p>Este projeto não existe mais.</p>'+aceiteFecharHTML();
+  var elig=aceiteElegiveis(p),vers=aceiteVersoes(J.pid),ax=axDoc(J.pid)||{},u=aceiteUltimo(aceiteDoProjeto(J.pid)),vOk=aceiteValorOk(p);
+  var h='<h2 id="aceite-titulo" tabindex="-1">Pedir aprovação</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'</p><div data-passo="montar">';
+  if(!elig.length)return h+'<p>Anexe antes as imagens ou o PDF que o cliente vai ver.</p>'+aceiteFecharHTML()+'</div>';
+  h+='<h3>Arquivos para o cliente</h3>'+elig.map(function(a){
+    return '<label class="pl aceite-pl"><input type="checkbox" name="aceite-arq" value="'+esc(a.id)+'"'+(J.marcados.indexOf(a.id)>=0?' checked':'')+(J.marcados.indexOf(a.id)<0&&J.marcados.length>=10?' disabled':'')+'><span class="pl-t"><b>'+esc(a.nome)+'</b><span class="small muted">'+esc(fmtDate(a.enviadoEm))+'</span></span></label>';
+  }).join('')+'<p class="small"><span id="aceite-contador">'+J.marcados.length+' de 10</span></p>';
+  h+='<h3>Versão do desenho</h3>';
+  if(vers.length){
+    h+=vers.slice().reverse().map(function(v){
+      var rot=v.id===ax.atual?'Versão atual':(v.paralela===true?'Versão em paralelo':'Versão guardada');
+      return '<label class="pl aceite-pl"><input type="radio" name="aceite-ver" value="'+esc(v.id)+'"'+(J.versao===v.id?' checked':'')+'><span class="pl-t"><b>'+rot+'</b><span class="small muted">'+esc('Enviada em '+axData(v.enviadoEm)+(v.por?' por '+v.por:''))+'</span></span></label>';
+    }).join('');
+  }else{
+    h+='<label class="pl aceite-pl"><input type="checkbox" id="aceite-sem-desenho"'+(J.semDesenho?' checked':'')+'><span class="pl-t">Fechar sem desenho. O sistema não vai avisar se o desenho mudar.</span></label>';
+  }
+  h+='<div id="aceite-alertas">'+aceiteAlertas(J,p,vers)+'</div>';
+  h+='<h3>Valor</h3><label class="pl aceite-pl"><input type="checkbox" id="aceite-valor"'+(vOk&&J.valor?' checked':'')+(vOk?'':' disabled')+'><span class="pl-t">Mostrar o valor ao cliente'+(vOk?' ('+esc(money(p.valor))+')':'')+'</span></label>'+(vOk?'':'<p class="small muted">O projeto não tem valor maior que zero.</p>');
+  h+='<h3>Para</h3><p>'+aceitePara(p)+'</p>';
+  h+=fld('aceite-obs','Observação para o cliente (opcional)','<textarea id="aceite-obs" maxlength="300" rows="3">'+esc(J.obs)+'</textarea>');
+  if(u&&u.estado==='aberto'&&!aceiteEnvioPendente(J))h+='<p class="small">'+esc('O pedido nº '+u.n+', que está aberto, será cancelado.')+'</p>';
+  h+='<div id="aceite-erro">'+aceiteErroHTML(J)+'</div>';
+  h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="btn primary" id="aceite-fechar" data-action="aceite-fechar"'+(aceiteErroMontar(J)||!aceiteOnline()||aceiteTravado(J)?' disabled':'')+'>'+(aceiteTravado(J)?'Atualizando…':'Fechar o pedido')+'</button></div>';
+  return h+'</div>';
+}
+// a etapa de confirmação, na mesma janela
+function aceiteConfirmaHTML(J){
+  var p=projById(J.pid)||{},elig=aceiteElegiveis(p),vers=aceiteVersoes(J.pid),u=aceiteUltimo(aceiteDoProjeto(J.pid)),
+      v=vers.filter(function(x){return x.id===J.versao})[0];
+  var h='<h2 id="aceite-titulo" tabindex="-1">Fechar o pedido</h2><div data-passo="confirmar">';
+  h+='<p>Depois de fechado, o pedido não muda. Os arquivos ficam guardados e não podem ser apagados. Para trocar um arquivo, feche outro pedido.</p>';
+  h+='<p>O sistema ainda não envia ao cliente: mande os arquivos você mesmo.</p>';
+  h+='<h3>Arquivos</h3>'+elig.filter(function(a){return J.marcados.indexOf(a.id)>=0}).map(function(a){return '<div class="small">'+esc(a.nome)+'</div>'}).join('');
+  h+='<h3>Desenho</h3><p class="small">'+(J.semDesenho||!v?'Sem desenho: o sistema não vai avisar se o desenho mudar.':esc('Versão enviada em '+axData(v.enviadoEm)+(v.por?' por '+v.por:'')))+'</p>';
+  h+='<h3>Valor</h3><p class="small">'+(J.valor?esc('Será mostrado: '+money(p.valor)):'Não será mostrado')+'</p>';
+  h+='<h3>Para</h3><p class="small">'+aceitePara(p)+'</p>';
+  if(J.obs)h+='<p class="small">'+esc('Observação: '+J.obs)+'</p>';
+  if(u&&u.estado==='aberto'&&!aceiteEnvioPendente(J))h+='<p class="small">'+esc('O pedido nº '+u.n+', que está aberto, será cancelado.')+'</p>';
+  h+='<div id="aceite-erro">'+aceiteErroHTML(J)+'</div>';
+  h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="aceite-voltar"'+(J.enviando?' disabled':'')+'>Voltar</button><button type="button" class="btn primary" id="aceite-confirmar" data-action="aceite-confirmar"'+(J.enviando||!aceiteOnline()?' disabled':'')+'>'+(J.enviando?'Enviando…':'Confirmar')+'</button></div>';
+  return h+'</div>';
+}
+// atualiza só o que muda com a marcação (o foco e o texto digitado ficam)
+function aceiteJanelaParcial(){
+  var J=AJ,el=$('#aceite-janela');if(!J||!el||J.passo!=='montar')return;
+  var p=projById(J.pid);if(!p)return;
+  var c=$('#aceite-contador');if(c)c.textContent=J.marcados.length+' de 10';
+  var al=$('#aceite-alertas');if(al)al.innerHTML=aceiteAlertas(J,p,aceiteVersoes(J.pid));
+  var er=$('#aceite-erro');if(er)er.innerHTML=aceiteErroHTML(J);
+  var bt=$('#aceite-fechar');if(bt){bt.disabled=!!aceiteErroMontar(J)||!aceiteOnline()||aceiteTravado(J);bt.textContent=aceiteTravado(J)?'Atualizando…':'Fechar o pedido'}
+  Array.prototype.forEach.call(el.querySelectorAll('input[name=aceite-arq]'),function(i){i.disabled=!i.checked&&J.marcados.length>=10});
+}
+function aceiteIrConfirmar(){
+  var J=AJ;if(!J||J.passo!=='montar'||J.enviando)return;
+  aceiteJanelaLe(J);
+  if(aceiteErroMontar(J)||!aceiteOnline()){aceiteJanelaDesenha();return}
+  // a chave nasce no envio (aceiteChaveEnvio): troca quando o corpo muda, e em 400, 409 e 422
+  clearTimeout(J.t);J.espera=false; // a pessoa seguiu adiante: a espera do 409 acaba
+  J.passo='confirmar';J.erro='';J.aviso='';
+  aceiteJanelaDesenha();aceiteFocaTitulo();
+}
+function aceiteVoltar(){var J=AJ;if(!J||J.enviando)return;J.passo='montar';J.erro='';aceiteJanelaDesenha();aceiteFocaTitulo()}
+function aceiteConfirma(){
+  var J=AJ;if(!J||J.passo!=='confirmar'||J.enviando)return;
+  if(!aceiteOnline()){J.erro=ACEITE_SEM_CONEXAO;aceiteJanelaDesenha();return}
+  if(aceiteVersoes(J.pid).length)J.semDesenho=false;
+  var corpo={projetoId:J.pid,arquivos:J.marcados.slice(),mostraValor:!!J.valor,pessoas:[],observacao:J.obs,
+    ultimoVisto:J.ver.ultimoVisto,atualVista:J.ver.atualVista,valorVisto:J.ver.valorVisto};
+  if(J.semDesenho)corpo.semDesenho=true;else corpo.versao=J.versao;
+  corpo.chave=aceiteChaveEnvio(J,corpo);
+  J.enviando=true;J.erro='';aceiteJanelaDesenha();
+  aceiteEnvia('/api/aceite/fechar',corpo).then(function(r){aceiteRespostaFechar(J,r)});
+}
+// 200 guarda e volta à lista de arquivos; 409 relê o que a pessoa viu (sem perder o marcado); 400 e 422 pedem correção; 5xx ou sem resposta mantém a chave e marca J.pendente
+function aceiteRespostaFechar(J,r){
+  var eraConfirma=J.passo==='confirmar';
+  J.enviando=false;
+  var st=r.status,j=r.json||{};
+  if(st===0||st>=500)J.pendente=true; // sem resposta: o servidor pode ter gravado (ver aceiteEnvioPendente)
+  else if(st===200||st===400||st===409||st===422)J.pendente=false; // resposta que diz o que aconteceu: limpa; outros códigos mantêm o valor
+  if(st===200&&j.pedido){
+    var aberta=aceiteAbertaJanela(J);
+    aceiteGuarda(j.id,j.pedido);
+    if(AJ===J)AJ=null;
+    if(aberta){closeModal();modalArquivos(J.pid)}
+    toast('Pedido nº '+j.pedido.n+' fechado.');
+    return;
+  }
+  if(st===0||st>=500)J.erro=aceiteAbertaJanela(J)?ACEITE_SEM_RESPOSTA:ACEITE_SEM_CONFIRMA;
+  else if(st===409){
+    J.chave=window.KlNet.novaChave();J.sig=null;J.passo='montar';J.erro=aceiteMensagem(r,'O pedido mudou enquanto você olhava. Confira e feche de novo.');
+    // só relê e espera se esta janela ainda é a aberta; se não, a mensagem vai no toast
+    if(aceiteAbertaJanela(J)){J.enviado=J.ver;aceiteRelerVistos(J);aceiteEspera(J)}
+    window.KlNet.agora();
+  }
+  else if(st===400||st===422){J.chave=window.KlNet.novaChave();J.sig=null;J.passo='montar';J.erro=aceiteMensagem(r,'Não foi possível fechar o pedido. Confira e tente de novo.')}
+  else{J.erro=aceiteMensagem(r,'Não foi possível fechar o pedido. Confira e tente de novo.')}
+  if(aceiteAbertaJanela(J)){aceiteJanelaDesenha();if(eraConfirma&&J.passo==='montar')aceiteFocaTitulo()}
+  else toast(J.erro,true);
+}
+// relê o que a pessoa viu agora (o último pedido, a versão atual e o valor) e tira da lista o que não existe mais
+function aceiteRelerVistos(J){
+  aceiteJanelaLe(J);
+  if(projById(J.pid))J.ver=aceiteVistos(J.pid);
+  aceitePoda(J);
+  aceiteJanelaDesenha();
+}
+// confere o que a pessoa escolheu com o dado atual e tira o que não existe mais (arquivo marcado e versão); devolve true se tirou algo escolhido
+function aceitePoda(J){
+  var p=projById(J.pid);if(!p)return false;
+  var ids=aceiteElegiveis(p).map(function(a){return a.id}),vers=aceiteVersoes(J.pid),ax=axDoc(J.pid)||{},av=[],antes=J.marcados.length,tirou=false;
+  J.marcados=J.marcados.filter(function(i){return ids.indexOf(i)>=0});
+  if(J.marcados.length<antes){av.push('Um arquivo marcado não está mais neste projeto e saiu da lista.');tirou=true}
+  var sumiu=!!J.versao&&!vers.some(function(v){return v.id===J.versao});
+  if(sumiu)J.versao='';
+  if(!J.versao&&vers.length)J.versao=vers.some(function(v){return v.id===ax.atual})?ax.atual:'';
+  if(sumiu){av.push(!vers.length?'A versão escolhida não está mais guardada.':J.versao?'A versão escolhida não está mais guardada. Marquei a versão atual. Confira.':'A versão escolhida não está mais guardada. Escolha outra.');tirou=true}
+  if(vers.length)J.semDesenho=false;
+  if(J.valor&&!aceiteValorOk(p)){J.valor=false;av.push('O projeto está sem valor. O valor não será mostrado. Confira.');tirou=true}
+  if(av.length)J.aviso=av.join(' '); // só troca o aviso quando há um novo: reler de novo não apaga o que já foi dito
+  return tirou;
+}
+// 409: a janela espera o dado novo por ACEITE_ESPERA_MS; cada aviso de dado relê o que a pessoa viu (aceiteDadoNovo)
+function aceiteEspera(J){
+  clearTimeout(J.t);J.espera=true;
+  J.t=setTimeout(function(){
+    if(!J.espera)return;
+    J.espera=false;
+    aceiteReleEspera(J);
+  },ACEITE_ESPERA_MS);
+}
+// relê o que a pessoa viu, se a janela de J ainda está na tela
+function aceiteReleEspera(J){
+  if(J===AJ){if(aceiteAbertaJanela(J))aceiteRelerVistos(J)}
+  else if(aceiteFormAberta(J))aceiteRelerV(J);
+}
+// aviso de dado (sub): com a espera ligada, relê depois do aviso (setTimeout 0), porque os dados chegam em avisos separados
+function aceiteDadoNovo(){
+  [AJ,AR,AM].forEach(function(J){
+    if(!J||!J.espera)return;
+    setTimeout(function(){if(J.espera)aceiteReleEspera(J)},0);
+  });
+}
+// o botão de enviar fica desligado enquanto a espera não trouxe nada novo em relação ao que foi mandado
+function aceiteTravado(J){
+  if(!J||!J.espera||J.enviado==null)return false;
+  return J===AJ?JSON.stringify(J.ver)===JSON.stringify(J.enviado):J.v===J.enviado;
+}
+// o que a janela de resposta ou de motivo mostra do pedido, do aviso de estado e da conexão: só essa mudança redesenha (um pedido mais novo muda o aviso)
+function aceiteFormSig(J){var d=aceiteAtual(J.id);return (d?d.estado+'|'+d.v:'-')+'|'+aceiteOnline()+'|'+aceiteAcaoAviso(J===AR?'responder':J.acao,d)}
+// rótulo do botão das janelas de resposta e de motivo (envio e espera vêm antes do texto normal)
+function aceiteRotuloForm(J,normal){return J.enviando?(J===AR?'Registrando…':'Enviando…'):aceiteTravado(J)?'Atualizando…':normal}
+// há pedido montado (etapa de confirmar) ou envio em curso: é o que klAlteracaoPendente precisa saber
+function aceitePedidoMontado(){
+  return !!((AJ&&aceiteAbertaJanela(AJ)&&(AJ.passo==='confirmar'||AJ.enviando))||(AR&&aceiteFormAberta(AR)&&AR.enviando)||(AM&&aceiteFormAberta(AM)&&AM.enviando));
+}
+// chamada a cada mudança de dado com a janela aberta: se a janela ficou fechada, para de vigiar
+function aceiteJanelaRele(){
+  var J=AJ;if(!J)return;
+  if(!$('#aceite-janela')){AJ=null;return}
+  if(J.enviando)return; // com envio em curso, a resposta do envio é que redesenha a janela
+  // na espera quem relê o que a pessoa viu é aceiteDadoNovo (depois de cada aviso de dado); aqui a poda corrige a lista e redesenha, para a conexão
+  aceiteJanelaLe(J);
+  var tirou=aceitePoda(J),volta=tirou&&J.passo==='confirmar'; // na confirmação, tirar algo escolhido volta a montar: a pessoa confere de novo
+  if(volta)J.passo='montar';
+  aceiteJanelaDesenha();
+  if(volta)aceiteFocaTitulo();
+}
+/* ----- janela "Registrar resposta" e janela de motivo, cancelar e anular (contrato 1b-iii; rotas /api/aceite/resposta, cancelar, anular) ----- */
+var AR=null; // janela "Registrar resposta" aberta, ou null
+var AM=null; // janela de motivo (cancelar ou anular) aberta, ou null
+function aceiteAtual(id){return aceiteLista().filter(function(d){return d&&d.id===id})[0]||null}
+// '' se a ação ainda vale para o pedido; senão, a situação atual (a janela mostra e o botão fica desligado)
+function aceiteAcaoAviso(acao,d){
+  if(!d)return 'Este pedido não existe mais.';
+  var u=aceiteUltimo(aceiteDoProjeto(d.projetoId));
+  if(acao==='responder'&&(d.estado==='aberto'||(d.estado==='anulado'&&u&&u.id===d.id)))return '';
+  if(acao==='cancelar'&&d.estado==='aberto')return '';
+  if(acao==='anular'&&(d.estado==='aprovado'||d.estado==='mudanca'))return '';
+  return aceiteEstadoFrase(d,u)+' Feche esta janela.';
+}
+// o que o pedido virou, em uma frase (aviso da janela e do toast)
+function aceiteEstadoFrase(d,u){
+  if(d.estado==='aprovado')return 'Este pedido já tem resposta: o cliente aprovou.';
+  if(d.estado==='mudanca')return 'Este pedido já tem resposta: o cliente pediu mudança.';
+  if(d.estado==='cancelado')return 'Este pedido foi cancelado.';
+  if(d.estado==='anulado')return u&&u.id===d.id?'A resposta deste pedido foi anulada.':'A resposta deste pedido foi anulada e já existe um pedido mais novo.';
+  return 'Este pedido ainda não tem resposta.';
+}
+// '' se a janela pode abrir; senão, o motivo (vai em toast)
+function aceiteAbreChecagem(acao,id){
+  if(!S.canWrite||window.KL_CAMPO)return 'Só quem pode escrever neste projeto registra isto.';
+  if(!aceiteOnline())return ACEITE_SEM_CONEXAO;
+  if(acao==='anular'&&naNuvem()&&S.admin!==true)return 'Só um administrador anula uma resposta.';
+  return aceiteAcaoAviso(acao,aceiteAtual(id));
+}
+// aviso que a confirmação de exclusão acrescenta quando o projeto (ou um projeto do cliente) tem aprovação registrada
+function aceiteAvisoExclusao(kind,id){
+  var pids=kind==='projeto'?[id]:kind==='cliente'?S.projetos.filter(function(p){return p.clienteId===id}).map(function(p){return p.id}):[];
+  if(!pids.some(function(pid){return aceiteDoProjeto(pid).length>0}))return '';
+  return kind==='cliente'?'Um projeto deste cliente tem aprovação registrada. Excluir apaga o registro.':'Este projeto tem aprovação do cliente registrada. Excluir apaga o registro.';
+}
+// redesenha uma janela sem tirar o foco nem a posição do cursor do campo que a pessoa está usando
+function aceiteRedesenhaCom(el,html){
+  var a=document.activeElement,f=null;
+  if(a&&el.contains(a)&&(a.id||a.name)){
+    f={id:a.id,name:a.name,value:a.value,tipo:a.type,sel:null};
+    try{f.sel=[a.selectionStart,a.selectionEnd]}catch(e){}
+  }
+  el.innerHTML=html;
+  if(!f)return;
+  var n=null;
+  if(f.id)n=document.getElementById(f.id);
+  else Array.prototype.some.call(el.querySelectorAll('input,select,textarea'),function(i){if(i.name===f.name&&i.value===f.value&&i.type===f.tipo){n=i;return true}return false});
+  if(!n||!el.contains(n))return;
+  n.focus({preventScroll:true});
+  if(f.sel&&f.sel[0]!=null&&n.setSelectionRange){try{n.setSelectionRange(f.sel[0],f.sel[1])}catch(e){}}
+}
+function aceiteAgoraLocal(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())}
+function aceiteNomeProjeto(pid){var p=projById(pid)||{};return esc(p.nome||'')+' · '+esc(nomeCliente(p.clienteId))}
+// com aviso de estado (av), a frase de "sem resposta" não aparece: o aviso diz o que o pedido virou
+function aceiteErroBanner(J,av){var e=J.erro&&!(av&&J.erro===ACEITE_SEM_RESPOSTA_GRAVA)?J.erro:'';return (e?'<div class="banner warn" role="alert">'+esc(e)+'</div>':'')+(aceiteOnline()?'':'<p class="small">'+esc(ACEITE_SEM_CONEXAO)+'</p>')}
+function aceiteFaltaHTML(f){return f?'<p class="small muted">'+esc(f)+'</p>':''}
+// a chave vale para o mesmo corpo; se a pessoa mudou algo depois de uma falha sem resposta, a chave nova impede devolver a resposta antiga
+function aceiteChaveEnvio(J,corpo){
+  var s=JSON.stringify(corpo);
+  if(!J.chave||(J.sig&&J.sig!==s))J.chave=window.KlNet.novaChave();
+  J.sig=s;
+  return J.chave;
+}
+
+/* ----- Registrar resposta ----- */
+function aceiteResponder(id){
+  var m=aceiteAbreChecagem('responder',id);if(m){toast(m,true);return}
+  var d=aceiteAtual(id);
+  AM=null;
+  AR={id:id,pid:d.projetoId,n:d.n,v:Number(d.v)||0,chave:window.KlNet.novaChave(),sig:null,tipo:'',pessoa:'',quem:'',vinculo:'',telefone:'',canal:'',quando:aceiteAgoraLocal(),texto:'',audio:false,c1:false,c2:false,enviando:false,erro:'',espera:false,t:null};
+  openModal('<div id="aceite-resposta"></div>');
+  aceiteRespostaDesenha();
+  aceiteFocaPrimeiro('#aceite-resposta');
+}
+function aceiteRespostaLe(J){
+  var el=$('#aceite-resposta');if(!el||!el.querySelector('[data-passo=resposta]'))return;
+  var r=el.querySelector('input[name=ar-tipo]:checked');J.tipo=r?r.value:'';
+  r=el.querySelector('input[name=ar-pessoa]:checked');J.pessoa=r?r.value:'';
+  var c;
+  if((c=$('#ar-quem')))J.quem=c.value;
+  if((c=$('#ar-vinc')))J.vinculo=c.value;
+  if((c=$('#ar-tel')))J.telefone=c.value;
+  if((c=$('#ar-canal')))J.canal=c.value;
+  if((c=$('#ar-quando')))J.quando=c.value;
+  if((c=$('#ar-texto')))J.texto=c.value;
+  if((c=$('#ar-audio')))J.audio=c.checked;
+  if((c=$('#ar-c1')))J.c1=c.checked;
+  if((c=$('#ar-c2')))J.c2=c.checked;
+}
+// primeiro problema do formulário, na ordem da tela ('' se pode enviar)
+function aceiteRespostaFalta(J){
+  if(!J.tipo)return 'Marque se o cliente aprovou ou pediu mudança.';
+  if(!J.pessoa)return 'Escolha quem respondeu.';
+  if(J.pessoa==='outra'){
+    if(!J.quem.trim())return 'Escreva quem respondeu.';
+    if(!J.vinculo)return 'Escolha o vínculo de quem respondeu.';
+  }
+  if(!J.canal)return 'Escolha por onde o cliente respondeu.';
+  if(!J.quando||isNaN(new Date(J.quando).getTime()))return 'Informe o dia e a hora da resposta.';
+  if((J.canal==='whatsapp'||J.canal==='email'||J.audio)&&!J.texto.trim())return J.audio?'Escreva o que o cliente disse no áudio.':'Escreva o que o cliente respondeu.';
+  if(!J.c1||!J.c2)return 'Marque as duas confirmações antes de registrar.';
+  return '';
+}
+// até 3 palavras e até 15 letras (mesma contagem do servidor): só avisa, não impede
+function aceiteRespostaCurta(J){
+  var t=J.texto.trim();if(!t)return false;
+  return t.split(/\s+/).length<=3&&Array.from(t).length<=15;
+}
+function aceiteRespostaAvisoHTML(J){
+  return aceiteRespostaCurta(J)?'<div class="banner warn">'+esc('Resposta curta. Confirme que ela responde direto à mensagem do pedido nº '+J.n+'.')+'</div>':'';
+}
+function aceiteRespostaDesenha(){
+  var el=$('#aceite-resposta');if(!el||!AR)return;
+  var J=AR,d=aceiteAtual(J.id),on=aceiteOnline(),av=aceiteAcaoAviso('responder',d),
+      pessoas=(d&&Array.isArray(d.pessoas))?d.pessoas:[],h='';
+  h+='<h2 id="ar-titulo">'+(d&&d.estado==='anulado'?'Registrar a resposta certa':'Registrar resposta')+'</h2>';
+  h+='<p class="lead">'+aceiteNomeProjeto(J.pid)+' · pedido nº '+J.n+'</p><div data-passo="resposta">';
+  if(av)h+='<div class="banner warn" role="alert">'+esc(av)+'</div>';
+  h+='<h3>O que o cliente respondeu</h3>';
+  h+='<label class="pl aceite-pl"><input type="radio" name="ar-tipo" value="aprovado"'+(J.tipo==='aprovado'?' checked':'')+'><span class="pl-t"><b>Aprovou</b></span></label>';
+  h+='<label class="pl aceite-pl"><input type="radio" name="ar-tipo" value="mudanca"'+(J.tipo==='mudanca'?' checked':'')+'><span class="pl-t"><b>Pediu mudança</b></span></label>';
+  h+='<h3>Quem respondeu</h3>';
+  h+=pessoas.map(function(q,i){q=q||{};return '<label class="pl aceite-pl"><input type="radio" name="ar-pessoa" value="'+i+'"'+(J.pessoa===String(i)?' checked':'')+'><span class="pl-t"><b>'+esc(q.nome||'')+'</b><span class="small muted">'+esc(ACEITE_VINCULO[q.vinculo]||q.vinculo||'')+'</span></span></label>'}).join('');
+  h+='<label class="pl aceite-pl"><input type="radio" name="ar-pessoa" value="outra"'+(J.pessoa==='outra'?' checked':'')+'><span class="pl-t"><b>Outra pessoa</b></span></label>';
+  if(J.pessoa==='outra'){
+    h+=fld('ar-quem','Nome de quem respondeu','<input id="ar-quem" type="text" maxlength="80" value="'+esc(J.quem)+'">','Fica marcado como fora da lista do pedido.');
+    h+=fld('ar-vinc','Vínculo','<select id="ar-vinc">'+opt('','Escolha…',!J.vinculo)+Object.keys(ACEITE_VINCULO).map(function(k){return opt(k,ACEITE_VINCULO[k],J.vinculo===k)}).join('')+'</select>');
+    h+=fld('ar-tel','Telefone (opcional)','<input id="ar-tel" type="tel" inputmode="tel" value="'+esc(J.telefone)+'">');
+  }
+  h+=fld('ar-canal','Por onde','<select id="ar-canal">'+opt('','Escolha…',!J.canal)+Object.keys(ACEITE_CANAL).map(function(k){return opt(k,ACEITE_CANAL[k],J.canal===k)}).join('')+'</select>');
+  h+=fld('ar-quando','Dia e hora da resposta','<input id="ar-quando" type="datetime-local" value="'+esc(J.quando)+'">');
+  h+=fld('ar-texto',J.audio?'O que o cliente disse':'O texto do cliente','<textarea id="ar-texto" maxlength="1000" rows="3">'+esc(J.texto)+'</textarea><div id="ar-aviso">'+aceiteRespostaAvisoHTML(J)+'</div>');
+  h+='<label class="chk"><input type="checkbox" id="ar-audio"'+(J.audio?' checked':'')+'> A resposta foi em áudio</label>';
+  h+='<h3>Antes de registrar</h3>';
+  h+='<label class="pl aceite-pl"><input type="checkbox" id="ar-c1"'+(J.c1?' checked':'')+'><span class="pl-t">A resposta veio depois do envio deste pedido</span></label>';
+  h+='<label class="pl aceite-pl"><input type="checkbox" id="ar-c2"'+(J.c2?' checked':'')+'><span class="pl-t">'+esc('A resposta cita o pedido nº '+J.n+' ou responde direto à mensagem dele')+'</span></label>';
+  h+='<div id="ar-erro">'+aceiteErroBanner(J,av)+'</div>';
+  h+='<div id="ar-falta">'+aceiteFaltaHTML(aceiteRespostaFalta(J))+'</div>';
+  h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="btn primary" id="ar-enviar" data-action="aceite-resp-enviar"'+((J.enviando||!on||av||aceiteTravado(J))?' disabled':'')+'>'+aceiteRotuloForm(J,'Registrar')+'</button></div>';
+  h+='</div>';
+  aceiteRedesenhaCom(el,h);
+  J.sigDes=aceiteFormSig(J);
+}
+// só os avisos e o botão (digitar não redesenha, para não tirar o foco nem o cursor)
+function aceiteRespostaParcial(){
+  var J=AR,el=$('#aceite-resposta');if(!J||!el)return;
+  var a=$('#ar-aviso');if(a)a.innerHTML=aceiteRespostaAvisoHTML(J);
+  var f=$('#ar-falta');if(f)f.innerHTML=aceiteFaltaHTML(aceiteRespostaFalta(J));
+  var er=$('#ar-erro');if(er)er.innerHTML=aceiteErroBanner(J,aceiteAcaoAviso('responder',aceiteAtual(J.id)));
+  var b=$('#ar-enviar');if(b){b.disabled=!!J.enviando||!aceiteOnline()||!!aceiteAcaoAviso('responder',aceiteAtual(J.id))||aceiteTravado(J);b.textContent=aceiteRotuloForm(J,'Registrar')}
+}
+function aceiteRespostaEnvia(){
+  var J=AR;if(!J||J.enviando||!aceiteFormAberta(J))return;
+  aceiteRespostaLe(J);
+  if(!aceiteOnline()){J.erro=ACEITE_SEM_CONEXAO;J.erroValida=false;aceiteRespostaDesenha();return}
+  if(aceiteAcaoAviso('responder',aceiteAtual(J.id))){aceiteRespostaDesenha();return}
+  var f=aceiteRespostaFalta(J);
+  if(f){J.erro=f;J.erroValida=true;aceiteRespostaDesenha();return}
+  var corpo={id:J.id,v:J.v,tipo:J.tipo,pessoa:J.pessoa==='outra'?'outra':Number(J.pessoa),canal:J.canal,
+    respondeuEm:new Date(J.quando).toISOString(),textoCliente:J.texto,audio:J.audio,depoisDoEnvio:true,citaPedido:true};
+  if(J.pessoa==='outra'){corpo.quem=J.quem.trim();corpo.vinculo=J.vinculo;if(J.telefone.trim())corpo.telefone=J.telefone.trim()}
+  corpo.chave=aceiteChaveEnvio(J,corpo);
+  clearTimeout(J.t);J.espera=false;
+  J.enviando=true;J.erro='';aceiteRespostaDesenha();
+  aceiteEnvia('/api/aceite/resposta',corpo).then(function(r){aceiteFormTrata(J,r)});
+}
+
+/* ----- Cancelar e anular (janela de motivo) ----- */
+function aceiteCancelar(id){aceiteAbreMotivo('cancelar',id)}
+function aceiteAnular(id){aceiteAbreMotivo('anular',id)}
+function aceiteAbreMotivo(acao,id){
+  var m=aceiteAbreChecagem(acao,id);if(m){toast(m,true);return}
+  var d=aceiteAtual(id);
+  AR=null;
+  AM={acao:acao,id:id,pid:d.projetoId,n:d.n,v:Number(d.v)||0,chave:window.KlNet.novaChave(),sig:null,motivo:'',enviando:false,erro:'',espera:false,t:null};
+  openModal('<div id="aceite-motivo"></div>');
+  aceiteMotivoDesenha();
+  aceiteFocaPrimeiro('#aceite-motivo');
+}
+function aceiteMotivoLe(J){var c=$('#am-motivo');if(c)J.motivo=c.value}
+function aceiteMotivoFalta(J){
+  if(!J.motivo.trim())return 'Escreva o motivo.';
+  if(Array.from(J.motivo.trim()).length>200)return 'O motivo leva até 200 letras.';
+  return '';
+}
+function aceiteMotivoDesenha(){
+  var el=$('#aceite-motivo');if(!el||!AM)return;
+  var J=AM,d=aceiteAtual(J.id),on=aceiteOnline(),av=aceiteAcaoAviso(J.acao,d),canc=J.acao==='cancelar',
+      txt=canc?'O pedido nº '+J.n+' deixa de valer. Ele continua no histórico.':'A resposta errada fica no histórico. Depois você registra a certa neste mesmo pedido.',
+      h='<h2 id="am-titulo">'+(canc?'Cancelar pedido':'Anular resposta')+'</h2><p class="lead">'+aceiteNomeProjeto(J.pid)+' · pedido nº '+J.n+'</p><div data-passo="motivo"><p>'+esc(txt)+'</p>';
+  if(av)h+='<div class="banner warn" role="alert">'+esc(av)+'</div>';
+  h+=fld('am-motivo','Motivo','<textarea id="am-motivo" maxlength="200" rows="3">'+esc(J.motivo)+'</textarea>');
+  h+='<div id="am-erro">'+aceiteErroBanner(J,av)+'</div><div id="am-falta">'+aceiteFaltaHTML(aceiteMotivoFalta(J))+'</div>';
+  h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="btn primary" id="am-enviar" data-action="aceite-motivo-enviar"'+((J.enviando||!on||av||aceiteTravado(J))?' disabled':'')+'>'+aceiteRotuloForm(J,canc?'Confirmar cancelamento':'Confirmar anulação')+'</button></div></div>';
+  aceiteRedesenhaCom(el,h);
+  J.sigDes=aceiteFormSig(J);
+}
+function aceiteMotivoParcial(){
+  var J=AM,el=$('#aceite-motivo');if(!J||!el)return;
+  var f=$('#am-falta');if(f)f.innerHTML=aceiteFaltaHTML(aceiteMotivoFalta(J));
+  var er=$('#am-erro');if(er)er.innerHTML=aceiteErroBanner(J,aceiteAcaoAviso(J.acao,aceiteAtual(J.id)));
+  var b=$('#am-enviar');if(b){b.disabled=!!J.enviando||!aceiteOnline()||!!aceiteAcaoAviso(J.acao,aceiteAtual(J.id))||aceiteTravado(J);b.textContent=aceiteRotuloForm(J,J.acao==='cancelar'?'Confirmar cancelamento':'Confirmar anulação')}
+}
+function aceiteMotivoEnvia(){
+  var J=AM;if(!J||J.enviando||!aceiteFormAberta(J))return;
+  aceiteMotivoLe(J);
+  if(!aceiteOnline()){J.erro=ACEITE_SEM_CONEXAO;J.erroValida=false;aceiteMotivoDesenha();return}
+  if(aceiteAcaoAviso(J.acao,aceiteAtual(J.id))){aceiteMotivoDesenha();return}
+  var f=aceiteMotivoFalta(J);
+  if(f){J.erro=f;J.erroValida=true;aceiteMotivoDesenha();return}
+  var corpo={id:J.id,v:J.v,motivo:J.motivo.trim()};
+  corpo.chave=aceiteChaveEnvio(J,corpo);
+  clearTimeout(J.t);J.espera=false;
+  J.enviando=true;J.erro='';aceiteMotivoDesenha();
+  aceiteEnvia('/api/aceite/'+J.acao,corpo).then(function(r){aceiteFormTrata(J,r)});
+}
+
+/* ----- comum às duas janelas ----- */
+function aceiteFormDesenha(J){if(J===AR)aceiteRespostaDesenha();else aceiteMotivoDesenha()}
+function aceiteFormLe(J){if(J===AR)aceiteRespostaLe(J);else aceiteMotivoLe(J)}
+function aceiteFormParcial(J){if(J===AR)aceiteRespostaParcial();else aceiteMotivoParcial()}
+function aceiteFormEl(J){return J===AR?'#aceite-resposta':'#aceite-motivo'}
+function aceiteFormAberta(J){return (J===AR||J===AM)&&!!$(aceiteFormEl(J))}
+// digitar só atualiza os avisos; marcar a pessoa ou o áudio redesenha (o foco volta ao campo)
+function aceiteFormEvento(e){
+  var t=e.target;if(!t||!t.closest)return;
+  var J=null;
+  if(AR&&t.closest('#aceite-resposta'))J=AR;else if(AM&&t.closest('#aceite-motivo'))J=AM;
+  if(!J)return;
+  aceiteFormLe(J);
+  if(J.erroValida){J.erro='';J.erroValida=false}
+  if(e.type!=='input'&&(t.name==='ar-pessoa'||t.id==='ar-audio'))aceiteFormDesenha(J);
+  else aceiteFormParcial(J);
+}
+document.addEventListener('input',aceiteFormEvento);
+document.addEventListener('change',aceiteFormEvento);
+// relê v quando o pedido chega com outro número (409 e espera); o que a pessoa já digitou fica
+function aceiteRelerV(J){
+  if(!aceiteFormAberta(J)){if(J===AR)AR=null;else if(J===AM)AM=null;return}
+  aceiteFormLe(J);
+  var d=aceiteAtual(J.id);if(d)J.v=Number(d.v)||0;
+  aceiteFormDesenha(J);
+}
+function aceiteFormRele(){
+  var J=AR||AM;if(!J)return;
+  if(!aceiteFormAberta(J)){if(J===AR)AR=null;else AM=null;return}
+  if(J.enviando)return; // enquanto envia, dado novo não redesenha (a resposta do envio é que manda)
+  if(aceiteFormSig(J)!==J.sigDes){aceiteFormLe(J);aceiteFormDesenha(J)}
+}
+// 200 guarda o pedido e fecha a janela (reabre a lista de arquivos só se a janela ainda estava aberta); 409 espera o dado novo e relê v; 400 e 422 trocam a chave; 5xx ou sem resposta mantém a chave
+function aceiteFormTrata(J,r){
+  J.enviando=false;J.erroValida=false;
+  var st=r.status,j=r.json||{},aberta=aceiteFormAberta(J);
+  if(st===200&&j.pedido){
+    aceiteGuarda(j.id||J.id,j.pedido);
+    if(AR===J)AR=null;
+    if(AM===J)AM=null;
+    if(aberta){closeModal();modalArquivos(J.pid)}
+    var est=j.pedido.estado;
+    toast(est==='cancelado'?'Pedido nº '+J.n+' cancelado.':est==='anulado'?'Resposta anulada.':'Resposta registrada.');
+    return;
+  }
+  if(st===0||st>=500)J.erro=aberta?ACEITE_SEM_RESPOSTA_GRAVA:ACEITE_SEM_CONFIRMA;
+  else if(st===409){
+    J.erro=aceiteMensagem(r,'Este pedido mudou enquanto você olhava. Confira e tente de novo.');
+    J.chave=window.KlNet.novaChave();J.sig=null;
+    // só relê e espera se a janela ainda é a aberta; se não, a mensagem vai no toast
+    if(aberta){J.enviado=J.v;aceiteRelerV(J);aceiteEspera(J)}
+    window.KlNet.agora();
+  }
+  else if(st===400||st===422){J.chave=window.KlNet.novaChave();J.sig=null;J.erro=aceiteMensagem(r,'Não foi possível registrar. Confira e tente de novo.')}
+  else J.erro=aceiteMensagem(r,'Não foi possível registrar. Confira e tente de novo.');
+  if(aceiteFormAberta(J))aceiteFormDesenha(J);else toast(J.erro,true);
+}
+function aceiteConexao(){aceiteRedesenha();aceiteJanelaRele();aceiteFormRele()}
+document.addEventListener('change',function(e){
+  var t=e.target;if(!AJ||!t||!t.closest||!t.closest('#aceite-janela'))return;
+  aceiteJanelaLe(AJ);aceiteJanelaParcial();
+});
 function arquivosCampo(p){
   var L=(p.arquivos||[]).slice().sort(function(a,b){var o={pdf:0,png:1,jpg:1,jpeg:1,webp:1};return (o[a.tipo]==null?5:o[a.tipo])-(o[b.tipo]==null?5:o[b.tipo])});
   if(!L.length)return '';
@@ -5349,7 +5998,7 @@ function novEntendi(el){
 function sub(nome){
   db.collection(nome).onSnapshot(function(snap){
     S[nome]=snap.docs.map(function(d){var o=Object.assign({},d.data());o.id=d.id;return o});
-    S.ready[nome]=true;if(nome==='axiordosProjetos')axRedesenha();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
+    S.ready[nome]=true;if(nome==='axiordosProjetos')axRedesenha();if(nome==='aceitesCliente')aceiteRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
   },function(err){S.err=err&&err.code||'erro';S.ready[nome]=true;render()});
 }
 function avisosServidor(){
@@ -5381,10 +6030,11 @@ async function init(){
   setTimeout(novidadesSistema,800);
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');sub('custosPrevistos');avisosServidor()}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');sub('custosPrevistos');sub('aceitesCliente');avisosServidor()}
   // a nuvem é descoberta depois (/api/ping): a aba WhatsApp e o que depende dela aparecem quando chega a resposta
   window.addEventListener('kl-nuvem',function(){renderControls();render()});
   window.addEventListener('kl-conexao',custoConexao);
+  window.addEventListener('kl-conexao',aceiteConexao);
   render();
 }
 init();

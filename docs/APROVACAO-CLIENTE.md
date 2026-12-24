@@ -1,12 +1,26 @@
 # Aprovação do cliente (pedido de aprovação nº N)
 
-Status: parte 1a (servidor), com a correção de resposta anulada. Ainda sem tela: o pedido só nasce e muda pelas rotas `/api/aceite`. A tela vem na parte 1b.
+Status: parte 1a (servidor), com a correção de resposta anulada, e parte 1b (tela em Arquivos do projeto, descrita abaixo). O pedido nasce e muda pelas rotas `/api/aceite`; a tela só chama essas rotas.
 
 ## O que é
 
 Um pedido de aprovação é o registro de que o escritório mandou ao cliente um conjunto de arquivos do projeto para ele aprovar, e de qual versão do desenho estava guardada naquele momento. Quando o cliente responde, a resposta fica registrada no pedido, junto de quem respondeu, por qual canal e com a data que ele informou.
 
 Código: `servidor/aceite.js` (regras puras) e as rotas `/api/aceite/*` em `servidor/server.js`. A coleção é `aceitesCliente`, só o servidor grava (`SO_SERVIDOR`).
+
+## A tela (Arquivos do projeto)
+
+- Onde: em Arquivos do projeto, o bloco "Aprovação do cliente" fica logo abaixo do quadro do Axiordos e acima da lista de arquivos. Sem permissão de escrita, aparecem a linha de estado e o histórico.
+- Linha principal, pelo pedido que vale (o de maior número não cancelado nem anulado): "O cliente ainda não aprovou este projeto.", "Pedido nº N aguardando resposta, fechado em DD/MM às HH:MM por Fulano.", "Aprovado pelo cliente em DD/MM, pedido nº N." ou "O cliente pediu mudança no pedido nº N.".
+- Botões: **Pedir aprovação** (ou **Fechar outro pedido** se já há pedido); com pedido aberto, **Registrar resposta** e **Cancelar pedido**; com aprovado ou mudança, **Anular resposta**; se o último pedido foi anulado, **Registrar a resposta certa**. "Anular resposta" só aparece para administrador na nuvem; no computador do servidor, aparece sempre, e o servidor responde quem pode.
+- Janela "Pedir aprovação": marca até 10 arquivos PDF, JPG, PNG ou WebP; escolhe a versão do desenho ou confirma "Fechar sem desenho"; pode mostrar o valor ao cliente; o destinatário é o cliente do cadastro; observação de até 300 letras. Alerta, sem bloquear, se uma imagem é mais antiga que a versão escolhida. Na confirmação, a janela diz que o sistema ainda não envia ao cliente: mande os arquivos você mesmo.
+- Janela "Registrar resposta": aprovou ou pediu mudança; quem respondeu (pessoa do pedido ou "Outra pessoa"); por onde; dia e hora; texto do cliente; duas confirmações antes de registrar.
+- Em 409 (o projeto, o pedido ou o valor mudaram): a janela mostra a mensagem, relê o estado e mantém o que está marcado ou digitado. O que não existe mais sai da lista com aviso. Enquanto espera o dado novo (até 8 s), cada aviso de dado relê o estado, e o botão de enviar fica desligado com "Atualizando…" até o dado mudar ou acabar o prazo.
+- Sem resposta do servidor ou erro 5xx: "Sem resposta do servidor. Clique de novo: não fecha duas vezes." Nas janelas de resposta, cancelamento e anulação, a mensagem é "não grava duas vezes". Com a janela já fechada: "Não deu para confirmar se foi gravado. Abra os arquivos do projeto e confira." O clique seguinte reenvia a mesma chave de operação; o servidor devolve o que já foi gravado. Nas janelas de resposta e de motivo, o botão desliga se a sincronização já trouxe a gravação.
+- Sem conexão: botões desligados e "Sem conexão com o servidor. Isto só funciona com conexão." Nada entra em fila.
+- Anexo que está em algum pedido não tem o "×" e mostra "No pedido nº N" (o maior).
+- Histórico: bloco "Histórico (N)", do pedido mais novo para o mais antigo, com quem respondeu, por onde, quando, cancelamento, anulação e respostas anuladas.
+- Ainda falta: mensagem pronta para copiar, compartilhar, WhatsApp e "marcar como enviado" (PR 2); avisos de produção e selo no cartão (PR 3); foto da conversa, cônjuge e arquiteto na lista (PR 4).
 
 ## Estados
 
@@ -20,7 +34,7 @@ Código: `servidor/aceite.js` (regras puras) e as rotas `/api/aceite/*` em `serv
 
 Um pedido sai de `aberto` para `aprovado` ou `mudanca` (resposta registrada), ou para `cancelado` (cancelado pelo escritório, ou substituído por um pedido novo). `aprovado` e `mudanca` vão para `anulado`. `cancelado` não volta. `anulado` volta a ter resposta só pela correção descrita em "Corrigir uma resposta anulada".
 
-Até o PR 4 o servidor aceita resposta sem comprovante e sem motivo; quem exige um ou outro é a tela.
+Até o PR 4 o servidor aceita resposta sem comprovante e sem motivo; a tela ainda não exige comprovante (PR 4).
 
 ## O que fica registrado
 
