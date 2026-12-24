@@ -1518,6 +1518,7 @@ async function act(a,el,e){
     case 'med-fechar':if(!medSaiBloqueado(el))medFecha();break;
     case 'med-voltar':if(!medSaiBloqueado(el))medVoltaLista();break;
     case 'med-abrir':medAbreComodo(el.dataset.id);break;
+    case 'med-vista':if(S.med)medVistaAbre(S.med.projetoId);break;
     case 'med-novo':medNovo();break;
     case 'med-mais':{var mk=el.dataset.chave;if(S.med&&!medSemCopia()){S.med.mais[mk]=!medMaisAberto(mk);medEstrutura(true)}break}
     case 'med-certo':{var ck=el.dataset.chave;if(S.med&&el.dataset.v!==undefined)S.med.certo[ck]=Number(el.dataset.v);var bx=el.closest('.med-aviso');if(bx&&bx.parentNode)bx.parentNode.removeChild(bx);break}
@@ -6989,7 +6990,7 @@ function medAssinatura(){
   var c=m.comodoId?medComodo(m.comodoId):null;
   var mais=c?medLetras(c).map(function(l){return medMaisAberto(medChaveParede(l))?1:0}).join(''):'';
   if(c)return 'C|'+c.id+'|'+(c.nome||'')+'|'+medSelo(c).txt+'|'+(S.canWrite?1:0)+'|'+(c.forma||'')+'|'+(c.paredes||'')+'~'+(medParedesMostra(c)?1:0)+(medDiagonaisMostra(c)?1:0)+'|'+JSON.stringify(c.acabamento||{})+'|'+medLetras(c).join('')+'|'+mais+'|'+medLinhas('altura').join(',')+'|'+medLinhas('nota').join(',')+'|'+medLinhas('foto').join(',')+'|'+(medIdsDo(c,'foto').length>=MED_LIMITE_FOTOS?'F':'')+(medItensVivos(c)>=MED_LIMITE_ITENS?'I':'')+'|'+medAssinaturaItens(c)+'|E'+medFotoErrosDo(c.id).length;
-  return 'L|'+(projById(m.projetoId)?1:0)+'|'+(S.canWrite?1:0)+'|'+(S.lida.medicoes?1:0)+'|'+medComodosVivos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(Number(x.ordem)||0)+'~'+medSelo(x).txt+'~'+medResumo(x)}).join('|')+'|X|'+medComodosExcluidos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(x.excluidoPor||'')+'~'+(x.excluidoEm||'')+'~'+(x.chegouDepois===true?1:0)}).join('|');
+  return 'L|'+(projById(m.projetoId)?1:0)+'|'+(S.canWrite?1:0)+'|'+(S.lida.medicoes?1:0)+'|'+medComodosVivos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(Number(x.ordem)||0)+'~'+medSelo(x).txt+'~'+medResumo(x)}).join('|')+'|X'+(medApagarVisivel()?1:0)+'|'+medComodosExcluidos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(x.excluidoPor||'')+'~'+(x.excluidoEm||'')+'~'+(x.chegouDepois===true?1:0)}).join('|');
 }
 function medHTML(){
   var m=S.med;if(!m)return '';
@@ -7014,14 +7015,14 @@ function medHTML(){
       '<section class="med-sec" id="med-sec-notas"><h3>Anotações</h3><div id="med-notas">'+medNotasHTML(c)+'</div>'+
       (medItensVivos(c)>=MED_LIMITE_ITENS?'<p class="hint">Este cômodo chegou a 200 itens. Crie outro cômodo para continuar.</p>':'')+'</section>';
   }else{
-    var vivos=medComodosVivos(m.projetoId).slice().sort(function(x,y){return (Number(x.ordem)||0)-(Number(y.ordem)||0)||String(x.nome||'').localeCompare(String(y.nome||''),'pt-BR')});
+    var vivos=medOrdena(medComodosVivos(m.projetoId));
     cabeca='<div class="med-topo"><h2>Medição</h2><button class="btn sm" data-action="med-fechar">Fechar</button></div>';
     corpo='<p class="med-sub small muted">'+esc(p?p.nome:'Projeto')+(p?' · '+esc(nomeCliente(p.clienteId)):'')+'</p>'+
       '<div id="med-faixa" class="med-faixa" role="status">'+esc(medFaixa())+'</div>'+
       (pode&&vivos.length<MED_LIMITE_COMODOS?'<div class="card-actions"><button class="btn primary" data-action="med-novo">+ Cômodo</button></div>':'')+
       (vivos.length>=MED_LIMITE_COMODOS?'<p class="hint">Este projeto já tem 20 cômodos.</p>':'')+
       (vivos.length?'<div class="med-lista">'+vivos.map(function(x){var sl=medSelo(x);return '<button class="med-comodo" data-action="med-abrir" data-id="'+esc(x.id)+'"><span class="med-nome">'+esc(x.nome||'Cômodo')+'</span><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span><span class="small muted">'+esc(medResumo(x))+'</span></button>'}).join('')+'</div>':
-        '<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor. As que você fizer agora ficam guardadas neste aparelho.')+'</p>')+medExcluidosHTML(m.projetoId);
+        '<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor. As que você fizer agora ficam guardadas neste aparelho.')+'</p>')+(vivos.length?'<div class="card-actions"><button class="btn" type="button" data-action="med-vista">Ver ficha completa</button></div>':'')+medExcluidosHTML(m.projetoId);
   }
   return '<div class="overlay med-ov"><div class="panel" role="dialog" aria-modal="true" aria-label="Medição">'+cabeca+corpo+'</div></div>';
 }
@@ -7163,7 +7164,9 @@ function medEstrutura(forca){
   if(!forca&&(!S.med.sujo||medOcupado()))return;
   if(!forca&&medSemCopia())return;
   var pa=el.querySelector('.panel'),rolou=pa?pa.scrollTop:0,fx0=el.querySelector('.med-fotos'),rolouX=fx0?fx0.scrollLeft:0;
+  var exAberto=!!el.querySelector('details.med-excluidos[open]');
   el.innerHTML=medHTML();
+  if(exAberto){var dEx=el.querySelector('details.med-excluidos');if(dEx)dEx.open=true} // a lista de excluídos continua aberta depois do redesenho (contrato M5, E7, F2)
   el.querySelectorAll('select[data-item]').forEach(function(s){medSelPoe(s,s.getAttribute('data-valor')||'',s.getAttribute('data-mostra'))}); // escolha: o valor entra depois de desenhado
   var pn=el.querySelector('.panel');if(pn)pn.scrollTop=rolou; // o redesenho comum mantém a rolagem
   var fx1=el.querySelector('.med-fotos');if(fx1){fx1.scrollLeft=S.med.irFoto?fx1.scrollWidth:rolouX;S.med.irFoto=false} // a faixa de fotos mantém a rolagem; foto guardada leva à nova
@@ -7235,6 +7238,7 @@ function medAvisaPerdido(){
 // estado que vale só para uma visita ao cômodo (paredes acrescentadas, "mais medidas", avisos aceitos, rascunho)
 function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={};m.rasc={};m.sairAte=0;m.descarta=false;m.alt=null;m.nota=null;m.fotos=null;m.vao=null;m.ponto=null;m.obstaculo=null;m.tipos={};m.novas=[];m.irFoto=false}
 function medAbre(pid){
+  permsCarregar(); // o apagar de vez precisa de S.admin: carrega as permissões uma vez (contrato M5, E7, F1)
   if(S.med)medFecha();
   S.med={projetoId:pid,comodoId:null,abertaEm:new Date().toISOString(),sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[],vistos:{},tipos:{}};
   medEstrutura(true);
@@ -7289,9 +7293,8 @@ function medExcluidosHTML(pid){
         (S.canWrite?'<button class="btn sm" type="button" data-action="med-restaurar" data-id="'+esc(x.id)+'">Restaurar</button>':'')+(medApagarVisivel()?medApagarBotoes(x):'')+'</div>'
     }).join('')+'</details>';
 }
-// excluir: dois toques; a volta à lista vem antes de gravar, para medRele não dizer que foi outra pessoa (contrato M5, E3, ponto 2)
 // "Apagar de vez" (contrato M5, E7): o servidor decide quem pode; aqui só se mostra o botão e o motivo de estar desligado
-function medApagarVisivel(){return !!S.canWrite&&!(naNuvem()&&S.euAdmin===false)}
+function medApagarVisivel(){return !!S.canWrite&&(!naNuvem()||S.admin===true)}
 function medApagarMotivo(c){
   if(!(window.KlNet&&KlNet.online&&KlNet.online()))return 'Para apagar é preciso internet.';
   if((window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',c.id))||!Number.isInteger(c.v))return 'Espere as medidas subirem para apagar.';
@@ -7365,6 +7368,7 @@ function medAvisoExclusao(kind,id){
     fotos=n>1?' com '+n+' fotos':n===1?' com 1 foto':'';
   return quem+fotos+'. Excluir apaga tudo.';
 }
+// excluir: dois toques; a volta à lista vem antes de gravar, para medRele não dizer que foi outra pessoa (contrato M5, E3, ponto 2)
 function medExclui(el){
   var m=S.med,f=el.closest('form'),id=f?f.dataset.id:'',c=id?medComodo(id):null;
   if(!m||!S.canWrite)return;
@@ -7631,7 +7635,83 @@ var MED_CONF_NOMES={vao:{dist:'distância do canto esquerdo',largura:'largura',r
 // linhas da tela do cômodo aberto, na ordem dos cartões (mesmo filtro de medVaosHTML e companhia)
 function medLinhasTela(c,t){return medLinhas(t).filter(function(id){return S.canWrite||medIdsDo(c,t).indexOf(id)>=0})}
 // título do cartão, sem a parede: "Janela 1", "Parede B", "Altura 2", "Diagonal 1-3"
-function medConfTitulo(c,k){
+// ficha inteira (contrato M5, E4a): janela só de leitura com todos os cômodos do projeto; sem fotos e sem "Abrir cômodo" (são da E4b)
+function medOrdena(lista){return lista.slice().sort(function(x,y){return (Number(x.ordem)||0)-(Number(y.ordem)||0)||String(x.nome||'').localeCompare(String(y.nome||''),'pt-BR')})}
+// título de cada item vivo do cômodo, com o número por tipo, na ordem do documento (a mesma dos cartões); não usa S.med
+function medTitulos(c){
+  var out={},cont={};
+  Object.keys(c).forEach(function(k){
+    var it=c[k],t,tp,chave,rot;
+    if(k.indexOf('i_')!==0||!it||typeof it!=='object'||Array.isArray(it)||it.apagado===true)return;
+    t=it.t;tp=it.tipo||'';
+    if(t==='parede')out[k]='Parede '+k.slice(-1).toUpperCase();
+    else if(t==='diagonal')out[k]='Diagonal '+k.slice(-3).replace('_','-');
+    else if(t==='vao'||t==='ponto'){chave=t+'|'+tp;cont[chave]=(cont[chave]||0)+1;out[k]=t==='vao'?medTituloVao(tp,cont[chave]):medTituloPonto(tp,cont[chave])}
+    else{rot={altura:'Altura',obstaculo:'Obstáculo',nota:'Anotação',foto:'Foto'}[t];if(rot){cont[t]=(cont[t]||0)+1;out[k]=rot+' '+cont[t]}}
+  });
+  return out;
+}
+function medFichaV(v){return v===null||v===undefined||v===''?'—':esc(String(v))}
+function medFichaNums(it){return ['comp','compBaixo','compAlto'].map(function(f){return medValorDe(it,f)}).filter(function(v){return typeof v==='number'})}
+function medFichaTab(cols,linhas){
+  return '<div class="tbl-wrap"><table class="tbl"><thead><tr>'+cols.map(function(x){return '<th>'+esc(x)+'</th>'}).join('')+'</tr></thead><tbody>'+linhas.map(function(l){return '<tr>'+l.map(function(v){return '<td>'+v+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>';
+}
+// tabela de um tipo de item (altura, vão, ponto, obstáculo, anotação): Item é o título; os campos seguem a ordem das colunas
+function medFichaItens(c,tits,t,titulo,cols,campos){
+  var ids=medIdsDo(c,t);
+  if(!ids.length)return '';
+  return '<h4>'+esc(titulo)+'</h4>'+(['vao','ponto','obstaculo'].indexOf(t)>=0?'<p class="small muted">Esquerda e direita são de quem olha a parede de dentro do cômodo.</p>':'')+
+    medFichaTab(['Item'].concat(cols),ids.map(function(id){
+      return [esc(tits[id]||'Item')].concat(campos.map(function(f){var v=medValorDe(c[id],f);if(f==='abre')v=medRotulo(MED_ABRE,v)||v;return medFichaV(v)}));
+    }));
+}
+// um cômodo da ficha: paredes, diagonais, alturas, vãos, pontos, obstáculos, anotações e os avisos de conferência (sem fotos: E4b)
+function medFichaComodoHTML(c){
+  var tits=medTitulos(c),conf=medConferencia(c,tits),sl=medSelo(c),a=c.acabamento||{},quatro=c.forma==='quatro',croqui=c.paredes==='croqui',letras=medLetras(c),partes=[],dg,al,mins,pl;
+  partes.push('<p class="med-acab">Paredes: '+(a.paredes==='acabadas'?'acabadas':'falta revestir')+' · Piso: '+(a.piso==='acabado'?'acabado':'falta o piso')+'</p>');
+  if(quatro&&!croqui)partes.push(medEsquemaHTML());
+  if(croqui)partes.push('<p class="small muted">As medidas das paredes deste cômodo estão no desenho do Axiordos.</p>');
+  else{
+    pl=letras.filter(function(l){return medFichaNums(c[medChaveParede(l)]).length>0});
+    if(pl.length)partes.push('<h4>Paredes</h4>'+medFichaTab(['Parede','A 1 m do piso','Junto ao piso','Junto ao teto','Vão mínimo','Observação'],pl.map(function(l){
+      var it=c[medChaveParede(l)],ns=medFichaNums(it);
+      return [esc(l),medFichaV(medValorDe(it,'comp')),medFichaV(medValorDe(it,'compBaixo')),medFichaV(medValorDe(it,'compAlto')),'<b>'+Math.min.apply(null,ns)+'</b>',medFichaV(medValorDe(it,'obs'))];
+    })));
+  }
+  if(quatro&&!croqui){
+    dg=[['Diagonal 1-3','i_diagonal_1_3'],['Diagonal 2-4','i_diagonal_2_4']].filter(function(x){return medFichaNums(c[x[1]]).length>0});
+    if(dg.length)partes.push('<h4>Diagonais</h4>'+medFichaTab(['Diagonal','Medida (mm)'],dg.map(function(x){return [esc(x[0]),medFichaV(medValorDe(c[x[1]],'comp'))]})));
+    if(conf.esquadro.length)partes.push(medConfHTML(conf.esquadro));
+  }
+  al=medIdsDo(c,'altura');
+  if(al.length){
+    mins=al.map(function(id){return medValorDe(c[id],'comp')}).filter(function(v){return typeof v==='number'});
+    partes.push(medFichaItens(c,tits,'altura','Altura do piso ao teto',['Medida (mm)','Onde'],['comp','onde'])+(al.length>1&&mins.length?'<p><b>Altura mínima: '+Math.min.apply(null,mins)+' mm.</b></p>':''));
+  }
+  partes.push(medFichaItens(c,tits,'vao','Portas e janelas',['Parede','Do canto esquerdo','Largura','Até o canto direito','Altura','Peitoril','Guarnição','Abre para'],['parede','dist','largura','resto','altura','peitoril','guarnicao','abre']));
+  partes.push(medFichaItens(c,tits,'ponto','Pontos',['Parede','Do canto esquerdo ao centro','Do piso ao centro','Observação'],['parede','dist','altura','obs']));
+  partes.push(medFichaItens(c,tits,'obstaculo','Vigas, pilares e outros',['O que é','Parede','Do canto esquerdo','Largura','Do piso até a peça','Altura da peça','Quanto sai'],['desc','parede','dist','largura','alturaPiso','altura','sai']));
+  partes.push(medFichaItens(c,tits,'nota','Anotações',['Texto'],['texto']));
+  if(conf.avisos.length)partes.push('<h4>Avisos de conferência</h4>'+medConfHTML(conf.avisos));
+  if(medItensVivos(c)===0)partes.push('<p class="med-vazio">Sem medidas ainda.</p>');
+  return '<section class="med-sec med-ficha-c"><h3>'+esc(c.nome||'Cômodo')+'</h3><p><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span> <span class="small muted">'+esc(medSeloDet(c))+'</span></p>'+partes.join('')+'</section>';
+}
+// a ficha de todos os cômodos do projeto, em ordem; medidas deste aparelho ainda não gravadas são avisadas
+function medFichaHTML(pid){
+  var vivos=medOrdena(medComodosVivos(pid)),pend=vivos.some(function(x){return !!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',x.id))});
+  var corpo=vivos.length?vivos.map(function(x){return medFichaComodoHTML(x)}).join(''):'<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor.')+'</p>';
+  if(pend)corpo='<p class="med-faixa">Há medidas deste aparelho que ainda não subiram.</p>'+corpo;
+  return '<p class="small muted">Medidas em milímetros.</p>'+corpo;
+}
+// janela só de leitura com a ficha inteira (contrato M5, E4a, pontos 4 e 5)
+function medVistaAbre(pid){
+  var p=projById(pid);
+  openModal('<h2>Ficha de medição</h2><p class="small muted">'+esc(p?p.nome:'Projeto')+(p?' · '+esc(nomeCliente(p.clienteId)):'')+'</p>'+
+    '<div id="med-vista" data-p="'+esc(pid)+'" style="max-width:min(1100px,100%)">'+medFichaHTML(pid)+'</div>'+
+    '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div>');
+}
+function medConfTitulo(c,k,tits){
+  if(tits)return tits[k]||'Item';
   var it=c[k]&&typeof c[k]==='object'?c[k]:{},t=it.t,ids,n;
   if(t==='parede')return 'Parede '+k.slice(-1).toUpperCase();
   if(t==='diagonal')return 'Diagonal '+k.slice(-3).replace('_','-');
@@ -7680,11 +7760,11 @@ function medResolve(el){
   save(function(){return db.collection('medicoes').doc(cid).update(obj)}).then(function(){if(S.med===m){m.sujo=true;medAtualizaCampos();medContasSe();medFaixaSelo();medEstrutura(false)}});
 }
 // conflito de um item: um registro por campo, com a última linha de antes desse campo e os outros valores (contrato M4b; M5, E1: botões e autores)
-function medConfConflito(c,k){
+function medConfConflito(c,k,tits){
   var it=c[k]&&typeof c[k]==='object'?c[k]:{},t=it.t,out=[],ord=[],ult={};
   if(c.paredes==='croqui'&&(k.indexOf('i_parede_')===0||k.indexOf('i_diagonal_')===0))return out;
   if(k.indexOf('i_diagonal_')===0&&c.forma!=='quatro')return out;
-  var tit=medConfTitulo(c,k),pode=!!(S.canWrite&&S.med),og=it.origem&&typeof it.origem==='object'?it.origem:{},pend=!!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',c.id)),rev=medRevDe(it),longo=function(s){return Array.from(String(s)).length>24};
+  var tit=medConfTitulo(c,k,tits),pode=!!(S.canWrite&&S.med)&&!tits,og=it.origem&&typeof it.origem==='object'?it.origem:{},pend=!!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',c.id)),rev=medRevDe(it),longo=function(s){return Array.from(String(s)).length>24};
   (Array.isArray(it.antes)?it.antes:[]).forEach(function(l){
     if(!l||typeof l!=='object'||Array.isArray(l)||typeof l.campo!=='string')return;
     if(l.campo!=='apagado'){var at=Object.prototype.hasOwnProperty.call(it,l.campo)&&it[l.campo]!==undefined?it[l.campo]:null;if((l.valor===undefined?null:l.valor)===at)return}
@@ -7737,7 +7817,7 @@ function medConfConflito(c,k){
 }
 // monta a conferência para a tela: o que o servidor conta, com as palavras da tela. Sem efeito na ficha (contrato M4b, pontos 16 e 17)
 // linhas: vão mínimo e altura mínima. esquadro: diagonais e fresta. avisos: trechos, conflitos, limite e, no fim, acabamento. porItem: avisos dos cartões. nTopo: o que conta no botão do topo.
-function medConferencia(c){
+function medConferencia(c,tits){
   var croqui=c.paredes==='croqui',doc=c.paredes?c:Object.assign({},c,{paredes:'ficha'});
   var r=medContas(doc,S.cfg?S.cfg.medicaoTolerancia:undefined),e=r.esquadro;
   var temDiag=r.avisos.some(function(a){return a.conta==='diagonal'});
@@ -7765,8 +7845,8 @@ function medConferencia(c){
         add(esq,a.texto,a.exigeRessalva);
         if(e&&e.prova&&!temDiag){var d=e.desvios.reduce(function(m,x){return x.mm>m.mm?x:m});if(d.comprimento>0)add(esq,'Numa bancada de 600 mm de fundo, a fresta no canto '+d.canto+' é de '+Math.round(600*d.mm/d.comprimento)+' mm.')}
       }
-      else if(a.conta.indexOf('trechos:')===0){k=a.conta.slice(8);tx=medConfTitulo(c,k)+': '+a.texto;add(avisos,tx,a.exigeRessalva);porAqui[k]=(porAqui[k]||[]).concat([{txt:tx,ressalva:!!a.exigeRessalva}])}
-      else if(a.conta.indexOf('conflito:')===0)medConfConflito(c,a.conta.slice(9)).forEach(function(x){avisos.push(x)});
+      else if(a.conta.indexOf('trechos:')===0){k=a.conta.slice(8);tx=medConfTitulo(c,k,tits)+': '+a.texto;add(avisos,tx,a.exigeRessalva);porAqui[k]=(porAqui[k]||[]).concat([{txt:tx,ressalva:!!a.exigeRessalva}])}
+      else if(a.conta.indexOf('conflito:')===0)medConfConflito(c,a.conta.slice(9),tits).forEach(function(x){avisos.push(x)});
       else if(a.conta==='paredes_acabadas'||a.conta==='piso_acabado')add(acab,a.texto);
       else add(avisos,a.texto,a.exigeRessalva);
     });

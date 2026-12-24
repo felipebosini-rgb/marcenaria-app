@@ -804,7 +804,6 @@ async function conferePorRota(cid, ressalvas) {
       const botoes = await b.evaluate(() => document.querySelectorAll('[data-action="med-apagar"]').length);
       const r = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/apagar', { chave: A.chaveOp(), id: cid, v: 1 }, { cookie: A.M.cookieBeto });
       A.ok('G2 escritório: sem botão, e rota 403 com a mensagem', botoes === 0 && r.s === 403 && /administrador/.test(String((r.j && r.j.mensagem) || '')), JSON.stringify({ botoes, s: r.s, msg: r.j && r.j.mensagem }));
-      await p.evaluate(() => 0);
     });
     await A.bloco('G3 versão mudou antes do pedido: 409, a janela fica com o aviso', async () => {
       const { cid, p } = await excluidaPelaAna('Cozinha G3', A.projetoDaVez());
