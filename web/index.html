@@ -514,6 +514,10 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 /* aprovação do cliente: a caixa fica à esquerda do texto, sem encolher, e a linha tem alvo de toque de 40 px */
 .pl.aceite-pl{min-height:40px}
 .pl.aceite-pl > input{flex:0 0 auto;width:18px;height:18px;margin:0;accent-color:var(--accent)}
+.aceite-foto-rot{position:relative}
+.aceite-foto-in{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);opacity:0}
+.aceite-foto-rot:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.aceite-pessoa{border-top:1px solid var(--line);padding:6px 0}
 /* nome comprido (sem espaço, com _) não estoura a janela de 390 px */
 #aceite-quadro,#aceite-janela,#aceite-resposta,#aceite-motivo,#aceite-envio{overflow-wrap:anywhere}
 .sched{font-size:13.5px}
@@ -1543,6 +1547,9 @@ async function act(a,el,e){
     case 'aceite-cancelar':aceiteCancelar(id);break;
     case 'aceite-anular':aceiteAnular(id);break;
     case 'aceite-resp-enviar':aceiteRespostaEnvia();break;
+    case 'aceite-foto-tirar':aceiteFotoTira(AR);break;
+    case 'aceite-pessoa-inclui':aceitePessoaInclui();break;
+    case 'aceite-pessoa-tira':aceitePessoaTira(Number(el.dataset.i));break;
     case 'aceite-motivo-enviar':aceiteMotivoEnvia();break;
     case 'aceite-enviar':avAbre(id);break;
     case 'av-compartilhar':avCompartilha();break;
@@ -5176,6 +5183,7 @@ function aceiteSituacao(lista,projeto,ax){
       else txtDes='O desenho atual é mais novo que o aprovado (aprovado: o de '+A+'; atual: o de '+B+'). Confira se algo que o cliente viu mudou.';
       linhas.push({id:'aceite',txt:txtDes,ok:false});
     }
+    if(v.resposta&&v.resposta.foraDaLista&&linhas.length)linhas[0].txt+=' Quem respondeu não estava na lista do pedido.';
     if(aceiteNumero(v.valor)&&aceiteNumero(p.valor)&&Math.round(v.valor*100)!==Math.round(p.valor*100)){
       valorOutro=true;
       linhas.push({id:'aceite-valor',txt:'O cliente aprovou '+aceiteReais(v.valor)+' e o projeto está em '+aceiteReais(p.valor)+'.',ok:false});
@@ -5227,7 +5235,10 @@ function aceiteSeloDoCartao(p){
 }
 var AJ=null; // janela "Pedir aprovação" aberta, ou null
 var ACEITE_ARQ_TIPOS=/^(pdf|jpg|jpeg|png|webp)$/;
+var ACEITE_MIME_EXT={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','application/pdf':'pdf'}; // sem extensão conhecida, o tipo do arquivo diz qual é
 var ACEITE_VINCULO={cliente:'cliente',conjuge:'cônjuge',arquiteto:'arquiteto',outro:'outro'};
+var ACEITE_VINC_PESSOA={conjuge:'Cônjuge',arquiteto:'Arquiteto',outro:'Outro'};
+var ACEITE_PESSOAS_MAX=3; // pessoas além do cliente num pedido
 var ACEITE_CANAL={whatsapp:'WhatsApp',pessoalmente:'pessoalmente',telefone:'telefone',email:'e-mail',outro:'outro'};
 var ACEITE_ESTADO={aberto:'aguardando resposta',aprovado:'aprovado pelo cliente',mudanca:'cliente pediu mudança',cancelado:'cancelado',anulado:'resposta anulada'};
 var ACEITE_SEM_CONEXAO='Sem conexão com o servidor. Isto só funciona com conexão.';
@@ -5302,19 +5313,22 @@ function aceiteHistorico(d){
   h+='<div class="small">'+(arqs.length?'Arquivos: '+arqs.map(function(a){return esc(a.nome)+' <a class="btn sm" href="'+esc(window.arquivoUrl(a.id,a.nome))+'" target="_blank" rel="noopener">Ver</a>'}).join(' · '):'Sem arquivos')+'</div>';
   h+='<div class="small">'+(d.desenho?esc('Desenho: versão enviada em '+axData(d.desenho.enviadoEm)):'Sem desenho')+'</div>';
   h+='<div class="small">'+(typeof d.valor==='number'?esc('Valor mostrado: '+money(d.valor)):'Valor não mostrado')+'</div>';
+  var pes=aceitePessoasFrase(d.pessoas,fmtTel);
+  if(pes)h+='<div class="small">'+esc('Também podem responder: ')+pes+'</div>';
   if(d.resposta){
     var r=d.resposta;
     h+='<div class="small">'+esc('Resposta: '+(r.quem||'-')+' ('+(ACEITE_VINCULO[r.vinculo]||r.vinculo||'-')+'), por '+(ACEITE_CANAL[r.canal]||r.canal||'-')+', em '+axData(r.respondeuEm)+'. Registrada por '+(r.registradoPor||'-')+' em '+axData(r.registradoEm)+'.')+'</div>';
     if(r.transcrito)h+='<div class="small">'+esc('Transcrito por '+(r.registradoPor||'-'))+'</div>';
     if(r.foraDaLista)h+='<div class="small">Fora da lista do pedido.</div>';
     if(r.textoCliente)h+='<div class="small">'+esc('"'+r.textoCliente+'"')+'</div>';
-    h+='<div class="small">'+(r.comprovante?'Comprovante anexado.':'Sem comprovante'+(r.semComprovante?': '+esc(r.semComprovante):'.'))+'</div>';
+    h+=aceiteFotoLinhaHTML(r);
   }
   if(d.cancelado)h+='<div class="small">'+esc('Cancelado em '+axData(d.cancelado.em)+(d.cancelado.por?' por '+d.cancelado.por:'')+': '+(d.cancelado.motivo||''))+'</div>';
   if(d.anulado)h+='<div class="small">'+esc('Resposta anulada em '+axData(d.anulado.em)+(d.anulado.por?' por '+d.anulado.por:'')+': '+(d.anulado.motivo||''))+'</div>';
   (Array.isArray(d.respostasAnuladas)?d.respostasAnuladas:[]).forEach(function(x){
     var rr=x.resposta||{};
     h+='<div class="small">'+esc('Resposta anterior, de '+(rr.quem||'-')+' em '+axData(rr.respondeuEm)+'.'+(x.anulado?' Anulada em '+axData(x.anulado.em)+(x.anulado.por?' por '+x.anulado.por:'')+': '+(x.anulado.motivo||''):''))+'</div>';
+    h+=aceiteFotoLinhaHTML(rr);
   });
   return h+'</div></div>';
 }
@@ -5339,7 +5353,7 @@ function aceitePedir(pid){
   var ax=axDoc(pid)||{},vers=aceiteVersoes(pid);
   // a janela guarda o que a pessoa viu quando abriu (ver aceiteVistos); o servidor confere isso, não o do clique
   AJ={pid:pid,passo:'montar',marcados:[],versao:vers.some(function(v){return v.id===ax.atual})?ax.atual:'',semDesenho:false,valor:false,obs:'',
-    ver:aceiteVistos(pid),chave:null,sig:null,enviando:false,espera:false,t:null,erro:'',aviso:'',pendente:false};
+    ver:aceiteVistos(pid),chave:null,sig:null,enviando:false,espera:false,t:null,erro:'',aviso:'',pendente:false,pessoas:[]};
   openModal('<div id="aceite-janela"></div>');
   aceiteJanelaDesenha();
   aceiteFocaPrimeiro('#aceite-janela');
@@ -5360,6 +5374,16 @@ function aceiteAbertaJanela(J){return AJ===J&&!!$('#aceite-janela')}
 function aceiteJanelaDesenha(){
   var J=AJ,el=$('#aceite-janela');if(!J||!el)return;
   aceiteRedesenhaCom(el,J.passo==='confirmar'?aceiteConfirmaHTML(J):aceiteMontarHTML(J));
+  J.sigDes=aceiteJanelaSig(J);
+}
+// o que a janela Pedir mostra do projeto, do último pedido, das versões e da conexão (não o que a pessoa digitou): só essa mudança redesenha (ver aceiteJanelaRele)
+function aceiteJanelaSig(J){
+  var p=projById(J.pid)||{},u=aceiteUltimo(aceiteDoProjeto(J.pid)),ax=axDoc(J.pid)||{},
+      cli=(S.clientes||[]).filter(function(c){return c.id===p.clienteId})[0]||{};
+  return JSON.stringify([p.nome,p.clienteId,nomeCliente(p.clienteId),cli.telefone||'',p.valor,aceiteValorOk(p),
+    aceiteElegiveis(p).map(function(a){return [a.id,a.nome,a.tipo,a.enviadoEm]}),
+    aceiteVersoes(J.pid).map(function(v){return [v.id,v.enviadoEm,v.por,v.paralela===true]}),
+    ax.atual||'',u?[u.id,u.estado,u.n]:null,aceiteOnline(),aceiteTravado(J),aceiteEnvioPendente(J),J.passo,!!J.enviando,J.aviso||'',J.erro||'']);
 }
 // passa para a tela o que está marcado agora (só quando a tela mostra a etapa de montar)
 function aceiteJanelaLe(J){
@@ -5370,6 +5394,10 @@ function aceiteJanelaLe(J){
   var va=el.querySelector('#aceite-valor');if(va)J.valor=va.checked&&!va.disabled;
   var ob=el.querySelector('#aceite-obs');if(ob)J.obs=ob.value;
   if(aceiteVersoes(J.pid).length)J.semDesenho=false;
+  if(Array.isArray(J.pessoas))J.pessoas=J.pessoas.map(function(q,i){
+    q=q||{};var n=el.querySelector('#aceite-pes-nome-'+i),v=el.querySelector('#aceite-pes-vinc-'+i),t=el.querySelector('#aceite-pes-tel-'+i);
+    return {nome:n?n.value:(q.nome||''),vinculo:v?v.value:(q.vinculo||''),telefone:t?t.value:(q.telefone||'')};
+  });
 }
 // motivo para não fechar ainda (ou '' se pode)
 function aceiteErroMontar(J){
@@ -5378,7 +5406,7 @@ function aceiteErroMontar(J){
   if(vers.some(function(v){return v.paralela===true}))return 'Escolha antes qual versão vale.';
   if(!vers.length){if(!J.semDesenho)return 'Marque a caixa para fechar sem desenho, ou envie o projeto do Axiordos antes.'}
   else if(!J.versao)return 'Escolha a versão do desenho.';
-  return '';
+  return aceiteErroPessoas(J);
 }
 // aviso por arquivo marcado mais antigo que a versão escolhida (só alerta; o anexo só tem o dia)
 function aceiteAlertas(J,p,vers){
@@ -5427,11 +5455,69 @@ function aceiteMontarHTML(J){
   h+='<h3>Valor</h3><label class="pl aceite-pl"><input type="checkbox" id="aceite-valor"'+(vOk&&J.valor?' checked':'')+(vOk?'':' disabled')+'><span class="pl-t">Mostrar o valor ao cliente'+(vOk?' ('+esc(money(p.valor))+')':'')+'</span></label>'+(vOk?'':'<p class="small muted">O projeto não tem valor maior que zero.</p>');
   h+='<h3>Para</h3><p>'+aceitePara(p)+'</p>';
   h+=fld('aceite-obs','Observação para o cliente (opcional)','<textarea id="aceite-obs" maxlength="300" rows="3">'+esc(J.obs)+'</textarea>');
+  h+=aceitePessoasHTML(J);
   if(u&&u.estado==='aberto'&&!aceiteEnvioPendente(J))h+='<p class="small">'+esc('O pedido nº '+u.n+', que está aberto, será cancelado.')+'</p>';
   h+='<div id="aceite-erro">'+aceiteErroHTML(J)+'</div>';
   h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="btn primary" id="aceite-fechar" data-action="aceite-fechar"'+(aceiteErroMontar(J)||!aceiteOnline()||aceiteTravado(J)?' disabled':'')+'>'+(aceiteTravado(J)?'Atualizando…':'Fechar o pedido')+'</button></div>';
   return h+'</div>';
 }
+// "Quem mais pode responder": até 3 pessoas além do cliente. Os nomes e vínculos ficam em J.pessoas; o servidor confere o resto
+function aceitePessoasHTML(J){
+  var L=Array.isArray(J.pessoas)?J.pessoas:[],h='<h3>Quem mais pode responder (opcional)</h3>';
+  L.forEach(function(q,i){
+    q=q||{};
+    h+='<div class="aceite-pessoa">'+
+      fld('aceite-pes-nome-'+i,'Nome','<input id="aceite-pes-nome-'+i+'" type="text" maxlength="80" value="'+esc(q.nome||'')+'">')+
+      fld('aceite-pes-vinc-'+i,'Vínculo','<select id="aceite-pes-vinc-'+i+'">'+opt('','Escolha…',!q.vinculo)+Object.keys(ACEITE_VINC_PESSOA).map(function(k){return opt(k,ACEITE_VINC_PESSOA[k],q.vinculo===k)}).join('')+'</select>')+
+      fld('aceite-pes-tel-'+i,'Telefone (opcional)','<input id="aceite-pes-tel-'+i+'" type="tel" inputmode="tel" maxlength="40" value="'+esc(q.telefone||'')+'">')+
+      '<div class="actions"><button type="button" class="btn sm" data-action="aceite-pessoa-tira" data-i="'+i+'" aria-label="Tirar a pessoa '+(i+1)+'">Tirar</button></div></div>';
+  });
+  if(L.length<ACEITE_PESSOAS_MAX)h+='<div class="actions"><button type="button" class="btn sm" id="aceite-pessoa-incluir" data-action="aceite-pessoa-inclui">Incluir pessoa</button></div>';
+  return h;
+}
+function aceitePessoaInclui(){
+  var J=AJ;if(!J||J.passo!=='montar'||J.enviando)return;
+  aceiteJanelaLe(J);
+  if(J.pessoas.length>=ACEITE_PESSOAS_MAX)return;
+  J.pessoas.push({nome:'',vinculo:'',telefone:''});
+  aceiteJanelaDesenha();
+  var n=$('#aceite-pes-nome-'+(J.pessoas.length-1));if(n)n.focus();
+}
+function aceitePessoaTira(i){
+  var J=AJ;if(!J||J.passo!=='montar'||J.enviando)return;
+  aceiteJanelaLe(J);
+  if(!J.pessoas[i])return;
+  J.pessoas.splice(i,1);
+  aceiteJanelaDesenha();
+  var b=$('#aceite-pessoa-incluir');if(b)b.focus();
+}
+// a linha sem nome ou sem vínculo impede o fechamento, com a frase que diz o que falta
+function aceiteErroPessoas(J){
+  var L=Array.isArray(J.pessoas)?J.pessoas:[];
+  for(var i=0;i<L.length;i++){
+    if(!String(L[i].nome||'').trim())return 'Escreva o nome de cada pessoa do pedido, ou tire a linha.';
+    if(!L[i].vinculo)return 'Escolha o vínculo de cada pessoa do pedido.';
+  }
+  return '';
+}
+// as pessoas que vão no pedido (sem o cliente), com o que foi digitado; o telefone vai só se foi escrito
+function aceitePessoasCorpo(J){
+  return (Array.isArray(J.pessoas)?J.pessoas:[]).map(function(q){
+    var o={nome:String(q.nome||'').trim(),vinculo:q.vinculo||''},t=String(q.telefone||'').trim();
+    if(t)o.telefone=t;
+    return o;
+  });
+}
+// pessoas do pedido além do cliente, em uma linha já escapada ('' se não há)
+// tel: como mostrar o telefone (o histórico passa fmtTel; a confirmação mostra o que foi digitado)
+function aceitePessoasFrase(L,tel){
+  return (Array.isArray(L)?L:[]).filter(function(q){return q&&q.vinculo!=='cliente'&&String(q.nome||'').trim()}).map(function(q){
+    var fone=q.telefone?(tel?tel(q.telefone):String(q.telefone)):'';
+    return esc(String(q.nome))+' ('+esc(ACEITE_VINC_PESSOA[q.vinculo]||ACEITE_VINCULO[q.vinculo]||String(q.vinculo||'-'))+(fone?', '+esc(fone):'')+')';
+  }).join(' · ');
+}
+// linha "Também podem responder" da confirmação
+function aceitePessoasTxt(J){var f=aceitePessoasFrase(J.pessoas);return f?'<p class="small">'+esc('Também podem responder: ')+f+'</p>':''}
 // a etapa de confirmação, na mesma janela
 function aceiteConfirmaHTML(J){
   var p=projById(J.pid)||{},elig=aceiteElegiveis(p),vers=aceiteVersoes(J.pid),u=aceiteUltimo(aceiteDoProjeto(J.pid)),
@@ -5442,7 +5528,7 @@ function aceiteConfirmaHTML(J){
   h+='<h3>Arquivos</h3>'+elig.filter(function(a){return J.marcados.indexOf(a.id)>=0}).map(function(a){return '<div class="small">'+esc(a.nome)+'</div>'}).join('');
   h+='<h3>Desenho</h3><p class="small">'+(J.semDesenho||!v?'Sem desenho: o sistema não vai avisar se o desenho mudar.':esc('Versão enviada em '+axData(v.enviadoEm)+(v.por?' por '+v.por:'')))+'</p>';
   h+='<h3>Valor</h3><p class="small">'+(J.valor?esc('Será mostrado: '+money(p.valor)):'Não será mostrado')+'</p>';
-  h+='<h3>Para</h3><p class="small">'+aceitePara(p)+'</p>';
+  h+='<h3>Para</h3><p class="small">'+aceitePara(p)+'</p>'+aceitePessoasTxt(J);
   if(J.obs)h+='<p class="small">'+esc('Observação: '+J.obs)+'</p>';
   if(u&&u.estado==='aberto'&&!aceiteEnvioPendente(J))h+='<p class="small">'+esc('O pedido nº '+u.n+', que está aberto, será cancelado.')+'</p>';
   h+='<div id="aceite-erro">'+aceiteErroHTML(J)+'</div>';
@@ -5473,7 +5559,7 @@ function aceiteConfirma(){
   var J=AJ;if(!J||J.passo!=='confirmar'||J.enviando)return;
   if(!aceiteOnline()){J.erro=ACEITE_SEM_CONEXAO;aceiteJanelaDesenha();return}
   if(aceiteVersoes(J.pid).length)J.semDesenho=false;
-  var corpo={projetoId:J.pid,arquivos:J.marcados.slice(),mostraValor:!!J.valor,pessoas:[],observacao:J.obs,
+  var corpo={projetoId:J.pid,arquivos:J.marcados.slice(),mostraValor:!!J.valor,pessoas:aceitePessoasCorpo(J),observacao:J.obs,
     ultimoVisto:J.ver.ultimoVisto,atualVista:J.ver.atualVista,valorVisto:J.ver.valorVisto};
   if(J.semDesenho)corpo.semDesenho=true;else corpo.versao=J.versao;
   corpo.chave=aceiteChaveEnvio(J,corpo);
@@ -5558,7 +5644,7 @@ function aceiteTravado(J){
 // o que a janela de resposta ou de motivo mostra do pedido, do aviso de estado e da conexão: só essa mudança redesenha (um pedido mais novo muda o aviso)
 function aceiteFormSig(J){var d=aceiteAtual(J.id);return (d?d.estado+'|'+d.v:'-')+'|'+aceiteOnline()+'|'+aceiteAcaoAviso(J===AR?'responder':J.acao,d)}
 // rótulo do botão das janelas de resposta e de motivo (envio e espera vêm antes do texto normal)
-function aceiteRotuloForm(J,normal){return J.enviando?(J===AR?'Registrando…':'Enviando…'):aceiteTravado(J)?'Atualizando…':normal}
+function aceiteRotuloForm(J,normal){return J.enviando?(J.subindo?'Enviando a foto…':J===AR?'Registrando…':'Enviando…'):aceiteTravado(J)?'Atualizando…':normal}
 // há pedido montado (etapa de confirmar) ou envio em curso: é o que klAlteracaoPendente precisa saber
 function aceitePedidoMontado(){
   return !!((AJ&&aceiteAbertaJanela(AJ)&&(AJ.passo==='confirmar'||AJ.enviando))||(AR&&aceiteFormAberta(AR)&&AR.enviando)||(AM&&aceiteFormAberta(AM)&&AM.enviando)||(AV&&$('#aceite-envio')&&(AV.enviando||AV.sig)));
@@ -5572,6 +5658,8 @@ function aceiteJanelaRele(){
   aceiteJanelaLe(J);
   var tirou=aceitePoda(J),volta=tirou&&J.passo==='confirmar'; // na confirmação, tirar algo escolhido volta a montar: a pessoa confere de novo
   if(volta)J.passo='montar';
+  // só redesenha quando o que a janela mostra mudou: um seletor aberto (vínculo) não pode fechar por um dado que não muda nada aqui
+  if(!tirou&&aceiteJanelaSig(J)===J.sigDes)return;
   aceiteJanelaDesenha();
   if(volta)aceiteFocaTitulo();
 }
@@ -5643,7 +5731,7 @@ function aceiteResponder(id){
   var m=aceiteAbreChecagem('responder',id);if(m){toast(m,true);return}
   var d=aceiteAtual(id);
   AM=null;
-  AR={id:id,pid:d.projetoId,n:d.n,v:Number(d.v)||0,chave:window.KlNet.novaChave(),sig:null,tipo:'',pessoa:'',quem:'',vinculo:'',telefone:'',canal:'',quando:aceiteAgoraLocal(),texto:'',audio:false,c1:false,c2:false,enviando:false,erro:'',espera:false,t:null};
+  AR={id:id,pid:d.projetoId,n:d.n,v:Number(d.v)||0,chave:window.KlNet.novaChave(),sig:null,tipo:'',pessoa:'',quem:'',vinculo:'',telefone:'',canal:'',quando:aceiteAgoraLocal(),texto:'',audio:false,c1:false,c2:false,foto:null,fotoId:'',semFoto:'',subindo:false,enviando:false,erro:'',espera:false,t:null};
   openModal('<div id="aceite-resposta"></div>');
   aceiteRespostaDesenha();
   aceiteFocaPrimeiro('#aceite-resposta');
@@ -5662,6 +5750,7 @@ function aceiteRespostaLe(J){
   if((c=$('#ar-audio')))J.audio=c.checked;
   if((c=$('#ar-c1')))J.c1=c.checked;
   if((c=$('#ar-c2')))J.c2=c.checked;
+  if((c=$('#ar-semfoto')))J.semFoto=c.value;
 }
 // primeiro problema do formulário, na ordem da tela ('' se pode enviar)
 function aceiteRespostaFalta(J){
@@ -5674,6 +5763,9 @@ function aceiteRespostaFalta(J){
   if(!J.canal)return 'Escolha por onde o cliente respondeu.';
   if(!J.quando||isNaN(new Date(J.quando).getTime()))return 'Informe o dia e a hora da resposta.';
   if((J.canal==='whatsapp'||J.canal==='email'||J.audio)&&!J.texto.trim())return J.audio?'Escreva o que o cliente disse no áudio.':'Escreva o que o cliente respondeu.';
+  if(J.canal==='whatsapp'&&!J.foto&&!String(J.semFoto||'').trim())return 'Anexe a foto da conversa ou escreva por que não tem.';
+  // o motivo só vai ao servidor quando não há foto; conta as letras como o servidor (espaços juntos contam uma vez)
+  if(!J.foto&&Array.from(String(J.semFoto||'').replace(/\s+/g,' ').trim()).length>200)return 'O motivo de não ter comprovante leva até 200 letras.';
   if(!J.c1||!J.c2)return 'Marque as duas confirmações antes de registrar.';
   return '';
 }
@@ -5707,6 +5799,7 @@ function aceiteRespostaDesenha(){
   h+=fld('ar-quando','Dia e hora da resposta','<input id="ar-quando" type="datetime-local" value="'+esc(J.quando)+'">');
   h+=fld('ar-texto',J.audio?'O que o cliente disse':'O texto do cliente','<textarea id="ar-texto" maxlength="1000" rows="3">'+esc(J.texto)+'</textarea><div id="ar-aviso">'+aceiteRespostaAvisoHTML(J)+'</div>');
   h+='<label class="chk"><input type="checkbox" id="ar-audio"'+(J.audio?' checked':'')+'> A resposta foi em áudio</label>';
+  h+=aceiteFotoHTML(J);
   h+='<h3>Antes de registrar</h3>';
   h+='<label class="pl aceite-pl"><input type="checkbox" id="ar-c1"'+(J.c1?' checked':'')+'><span class="pl-t">A resposta veio depois do envio deste pedido</span></label>';
   h+='<label class="pl aceite-pl"><input type="checkbox" id="ar-c2"'+(J.c2?' checked':'')+'><span class="pl-t">'+esc('A resposta cita o pedido nº '+J.n+' ou responde direto à mensagem dele')+'</span></label>';
@@ -5716,6 +5809,8 @@ function aceiteRespostaDesenha(){
   h+='</div>';
   aceiteRedesenhaCom(el,h);
   J.sigDes=aceiteFormSig(J);
+  // enquanto a foto sobe, os campos ficam desligados; o valor fica nos campos e aceiteRespostaLe o lê de volta. O redesenho seguinte religa
+  if(J.subindo)Array.prototype.forEach.call(el.querySelectorAll('input,select,textarea'),function(i){i.disabled=true});
 }
 // só os avisos e o botão (digitar não redesenha, para não tirar o foco nem o cursor)
 function aceiteRespostaParcial(){
@@ -5732,15 +5827,117 @@ function aceiteRespostaEnvia(){
   if(aceiteAcaoAviso('responder',aceiteAtual(J.id))){aceiteRespostaDesenha();return}
   var f=aceiteRespostaFalta(J);
   if(f){J.erro=f;J.erroValida=true;aceiteRespostaDesenha();return}
+  // a foto ainda não subiu: antes de subir, confere se o pedido mudou; depois de subir, registra (aceiteFotoSubiu)
+  if(J.foto&&!J.fotoId){
+    var atual=aceiteAtual(J.id);
+    if((Number(atual.v)||0)!==J.v){J.v=Number(atual.v)||0;J.erro='Este pedido mudou. Confira e registre de novo.';J.erroValida=false;aceiteRespostaDesenha();return}
+    aceiteFotoSobe(J);return
+  }
+  aceiteRespostaManda(J);
+}
+// corpo do registro, com a chave (a chave muda quando o corpo muda: aceiteChaveEnvio)
+function aceiteRespostaManda(J){
   var corpo={id:J.id,v:J.v,tipo:J.tipo,pessoa:J.pessoa==='outra'?'outra':Number(J.pessoa),canal:J.canal,
     respondeuEm:new Date(J.quando).toISOString(),textoCliente:J.texto,audio:J.audio,depoisDoEnvio:true,citaPedido:true};
   if(J.pessoa==='outra'){corpo.quem=J.quem.trim();corpo.vinculo=J.vinculo;if(J.telefone.trim())corpo.telefone=J.telefone.trim()}
+  if(J.foto&&J.fotoId)corpo.comprovante=J.fotoId;
+  else if(String(J.semFoto||'').trim())corpo.semComprovante=String(J.semFoto).trim();
   corpo.chave=aceiteChaveEnvio(J,corpo);
   clearTimeout(J.t);J.espera=false;
   J.enviando=true;J.erro='';aceiteRespostaDesenha();
   aceiteEnvia('/api/aceite/resposta',corpo).then(function(r){aceiteFormTrata(J,r)});
 }
-
+// bloco "Foto da conversa": a foto mora em AR.foto (não no campo); sem foto, o motivo. Obrigatório só no WhatsApp
+function aceiteFotoHTML(J){
+  var h='<h3>'+(J.canal==='whatsapp'?'Foto da conversa':'Foto da conversa (opcional)')+'</h3>';
+  if(J.foto){
+    h+='<div class="pl aceite-pl"><span class="pl-t"><b>'+esc(J.foto.name||'foto')+'</b><span class="small muted">'+esc(tamTxt(J.foto.size||0))+'</span></span>'+
+      '<button type="button" class="btn sm" id="aceite-foto-tirar" data-action="aceite-foto-tirar"'+(J.enviando?' disabled':'')+'>Tirar</button></div>';
+  }else{
+    h+='<label class="btn sm aceite-foto-rot">Anexar foto da conversa<input type="file" id="ar-foto" class="aceite-foto-in" accept="image/jpeg,image/png,image/webp,application/pdf"'+(J.enviando?' disabled':'')+'></label>';
+    h+='<p class="small muted">Recorte a imagem para mostrar só a conversa deste pedido. Só o escritório vê.</p>';
+    h+=fld('ar-semfoto','Se não tem a foto, escreva por quê','<input id="ar-semfoto" type="text" maxlength="200" value="'+esc(J.semFoto||'')+'">');
+  }
+  return h;
+}
+// escolheu um arquivo: só guarda se for foto (JPG, PNG, WebP) ou PDF; o servidor decide pela extensão
+function aceiteFotoEscolhe(J,input){
+  var f=input.files&&input.files[0];input.value='';
+  if(!f||J.enviando)return;
+  var m=/\.([^.]+)$/.exec(f.name||''),ext=m?m[1].toLowerCase():'';
+  // sem extensão conhecida, mas com tipo de foto ou PDF: guarda com a extensão do tipo (o servidor decide pela extensão)
+  if(!ACEITE_ARQ_TIPOS.test(ext)&&ACEITE_MIME_EXT[f.type]){ext=ACEITE_MIME_EXT[f.type];f=new File([f],'conversa.'+ext,{type:f.type})}
+  if(!ACEITE_ARQ_TIPOS.test(ext)){J.erro='Use uma foto (JPG, PNG ou WebP) ou um PDF.';J.erroValida=true;aceiteRespostaDesenha();return}
+  if(J.fotoId)aceiteFotoApaga(J.fotoId);
+  J.fotoId='';J.foto=f;J.erro='';J.erroValida=false;
+  aceiteRespostaDesenha();
+  var t=$('#aceite-foto-tirar');if(t)t.focus();
+}
+// tirar a foto: se já subiu, apaga o arquivo (em silêncio); o motivo sem foto continua no campo
+function aceiteFotoTira(J){
+  if(!J||J.enviando)return;
+  if(J.fotoId)aceiteFotoApaga(J.fotoId);
+  J.fotoId='';J.foto=null;J.erro='';J.erroValida=false;
+  aceiteRespostaDesenha();
+  var a=$('#ar-foto');if(a)a.focus();
+}
+// apaga um arquivo que não ficou preso a um pedido. Em silêncio: falha não vira erro na tela
+function aceiteFotoApaga(id){
+  if(!id||!window.KlNet||!window.KlNet.api)return;
+  window.KlNet.api('DELETE','/api/arquivo/'+encodeURIComponent(id)).then(function(){},function(){});
+}
+// sobe a foto escolhida, só quando a pessoa tocou em Registrar
+function aceiteFotoSobe(J){
+  clearTimeout(J.t);J.espera=false; // a espera do 409 não pode trocar J.v calada durante a subida
+  J.enviando=true;J.subindo=true;J.erro='';aceiteRespostaDesenha();
+  window.KlNet.enviar(J.foto).then(function(r){aceiteFotoSubiu(J,r)},function(){aceiteFotoSubiu(J,{status:0,json:null})});
+}
+// volta da subida: registra só se a janela segue aberta, o pedido não mudou e o que falta está preenchido
+function aceiteFotoSubiu(J,r){
+  J.subindo=false;
+  var st=r.status,j=r.json||{};
+  if(!(st===200&&j.id)){
+    J.enviando=false;
+    // sem resposta: com conexão, a frase que manda escolher o arquivo outra vez; sem conexão, a frase de sempre
+    if(st===0)J.erro=aceiteOnline()?'Não foi possível enviar a foto. Tente de novo ou escolha o arquivo outra vez.':ACEITE_SEM_CONEXAO;
+    else J.erro=aceiteMensagem(r,'Não foi possível enviar a foto. Tente de novo.');
+    if(aceiteFormAberta(J))aceiteRespostaDesenha();else toast('A resposta do pedido nº '+J.n+' não foi registrada: a foto não subiu.',true);
+    return;
+  }
+  J.fotoId=String(j.id);
+  // janela fechada: não registra, apaga a foto que acabou de subir e avisa
+  if(!aceiteFormAberta(J)){
+    aceiteFotoApaga(J.fotoId);J.fotoId='';J.enviando=false;
+    toast('A resposta do pedido nº '+J.n+' não foi registrada: a janela foi fechada antes de a foto terminar de subir.',true);
+    return;
+  }
+  var d=aceiteAtual(J.id),av=aceiteAcaoAviso('responder',d);
+  // o pedido mudou enquanto a foto subia (estado ou versão): não registra e apaga a foto, para não ficar presa
+  if(av||(Number(d.v)||0)!==J.v){
+    var mudou=!av;
+    aceiteFotoApaga(J.fotoId);J.fotoId='';J.enviando=false;
+    if(mudou){J.v=Number(d.v)||0;J.erro='Este pedido mudou enquanto a foto subia. Confira e registre de novo.';J.erroValida=false}
+    aceiteRespostaDesenha();
+    return;
+  }
+  aceiteRespostaLe(J);
+  var f=aceiteRespostaFalta(J);
+  // a foto subiu, mas falta algo para registrar: apaga a foto (órfã) e a nova tentativa sobe de novo
+  if(f){aceiteFotoApaga(J.fotoId);J.fotoId='';J.enviando=false;J.erro=f;J.erroValida=true;aceiteRespostaDesenha();return}
+  aceiteRespostaManda(J);
+}
+// a foto da conversa de uma resposta (link Ver) ou o motivo de não ter; r é a resposta do pedido
+function aceiteFotoLinhaHTML(r){
+  var c=r&&r.comprovante;
+  // o servidor não grava o tipo: a extensão é a do próprio id (hex.ext)
+  if(c&&c.id){
+    var ext=String(c.id).indexOf('.')>=0?String(c.id).split('.').pop():'';
+    return '<div class="small">Foto da conversa <a class="btn sm" href="'+esc(window.arquivoUrl(c.id,'foto-da-conversa'+(ext?'.'+ext:'')))+'" target="_blank" rel="noopener">Ver</a></div>';
+  }
+  // o motivo que já termina em ponto, ponto de exclamação ou de interrogação não ganha outro ponto
+  var m=r&&r.semComprovante?String(r.semComprovante).trim():'';
+  return '<div class="small">'+esc(m?'Sem foto da conversa: '+m+(/[.!?]$/.test(m)?'':'.'):'Sem foto da conversa.')+'</div>';
+}
 /* ----- Cancelar e anular (janela de motivo) ----- */
 function aceiteCancelar(id){aceiteAbreMotivo('cancelar',id)}
 function aceiteAnular(id){aceiteAbreMotivo('anular',id)}
@@ -5805,7 +6002,8 @@ function aceiteFormEvento(e){
   if(!J)return;
   aceiteFormLe(J);
   if(J.erroValida){J.erro='';J.erroValida=false}
-  if(e.type!=='input'&&(t.name==='ar-pessoa'||t.id==='ar-audio'))aceiteFormDesenha(J);
+  if(e.type==='change'&&t.id==='ar-foto'&&J===AR){aceiteFotoEscolhe(J,t);return}
+  if(e.type!=='input'&&(t.name==='ar-pessoa'||t.id==='ar-audio'||t.id==='ar-canal'))aceiteFormDesenha(J);
   else aceiteFormParcial(J);
 }
 document.addEventListener('input',aceiteFormEvento);
@@ -5821,6 +6019,8 @@ function aceiteFormRele(){
   var J=AR||AM;if(!J)return;
   if(!aceiteFormAberta(J)){if(J===AR)AR=null;else AM=null;return}
   if(J.enviando)return; // enquanto envia, dado novo não redesenha (a resposta do envio é que manda)
+  // a foto subiu, mas o pedido não aceita mais resposta: apaga, senão ela sobra no servidor. Se já entrou em um pedido, o servidor recusa (409)
+  if(J===AR&&J.fotoId&&aceiteAcaoAviso('responder',aceiteAtual(J.id))){aceiteFotoApaga(J.fotoId);J.fotoId=''}
   if(aceiteFormSig(J)!==J.sigDes){aceiteFormLe(J);aceiteFormDesenha(J)}
 }
 // 200 guarda o pedido e fecha a janela (reabre a lista de arquivos só se a janela ainda estava aberta); 409 espera o dado novo e relê v; 400 e 422 trocam a chave; 5xx ou sem resposta mantém a chave
@@ -5846,11 +6046,17 @@ function aceiteFormTrata(J,r){
   }
   else if(st===400||st===422){J.chave=window.KlNet.novaChave();J.sig=null;J.erro=aceiteMensagem(r,'Não foi possível registrar. Confira e tente de novo.')}
   else J.erro=aceiteMensagem(r,'Não foi possível registrar. Confira e tente de novo.');
+  if(J.fotoId&&[400,403,404,409,422].indexOf(st)>=0){aceiteFotoApaga(J.fotoId);J.fotoId=''}
   if(aceiteFormAberta(J))aceiteFormDesenha(J);else toast(J.erro,true);
 }
 function aceiteConexao(){aceiteRedesenha();aceiteJanelaRele();aceiteFormRele();avRele()}
 document.addEventListener('change',function(e){
   var t=e.target;if(!AJ||!t||!t.closest||!t.closest('#aceite-janela'))return;
+  aceiteJanelaLe(AJ);aceiteJanelaParcial();
+});
+// digitar o nome, o vínculo ou o telefone de quem mais pode responder: só atualiza o aviso e o botão, sem redesenhar
+document.addEventListener('input',function(e){
+  var t=e.target;if(!AJ||!t||!t.closest||!t.closest('#aceite-janela')||String(t.id||'').indexOf('aceite-pes-')!==0)return;
   aceiteJanelaLe(AJ);aceiteJanelaParcial();
 });
 /* ----- janela "Enviar ao cliente" (contrato PR 2): quem manda é a pessoa, pelo WhatsApp comum; a rota /api/aceite/enviado só anota o envio ----- */

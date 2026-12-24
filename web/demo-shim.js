@@ -293,6 +293,27 @@
   function ultimoAceite(pid) { var melhor = ''; aceitesDoProjeto(pid).forEach(function (k) { var d = cache.aceitesCliente[k]; if (d.estado !== 'cancelado' && (!melhor || d.n > cache.aceitesCliente[melhor].n)) melhor = k; }); return melhor; }
   function abertoAceite(pid) { return aceitesDoProjeto(pid).filter(function (k) { return cache.aceitesCliente[k].estado === 'aberto'; })[0] || ''; }
   function proximoNAceite(pid) { return aceitesDoProjeto(pid).reduce(function (m, k) { return Math.max(m, cache.aceitesCliente[k].n || 0); }, 0) + 1; }
+  // os comprovantes do pedido: o da resposta e os das respostas anuladas, sem repetir (servidor/aceite.js, comprovantesDe)
+  function comprovantesDemo(doc) {
+    var ids = [];
+    function junta(r) { var id = r && r.comprovante && r.comprovante.id; if (typeof id === 'string' && ids.indexOf(id) < 0) ids.push(id); }
+    if (!doc || typeof doc !== 'object') return ids;
+    junta(doc.resposta);
+    (Array.isArray(doc.respostasAnuladas) ? doc.respostasAnuladas : []).forEach(function (x) { junta(x && x.resposta); });
+    return ids;
+  }
+  // primeiro pedido (menor n) que leva o arquivo, como anexo ou como comprovante da resposta: {id, n, como} ou null (servidor/aceite.js, pedidoComArquivo)
+  function arquivoEmPedidoDemo(arquivoId) {
+    var melhor = null;
+    Object.keys(cache.aceitesCliente || {}).forEach(function (id) {
+      var d = cache.aceitesCliente[id], como = null;
+      if (!d || typeof d !== 'object') return;
+      if (Array.isArray(d.arquivos) && d.arquivos.some(function (a) { return a && a.id === arquivoId; })) como = 'arquivo';
+      else if (comprovantesDemo(d).indexOf(arquivoId) >= 0) como = 'comprovante';
+      if (como && (!melhor || d.n < melhor.n)) melhor = { id: id, n: d.n, como: como };
+    });
+    return melhor;
+  }
   // grava o pedido, sobe o v e avisa a tela (escrever chama notificar, como o custo previsto)
   function gravaAceite(op, id, data) { var v = ((cache.aceitesCliente[id] || {}).v || 0) + 1; return escrever(op, 'aceitesCliente', id, Object.assign({}, data, { v: v })); }
   // o projeto Cozinha planejada (p1) tem um pedido aprovado de exemplo, com as duas imagens que o projeto já tem
@@ -406,8 +427,10 @@
     if (obj.comprovante != null && (typeof obj.comprovante !== 'string' || (obj.comprovante !== '' && !ACEITE_COMP.test(obj.comprovante)))) falhaAceite(400, 'pedido', PEDIDO_ERRO);
     var comp = obj.comprovante || '';
     if (obj.semComprovante != null && typeof obj.semComprovante !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
-    var semComp = String(obj.semComprovante || '').trim();
+    // limpo como o servidor (limpar em servidor/aceite.js): controle vira espaço, espaços seguidos viram um
+    var semComp = String(obj.semComprovante || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
     if (letrasDemo(semComp) > 200) falhaAceite(422, 'sem_comprovante', 'O motivo de não ter comprovante leva até 200 letras.');
+    if (obj.canal === 'whatsapp' && comp === '' && semComp === '') falhaAceite(422, 'sem_comprovante', 'Anexe a foto da conversa ou escreva por que não tem.');
     // responder(): estado, anulado só no último, datas
     var agora = new Date().toISOString(), u = ultimoAceite(doc.projetoId);
     if (doc.estado !== 'aberto' && doc.estado !== 'anulado') falhaAceite(409, 'estado', motivoFechadoDemo(doc));
@@ -726,7 +749,12 @@
       return resp(200, Object.assign({ certificados: clone(certs), rodada: x }, nfeDemo));
     }
     if (/^\/api\/arquivo\/[^/]+\/abrir$/.test(caminho)) return resp(403, { erro: 'demo', mensagem: 'Na demonstração não há SketchUp para abrir. No sistema instalado, o arquivo abre direto no SketchUp do computador.' });
-    if (/^\/api\/arquivo\//.test(caminho)) return resp(200, { ok: true });
+    if (/^\/api\/arquivo\//.test(caminho)) {
+      // como o servidor (server.js, DELETE /api/arquivo): anexo ou comprovante de pedido de aprovação não se apaga
+      var emPedido = m === 'DELETE' ? arquivoEmPedidoDemo(caminho.slice('/api/arquivo/'.length)) : null;
+      if (emPedido) return resp(409, { erro: 'em_uso', mensagem: emPedido.como === 'comprovante' ? 'Este arquivo é o comprovante do pedido de aprovação nº ' + emPedido.n + ' e não pode ser apagado.' : 'Este arquivo está no pedido de aprovação nº ' + emPedido.n + ' e não pode ser apagado.' });
+      return resp(200, { ok: true });
+    }
     if (caminho === '/api/marca' || caminho.indexOf('/api/empresa') === 0) return empresaDemo(m, caminho, obj);
     if (caminho.indexOf('/api/fiscal/') === 0 || caminho.indexOf('/api/financeiro/') === 0) return fiscalDemo(m, caminho, obj);
     return resp(404, { erro: 'rota' });
