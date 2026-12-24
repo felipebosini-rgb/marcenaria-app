@@ -1,0 +1,1369 @@
+'use strict';
+// Ficha de medição (servidor/medicao.js): regras, contas, conflito por campo entre celulares, limites, conferência,
+// cômodo excluído e os pontos da correção do M0 (A a F). Uso: node tools/teste-medicao.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const M = require('../servidor/medicao');
+
+const { ErroMedicao, LIMITES, gravar, conferir, desfazer, contasDaMedicao, desvioNoCanto,
+  conflitosDaMedicao, seloDaMedicao, fotosDaMedicao } = M;
+
+const AGORA = '2026-12-24T12:00:00.000Z';
+const APA_J = 'joao00001';
+const APA_M = 'maria0001';
+const FOTO = '0123456789abcdef.jpg';
+
+const ctx = (over) => Object.assign({
+  agora: AGORA, por: 'João', projetoExiste: true, comodosNoProjeto: 0, fotoExiste: () => true, tolerancia: 5,
+}, over || {});
+
+// o que o server.js faz com o resultado: o atual, mais o que mudou (data), e a versão nova
+function aplica(atual, r) {
+  const doc = Object.assign({}, atual || {}, r.data);
+  assert.deepStrictEqual(doc, r.doc, 'atual mais data tem de ser o documento que sai do módulo');
+  doc.v = (atual && atual.v ? atual.v : 0) + 1;
+  return doc;
+}
+// grava como o server.js: devolve o resultado do módulo com `doc` já montado e versionado
+function grava(atual, dados, over, op) {
+  const r = gravar(atual, op || 'update', dados, ctx(over));
+  return Object.assign({}, r, { doc: aplica(atual, r) });
+}
+function confere(d, extra, over) {
+  const r = conferir(d, Object.assign({ versao: d.v, ressalvas: [] }, extra || {}), ctx(over));
+  return Object.assign({}, r, { doc: aplica(d, r) });
+}
+function desfaz(d, motivo, over) {
+  const r = desfazer(d, { motivo }, ctx(over));
+  return Object.assign({}, r, { doc: aplica(d, r) });
+}
+
+// ficha montada direto (dado já gravado, sem rev nem origem)
+function doc(itens, extra) {
+  const d = {
+    v: 1, nome: 'Cozinha', paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'acabadas', piso: 'acabado' },
+    estado: 'nao_conferida', historico: [],
+  };
+  Object.assign(d, extra || {});
+  Object.assign(d, itens || {});
+  return d;
+}
+const P = (L, comp, mais) => Object.assign({ t: 'parede', rot: L, comp }, mais || {});
+const dg = (a, b, comp) => ({ t: 'diagonal', de: a, ate: b, comp });
+// quadrilátero: paredes A 3520, B 2610, C 3520, D 2600 (padrão), com as diagonais pedidas
+function quad(medidas, diags) {
+  const m = Object.assign({ A: 3520, B: 2610, C: 3520, D: 2600 }, medidas || {});
+  const d = {
+    i_parede_a: P('A', m.A), i_parede_b: P('B', m.B), i_parede_c: P('C', m.C), i_parede_d: P('D', m.D),
+    i_alt00001: { t: 'altura', comp: 2600 },
+  };
+  if (diags && diags.d13 !== undefined) d.i_diagonal_1_3 = dg(1, 3, diags.d13);
+  if (diags && diags.d24 !== undefined) d.i_diagonal_2_4 = dg(2, 4, diags.d24);
+  return doc(d);
+}
+// ficha conferível: quatro paredes, altura, acabamentos e as duas diagonais (4410 e 4348: prova fecha)
+function fichaCompleta() {
+  return quad(null, { d13: 4410, d24: 4348 });
+}
+const criada = () => grava(null, { projetoId: 'p1', nome: 'Cozinha' }, {}, 'set').doc;
+const conferida = () => confere(fichaCompleta()).doc;
+const itensNota = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [
+  'i_n' + String(i + 1).padStart(7, '0'), { t: 'nota', texto: 'n' + i },
+]));
+const fotosN = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [
+  'i_f' + String(i + 1).padStart(7, '0'), { t: 'foto', foto: (i + 1).toString(16).padStart(16, '0') + '.jpg' },
+]));
+const ressalva = (conta) => ({ conta, texto: 'Confirmei na obra com o cliente.' });
+
+function recusa(fn, status, codigo) {
+  let erro = null;
+  try { fn(); } catch (e) { erro = e; }
+  assert.ok(erro instanceof ErroMedicao, 'devia recusar com ErroMedicao, deu: ' + (erro && erro.message));
+  assert.strictEqual(erro.status, status);
+  if (codigo) assert.strictEqual(erro.codigo, codigo);
+  return erro;
+}
+const copia = (x) => JSON.parse(JSON.stringify(x));
+const perto = (a, b, tol) => assert.ok(Math.abs(a - b) <= tol, `esperado ${b} ±${tol}, veio ${a}`);
+const avisoDe = (r, conta) => r.avisos.find((a) => a.conta === conta);
+const ultimoHistorico = (d) => d.historico[d.historico.length - 1];
+
+let falhas = 0;
+let passou = 0;
+const ok = (nome, fn) => {
+  try { fn(); passou++; console.log('PASSOU ' + nome); }
+  catch (e) { falhas++; console.log('FALHOU ' + nome + ' → ' + e.message); }
+};
+
+// ---------------- 1. contas ----------------
+ok('contas: cozinha da Ana, d24 esperada 4347,95 e cantos 89,23 / 90,77 / 89,07 / 90,93 (soma 360)', () => {
+  const r = contasDaMedicao(quad(null, { d13: 4410 }), 5);
+  perto(r.esquadro.diagonais.d24, 4347.95, 0.01);
+  const [c1, c2, c3, c4] = r.esquadro.cantos;
+  perto(c1, 89.23, 0.01); perto(c2, 90.77, 0.01); perto(c3, 89.07, 0.01); perto(c4, 90.93, 0.01);
+  perto(c1 + c2 + c3 + c4, 360, 1e-9);
+});
+
+ok('contas: desvio no canto 1 de 34,90 em 2600 e 8,05 em 600', () => {
+  const c1 = contasDaMedicao(quad(null, { d13: 4410 }), 5).esquadro.cantos[0];
+  perto(desvioNoCanto(c1, 2600), 34.90, 0.01);
+  perto(desvioNoCanto(c1, 600), 8.05, 0.01);
+  const r = contasDaMedicao(quad(null, { d13: 4410 }), 5);
+  const d1 = r.esquadro.desvios.find((x) => x.canto === 1);
+  assert.strictEqual(d1.parede, 'D');
+  perto(d1.mm, 34.90, 0.01);
+});
+
+ok('contas: só com d24 4348, d13 esperada 4409,95, calculada d13 e sem prova', () => {
+  const r = contasDaMedicao(quad(null, { d24: 4348 }), 5);
+  perto(r.esquadro.diagonais.d13, 4409.95, 0.01);
+  assert.strictEqual(r.esquadro.calculada, 'd13');
+  assert.ok(avisoDe(r, 'esquadro'), 'uma diagonal: aviso de esquadro');
+  assert.strictEqual(r.esquadro.prova, null);
+});
+
+ok('contas: d13 4400 com d24 4348 dá diferença 10,1 na prova', () => {
+  const r = contasDaMedicao(quad(null, { d13: 4400, d24: 4348 }), 5);
+  perto(r.esquadro.prova.diferenca, 10.1, 0.05);
+  perto(r.esquadro.prova.esperada, 4358.1, 0.1);
+  assert.ok(avisoDe(r, 'diagonal').exigeRessalva);
+});
+
+ok('contas: parede C 3250 com d24 medida 4348 dá diferença 224,5 na prova', () => {
+  const r = contasDaMedicao(quad({ C: 3250 }, { d13: 4410, d24: 4348 }), 5);
+  perto(r.esquadro.prova.diferenca, 224.5, 0.05);
+});
+
+ok('contas: parede B 2601 dá diferença 5,4: avisa com tolerância 5, não avisa com 6', () => {
+  const r5 = contasDaMedicao(quad({ B: 2601 }, { d13: 4410, d24: 4348 }), 5);
+  perto(r5.esquadro.prova.diferenca, 5.4, 0.05);
+  assert.ok(avisoDe(r5, 'diagonal'), 'com 5 avisa');
+  const r6 = contasDaMedicao(quad({ B: 2601 }, { d13: 4410, d24: 4348 }), 6);
+  assert.strictEqual(avisoDe(r6, 'diagonal'), undefined, 'com 6 não avisa');
+});
+
+ok('contas: triângulo impossível dá aviso diagonal e esquadro null, sem exceção', () => {
+  const r = contasDaMedicao(quad(null, { d13: 9000, d24: 4348 }), 5);
+  assert.strictEqual(r.esquadro, null);
+  assert.ok(avisoDe(r, 'diagonal').exigeRessalva);
+});
+
+ok('contas: diagonais 4410 e 4348 dão fora_esquadro 62 e nenhum aviso de prova', () => {
+  const r = contasDaMedicao(quad(null, { d13: 4410, d24: 4348 }), 5);
+  assert.strictEqual(r.esquadro.diferenca, 62);
+  const f = avisoDe(r, 'fora_esquadro');
+  assert.ok(f && f.exigeRessalva === false, 'fora de esquadro não exige ressalva');
+  assert.ok(f.texto.includes('diferença de 62 mm'), f.texto);
+  assert.strictEqual(avisoDe(r, 'diagonal'), undefined);
+});
+
+ok('contas D.1: A 3520, B 2600, C 3400, D 2600, diagonais 4328 e 4328: prova fecha, um só fora_esquadro sem ressalva', () => {
+  const d = quad({ A: 3520, B: 2600, C: 3400, D: 2600 }, { d13: 4328, d24: 4328 });
+  const r = contasDaMedicao(d, 5);
+  assert.ok(r.esquadro.prova.diferenca <= 5, 'a prova fecha');
+  assert.strictEqual(avisoDe(r, 'diagonal'), undefined, 'prova fechada: sem aviso diagonal');
+  assert.strictEqual(r.avisos.filter((a) => a.conta === 'fora_esquadro').length, 1, 'um aviso só');
+  const f = avisoDe(r, 'fora_esquadro');
+  assert.strictEqual(f.exigeRessalva, false);
+  // canto 1 (parede D) desvia cerca de 60 mm; o maior dos quatro é o canto 4 (60,53), que é o que o texto traz
+  const c1 = r.esquadro.desvios.find((x) => x.canto === 1);
+  assert.strictEqual(c1.parede, 'D');
+  perto(c1.mm, 60.5, 0.1);
+  assert.ok(f.texto.includes('61 mm'), f.texto);
+  assert.ok(/canto \d \(parede [BD]\)/.test(f.texto), f.texto);
+  assert.ok(f.texto.includes('diferença de 0 mm'), 'com as duas diagonais, a diferença entra no texto');
+});
+
+ok('contas D.1: só uma diagonal com desvio de canto acima da tolerância avisa, sem diferença no texto', () => {
+  const r = contasDaMedicao(quad({ A: 3520, B: 2600, C: 3400, D: 2600 }, { d13: 4328 }), 5);
+  const f = avisoDe(r, 'fora_esquadro');
+  assert.ok(f, 'desvio de canto avisa mesmo com uma diagonal');
+  assert.ok(!f.texto.includes('diferença'), f.texto);
+  assert.strictEqual(r.esquadro.calculada, 'd24');
+  assert.ok(avisoDe(r, 'esquadro'), 'uma diagonal: sem prova');
+});
+
+ok('contas: sem diagonal dá esquadro não medido e esquadro null', () => {
+  const r = contasDaMedicao(quad(null, null), 5);
+  assert.strictEqual(r.esquadro, null);
+  assert.strictEqual(avisoDe(r, 'esquadro').texto, 'Esquadro não medido.');
+  assert.strictEqual(avisoDe(r, 'esquadro').exigeRessalva, false);
+});
+
+ok('contas: calculada diz a diagonal que não foi medida; null com as duas', () => {
+  assert.strictEqual(contasDaMedicao(quad(null, { d13: 4410, d24: 4348 }), 5).esquadro.calculada, null);
+  assert.strictEqual(contasDaMedicao(quad(null, { d13: 4410 }), 5).esquadro.calculada, 'd24');
+  assert.strictEqual(contasDaMedicao(quad(null, { d24: 4348 }), 5).esquadro.calculada, 'd13');
+});
+
+ok('contas: trechos 850 + 1200 + 1470 fecham em 3520; 1740 acusa 3790', () => {
+  const com = (resto) => doc({
+    i_parede_a: P('A', 3520),
+    i_vao00001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, altura: 1000, resto },
+  });
+  assert.strictEqual(avisoDe(contasDaMedicao(com(1470), 5), 'trechos:i_vao00001'), undefined);
+  const r = contasDaMedicao(com(1740), 5);
+  const a = avisoDe(r, 'trechos:i_vao00001');
+  assert.ok(a && a.exigeRessalva);
+  assert.ok(a.texto.includes('3790') && a.texto.includes('3520'), a.texto);
+});
+
+ok('contas: trecho sem resto: 850 + 1200 cabe em 3520; 3000 + 1200 acusa', () => {
+  const com = (dist) => doc({
+    i_parede_a: P('A', 3520),
+    i_vao00001: { t: 'vao', tipo: 'janela', parede: 'A', dist, largura: 1200, altura: 1000 },
+  });
+  assert.strictEqual(avisoDe(contasDaMedicao(com(850), 5), 'trechos:i_vao00001'), undefined);
+  assert.ok(avisoDe(contasDaMedicao(com(3000), 5), 'trechos:i_vao00001'));
+});
+
+ok('contas: croqui não tem aviso de trechos nem de diagonal', () => {
+  const d = doc({
+    i_parede_a: P('A', 3520), i_parede_c: P('C', 3520),
+    i_vao00001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 3000, largura: 1200, altura: 1000 },
+    i_diagonal_1_3: dg(1, 3, 4410), i_diagonal_2_4: dg(2, 4, 4000),
+  }, { paredes: 'croqui', forma: 'outra' });
+  const r = contasDaMedicao(d, 5);
+  assert.strictEqual(r.esquadro, null);
+  assert.strictEqual(avisoDe(r, 'trechos:i_vao00001'), undefined);
+  assert.strictEqual(r.avisos.filter((a) => a.conta === 'diagonal' || a.conta === 'fora_esquadro' || a.conta === 'esquadro').length, 0);
+});
+
+ok('contas: vão mínimo 2598 de 2610/2612/2598, diferença 14', () => {
+  const r = contasDaMedicao(doc({ i_parede_b: P('B', 2610, { compBaixo: 2612, compAlto: 2598 }) }), 5);
+  const b = r.paredes.find((p) => p.rot === 'B');
+  assert.strictEqual(b.vaoMinimo, 2598);
+  assert.strictEqual(b.diferenca, 14);
+});
+
+ok('contas: alturas 2602, 2598, 2595 dão altura mínima 2595; sem altura dá null', () => {
+  const r = contasDaMedicao(doc({
+    i_alt00001: { t: 'altura', comp: 2602 }, i_alt00002: { t: 'altura', comp: 2598 }, i_alt00003: { t: 'altura', comp: 2595 },
+  }), 5);
+  assert.strictEqual(r.alturaMinima, 2595);
+  assert.strictEqual(contasDaMedicao(doc({}), 5).alturaMinima, null);
+});
+
+ok('contas: item apagado fica fora das contas (diagonal apagada não conta)', () => {
+  const d = quad(null, { d13: 4410, d24: 4348 });
+  d.i_diagonal_2_4.apagado = true;
+  const r = contasDaMedicao(d, 5);
+  assert.ok(avisoDe(r, 'esquadro'), 'com só uma diagonal viva');
+  assert.strictEqual(r.esquadro.prova, null);
+});
+
+ok('contas: tolerância inválida vale 5 (texto, 0, 31, decimal, null)', () => {
+  const d = quad({ B: 2601 }, { d13: 4410, d24: 4348 });
+  const base = JSON.stringify(contasDaMedicao(d, 5));
+  for (const t of ['6', 0, 31, 5.5, null, undefined]) assert.strictEqual(JSON.stringify(contasDaMedicao(d, t)), base);
+});
+
+ok('contas: paredes acabadas e piso geram os avisos certos', () => {
+  const r = contasDaMedicao(doc({}, { acabamento: { paredes: 'falta', piso: 'falta' } }), 5);
+  assert.strictEqual(avisoDe(r, 'paredes_acabadas').exigeRessalva, true);
+  assert.strictEqual(avisoDe(r, 'piso_acabado').exigeRessalva, false);
+});
+
+ok('contas: conflito de medida exige ressalva com o rótulo; conflito só de texto não exige; apagado não aparece', () => {
+  const medida = doc({ i_parede_a: P('A', 3520, { antes: [{ campo: 'comp', valor: 3300, rev: 2, em: AGORA, por: 'Maria' }] }) });
+  const a = avisoDe(contasDaMedicao(medida, 5), 'conflito:i_parede_a');
+  assert.strictEqual(a.exigeRessalva, true);
+  assert.strictEqual(a.texto, 'Parede A tem valores diferentes de dois celulares. Escolha qual vale.');
+  const texto = doc({ i_parede_a: P('A', 3520, { antes: [{ campo: 'obs', valor: 'x', rev: 2, em: AGORA, por: 'Maria' }] }) });
+  assert.strictEqual(avisoDe(contasDaMedicao(texto, 5), 'conflito:i_parede_a').exigeRessalva, false);
+  const apagado = doc({ i_parede_a: P('A', 3520, { antes: [{ campo: 'comp', valor: 3300, rev: 2 }], apagado: true }) });
+  assert.strictEqual(avisoDe(contasDaMedicao(apagado, 5), 'conflito:i_parede_a'), undefined);
+  const apagadoAntes = doc({ i_parede_a: P('A', 3520, { antes: [{ campo: 'apagado', valor: true, rev: 2 }] }) });
+  assert.strictEqual(avisoDe(contasDaMedicao(apagadoAntes, 5), 'conflito:i_parede_a').exigeRessalva, true);
+});
+
+ok('contas: limite aparece com mais de 200 itens', () => {
+  const r = contasDaMedicao(doc(itensNota(201)), 5);
+  assert.ok(avisoDe(r, 'limite'), 'aviso de limite');
+  assert.strictEqual(avisoDe(contasDaMedicao(doc(itensNota(200)), 5), 'limite'), undefined);
+});
+
+ok('contas: item null, t desconhecido e valor que não é objeto são tratados como se não existissem', () => {
+  const d = doc({ i_parede_a: null, i_parede_b: { t: 'xpto', comp: 2600 }, i_alt00001: 'texto', i_alt00002: { t: 'altura', comp: 2500 } });
+  const r = contasDaMedicao(d, 5);
+  assert.deepStrictEqual(r.paredes, []);
+  assert.strictEqual(r.alturaMinima, 2500);
+});
+
+ok('trecho entre os marcadores roda sozinho num vm vazio e dá o mesmo resultado (trechos, conflito, limite, acabamento, croqui)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'servidor', 'medicao.js'), 'utf8');
+  const ini = '/*@@MEDICAO-INICIO@@*/';
+  const fim = '/*@@MEDICAO-FIM@@*/';
+  const trecho = src.slice(src.indexOf(ini) + ini.length, src.indexOf(fim));
+  assert.ok(!/require\(/.test(trecho), 'o trecho não pode usar require');
+  assert.ok(!trecho.includes('Object.hasOwn'), 'o trecho não pode usar Object.hasOwn (celular antigo não tem)');
+  const sandbox = vm.createContext({});
+  vm.runInContext(trecho, sandbox);
+  const casos = [
+    quad(null, { d13: 4410 }),
+    quad({ B: 2601 }, { d13: 4410, d24: 4348 }),
+    quad(null, { d13: 9000 }),
+    quad({ A: 3520, B: 2600, C: 3400, D: 2600 }, { d13: 4328, d24: 4328 }),
+    doc({
+      i_parede_a: P('A', 3520),
+      i_vao00001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 3000, largura: 1200, altura: 1000, resto: 1740 },
+    }),
+    doc({ i_parede_a: P('A', 3520, { antes: [{ campo: 'comp', valor: 3300, rev: 2, em: AGORA, por: 'Maria' }] }) }),
+    doc(itensNota(201)),
+    doc({ i_parede_a: P('A', 3520) }, { acabamento: { paredes: 'falta', piso: 'falta' } }),
+    doc({ i_parede_a: P('A', 3520), i_parede_c: P('C', 3520) }, { paredes: 'croqui', forma: 'outra' }),
+  ];
+  for (const d of casos) {
+    const a = JSON.parse(JSON.stringify(sandbox.contasDaMedicao(d, 5)));
+    const b = JSON.parse(JSON.stringify(contasDaMedicao(d, 5)));
+    assert.deepStrictEqual(a, b);
+  }
+});
+
+// ---------------- 2. forma e gravação ----------------
+ok('forma: decimal, texto, zero, negativo, 100001 e NaN em medida recusados com 422', () => {
+  const d = criada();
+  for (const comp of [3520.5, '3520', 0, -5, 100001, NaN]) {
+    recusa(() => grava(d, { i_parede_a: { t: 'parede', comp } }), 422, 'medida');
+  }
+});
+
+ok('forma: zero aceito em dist, resto, peitoril, guarnição, alturaPiso e altura de ponto; recusado em comp e largura', () => {
+  const d = criada();
+  const r = grava(d, { i_vao00001: { t: 'vao', tipo: 'janela', dist: 0, largura: 1000, altura: 1000, peitoril: 0, resto: 0, guarnicao: 0 } });
+  assert.strictEqual(r.doc.i_vao00001.dist, 0);
+  const p = grava(d, { i_pon00001: { t: 'ponto', tipo: 'tomada', dist: 0, altura: 0 } });
+  assert.strictEqual(p.doc.i_pon00001.altura, 0);
+  const o = grava(d, { i_obs00001: { t: 'obstaculo', dist: 0, alturaPiso: 0, largura: 300, altura: 300, sai: 200 } });
+  assert.strictEqual(o.doc.i_obs00001.alturaPiso, 0);
+  recusa(() => grava(d, { i_parede_a: { t: 'parede', comp: 0 } }), 422, 'medida');
+  recusa(() => grava(d, { i_vao00002: { t: 'vao', tipo: 'janela', largura: 0, altura: 1000 } }), 422, 'medida');
+});
+
+ok('forma: parede I, tipo desconhecido, nome que não combina e troca de tipo recusados', () => {
+  const d = criada();
+  recusa(() => grava(d, { i_parede_i: { t: 'parede', comp: 1000 } }), 422, 'item_nome');
+  recusa(() => grava(d, { i_alt00001: { t: 'xpto' } }), 422, 'item_tipo');
+  recusa(() => grava(d, { i_parede_a: { t: 'altura', comp: 1000 } }), 422, 'item_nome');
+  const d2 = grava(d, { i_alt00001: { t: 'altura', comp: 2600 } }).doc;
+  recusa(() => grava(d2, { i_alt00001: { t: 'nota', texto: 'x' } }), 422, 'item_tipo');
+});
+
+ok('forma: parede I num vão recusada (422 parede); rot diferente do nome recusado', () => {
+  const d = criada();
+  recusa(() => grava(d, { i_vao00001: { t: 'vao', tipo: 'janela', parede: 'I', dist: 100, largura: 800, altura: 1000 } }), 422, 'parede');
+  recusa(() => grava(d, { i_parede_a: { t: 'parede', rot: 'B', comp: 3520 } }), 422, 'item_nome');
+  assert.strictEqual(grava(d, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } }).doc.i_parede_a.rot, 'A');
+});
+
+ok('forma: foto com nome errado e foto que não existe recusadas', () => {
+  const d = criada();
+  recusa(() => grava(d, { i_foto0001: { t: 'foto', foto: '../x.jpg' } }), 422, 'foto');
+  recusa(() => grava(d, { i_foto0001: { t: 'foto', foto: FOTO } }, { fotoExiste: () => false }), 422, 'foto');
+});
+
+ok('forma: campo desconhecido e __proto__ são descartados (JSON.parse), no documento e no item', () => {
+  const dados = JSON.parse('{"nome":"Z","zz":1,"__proto__":{"x":1},"i_parede_a":{"t":"parede","comp":3520,"zzz":5,"__proto__":{"y":1}}}');
+  const r = grava(criada(), dados);
+  assert.ok(!('zzz' in r.doc.i_parede_a));
+  assert.ok(!('zz' in r.doc));
+  assert.strictEqual(Object.getPrototypeOf(r.doc), Object.prototype);
+  assert.strictEqual(Object.getPrototypeOf(r.doc.i_parede_a), Object.prototype);
+  assert.strictEqual(({}).y, undefined);
+  assert.strictEqual(({}).x, undefined);
+});
+
+ok('forma: nome do cômodo cortado em 60 letras; nome com emoji no limite corta por letra', () => {
+  assert.strictEqual(grava(criada(), { nome: 'a'.repeat(70) }).doc.nome.length, 60);
+  const e = grava(criada(), { nome: 'a'.repeat(59) + '😀😀' }).doc.nome;
+  assert.strictEqual(e, 'a'.repeat(59) + '😀');
+});
+
+ok('forma: textos cortados por letra (legenda, obs, onde, desc, texto), não recusados; emoji não parte', () => {
+  const f = grava(criada(), { i_foto0001: { t: 'foto', foto: FOTO, legenda: 'a'.repeat(250) } });
+  assert.strictEqual(Array.from(f.doc.i_foto0001.legenda).length, 200);
+  const n = grava(criada(), { i_nota0001: { t: 'nota', texto: 'b'.repeat(1200) } });
+  assert.strictEqual(Array.from(n.doc.i_nota0001.texto).length, 1000);
+  recusa(() => grava(criada(), { i_nota0001: { t: 'nota', texto: 123 } }), 422, 'texto');
+  const o = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, obs: 'o'.repeat(250) } });
+  assert.strictEqual(Array.from(o.doc.i_parede_a.obs).length, 200);
+  const a = grava(criada(), { i_alt00001: { t: 'altura', comp: 2600, onde: 'p'.repeat(250) } });
+  assert.strictEqual(Array.from(a.doc.i_alt00001.onde).length, 200);
+  const ob = grava(criada(), { i_obs00001: { t: 'obstaculo', dist: 1, largura: 1, altura: 1, sai: 1, desc: 'd'.repeat(250) } });
+  assert.strictEqual(Array.from(ob.doc.i_obs00001.desc).length, 200);
+  const emo = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, obs: '😀'.repeat(250) } }).doc.i_parede_a.obs;
+  assert.strictEqual(Array.from(emo).length, 200);
+  assert.ok(Array.from(emo).every((ch) => ch === '😀'), 'sem meio emoji');
+});
+
+ok('forma: campos do servidor vindos da tela são ignorados, no documento e no item', () => {
+  const r = grava(criada(), {
+    criadoPor: 'Outro', estado: 'conferida', historico: [{ o: 'x' }], conferencia: { x: 1 },
+    excluidoEm: 'x', excluidoPor: 'x', chegouDepois: true,
+    i_parede_a: {
+      t: 'parede', comp: 3520, rev: 99, em: 'x', por: 'x', antes: [1], origem: { comp: { rev: 99, aparelho: 'hack0001' } },
+      aparelho: APA_J, revVista: 0, resolvido: ['comp'], medidoEm: undefined,
+    },
+  });
+  assert.strictEqual(r.doc.criadoPor, 'João');
+  assert.strictEqual(r.doc.estado, 'nao_conferida');
+  assert.deepStrictEqual(r.doc.historico, []);
+  assert.strictEqual(r.doc.conferencia, null);
+  assert.strictEqual(r.doc.excluidoEm, undefined);
+  assert.strictEqual(r.doc.chegouDepois, undefined);
+  const it = r.doc.i_parede_a;
+  assert.strictEqual(it.rev, 1);
+  assert.strictEqual(it.em, AGORA);
+  assert.strictEqual(it.antes, undefined);
+  assert.strictEqual(it.origem.comp.rev, 1, 'a origem é do servidor, não a da tela');
+  assert.strictEqual(it.origem.comp.aparelho, APA_J, 'o aparelho da origem é o da gravação, não o que a tela mandou na origem');
+  for (const campo of ['aparelho', 'revVista', 'resolvido']) assert.ok(!(campo in it), campo + ' não fica no item');
+});
+
+ok('forma: atual e dados não são alterados', () => {
+  const atual = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520 } }).doc;
+  const dados = { i_parede_a: { comp: 3530, revVista: 1, aparelho: APA_J }, nome: 'Sala' };
+  const a0 = copia(atual), d0 = copia(dados);
+  gravar(atual, 'update', dados, ctx());
+  assert.deepStrictEqual(atual, a0);
+  assert.deepStrictEqual(dados, d0);
+});
+
+ok('forma: medidoEm inválido é descartado e ISO é regravado com toISOString', () => {
+  const r = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, medidoEm: 'não é data' } });
+  assert.strictEqual(r.doc.i_parede_a.medidoEm, undefined);
+  const s = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, medidoEm: '2026-12-24T09:00:00-03:00' } });
+  assert.strictEqual(s.doc.i_parede_a.medidoEm, '2026-12-24T12:00:00.000Z');
+});
+
+ok('forma: tipo ausente ou null ao criar: vão vira vao, ponto vira outro; null em item existente mantém o atual; fora da lista 422', () => {
+  const v = grava(criada(), { i_vao00001: { t: 'vao', dist: 10, largura: 800, altura: 2100 } }).doc;
+  assert.strictEqual(v.i_vao00001.tipo, 'vao');
+  const v2 = grava(criada(), { i_vao00001: { t: 'vao', tipo: null, largura: 800, altura: 2100 } }).doc;
+  assert.strictEqual(v2.i_vao00001.tipo, 'vao');
+  const p = grava(criada(), { i_pon00001: { t: 'ponto', altura: 1000 } }).doc;
+  assert.strictEqual(p.i_pon00001.tipo, 'outro');
+  const e = grava(criada(), { i_vao00001: { t: 'vao', tipo: 'porta', largura: 800, altura: 2100 } }).doc;
+  const e2 = grava(e, { i_vao00001: { tipo: null } }).doc;
+  assert.strictEqual(e2.i_vao00001.tipo, 'porta', 'null mantém o atual');
+  recusa(() => grava(criada(), { i_vao00001: { t: 'vao', tipo: 'xpto', largura: 800, altura: 2100 } }), 422, 'tipo');
+});
+
+ok('forma: abre vazio limpa o campo, igual a parede vazia', () => {
+  const e = grava(criada(), { i_vao00001: { t: 'vao', tipo: 'porta', abre: 'esquerda', largura: 800, altura: 2100 } }).doc;
+  assert.strictEqual(e.i_vao00001.abre, 'esquerda');
+  const f = grava(e, { i_vao00001: { abre: '' } }).doc;
+  assert.strictEqual(f.i_vao00001.abre, undefined);
+  recusa(() => grava(e, { i_vao00001: { abre: 'cima' } }), 422, 'abre');
+});
+
+ok('forma: diagonal aceita de/ate nas duas ordens e grava pelo nome; recusa números que não são os do nome', () => {
+  const d = grava(criada(), { i_diagonal_1_3: { t: 'diagonal', de: 3, ate: 1, comp: 4410 } }).doc;
+  assert.strictEqual(d.i_diagonal_1_3.de, 1);
+  assert.strictEqual(d.i_diagonal_1_3.ate, 3);
+  recusa(() => grava(criada(), { i_diagonal_1_3: { t: 'diagonal', de: 2, ate: 1, comp: 4410 } }), 422, 'item_nome');
+  recusa(() => grava(criada(), { i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 1, comp: 4410 } }), 422, 'item_nome');
+  recusa(() => grava(criada(), { i_diagonal_1_3: { t: 'diagonal', de: 1, comp: 4410 } }), 422, 'diagonal');
+  recusa(() => grava(criada(), { i_diagonal_3_1: { t: 'diagonal', de: 1, ate: 3, comp: 4410 } }), 422, 'item_nome');
+});
+
+ok('forma: gravação repetida igual não muda nada (mudou: false)', () => {
+  const d1 = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520 } });
+  const d2 = grava(d1.doc, { i_parede_a: { comp: 3520 } });
+  assert.strictEqual(d2.mudou, false);
+  assert.strictEqual(d2.doc.i_parede_a.rev, 1);
+  assert.deepStrictEqual(d2.doc.i_parede_a, d1.doc.i_parede_a);
+});
+
+ok('gravar: criar põe os campos do servidor; nome vazio vira Cômodo', () => {
+  const r = gravar(null, 'set', { projetoId: 'p1', nome: '   ' }, ctx());
+  assert.strictEqual(r.op, 'set');
+  assert.strictEqual(r.doc.nome, 'Cômodo');
+  assert.strictEqual(r.doc.estado, 'nao_conferida');
+  assert.strictEqual(r.doc.conferencia, null);
+  assert.strictEqual(r.doc.criadoEm, AGORA);
+  assert.strictEqual(r.doc.criadoPor, 'João');
+});
+
+ok('gravar: set em existente não apaga itens; update sem documento 404; delete 403; projeto inexistente 422', () => {
+  const d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520 } }).doc;
+  const r = gravar(d, 'set', { nome: 'Sala' }, ctx());
+  assert.strictEqual(r.op, 'update');
+  assert.ok(r.doc.i_parede_a, 'item continua');
+  recusa(() => gravar(null, 'update', {}, ctx()), 404, 'nao_encontrado');
+  recusa(() => gravar(d, 'delete', {}, ctx()), 403, 'medicao_apagar');
+  recusa(() => gravar(null, 'set', { projetoId: 'p1' }, ctx({ projetoExiste: false })), 422, 'projeto');
+});
+
+ok('gravar: dois itens diferentes ficam os dois, em duas gravações seguidas com a mesma revisão vista', () => {
+  const d0 = criada();
+  const d1 = grava(d0, { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J, revVista: 0 } }).doc;
+  const d2 = grava(d1, { i_parede_b: { t: 'parede', comp: 2610, aparelho: APA_M, revVista: 0 } }, { por: 'Maria' }).doc;
+  assert.ok(d2.i_parede_a && d2.i_parede_b, 'os dois ficam');
+  assert.strictEqual(d2.i_parede_a.comp, 3520);
+  assert.strictEqual(d2.i_parede_b.comp, 2610);
+  const d3 = grava(d0, { i_parede_b: { t: 'parede', comp: 2610, aparelho: APA_M, revVista: 0 } }, { por: 'Maria' }).doc;
+  const d4 = grava(d3, { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J, revVista: 0 } }).doc;
+  assert.ok(d4.i_parede_a && d4.i_parede_b, 'na ordem inversa também');
+});
+
+ok('gravar: junta campo a campo; null limpa; campo ausente fica como estava', () => {
+  const d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, obs: 'x' }, i_parede_b: { t: 'parede', comp: 2610 } }).doc;
+  assert.ok(d.i_parede_a && d.i_parede_b);
+  const e = grava(d, { i_parede_a: { comp: 3530 } }).doc;
+  assert.strictEqual(e.i_parede_a.comp, 3530);
+  assert.strictEqual(e.i_parede_a.obs, 'x', 'campo ausente fica');
+  const f = grava(e, { i_parede_a: { obs: null } }).doc;
+  assert.strictEqual(f.i_parede_a.obs, undefined, 'null limpa');
+});
+
+// ---------------- 3. conflito por campo (A), item apagado (B), leitura (C) ----------------
+ok('A: origem guarda quem gravou cada campo; t, rot, de e ate não têm origem', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { obs: 'lateral', aparelho: APA_M, revVista: 1 } }).doc;
+  assert.strictEqual(d.i_parede_a.origem.comp.aparelho, APA_J);
+  assert.strictEqual(d.i_parede_a.origem.obs.aparelho, APA_M);
+  assert.strictEqual(d.i_parede_a.origem.obs.rev, 2);
+  assert.strictEqual(d.i_parede_a.origem.t, undefined);
+  assert.strictEqual(d.i_parede_a.origem.rot, undefined);
+  d = grava(d, { i_parede_a: { obs: null, aparelho: APA_M, revVista: 2 } }).doc;
+  assert.strictEqual(d.i_parede_a.origem.obs, undefined, 'campo limpo perde a origem');
+});
+
+ok('A: o exemplo de Maria e João sem rede: comp igual não muda, compAlto preenche, compBaixo conflita e guarda 3522 de Maria', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_M } }).doc;
+  d = grava(d, { i_parede_a: { compBaixo: 3522, aparelho: APA_M, revVista: 1 } }, { por: 'Maria' }).doc;
+  assert.strictEqual(d.i_parede_a.rev, 2);
+  const j1 = grava(d, { i_parede_a: { comp: 3520, revVista: 0, aparelho: APA_J } }).doc;
+  assert.strictEqual(j1.i_parede_a.rev, 2, 'valor igual: nada muda, nem a origem');
+  assert.strictEqual(j1.i_parede_a.antes, undefined);
+  const j2 = grava(j1, { i_parede_a: { compAlto: 3516, revVista: 0, aparelho: APA_J } }).doc;
+  assert.strictEqual(j2.i_parede_a.antes, undefined, 'preencher campo vazio não é conflito');
+  const j3 = grava(j2, { i_parede_a: { compBaixo: 3400, revVista: 0, aparelho: APA_J } }).doc;
+  assert.strictEqual(j3.i_parede_a.compBaixo, 3400, 'o valor novo vale');
+  const l = j3.i_parede_a.antes[0];
+  assert.strictEqual(l.campo, 'compBaixo');
+  assert.strictEqual(l.valor, 3522);
+  assert.strictEqual(l.por, 'Maria');
+  assert.strictEqual(l.rev, 4, 'a revisão da linha é a nova do item');
+});
+
+ok('A: conflito com autores diferentes; a linha leva em, por e medidoEm da origem, e valor antigo', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J, medidoEm: '2026-12-24T08:00:00.000Z' } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M, medidoEm: '2026-12-24T09:00:00.000Z' } },
+    { por: 'Maria', agora: '2026-12-24T10:00:00.000Z' }).doc;
+  const r = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J, medidoEm: '2026-12-24T11:00:00.000Z' } },
+    { por: 'João', agora: '2026-12-24T12:00:00.000Z' }).doc;
+  const l = r.i_parede_a.antes[0];
+  assert.strictEqual(l.valor, 3300);
+  assert.strictEqual(l.por, 'Maria');
+  assert.strictEqual(l.em, '2026-12-24T10:00:00.000Z');
+  assert.strictEqual(l.medidoEm, '2026-12-24T09:00:00.000Z');
+  assert.strictEqual(l.rev, 3);
+  assert.strictEqual(r.i_parede_a.medidoEm, '2026-12-24T11:00:00.000Z', 'o medidoEm do item é o da última gravação');
+});
+
+ok('A: outro aparelho com revisão antiga guarda antes; o valor novo vale', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }).doc;
+  const r = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J } });
+  assert.strictEqual(r.doc.i_parede_a.comp, 3520, 'o valor novo vale');
+  assert.strictEqual(r.doc.i_parede_a.antes.length, 1);
+  assert.strictEqual(r.doc.i_parede_a.antes[0].valor, 3300);
+});
+
+ok('A: o mesmo aparelho, duas gravações com a mesma revVista (3250 depois 3520), sem conflito', () => {
+  const d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J, revVista: 0 } }).doc;
+  const r = grava(d, { i_parede_a: { comp: 3520, aparelho: APA_J, revVista: 0 } });
+  assert.strictEqual(r.doc.i_parede_a.antes, undefined);
+  assert.strictEqual(r.doc.i_parede_a.comp, 3520);
+});
+
+ok('A: sequência João, Maria, João atrasado guarda o valor da Maria', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  d = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(d.i_parede_a.antes[0].valor, 3300);
+  assert.strictEqual(d.i_parede_a.antes[0].por, 'Maria');
+});
+
+ok('A: preencher campo vazio não é conflito', () => {
+  const d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_parede_a: { obs: 'lateral', revVista: 0, aparelho: APA_M } });
+  assert.strictEqual(r.doc.i_parede_a.antes, undefined);
+  assert.strictEqual(r.doc.i_parede_a.obs, 'lateral');
+});
+
+ok('A: conteúdo igual não muda rev nem origem (mudou: false)', () => {
+  const d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_parede_a: { comp: 3520, aparelho: APA_M, revVista: 0 } });
+  assert.strictEqual(r.mudou, false);
+  assert.strictEqual(r.doc.i_parede_a.rev, 1);
+  assert.strictEqual(r.doc.i_parede_a.origem.comp.aparelho, APA_J);
+});
+
+ok('A: antes continua depois de nova gravação do mesmo aparelho', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3530, revVista: 3, aparelho: APA_J } }).doc;
+  assert.strictEqual(d.i_parede_a.antes.length, 1);
+});
+
+ok('A: no máximo 5 linhas por campo, e são as últimas', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3000, aparelho: APA_J } }).doc;
+  for (let n = 0; n < 7; n++) {
+    d = grava(d, { i_parede_a: { comp: 3100 + n, revVista: 1, aparelho: n % 2 ? APA_M : APA_J } }).doc;
+  }
+  assert.strictEqual(d.i_parede_a.antes.length, 5);
+  assert.deepStrictEqual(d.i_parede_a.antes.map((l) => l.valor), [3101, 3102, 3103, 3104, 3105]);
+  assert.ok(d.i_parede_a.antes.every((l) => l.campo === 'comp'));
+});
+
+ok('A: o limite de 5 vale por campo: dois campos com conflito (seis conflitos cada) guardam 5 cada', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3000, compBaixo: 3000, aparelho: APA_J } }).doc;
+  for (let n = 0; n < 7; n++) {
+    d = grava(d, { i_parede_a: { comp: 3100 + n, compBaixo: 3200 + n, revVista: 1, aparelho: n % 2 ? APA_M : APA_J } }).doc;
+  }
+  assert.strictEqual(d.i_parede_a.antes.filter((l) => l.campo === 'comp').length, 5);
+  assert.strictEqual(d.i_parede_a.antes.filter((l) => l.campo === 'compBaixo').length, 5);
+});
+
+ok('A: resolvido com revisão atual limpa antes e regrava com rev + 1; com revisão antiga não; formato errado é ignorado', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J } }).doc;
+  const antiga = grava(d, { i_parede_a: { resolvido: ['comp'], revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(antiga.i_parede_a.antes.length, 1, 'revisão antiga: antes fica');
+  const formato = grava(d, { i_parede_a: { resolvido: true, revVista: d.i_parede_a.rev, aparelho: APA_J } }).doc;
+  assert.strictEqual(formato.i_parede_a.antes.length, 1, 'formato antigo de resolvido: ignorado');
+  const atual = grava(d, { i_parede_a: { resolvido: ['comp'], revVista: d.i_parede_a.rev, aparelho: APA_J } }).doc;
+  assert.strictEqual(atual.i_parede_a.antes, undefined, 'revisão atual: antes sai');
+  assert.strictEqual(atual.i_parede_a.rev, d.i_parede_a.rev + 1, 'regravado com rev + 1');
+});
+
+ok('A: resolvido só tira as linhas dos campos listados', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3000, compBaixo: 3000, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3100, compBaixo: 3100, revVista: 1, aparelho: APA_M } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3200, compBaixo: 3200, revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(d.i_parede_a.antes.length, 2);
+  const r = grava(d, { i_parede_a: { resolvido: ['comp'], revVista: d.i_parede_a.rev, aparelho: APA_J } }).doc;
+  assert.deepStrictEqual(r.i_parede_a.antes.map((l) => l.campo), ['compBaixo']);
+});
+
+ok('A: dois aparelhos criando a parede A caem no mesmo item, com o conflito no campo', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { t: 'parede', comp: 3500, revVista: 0, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  assert.strictEqual(Object.keys(d).filter((k) => k === 'i_parede_a').length, 1);
+  assert.strictEqual(d.i_parede_a.antes[0].valor, 3520);
+});
+
+ok('A: revVista maior que a rev atual, negativa, decimal, texto ou ausente vale 0 (conflito normal)', () => {
+  const base = () => {
+    let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+    return grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }).doc;
+  };
+  for (const rv of [999999, -1, 1.5, 'x', undefined]) {
+    const r = grava(base(), { i_parede_a: { comp: 3520, revVista: rv, aparelho: APA_J } }).doc;
+    assert.strictEqual(r.i_parede_a.antes[0].valor, 3300, 'revVista ' + String(rv));
+  }
+});
+
+ok('A: revVista 999999 vale 0: a gravação de outro aparelho entra em conflito', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }).doc;
+  const r = grava(d, { i_parede_a: { comp: 3520, revVista: 999999, aparelho: APA_J } }).doc;
+  assert.strictEqual(r.i_parede_a.antes[0].valor, 3300);
+});
+
+ok('A: item sem origem (dado importado) conta como outro aparelho, com em e por do item', () => {
+  const d = doc({ i_parede_a: P('A', 3520, { rev: 3, em: '2026-12-20T10:00:00.000Z', por: 'Ana' }) });
+  const r = grava(d, { i_parede_a: { comp: 3530, revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(r.i_parede_a.antes[0].valor, 3520);
+  assert.strictEqual(r.i_parede_a.antes[0].por, 'Ana');
+  assert.strictEqual(r.i_parede_a.antes[0].rev, 4);
+});
+
+ok('A: foto guarda quem criou (origem.foto); foto de outro celular sem legenda conta como não vista para quem exclui', () => {
+  const d = grava(criada(), { i_foto0001: { t: 'foto', foto: FOTO, aparelho: APA_M } }).doc;
+  assert.strictEqual(d.i_foto0001.origem.foto.aparelho, APA_M);
+  assert.strictEqual(grava(d, { excluido: true, aparelho: APA_J }).doc.chegouDepois, true, 'João exclui sem vistos');
+  assert.strictEqual(grava(d, { excluido: true, aparelho: APA_J, vistos: { i_foto0001: 1 } }).doc.chegouDepois, false,
+    'João viu a revisão 1 da foto');
+  const dJoao = grava(criada(), { i_foto0001: { t: 'foto', foto: FOTO, aparelho: APA_J } }).doc;
+  assert.strictEqual(grava(dJoao, { excluido: true, aparelho: APA_J }).doc.chegouDepois, false, 'foto do próprio João');
+});
+
+ok('A: item importado sem origem: ao João mudar só a obs, o comp recebe a origem da Ana (rev 3); Maria com revVista 3 corrige sem conflito', () => {
+  const d = doc({ i_parede_a: P('A', 3520, { rev: 3, em: '2026-12-20T10:00:00.000Z', por: 'Ana' }) });
+  const j = grava(d, { i_parede_a: { obs: 'canto', revVista: 3, aparelho: APA_J } }).doc;
+  assert.deepStrictEqual(j.i_parede_a.origem.comp, { rev: 3, aparelho: '', em: '2026-12-20T10:00:00.000Z', por: 'Ana' });
+  const m = grava(j, { i_parede_a: { comp: 3530, revVista: 3, aparelho: APA_M } }).doc;
+  assert.strictEqual(m.i_parede_a.comp, 3530);
+  assert.strictEqual(m.i_parede_a.antes, undefined, 'sem conflito');
+});
+
+ok('B: apagar atrasado (medida já gravada por outro celular) deixa o item vivo, com o apagado em antes', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  const r = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.ok(r.i_parede_a && !r.i_parede_a.apagado, 'o item continua vivo');
+  assert.strictEqual(r.i_parede_a.comp, 3500);
+  const l = r.i_parede_a.antes.find((x) => x.campo === 'apagado');
+  assert.strictEqual(l.valor, true);
+  assert.strictEqual(l.por, 'João', 'quem mandou o apagar');
+  assert.strictEqual(l.rev, 3);
+});
+
+ok('B: apagado antes da medida atrasada: o item volta, com o apagado em antes; os dois jeitos dão item vivo', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(d.i_parede_a.apagado, true, 'J apaga sem atraso');
+  const r = grava(d, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M } }).doc;
+  assert.strictEqual(r.i_parede_a.apagado, undefined, 'o item volta');
+  assert.strictEqual(r.i_parede_a.comp, 3500);
+  assert.strictEqual(r.i_parede_a.antes[0].campo, 'apagado');
+  assert.strictEqual(r.i_parede_a.antes[0].valor, true);
+});
+
+ok('B: medida nova em item apagado volta mesmo com valor igual e do mesmo aparelho, sem linha em antes', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_parede_a: { comp: 3400, revVista: 2, aparelho: APA_J } }).doc;
+  assert.strictEqual(r.i_parede_a.apagado, undefined);
+  assert.strictEqual(r.i_parede_a.antes, undefined);
+});
+
+ok('B: apagar atrasado nas duas ordens: a medida atrasada e a apagada atrasada deixam o item vivo', () => {
+  // ordem 1: a medida já gravada; o apagar chega atrasado
+  let a = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  a = grava(a, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M } }).doc;
+  a = grava(a, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.ok(!a.i_parede_a.apagado && a.i_parede_a.comp === 3500);
+  // ordem 2: o apagar já gravado; a medida chega atrasada
+  let b = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  b = grava(b, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  b = grava(b, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M } }).doc;
+  assert.ok(!b.i_parede_a.apagado && b.i_parede_a.comp === 3500);
+});
+
+ok('B: apagar atrasado conta como mudança de medida (ficha conferida volta)', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M } }).doc;
+  d = grava(d, {
+    acabamento: { paredes: 'acabadas', piso: 'acabado' },
+    i_alt00001: { t: 'altura', comp: 2600 }, i_parede_b: P('B', 2610), i_parede_c: P('C', 3520), i_parede_d: P('D', 2600),
+  }).doc;
+  d = confere(d).doc;
+  const r = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(r.estado, 'nao_conferida', 'a ficha volta');
+  assert.strictEqual(ultimoHistorico(r).motivo, 'Parede A');
+});
+
+ok('B: foto apagada não volta; a foto atrasada também fica apagada', () => {
+  let d = grava(criada(), { i_foto0001: { t: 'foto', foto: FOTO, aparelho: APA_J } }).doc;
+  d = grava(d, { i_foto0001: { apagado: true, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_foto0001: { apagado: false, revVista: 0, aparelho: APA_M } }).doc;
+  assert.strictEqual(r.i_foto0001.apagado, true);
+  assert.deepStrictEqual(fotosDaMedicao(r, false), []);
+  assert.deepStrictEqual(fotosDaMedicao(r, true), [FOTO]);
+});
+
+ok('B: apagar foto atrasada (legenda mudou depois por outro celular) deixa a foto viva, com o apagado em antes', () => {
+  let d = grava(criada(), { i_foto0001: { t: 'foto', foto: FOTO, aparelho: APA_J, legenda: 'x' } }).doc;
+  d = grava(d, { i_foto0001: { legenda: 'y', revVista: 1, aparelho: APA_M } }).doc;
+  const r = grava(d, { i_foto0001: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.ok(!r.i_foto0001.apagado, 'a foto continua viva');
+  assert.strictEqual(r.i_foto0001.antes[0].campo, 'apagado');
+  assert.strictEqual(r.i_foto0001.antes[0].valor, true);
+});
+
+ok('B: obs gravada em item apagado devolve o item (regra literal da correção: todo campo de conteúdo não nulo conta; dúvida no relatório)', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_parede_a: { obs: 'só texto', revVista: 2, aparelho: APA_M } }).doc;
+  assert.strictEqual(r.i_parede_a.apagado, undefined, 'obs é conteúdo, então volta (regra literal da correção)');
+});
+
+ok('C: conflitosDaMedicao: uma entrada por item e campo, com o valor atual, em, por e medidoEm da origem', () => {
+  const d = doc({
+    i_parede_a: P('A', 3520, {
+      rev: 3, em: AGORA, por: 'João', origem: {
+        comp: { rev: 3, aparelho: APA_M, em: '2026-12-24T10:00:00.000Z', por: 'Maria', medidoEm: '2026-12-24T09:00:00.000Z' },
+        compBaixo: { rev: 2, aparelho: APA_M, em: '2026-12-24T10:00:00.000Z', por: 'Maria' },
+      },
+      antes: [
+        { campo: 'comp', valor: 3300, rev: 3, em: '2026-12-24T11:00:00.000Z', por: 'João', medidoEm: '2026-12-24T08:00:00.000Z' },
+        { campo: 'compBaixo', valor: 3522, rev: 3, em: '2026-12-24T11:00:00.000Z', por: 'João' },
+      ],
+    }),
+  });
+  const cs = conflitosDaMedicao(d);
+  assert.strictEqual(cs.length, 2, 'uma entrada por campo');
+  const c = cs.find((x) => x.campo === 'comp');
+  assert.strictEqual(c.item, 'i_parede_a');
+  assert.strictEqual(c.atual.valor, 3520);
+  assert.strictEqual(c.atual.por, 'Maria');
+  assert.strictEqual(c.atual.em, '2026-12-24T10:00:00.000Z');
+  assert.strictEqual(c.atual.medidoEm, '2026-12-24T09:00:00.000Z');
+  assert.strictEqual(c.antes.length, 1);
+  assert.strictEqual(c.maisAntigo, false, 'o atual (09:00) é mais novo que a última linha (08:00)');
+  const cb = cs.find((x) => x.campo === 'compBaixo');
+  assert.strictEqual(cb.atual.medidoEm, null, 'sem medidoEm da origem: null');
+});
+
+ok('C: conflito de campo limpo: atual.valor é null', () => {
+  const d = doc({
+    i_parede_a: P('A', 3520, {
+      rev: 3, origem: {}, antes: [{ campo: 'obs', valor: 'x', rev: 3, em: AGORA, por: 'Ana' }],
+    }),
+  });
+  delete d.i_parede_a.comp;
+  const c = conflitosDaMedicao(d)[0];
+  assert.strictEqual(c.atual.valor, null);
+});
+
+ok('C: maisAntigo verdadeiro quando o que ficou é o mais antigo, e falso no caso contrário', () => {
+  const antigo = doc({ i_parede_a: P('A', 3520, {
+    origem: { comp: { rev: 1, aparelho: APA_J, medidoEm: '2026-12-24T10:00:00.000Z' } },
+    antes: [{ campo: 'comp', valor: 3300, rev: 2, medidoEm: '2026-12-24T11:00:00.000Z' }],
+  }) });
+  assert.strictEqual(conflitosDaMedicao(antigo)[0].maisAntigo, true);
+  const novo = doc({ i_parede_a: P('A', 3520, {
+    origem: { comp: { rev: 1, aparelho: APA_J, medidoEm: '2026-12-24T12:00:00.000Z' } },
+    antes: [{ campo: 'comp', valor: 3300, rev: 2, medidoEm: '2026-12-24T11:00:00.000Z' }],
+  }) });
+  assert.strictEqual(conflitosDaMedicao(novo)[0].maisAntigo, false);
+});
+
+ok('C: item sem origem (importado) e item null ou t desconhecido: não quebra', () => {
+  const d = doc({
+    i_parede_a: P('A', 3520, { em: AGORA, por: 'Ana', antes: [{ campo: 'comp', valor: 3300, rev: 2, em: AGORA, por: 'Ana' }] }),
+    i_parede_b: null,
+    i_parede_c: { t: 'xpto', antes: [{ campo: 'comp', valor: 1, rev: 1 }] },
+  });
+  const cs = conflitosDaMedicao(d);
+  assert.strictEqual(cs.length, 1);
+  assert.strictEqual(cs[0].atual.por, 'Ana');
+});
+
+ok('A: item null, t desconhecido e item que não é objeto no documento: a gravação cria o item como se não existisse', () => {
+  const d = doc({ i_parede_a: null, i_parede_b: { t: 'xpto', comp: 2600 }, i_alt00001: 'texto' });
+  const r = grava(d, { i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J } });
+  assert.strictEqual(r.doc.i_parede_a.rev, 1);
+  const r2 = grava(d, { nome: 'Sala' });
+  assert.strictEqual(r2.doc.i_parede_a, null, 'item null fica como está');
+  assert.strictEqual(fotosDaMedicao(d, true).length, 0);
+  assert.strictEqual(seloDaMedicao(d), 'nao_conferida');
+  recusa(() => confere(d), 422, 'incompleta');
+});
+
+ok('E.2: rev gravada que não é inteiro vale 0; item de t desconhecido e não-objeto não contam no limite', () => {
+  const d = doc({ i_parede_a: P('A', 3520, { rev: 'x', em: AGORA, por: 'Ana' }), i_zz000001: { t: 'xpto', comp: 1 } });
+  d.i_zz000002 = 'lixo';
+  const r = grava(d, { i_parede_a: { comp: 3530, aparelho: APA_J } }).doc;
+  assert.strictEqual(r.i_parede_a.rev, 1, 'rev inválida vale 0, então a nova é 1');
+  // 200 notas válidas + um item de t desconhecido e um texto: a gravação de mais uma nota ainda é a 201ª, aceita com aviso
+  const cheio = doc(Object.assign(itensNota(200), { i_zz000001: { t: 'xpto' }, i_zz000002: 'lixo' }));
+  const aceita = grava(cheio, { i_zz000201: { t: 'nota', texto: 'mais uma' } }).doc;
+  assert.strictEqual(Object.keys(aceita).filter((k) => k.startsWith('i_') && typeof aceita[k] === 'object' && aceita[k].t === 'nota').length, 201);
+});
+
+ok('conferir: conflito de medida exige ressalva da conta conflito:<item>; com ressalva escrita confere', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J } }).doc;
+  d = grava(d, {
+    acabamento: { paredes: 'acabadas', piso: 'acabado' },
+    i_parede_b: P('B', 2610), i_parede_c: P('C', 3520), i_parede_d: P('D', 2600), i_alt00001: { t: 'altura', comp: 2600 },
+  }).doc;
+  const e = recusa(() => confere(d), 422, 'ressalva');
+  assert.deepStrictEqual(e.extra.contas, ['conflito:i_parede_a']);
+  const ok2 = confere(d, { ressalvas: [{ conta: 'conflito:i_parede_a', texto: 'Medi de novo, ficou 3520.' }] });
+  assert.strictEqual(seloDaMedicao(ok2.doc), 'conferida_ressalva');
+});
+
+// ---------------- 4. limites ----------------
+ok('limites: 201 itens aceito com aviso limite; 401 recusado; editar item com 401 já gravados aceito', () => {
+  const d201 = doc(itensNota(200));
+  const aceita = grava(d201, { i_zz000201: { t: 'nota', texto: 'mais uma' } });
+  assert.strictEqual(Object.keys(aceita.doc).filter((k) => k.startsWith('i_')).length, 201);
+  assert.ok(avisoDe(contasDaMedicao(aceita.doc, 5), 'limite'), 'aviso de limite');
+  const d400 = doc(itensNota(400));
+  recusa(() => grava(d400, { i_zz000401: { t: 'nota', texto: 'mais' } }), 422, 'limite');
+  const d401 = doc(itensNota(401));
+  const edita = grava(d401, { i_n0000001: { texto: 'trocado' } });
+  assert.strictEqual(edita.doc.i_n0000001.texto, 'trocado');
+});
+
+ok('limites: 1000 itens contando os apagados; 1001 recusado; editar um dos 1000 aceito', () => {
+  const todos = Object.fromEntries(Object.entries(itensNota(1000)).map(([k, v]) => [k, Object.assign({}, v, { apagado: true })]));
+  const d1000 = doc(todos);
+  recusa(() => grava(d1000, { i_zz000001: { t: 'nota', texto: 'nova' } }), 422, 'limite');
+  const edita = grava(d1000, { i_n0000001: { texto: 'trocado' } });
+  assert.strictEqual(edita.doc.i_n0000001.texto, 'trocado');
+  assert.strictEqual(edita.doc.i_n0000001.apagado, undefined, 'nota apagada com medida nova volta');
+});
+
+ok('limites: 41 fotos aceito, 81 recusado; editar foto com 80 já gravadas aceito', () => {
+  const d40 = doc(fotosN(40));
+  assert.strictEqual(fotosDaMedicao(grava(d40, { i_zz000041: { t: 'foto', foto: FOTO } }).doc, false).length, 41);
+  const d80 = doc(fotosN(80));
+  recusa(() => grava(d80, { i_zz000081: { t: 'foto', foto: FOTO } }), 422, 'limite');
+  const edita = grava(d80, { i_f0000001: { legenda: 'nova' } });
+  assert.strictEqual(edita.doc.i_f0000001.legenda, 'nova');
+});
+
+ok('limites: ficha importada com 81 fotos aceita parede nova e continua recusando foto nova', () => {
+  const d81 = doc(fotosN(81));
+  assert.strictEqual(grava(d81, { i_parede_a: { t: 'parede', comp: 3520 } }).doc.i_parede_a.comp, 3520);
+  const e = recusa(() => grava(d81, { i_zz000082: { t: 'foto', foto: FOTO } }), 422, 'limite');
+  assert.ok(e.message.includes('80 fotos'), e.message);
+});
+
+ok('limites: com 401 vivos, item novo que já nasce apagado é aceito (ativos não cresceu)', () => {
+  const d401 = doc(itensNota(401));
+  const r = grava(d401, { i_zz000402: { t: 'nota', texto: 'nasce apagada', apagado: true } }).doc;
+  assert.strictEqual(r.i_zz000402.apagado, true);
+  assert.strictEqual(Object.keys(r).filter((k) => k.startsWith('i_')).length, 402);
+});
+
+ok('limites: 20 cômodos aceito (19 existentes), 40 já existentes recusado', () => {
+  assert.strictEqual(gravar(null, 'set', { projetoId: 'p1' }, ctx({ comodosNoProjeto: 19 })).op, 'set');
+  recusa(() => gravar(null, 'set', { projetoId: 'p1' }, ctx({ comodosNoProjeto: 40 })), 422, 'limite');
+  assert.ok(LIMITES.comodos === 20 && LIMITES.itens === 200 && LIMITES.fotos === 40);
+});
+
+// ---------------- 5. conferência e desfazer ----------------
+ok('conferir: ficha completa fica conferida', () => {
+  const r = confere(fichaCompleta());
+  assert.strictEqual(r.doc.estado, 'conferida');
+  assert.strictEqual(seloDaMedicao(r.doc), 'conferida');
+});
+
+ok('conferir: falta parede ou altura recusado com o que falta', () => {
+  const d = fichaCompleta();
+  delete d.i_parede_c;
+  const e = recusa(() => confere(d), 422, 'incompleta');
+  assert.ok(e.message.includes('C'), e.message);
+  const s = fichaCompleta();
+  delete s.i_alt00001;
+  recusa(() => confere(s), 422, 'incompleta');
+});
+
+ok('conferir: diagonal que não fecha sem ressalva dá 422 com a conta; com ressalva confere', () => {
+  const d = quad(null, { d13: 4410, d24: 4400 });
+  const e = recusa(() => confere(d), 422, 'ressalva');
+  assert.deepStrictEqual(e.extra.contas, ['diagonal']);
+  const r = confere(d, { ressalvas: [{ conta: 'diagonal', texto: 'Medi de novo, a trena escorregou.' }] });
+  assert.strictEqual(seloDaMedicao(r.doc), 'conferida_ressalva');
+});
+
+ok('conferir: ressalva de 9 letras recusada; de exatamente 10 letras aceita', () => {
+  const d = quad(null, { d13: 4410, d24: 4400 });
+  recusa(() => confere(d, { ressalvas: [{ conta: 'diagonal', texto: 'abcdefghi' }] }), 422, 'ressalva');
+  const r = confere(d, { ressalvas: [{ conta: 'diagonal', texto: 'abcdefghij' }] });
+  assert.strictEqual(seloDaMedicao(r.doc), 'conferida_ressalva');
+});
+
+ok('conferir: guarda só a primeira ressalva válida de cada conta exigida', () => {
+  const d = quad(null, { d13: 4410, d24: 4400 });
+  const r = confere(d, { ressalvas: [
+    { conta: 'diagonal', texto: 'curta' },
+    { conta: 'diagonal', texto: 'Medi de novo, a trena escorregou.' },
+    { conta: 'diagonal', texto: 'Outra ressalva bem longa para a mesma conta.' },
+  ] });
+  assert.deepStrictEqual(r.doc.conferencia.ressalvas, [{ conta: 'diagonal', texto: 'Medi de novo, a trena escorregou.' }]);
+});
+
+ok('conferir: mais de 500 ressalvas no pedido dá 422; 500 passa', () => {
+  const d = quad(null, { d13: 4410, d24: 4400 });
+  const muitas = Array.from({ length: 501 }, () => ({ conta: 'diagonal', texto: 'abcdefghijk' }));
+  recusa(() => confere(d, { ressalvas: muitas }), 422, 'ressalva');
+  const quinhentas = muitas.slice(0, 500);
+  assert.strictEqual(seloDaMedicao(confere(d, { ressalvas: quinhentas }).doc), 'conferida_ressalva');
+});
+
+ok('conferir: sem paredes acabadas pede ressalva; com ressalva fica com ressalva', () => {
+  const d = fichaCompleta();
+  d.acabamento = { paredes: 'falta', piso: 'acabado' };
+  const e = recusa(() => confere(d), 422, 'ressalva');
+  assert.deepStrictEqual(e.extra.contas, ['paredes_acabadas']);
+  const r = confere(d, { ressalvas: [ressalva('paredes_acabadas')] });
+  assert.strictEqual(seloDaMedicao(r.doc), 'conferida_ressalva');
+});
+
+ok('conferir: sem diagonal vira conferida_ressalva com a ressalva do servidor', () => {
+  const r = confere(quad(null, null));
+  assert.strictEqual(seloDaMedicao(r.doc), 'conferida_ressalva');
+  assert.deepStrictEqual(r.doc.conferencia.ressalvas, [{ conta: 'esquadro', texto: 'Esquadro não medido.' }]);
+});
+
+ok('conferir: só uma diagonal idem, com o texto de sem prova', () => {
+  const r = confere(quad(null, { d13: 4410 }));
+  assert.deepStrictEqual(r.doc.conferencia.ressalvas, [{ conta: 'esquadro', texto: 'Só uma diagonal medida: sem prova das medidas.' }]);
+});
+
+ok('conferir: ressalva desnecessária é descartada', () => {
+  const r = confere(fichaCompleta(), { ressalvas: [{ conta: 'piso_acabado', texto: 'piso de taco mesmo' }] });
+  assert.deepStrictEqual(r.doc.conferencia.ressalvas, []);
+});
+
+ok('conferir: versão antiga dá 409', () => {
+  const d = fichaCompleta();
+  recusa(() => conferir(d, { versao: d.v - 1, ressalvas: [] }, ctx()), 409, 'versao');
+});
+
+ok('conferir: croqui só pede altura', () => {
+  const d = doc({ i_alt00001: { t: 'altura', comp: 2600 } }, { paredes: 'croqui', forma: 'outra', acabamento: { paredes: 'acabadas', piso: 'acabado' } });
+  const r = confere(d);
+  assert.strictEqual(r.doc.estado, 'conferida');
+  recusa(() => confere(doc({}, { paredes: 'croqui' })), 422, 'incompleta');
+});
+
+ok('conferir: forma outra pede no mínimo uma parede com medida', () => {
+  const sem = doc({ i_alt00001: { t: 'altura', comp: 2600 } }, { forma: 'outra' });
+  const e = recusa(() => confere(sem), 422, 'incompleta');
+  assert.ok(e.message.includes('pelo menos uma parede'), e.message);
+  const com = doc({ i_alt00001: { t: 'altura', comp: 2600 }, i_parede_c: P('C', 3000) }, { forma: 'outra' });
+  assert.strictEqual(confere(com).doc.estado, 'conferida');
+});
+
+ok('conferir: mudar medida volta com a linha no histórico, com o nome do que mudou', () => {
+  const r = confere(fichaCompleta());
+  const g = grava(r.doc, { i_parede_a: { comp: 3530 } });
+  assert.strictEqual(g.doc.estado, 'nao_conferida');
+  assert.strictEqual(g.doc.conferencia, null);
+  assert.strictEqual(ultimoHistorico(g.doc).o, 'voltou');
+  assert.strictEqual(ultimoHistorico(g.doc).motivo, 'Parede A');
+});
+
+ok('conferir: foto, nota, obs e nome não voltam a ficha', () => {
+  const r = confere(fichaCompleta());
+  assert.strictEqual(grava(r.doc, { i_foto0001: { t: 'foto', foto: FOTO } }).doc.estado, 'conferida');
+  assert.strictEqual(grava(r.doc, { i_nota0001: { t: 'nota', texto: 'x' } }).doc.estado, 'conferida');
+  assert.strictEqual(grava(r.doc, { i_parede_a: { obs: 'lateral' } }).doc.estado, 'conferida');
+  assert.strictEqual(grava(r.doc, { nome: 'Sala' }).doc.estado, 'conferida');
+});
+
+ok('volta: criar, apagar e restaurar item de medida voltam a ficha; o motivo diz o item', () => {
+  const criar = grava(conferida(), { i_parede_e: { t: 'parede', comp: 1000 } }).doc;
+  assert.strictEqual(criar.estado, 'nao_conferida');
+  assert.strictEqual(ultimoHistorico(criar).motivo, 'Parede E');
+  const apagar = grava(conferida(), { i_parede_a: { apagado: true } }).doc;
+  assert.strictEqual(apagar.estado, 'nao_conferida');
+  assert.strictEqual(ultimoHistorico(apagar).motivo, 'Parede A');
+  // mesmo aparelho em toda a sequência: gravação sem aparelho conflita com o que outro celular gravou (regra da correção)
+  const vao = grava(conferida(), { i_vao00001: { t: 'vao', tipo: 'janela', dist: 100, largura: 800, altura: 1000, aparelho: APA_J } }).doc;
+  const b = grava(confere(vao).doc, { i_vao00001: { apagado: true, aparelho: APA_J } }).doc;
+  assert.strictEqual(b.estado, 'nao_conferida');
+  assert.strictEqual(b.i_vao00001.apagado, true);
+  const c = confere(b).doc;
+  const restaura = grava(c, { i_vao00001: { apagado: false, aparelho: APA_J } }).doc;
+  assert.strictEqual(restaura.estado, 'nao_conferida');
+  assert.strictEqual(ultimoHistorico(restaura).motivo, 'Vão');
+});
+
+ok('volta: editar vão, editar ponto (criado e tipo) e forma, paredes e acabamento voltam a ficha', () => {
+  const comVao = confere(grava(conferida(), { i_vao00001: { t: 'vao', tipo: 'janela', dist: 100, largura: 800, altura: 1000 } }).doc).doc;
+  assert.strictEqual(grava(comVao, { i_vao00001: { dist: 200 } }).doc.estado, 'nao_conferida');
+  const comPonto = grava(comVao, { i_pon00001: { t: 'ponto', tipo: 'tomada', altura: 300 } }).doc;
+  const conf = confere(comPonto).doc;
+  const mudaTipo = grava(conf, { i_pon00001: { tipo: 'luz' } }).doc;
+  assert.strictEqual(mudaTipo.estado, 'nao_conferida');
+  assert.strictEqual(ultimoHistorico(mudaTipo).motivo, 'Ponto');
+  assert.strictEqual(grava(conferida(), { forma: 'outra' }).doc.estado, 'nao_conferida');
+  assert.strictEqual(ultimoHistorico(grava(conferida(), { forma: 'outra' }).doc).motivo, 'Forma');
+  assert.strictEqual(grava(conferida(), { paredes: 'croqui' }).doc.estado, 'nao_conferida');
+  assert.strictEqual(grava(conferida(), { acabamento: { piso: 'falta' } }).doc.estado, 'nao_conferida');
+});
+
+ok('volta: onde, desc, ordem e legenda não voltam; excluir o cômodo também não', () => {
+  assert.strictEqual(grava(conferida(), { i_alt00001: { onde: 'parede da pia' } }).doc.estado, 'conferida', 'onde');
+  const comObs = confere(grava(conferida(), { i_obs00001: { t: 'obstaculo', dist: 100, largura: 300, altura: 300, sai: 200 } }).doc).doc;
+  assert.strictEqual(grava(comObs, { i_obs00001: { desc: 'pilar' } }).doc.estado, 'conferida', 'desc');
+  assert.strictEqual(grava(conferida(), { ordem: 5 }).doc.estado, 'conferida', 'ordem');
+  const comFoto = grava(conferida(), { i_foto0001: { t: 'foto', foto: FOTO, legenda: 'x' } }).doc;
+  assert.strictEqual(comFoto.estado, 'conferida', 'criar foto não volta');
+  assert.strictEqual(grava(comFoto, { i_foto0001: { legenda: 'y' } }).doc.estado, 'conferida', 'legenda');
+  const excl = grava(conferida(), { excluido: true }).doc;
+  assert.strictEqual(excl.estado, 'conferida', 'excluir o cômodo');
+});
+
+ok('conferir: histórico para em 20 linhas', () => {
+  let d = fichaCompleta();
+  for (let n = 0; n < 15; n++) {
+    d = confere(d).doc;
+    d = desfaz(d, 'refazer').doc;
+  }
+  assert.strictEqual(d.historico.length, 20);
+});
+
+ok('desfazer: com motivo volta; sem motivo 422; em ficha não conferida 409', () => {
+  const c = confere(fichaCompleta());
+  const r = desfaz(c.doc, 'medi de novo');
+  assert.strictEqual(r.doc.estado, 'nao_conferida');
+  assert.strictEqual(ultimoHistorico(r.doc).o, 'desfez');
+  assert.strictEqual(ultimoHistorico(r.doc).motivo, 'medi de novo');
+  recusa(() => desfazer(c.doc, { motivo: '   ' }, ctx()), 422, 'motivo');
+  recusa(() => desfazer(fichaCompleta(), { motivo: 'x' }, ctx()), 409, 'nao_conferida');
+});
+
+// ---------------- 6. cômodo excluído ----------------
+ok('excluído: marca, recebe medida depois (chegouDepois), restaura', () => {
+  const d = fichaCompleta();
+  const m = grava(d, { excluido: true });
+  assert.strictEqual(m.doc.excluido, true);
+  assert.strictEqual(m.doc.excluidoEm, AGORA);
+  const c = grava(m.doc, { i_parede_a: { comp: 3600 } });
+  assert.strictEqual(c.doc.chegouDepois, true);
+  const r = grava(c.doc, { excluido: false });
+  assert.strictEqual(r.doc.excluido, false);
+  assert.strictEqual(r.doc.excluidoEm, '');
+  assert.strictEqual(r.doc.chegouDepois, false);
+  recusa(() => conferir(m.doc, { versao: m.doc.v, ressalvas: [] }, ctx()), 404, 'nao_encontrado');
+});
+
+// ---------------- 7. mensagens e histórico sem legenda, observação nem anotação ----------------
+ok('mensagens e histórico não levam legenda, observação nem anotação', () => {
+  const d = grava(fichaCompleta(), {
+    i_foto0001: { t: 'foto', foto: FOTO, legenda: 'SEGREDO-LEGENDA' },
+    i_parede_a: { obs: 'SEGREDO-OBS' },
+    i_nota0001: { t: 'nota', texto: 'SEGREDO-NOTA' },
+  }).doc;
+  const r = confere(d);
+  const g = grava(r.doc, { i_parede_a: { comp: 3600, obs: 'SEGREDO-OBS2' } });
+  assert.ok(!JSON.stringify(g.doc.historico).includes('SEGREDO'));
+  const e = recusa(() => grava(d, { i_foto0002: { t: 'foto', foto: 'ruim.jpg', legenda: 'SEGREDO-LEGENDA' } }), 422, 'foto');
+  assert.ok(!e.message.includes('SEGREDO'));
+  const n = recusa(() => grava(d, { i_nota0002: { t: 'nota', texto: 123, obs: 'SEGREDO-NOTA' } }), 422, 'texto');
+  assert.ok(!n.message.includes('SEGREDO'));
+  assert.ok(!JSON.stringify(conflitosDaMedicao(g.doc)).includes('SEGREDO-LEGENDA'));
+  const nota = grava(r.doc, { i_nota0003: { t: 'nota', texto: 'SEGREDO-NOTA' } });
+  assert.strictEqual(nota.doc.estado, 'conferida', 'anotação não volta a ficha');
+  assert.ok(!JSON.stringify(nota.doc.historico).includes('SEGREDO'));
+});
+
+// ---------------- 8. fotos, selo e leituras ----------------
+ok('fotosDaMedicao: só as vivas, e com incluirApagadas as apagadas também', () => {
+  const d = grava(criada(), { i_foto0001: { t: 'foto', foto: FOTO }, i_foto0002: { t: 'foto', foto: '1123456789abcdef.png' } }).doc;
+  d.i_foto0002.apagado = true;
+  assert.deepStrictEqual(fotosDaMedicao(d, false), [FOTO]);
+  assert.deepStrictEqual(fotosDaMedicao(d, true), [FOTO, '1123456789abcdef.png']);
+});
+
+// ---------------- 9. segunda rodada da correção do M0 ----------------
+// cômodo de Maria: quatro paredes gravadas por ela (rev 1 cada)
+const comodoDeMaria = () => grava(criada(), {
+  i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_M },
+  i_parede_b: { t: 'parede', comp: 2610, aparelho: APA_M },
+  i_parede_c: { t: 'parede', comp: 3520, aparelho: APA_M },
+  i_parede_d: { t: 'parede', comp: 2600, aparelho: APA_M },
+}, { por: 'Maria' }).doc;
+// vão de João (800), Maria grava 900 vendo a revisão 1
+const vaoComMaria = () => {
+  const d = grava(criada(), { i_vao00001: { t: 'vao', tipo: 'janela', largura: 800, altura: 1000, aparelho: APA_J } }).doc;
+  return grava(d, { i_vao00001: { largura: 900, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+};
+const linhas = (it) => (it.antes || []).map((l) => l.campo + ':' + l.valor);
+
+ok('2ª rodada 1: João, sem rede, manda 820 (revVista 1) e depois apaga: o item fica vivo, com largura 900 e apagado em antes', () => {
+  let d = vaoComMaria();
+  d = grava(d, { i_vao00001: { largura: 820, revVista: 1, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_vao00001: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.ok(!r.i_vao00001.apagado, 'o item continua vivo');
+  assert.strictEqual(r.i_vao00001.largura, 820);
+  assert.ok(linhas(r.i_vao00001).includes('largura:900'), linhas(r.i_vao00001).join(' '));
+  assert.ok(linhas(r.i_vao00001).includes('apagado:true'), linhas(r.i_vao00001).join(' '));
+});
+
+ok('2ª rodada 1: João limpa a largura (null) antes de apagar, sem rede: o item fica vivo e a largura 900 vai para antes', () => {
+  let d = vaoComMaria();
+  d = grava(d, { i_vao00001: { largura: null, revVista: 1, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_vao00001: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.ok(!r.i_vao00001.apagado, 'o item continua vivo');
+  assert.strictEqual(r.i_vao00001.largura, undefined, 'o campo continua limpo');
+  assert.ok(linhas(r.i_vao00001).includes('largura:900'), linhas(r.i_vao00001).join(' '));
+  assert.ok(linhas(r.i_vao00001).includes('apagado:true'), linhas(r.i_vao00001).join(' '));
+});
+
+ok('2ª rodada 1: ordem inversa, apaga atrasado primeiro e limpa o campo depois: item vivo, as duas linhas em antes', () => {
+  let d = vaoComMaria();
+  d = grava(d, { i_vao00001: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.ok(!d.i_vao00001.apagado, 'o apagar atrasado não apaga');
+  d = grava(d, { i_vao00001: { largura: null, revVista: 1, aparelho: APA_J } }).doc;
+  assert.ok(!d.i_vao00001.apagado, 'continua vivo depois de limpar');
+  assert.strictEqual(d.i_vao00001.largura, undefined);
+  assert.ok(linhas(d.i_vao00001).includes('largura:900'), linhas(d.i_vao00001).join(' '));
+  assert.ok(linhas(d.i_vao00001).includes('apagado:true'), linhas(d.i_vao00001).join(' '));
+});
+
+ok('2ª rodada 1: apagar com a revisão atual apaga de verdade, sem linha em antes', () => {
+  const d = vaoComMaria();
+  const r = grava(d, { i_vao00001: { apagado: true, revVista: 2, aparelho: APA_J } }).doc;
+  assert.strictEqual(r.i_vao00001.apagado, true);
+  assert.strictEqual(r.i_vao00001.antes, undefined);
+});
+
+ok('2ª rodada 2: João exclui sem ver as quatro paredes de Maria: chegouDepois true; aparelho e vistos não são gravados', () => {
+  const r = grava(comodoDeMaria(), { excluido: true, aparelho: APA_J });
+  assert.strictEqual(r.doc.excluido, true);
+  assert.strictEqual(r.doc.chegouDepois, true);
+  assert.ok(!('vistos' in r.doc) && !('aparelho' in r.doc), 'não vai para o cômodo');
+  assert.ok(!('vistos' in r.data) && !('aparelho' in r.data), 'não vai para a gravação');
+});
+
+ok('2ª rodada 2: João exclui só itens dele mesmo ainda na fila (sem vistos): chegouDepois false', () => {
+  const j = grava(criada(), {
+    i_parede_a: { t: 'parede', comp: 3520, aparelho: APA_J }, i_parede_b: { t: 'parede', comp: 2610, aparelho: APA_J },
+  }).doc;
+  assert.strictEqual(grava(j, { excluido: true, aparelho: APA_J }).doc.chegouDepois, false);
+});
+
+ok('2ª rodada 2: vistos completo, com a revisão de cada item, dá chegouDepois false; com aparelho inválido vale o mesmo', () => {
+  const m = comodoDeMaria();
+  const vistos = { i_parede_a: 1, i_parede_b: 1, i_parede_c: 1, i_parede_d: 1 };
+  assert.strictEqual(grava(m, { excluido: true, aparelho: APA_J, vistos }).doc.chegouDepois, false);
+  assert.strictEqual(grava(m, { excluido: true, aparelho: 'X!', vistos }).doc.chegouDepois, false);
+});
+
+ok('2ª rodada 2: Maria mudou a parede A depois da revisão vista: João exclui com vistos de A antiga, chegouDepois true', () => {
+  const m = grava(comodoDeMaria(), { i_parede_a: { comp: 3600, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  const vistos = { i_parede_a: 1, i_parede_b: 2, i_parede_c: 1, i_parede_d: 1 };
+  assert.strictEqual(grava(m, { excluido: true, aparelho: APA_J, vistos }).doc.chegouDepois, true);
+});
+
+ok('2ª rodada 2: vistos malformado (texto, lista, null, número, __proto__ por JSON.parse, valores inválidos): sem erro, chegouDepois true', () => {
+  const m = comodoDeMaria();
+  const malformados = [
+    'texto', [1, 2], null, 7,
+    JSON.parse('{"__proto__":{"i_parede_a":1,"i_parede_b":1,"i_parede_c":1,"i_parede_d":1}}'),
+    { i_parede_a: 'x', i_parede_b: -1, i_parede_c: 99, i_parede_d: 1.5 },
+  ];
+  for (const vistos of malformados) {
+    const r = grava(m, { excluido: true, aparelho: APA_J, vistos });
+    assert.strictEqual(r.doc.chegouDepois, true, 'vistos: ' + JSON.stringify(vistos));
+  }
+});
+
+ok('2ª rodada 2: na gravação que exclui, a regra de vistos vale mesmo que ela mude um item; vistos não entra no cômodo', () => {
+  const m = comodoDeMaria();
+  const r = grava(m, {
+    excluido: true, aparelho: APA_J, vistos: { i_parede_a: 1, i_parede_b: 1, i_parede_c: 1, i_parede_d: 1 },
+    i_parede_b: { comp: 2620, aparelho: APA_J, revVista: 1 },
+  });
+  assert.strictEqual(r.doc.chegouDepois, false);
+  assert.strictEqual(r.doc.i_parede_b.comp, 2620);
+});
+
+ok('2ª rodada 3: Maria 3300, João atrasado 3520, João de novo 3300: no fim não há conflito, a linha 3300 fica guardada', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3300, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  d = grava(d, { i_parede_a: { comp: 3520, revVista: 0, aparelho: APA_J } }).doc;
+  assert.strictEqual(conflitosDaMedicao(d).length, 1, 'com 3520 há conflito');
+  assert.ok(avisoDe(contasDaMedicao(d, 5), 'conflito:i_parede_a').exigeRessalva, 'e exige ressalva');
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 2, aparelho: APA_J } }).doc;
+  assert.strictEqual(d.i_parede_a.comp, 3300);
+  assert.deepStrictEqual(d.i_parede_a.antes.map((l) => [l.campo, l.valor]), [['comp', 3300]], 'a linha fica guardada');
+  assert.deepStrictEqual(conflitosDaMedicao(d), []);
+  assert.strictEqual(avisoDe(contasDaMedicao(d, 5), 'conflito:i_parede_a'), undefined);
+});
+
+ok('2ª rodada 4: medir de novo item apagado com 400 vivos é aceito; a recusa é só para item novo', () => {
+  const d = doc(Object.assign(itensNota(400), { i_zz000401: { t: 'nota', texto: 'x', apagado: true } }));
+  const r = grava(d, { i_zz000401: { texto: 'volta', aparelho: APA_J } });
+  assert.strictEqual(r.doc.i_zz000401.apagado, undefined, 'o item voltou');
+  assert.strictEqual(r.doc.i_zz000401.texto, 'volta');
+  recusa(() => grava(d, { i_zz000402: { t: 'nota', texto: 'mais' } }), 422, 'limite');
+});
+
+ok('2ª rodada 4: ficha com 81 fotos (importada) aceita editar legenda e recusa foto nova', () => {
+  const d = doc(fotosN(81));
+  assert.strictEqual(grava(d, { i_f0000001: { legenda: 'nova' } }).doc.i_f0000001.legenda, 'nova');
+  recusa(() => grava(d, { i_zz000082: { t: 'foto', foto: FOTO } }), 422, 'limite');
+});
+
+ok('2ª rodada 5: apagar atrasado repetido não põe outra linha apagado; sem mais nada, mudou false', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  d = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(d.i_parede_a.antes.filter((l) => l.campo === 'apagado').length, 1);
+  const r = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } });
+  assert.strictEqual(r.mudou, false);
+  assert.deepStrictEqual(r.doc.i_parede_a, d.i_parede_a);
+});
+
+ok('2ª rodada 5: apagar atrasado repetido com outra mudança junto: continua uma linha apagado só', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  d = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J } }).doc;
+  const s = grava(d, { i_parede_a: { apagado: true, comp: 3600, revVista: 1, aparelho: APA_J } });
+  assert.strictEqual(s.mudou, true);
+  assert.strictEqual(s.doc.i_parede_a.antes.filter((l) => l.campo === 'apagado').length, 1);
+  assert.strictEqual(s.doc.i_parede_a.comp, 3600);
+});
+
+ok('2ª rodada 7: resolvido com uma linha vista e outra mais nova no mesmo campo: sai só a vista', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  d = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3400, revVista: 2, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  assert.deepStrictEqual(d.i_parede_a.antes.map((l) => [l.valor, l.rev]), [[3300, 3], [3520, 4]]);
+  const r = grava(d, { i_parede_a: { resolvido: ['comp'], revVista: 3, aparelho: APA_J } }).doc;
+  assert.deepStrictEqual(r.i_parede_a.antes.map((l) => [l.valor, l.rev]), [[3520, 4]]);
+});
+
+ok('2ª rodada 7: voltar para o valor anterior com resolvido e a revisão atual na mesma gravação: valor trocado, antes vazio', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3250, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3300, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  d = grava(d, { i_parede_a: { comp: 3520, revVista: 1, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_parede_a: { comp: 3300, resolvido: ['comp'], revVista: d.i_parede_a.rev, aparelho: APA_J } }).doc;
+  assert.strictEqual(r.i_parede_a.comp, 3300);
+  assert.strictEqual(r.i_parede_a.antes, undefined);
+});
+
+ok('2ª rodada 7: a linha apagado leva em, por e medidoEm da gravação que apagou, e a revisão nova', () => {
+  let d = grava(criada(), { i_parede_a: { t: 'parede', comp: 3400, aparelho: APA_J } }).doc;
+  d = grava(d, { i_parede_a: { comp: 3500, revVista: 1, aparelho: APA_M, medidoEm: '2026-12-24T09:00:00.000Z' } }, { por: 'Maria' }).doc;
+  const r = grava(d, { i_parede_a: { apagado: true, revVista: 1, aparelho: APA_J, medidoEm: '2026-12-24T11:00:00.000Z' } }).doc;
+  const l = r.i_parede_a.antes.find((x) => x.campo === 'apagado');
+  assert.strictEqual(l.valor, true);
+  assert.strictEqual(l.rev, 3);
+  assert.strictEqual(l.em, AGORA);
+  assert.strictEqual(l.por, 'João');
+  assert.strictEqual(l.medidoEm, '2026-12-24T11:00:00.000Z');
+});
+
+ok('2ª rodada 7: conflito de parede e de tipo de vão exige ressalva da conta conflito:<item>', () => {
+  let p = grava(fichaCompleta(), { i_vao00001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 100, largura: 800, altura: 1000, aparelho: APA_J } }).doc;
+  p = grava(p, { i_vao00001: { parede: 'B', revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  p = grava(p, { i_vao00001: { parede: 'C', revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(avisoDe(contasDaMedicao(p, 5), 'conflito:i_vao00001').exigeRessalva, true, 'parede');
+  let t = grava(fichaCompleta(), { i_vao00002: { t: 'vao', tipo: 'janela', largura: 800, altura: 1000, aparelho: APA_J } }).doc;
+  t = grava(t, { i_vao00002: { tipo: 'porta', revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+  t = grava(t, { i_vao00002: { tipo: 'vao', revVista: 1, aparelho: APA_J } }).doc;
+  assert.strictEqual(avisoDe(contasDaMedicao(t, 5), 'conflito:i_vao00002').exigeRessalva, true, 'tipo');
+  const e = recusa(() => confere(p), 422, 'ressalva');
+  assert.ok(e.extra.contas.includes('conflito:i_vao00001'), e.extra.contas.join(' '));
+});
+
+ok('2ª rodada 7: conferir com tolerância 6 e parede B 2601 não exige ressalva; com 5 exige', () => {
+  const d = quad({ B: 2601 }, { d13: 4410, d24: 4348 });
+  assert.strictEqual(seloDaMedicao(confere(d, {}, { tolerancia: 6 }).doc), 'conferida');
+  const e = recusa(() => confere(d, {}, { tolerancia: 5 }), 422, 'ressalva');
+  assert.deepStrictEqual(e.extra.contas, ['diagonal']);
+});
+
+ok('2ª rodada 7: legenda atrasada em foto apagada: a foto continua apagada', () => {
+  let d = grava(criada(), { i_foto0001: { t: 'foto', foto: FOTO, legenda: 'x', aparelho: APA_J } }).doc;
+  d = grava(d, { i_foto0001: { apagado: true, aparelho: APA_J } }).doc;
+  const r = grava(d, { i_foto0001: { legenda: 'y', revVista: 1, aparelho: APA_M } }).doc;
+  assert.strictEqual(r.i_foto0001.apagado, true);
+  assert.strictEqual(r.i_foto0001.legenda, 'y');
+  assert.deepStrictEqual(fotosDaMedicao(r, false), []);
+});
+
+// ---------------- fechamento ----------------
+console.log(`\n${passou} passaram, ${falhas} falharam`);
+process.exit(falhas ? 1 : 0);
