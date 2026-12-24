@@ -8,8 +8,8 @@
   var CAMPO = location.hash === '#campo';
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
-  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos', 'custosPrevistos', 'medicoes'];
-  var CHAVE = 'kl_demo_v4';
+  var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos', 'custosPrevistos', 'medicoes', 'aceitesCliente'];
+  var CHAVE = 'kl_demo_v5'; // v5: entrou o pedido de aprovação de exemplo (aceitesCliente)
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -98,7 +98,7 @@
       k2: { titulo: 'Visita ao fornecedor de ferragens', data: dia(3), hora: '14:30', criadoEm: dia(-1) },
       k3: { titulo: 'Fábrica fechada (manutenção da seccionadora)', data: dia(8), dias: 2, criadoEm: dia(-3) }
     };
-    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, notasFiscais: notasFiscaisEx(), contasPagar: contasEx(compras.notas), compromissos: comp,
+    return { materiais: compras.materiais, notas: compras.notas, clientes: cli, projetos: proj, ocorrencias: oc, notasFiscais: notasFiscaisEx(), contasPagar: contasEx(compras.notas), compromissos: comp, aceitesCliente: aceitesEx(proj),
       config: { geral: { mod: { fiscal: true }, wa: { empresa: 'Klistocch Móveis Planejados', ddi: '55' } } } };
   }
 
@@ -257,6 +257,244 @@
     });
   }
 
+  // ---------- pedido de aprovação do cliente simulado (servidor/aceite.js: mesmas conferências e respostas, sem disco) ----------
+  // a demonstração não tem projeto do Axiordos: os pedidos saem sem versão do desenho ("sem desenho") e uma versão escolhida dá 409 versao
+  var ACEITE_ID = /^ac[0-9a-f]{16}$/, ACEITE_ARQ = /\.(pdf|jpg|jpeg|png|webp)$/, ACEITE_COMP = /^demo-[0-9a-z]+\.(pdf|jpg|jpeg|png|webp)$/;
+  var ACEITE_FUSO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+  var ACEITE_SHA = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', ACEITE_MUDOU = 'Outra pessoa mexeu neste projeto. Confira e feche de novo.';
+  var POR_DEMO = 'Demonstração', PEDIDO_ERRO = 'Pedido sem os dados certos.';
+  var aceiteChaves = {};
+  function falhaAceite(status, codigo, msg, extra) { var e = new Error(msg); e.demoStatus = status; e.demoCodigo = codigo; e.demoExtra = extra || null; throw e; }
+  function letrasDemo(s) { return Array.from(String(s)).length; }
+  function hexDemo(n) { var s = ''; for (var i = 0; i < n; i++) s += Math.floor(Math.random() * 16).toString(16); return s; }
+  // telefone como o servidor guarda (55 + DDD + número); '' se vazio; null se incompleto
+  function telDemo(t) { var d = String(t == null ? '' : t).replace(/\D/g, ''); if (!d) return ''; if (d.length === 10 || d.length === 11) return '55' + d; return /^55\d{10,11}$/.test(d) ? d : null; }
+  function reaisDemo(v) { var p = (Math.round(v * 100) / 100).toFixed(2).split('.'); return 'R$ ' + p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + p[1]; }
+  // a data do pedido sai como no servidor (servidor/aceite.js): DD/MM/AAAA
+  function dataDemo(iso) { var d = new Date(iso); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear(); }
+  function textoPedidoDemo(n, nome, projeto, arquivos, valor, obs, agora) {
+    var imgs = arquivos.filter(function (a) { return a.tipo !== 'pdf'; }).length, pdfs = arquivos.length - imgs;
+    var linhas = ['Olá, ' + nome.split(' ')[0] + '! Segue o projeto *' + projeto + '* para sua aprovação (pedido nº ' + n + ', de ' + dataDemo(agora) + ').'];
+    if (pdfs === 0) linhas.push(imgs === 1 ? 'É 1 imagem.' : 'São ' + imgs + ' imagens.');
+    else if (imgs === 0) linhas.push(pdfs === 1 ? 'É 1 PDF.' : 'São ' + pdfs + ' PDFs.');
+    else linhas.push('São ' + arquivos.length + ' arquivos: ' + (imgs === 1 ? '1 imagem' : imgs + ' imagens') + ' e ' + (pdfs === 1 ? '1 PDF' : pdfs + ' PDFs') + '.');
+    if (valor != null) linhas.push('Valor: ' + reaisDemo(valor) + '.');
+    if (obs) linhas.push(obs);
+    linhas.push('Para aprovar, responda: *Aprovo o pedido ' + n + '*. Se quiser mudar algo, é só dizer o quê.');
+    return linhas.join('\n');
+  }
+  function motivoFechadoDemo(doc) {
+    if (doc.estado === 'cancelado') return 'O pedido nº ' + doc.n + ' foi cancelado. Se o cliente quer esse conjunto, feche um pedido novo com os mesmos arquivos.';
+    if (doc.estado === 'aprovado' || doc.estado === 'mudanca') return 'O pedido nº ' + doc.n + ' já tem resposta registrada.';
+    return 'Este pedido não está mais aberto.';
+  }
+  function aceitesDoProjeto(pid) { return Object.keys(cache.aceitesCliente).filter(function (k) { return cache.aceitesCliente[k].projetoId === pid; }); }
+  // o pedido de maior n que não está cancelado (o anulado conta): id ou ''
+  function ultimoAceite(pid) { var melhor = ''; aceitesDoProjeto(pid).forEach(function (k) { var d = cache.aceitesCliente[k]; if (d.estado !== 'cancelado' && (!melhor || d.n > cache.aceitesCliente[melhor].n)) melhor = k; }); return melhor; }
+  function abertoAceite(pid) { return aceitesDoProjeto(pid).filter(function (k) { return cache.aceitesCliente[k].estado === 'aberto'; })[0] || ''; }
+  function proximoNAceite(pid) { return aceitesDoProjeto(pid).reduce(function (m, k) { return Math.max(m, cache.aceitesCliente[k].n || 0); }, 0) + 1; }
+  // grava o pedido, sobe o v e avisa a tela (escrever chama notificar, como o custo previsto)
+  function gravaAceite(op, id, data) { var v = ((cache.aceitesCliente[id] || {}).v || 0) + 1; return escrever(op, 'aceitesCliente', id, Object.assign({}, data, { v: v })); }
+  // o projeto Cozinha planejada (p1) tem um pedido aprovado de exemplo, com as duas imagens que o projeto já tem
+  function aceitesEx(proj) {
+    if (!proj.p1) return {};
+    function instante(n, h, m) { var d = new Date(); d.setDate(d.getDate() + n); d.setHours(h, m, 0, 0); return d.toISOString(); }
+    var fecha = instante(-13, 9, 40), respondeu = instante(-12, 14, 5), tel = '5541998124471', obs = 'Confira a altura da bancada na planta.';
+    var arquivos = [{ id: 'ex-cozinha.png', nome: 'Cozinha Mariana - perspectiva.png', tipo: 'png', tamanho: 412000, sha256: ACEITE_SHA },
+      { id: 'ex-planta.pdf', nome: 'Cozinha Mariana - LayOut.pdf', tipo: 'pdf', tamanho: 1830000, sha256: ACEITE_SHA }];
+    var doc = { projetoId: 'p1', n: 1, estado: 'aprovado', criadoEm: fecha, criadoPor: POR_DEMO, arquivos: arquivos, desenho: null, previsto: null, valor: proj.p1.valor,
+      pessoas: [{ nome: 'Mariana Kowalski', vinculo: 'cliente', telefone: tel }], observacao: obs,
+      texto: textoPedidoDemo(1, 'Mariana Kowalski', proj.p1.nome, arquivos, proj.p1.valor, obs, fecha),
+      envios: [{ em: instante(-13, 9, 55), por: POR_DEMO, canal: 'comum', numero: tel, nome: 'Mariana Kowalski' }],
+      resposta: { tipo: 'aprovado', registradoEm: instante(-12, 14, 20), registradoPor: POR_DEMO, quem: 'Mariana Kowalski', vinculo: 'cliente', foraDaLista: false,
+        canal: 'whatsapp', numero: tel, respondeuEm: respondeu, textoCliente: 'Aprovado. Pode seguir com a produção.', transcrito: false, comprovante: null, semComprovante: 'Print da conversa não foi guardado.' },
+      cancelado: null, anulado: null, substituidoPor: null, respostasAnuladas: [], v: 2 };
+    var o = {}; o.ac3f9a21c0b7d24e18 = doc; return o;
+  }
+  // POST /api/aceite/fechar: as conferências de servidor/aceite.js (sanearFechar, conferir, montar), na ordem do servidor
+  function aceiteFechar(obj) {
+    var proj = cache.projetos[obj.projetoId];
+    if (!proj) falhaAceite(404, 'projeto', 'Projeto não encontrado.');
+    if (!Array.isArray(obj.arquivos)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (obj.arquivos.length === 0) falhaAceite(422, 'arquivos', 'Marque pelo menos um arquivo para o cliente.');
+    if (obj.arquivos.length > 10) falhaAceite(422, 'arquivos', 'Um pedido leva no máximo 10 arquivos.');
+    obj.arquivos.forEach(function (a) { if (typeof a !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO); if (!ACEITE_ARQ.test(a)) falhaAceite(422, 'tipo', 'O pedido só leva PDF, JPG, PNG ou WebP.'); });
+    if (new Set(obj.arquivos).size !== obj.arquivos.length) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var versao = obj.versao || '', semDesenho = obj.semDesenho === true;
+    if (obj.versao != null && typeof obj.versao !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (semDesenho && versao) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (!versao && !semDesenho) falhaAceite(422, 'sem_desenho', 'Escolha a versão do desenho ou confirme que o projeto não tem desenho guardado.');
+    if (typeof obj.mostraValor !== 'boolean') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (obj.pessoas != null && !Array.isArray(obj.pessoas)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if ((obj.pessoas || []).length > 3) falhaAceite(422, 'pessoas', 'Um pedido leva no máximo 4 pessoas, contando o cliente.');
+    var lista = (obj.pessoas || []).map(function (p) {
+      if (!p || typeof p.nome !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+      var nome = p.nome.trim();
+      if (!nome) falhaAceite(422, 'pessoas', 'Escreva o nome de cada pessoa do pedido, ou tire a linha.');
+      if (letrasDemo(nome) > 80) falhaAceite(422, 'pessoas', 'O nome de cada pessoa leva até 80 letras.');
+      if (['conjuge', 'arquiteto', 'outro'].indexOf(p.vinculo) < 0) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+      if (p.telefone != null && typeof p.telefone !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+      if (letrasDemo(p.telefone || '') > 40) falhaAceite(422, 'telefone', 'O telefone leva até 40 letras.');
+      var num = telDemo(p.telefone);
+      if (num === null) falhaAceite(422, 'telefone', 'O telefone de "' + nome + '" está incompleto. Confira o DDD e o número.');
+      return { nome: nome, vinculo: p.vinculo, telefone: num };
+    });
+    if (obj.observacao != null && typeof obj.observacao !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var obs = String(obj.observacao || '').trim();
+    if (letrasDemo(obs) > 300) falhaAceite(422, 'observacao', 'A observação leva até 300 letras.');
+    var uv = obj.ultimoVisto;
+    if (uv !== null && (!uv || typeof uv.id !== 'string' || !ACEITE_ID.test(uv.id) || ['aberto', 'aprovado', 'mudanca', 'anulado'].indexOf(uv.estado) < 0)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (typeof obj.atualVista !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (obj.valorVisto != null && typeof obj.valorVisto !== 'number') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    // conferir: o que está gravado agora
+    var anexos = obj.arquivos.map(function (a) {
+      var f = (proj.arquivos || []).filter(function (x) { return x && x.id === a; })[0];
+      if (!f) falhaAceite(422, 'arquivo', 'Um dos arquivos marcados não está mais neste projeto. Confira a lista.');
+      return f;
+    });
+    var cli = cache.clientes[proj.clienteId];
+    if (!cli || typeof cli.nome !== 'string' || !cli.nome.trim()) falhaAceite(422, 'cliente', 'Este projeto está sem cliente no cadastro. Escolha o cliente antes de pedir a aprovação.');
+    var ultimo = ultimoAceite(obj.projetoId), ud = ultimo ? cache.aceitesCliente[ultimo] : null;
+    var igual = uv === null ? !ultimo : !!ud && uv.id === ultimo && uv.estado === ud.estado;
+    if (!igual || obj.atualVista !== '') falhaAceite(409, 'mudou', ACEITE_MUDOU);
+    if (versao) falhaAceite(409, 'versao', 'Essa versão do desenho não está mais guardada. Escolha outra.');
+    var valor = null;
+    if (obj.mostraValor) {
+      var v = proj.valor;
+      if (typeof v !== 'number' || !(Math.round(v * 100) > 0)) falhaAceite(422, 'valor', 'O projeto está sem valor, ou com um valor que não dá para mostrar. Corrija o valor do projeto ou feche sem mostrar.');
+      if (obj.valorVisto == null || Math.round(obj.valorVisto * 100) !== Math.round(v * 100)) falhaAceite(409, 'valor_mudou', 'O valor do projeto mudou enquanto você olhava. Confira e feche de novo.', { valor: v });
+      valor = v;
+    }
+    // montar: o pedido novo, e o aberto anterior cancelado no mesmo gesto
+    var telCli = telDemo(cli.telefone) || '', nome = cli.nome.trim();
+    var pessoas = [{ nome: nome, vinculo: 'cliente', telefone: telCli }].concat(lista);
+    var id = 'ac' + hexDemo(16), n = proximoNAceite(obj.projetoId), agora = new Date().toISOString();
+    var arquivos = anexos.map(function (f) { return { id: f.id, nome: String(f.nome || f.id).slice(0, 120), tipo: f.id.slice(f.id.lastIndexOf('.') + 1), tamanho: f.tamanho || 0, sha256: ACEITE_SHA }; });
+    var antigo = abertoAceite(obj.projetoId);
+    if (antigo) gravaAceite('update', antigo, { estado: 'cancelado', cancelado: { em: agora, por: POR_DEMO, motivo: 'Substituído pelo pedido nº ' + n }, substituidoPor: id });
+    gravaAceite('set', id, { projetoId: obj.projetoId, n: n, estado: 'aberto', criadoEm: agora, criadoPor: POR_DEMO, arquivos: arquivos, desenho: null, previsto: null, valor: valor,
+      pessoas: pessoas, observacao: obs, texto: textoPedidoDemo(n, nome, proj.nome, arquivos, valor, obs, agora),
+      envios: [], resposta: null, cancelado: null, anulado: null, substituidoPor: null, respostasAnuladas: [] });
+    return { ok: true, id: id, n: n, estado: 'aberto' };
+  }
+  // dono do pedido: a resposta do cliente (sanearResposta) e a conferência de responder()
+  function aceiteResposta(obj) {
+    var doc = cache.aceitesCliente[obj.id];
+    if (!doc) falhaAceite(404, 'aceite', 'Pedido de aprovação não encontrado.');
+    var outra = obj.pessoa === 'outra';
+    if (obj.tipo !== 'aprovado' && obj.tipo !== 'mudanca') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    if (!outra && !(Number.isInteger(obj.pessoa) && obj.pessoa >= 0 && obj.pessoa <= 3)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var quem = '', vinculo = '', telefone = '';
+    if (outra) {
+      quem = typeof obj.quem === 'string' ? obj.quem.trim() : '';
+      if (!quem || letrasDemo(quem) > 80) falhaAceite(422, 'quem', 'Escreva quem respondeu.');
+      if (['cliente', 'conjuge', 'arquiteto', 'outro'].indexOf(obj.vinculo) < 0) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+      vinculo = obj.vinculo;
+      if (obj.telefone != null && typeof obj.telefone !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+      telefone = obj.telefone || '';
+    }
+    if (['whatsapp', 'pessoalmente', 'telefone', 'email', 'outro'].indexOf(obj.canal) < 0) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var quando = typeof obj.respondeuEm === 'string' ? obj.respondeuEm.trim() : '';
+    if (!quando || letrasDemo(quando) > 40 || !ACEITE_FUSO.test(quando) || isNaN(Date.parse(quando))) falhaAceite(422, 'quando', 'Informe o dia e a hora da resposta.');
+    if (obj.textoCliente != null && typeof obj.textoCliente !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var texto = String(obj.textoCliente || '').replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim();
+    if (letrasDemo(texto) > 1000) falhaAceite(422, 'texto', 'O texto do cliente leva até 1000 letras.');
+    if (obj.audio != null && typeof obj.audio !== 'boolean') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var audio = obj.audio === true;
+    if (texto === '' && (obj.canal === 'whatsapp' || obj.canal === 'email' || audio)) falhaAceite(422, 'texto', audio ? 'Escreva o que o cliente disse no áudio.' : 'Escreva o que o cliente respondeu.');
+    if (obj.depoisDoEnvio !== true || obj.citaPedido !== true) falhaAceite(422, 'confirmacoes', 'Marque as duas confirmações antes de registrar.');
+    if (obj.comprovante != null && (typeof obj.comprovante !== 'string' || (obj.comprovante !== '' && !ACEITE_COMP.test(obj.comprovante)))) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var comp = obj.comprovante || '';
+    if (obj.semComprovante != null && typeof obj.semComprovante !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var semComp = String(obj.semComprovante || '').trim();
+    if (letrasDemo(semComp) > 200) falhaAceite(422, 'sem_comprovante', 'O motivo de não ter comprovante leva até 200 letras.');
+    // responder(): estado, anulado só no último, datas
+    var agora = new Date().toISOString(), u = ultimoAceite(doc.projetoId);
+    if (doc.estado !== 'aberto' && doc.estado !== 'anulado') falhaAceite(409, 'estado', motivoFechadoDemo(doc));
+    if (doc.estado === 'anulado' && u !== obj.id) falhaAceite(409, 'estado', 'A resposta do pedido nº ' + doc.n + ' foi anulada e já existe um pedido mais novo. ' +
+      (cache.aceitesCliente[u].estado === 'aberto' ? 'Peça a resposta do cliente no pedido novo, ou cancele-o para corrigir este.' : 'Feche um pedido novo para registrar outra resposta.'));
+    var ms = Date.parse(quando);
+    if (ms - Date.parse(agora) > 600000) falhaAceite(422, 'quando', 'A resposta está com data no futuro.');
+    if (Date.parse(doc.criadoEm) - ms > 600000) falhaAceite(422, 'quando', 'A resposta é de antes deste pedido ser fechado. Confira a data ou o pedido.');
+    var nomeR, vincR, fora, numero;
+    if (outra) {
+      numero = telDemo(telefone);
+      if (numero === null) falhaAceite(422, 'telefone', 'O telefone de quem respondeu está incompleto. Confira o DDD e o número.');
+      nomeR = quem; vincR = vinculo; fora = true;
+    } else {
+      var p = doc.pessoas[obj.pessoa];
+      if (!p) falhaAceite(400, 'pedido', 'Pessoa fora da lista deste pedido.');
+      nomeR = p.nome; vincR = p.vinculo; fora = false; numero = p.telefone;
+    }
+    if ((Number(doc.v) || 0) !== obj.v) falhaAceite(409, 'versao', 'Este pedido mudou enquanto você olhava. Confira de novo.');
+    var nova = { estado: obj.tipo, resposta: { tipo: obj.tipo, registradoEm: agora, registradoPor: POR_DEMO, quem: nomeR, vinculo: vincR, foraDaLista: fora,
+      canal: obj.canal, numero: numero, respondeuEm: new Date(ms).toISOString(), textoCliente: texto, transcrito: audio,
+      comprovante: comp ? { id: comp, sha256: '' } : null, semComprovante: comp ? '' : semComp } };
+    if (doc.estado === 'anulado') {
+      nova.anulado = null;
+      nova.respostasAnuladas = (doc.respostasAnuladas || []).concat([{ resposta: doc.resposta, anulado: doc.anulado }]);
+    }
+    gravaAceite('update', obj.id, nova);
+    return { ok: true, id: obj.id, n: doc.n, estado: obj.tipo };
+  }
+  function motivoDemo(obj) {
+    if (obj.motivo != null && typeof obj.motivo !== 'string') falhaAceite(400, 'pedido', PEDIDO_ERRO);
+    var t = String(obj.motivo || '').replace(/\s+/g, ' ').trim();
+    if (!t || letrasDemo(t) > 200) falhaAceite(422, 'motivo', 'Escreva o motivo.');
+    return t;
+  }
+  // POST /api/aceite/cancelar: só pedido aberto
+  function aceiteCancelar(obj) {
+    var doc = cache.aceitesCliente[obj.id];
+    if (!doc) falhaAceite(404, 'aceite', 'Pedido de aprovação não encontrado.');
+    var motivo = motivoDemo(obj);
+    if (doc.estado !== 'aberto') falhaAceite(409, 'estado', 'Só dá para cancelar um pedido aberto.');
+    if ((Number(doc.v) || 0) !== obj.v) falhaAceite(409, 'versao', 'Este pedido mudou enquanto você olhava. Confira de novo.');
+    gravaAceite('update', obj.id, { estado: 'cancelado', cancelado: { em: new Date().toISOString(), por: POR_DEMO, motivo: motivo } });
+    return { ok: true, id: obj.id, n: doc.n, estado: 'cancelado' };
+  }
+  // POST /api/aceite/anular: só pedido com resposta. Na demonstração não há login: quem anula é a própria demonstração (no sistema, só administrador na nuvem)
+  function aceiteAnular(obj) {
+    var doc = cache.aceitesCliente[obj.id];
+    if (!doc) falhaAceite(404, 'aceite', 'Pedido de aprovação não encontrado.');
+    var motivo = motivoDemo(obj);
+    if (doc.estado !== 'aprovado' && doc.estado !== 'mudanca') falhaAceite(409, 'estado', 'Só dá para anular um pedido que já tem resposta.');
+    if ((Number(doc.v) || 0) !== obj.v) falhaAceite(409, 'versao', 'Este pedido mudou enquanto você olhava. Confira de novo.');
+    gravaAceite('update', obj.id, { estado: 'anulado', anulado: { em: new Date().toISOString(), por: POR_DEMO, motivo: motivo } });
+    return { ok: true, id: obj.id, n: doc.n, estado: 'anulado' };
+  }
+  // as rotas /api/aceite/* (servidor/server.js): mesma forma de resposta; erro {erro, mensagem} com o status do servidor
+  function aceiteDemo(m, caminho, obj) {
+    var acao = caminho.slice('/api/aceite/'.length);
+    if (m !== 'POST' || ['fechar', 'resposta', 'cancelar', 'anular'].indexOf(acao) < 0) return resp(404, { erro: 'rota' });
+    try {
+      if (typeof obj.chave !== 'string' || !obj.chave) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+      var alvo;
+      if (acao === 'fechar') {
+        if (typeof obj.projetoId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(obj.projetoId)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+        alvo = 'aceite-fechar/' + obj.projetoId;
+      } else {
+        if (typeof obj.id !== 'string' || !ACEITE_ID.test(obj.id)) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+        if (!Number.isSafeInteger(obj.v) || obj.v < 0) falhaAceite(400, 'pedido', PEDIDO_ERRO);
+        alvo = 'aceite-' + acao + '/' + obj.id;
+      }
+      // chave repetida: o mesmo alvo devolve a resposta guardada; outro alvo, 409
+      var antiga = aceiteChaves[obj.chave];
+      if (antiga) {
+        if (antiga.alvo !== alvo) falhaAceite(409, 'chave_repetida', 'Esta chave de operação já foi usada em outro registro. Nada foi gravado.');
+        var repetido = clone(antiga.corpo);
+        if (cache.aceitesCliente[repetido.id]) repetido.pedido = clone(cache.aceitesCliente[repetido.id]);
+        return resp(200, repetido);
+      }
+      var corpo = acao === 'fechar' ? aceiteFechar(obj) : acao === 'resposta' ? aceiteResposta(obj) : acao === 'cancelar' ? aceiteCancelar(obj) : aceiteAnular(obj);
+      aceiteChaves[obj.chave] = { alvo: alvo, corpo: clone(corpo) };
+      return resp(200, Object.assign({}, corpo, { pedido: clone(cache.aceitesCliente[corpo.id]) }));
+    } catch (e) {
+      if (!e || !e.demoStatus) throw e;
+      return resp(e.demoStatus, Object.assign({ erro: e.demoCodigo, mensagem: e.message }, e.demoExtra || {}));
+    }
+  }
+
   var cache;
   try { cache = JSON.parse(sessionStorage.getItem(CHAVE) || 'null'); } catch (e) { cache = null; }
   if (!cache || !cache.projetos) cache = semente();
@@ -399,6 +637,7 @@
   function api(m, caminho, obj) {
     obj = obj || {};
     if (caminho === '/api/custo/fechar') return custoFechaDemo(obj);
+    if (caminho.indexOf('/api/aceite/') === 0) return aceiteDemo(m, caminho, obj);
     if (caminho === '/api/cobranca/emitir') {
       var p = cache.projetos[obj.projetoId], par = parcela(obj.projetoId, obj.indice);
       if (!p || !par) return resp(404, { erro: 'nao_encontrado', mensagem: 'Parcela não encontrada.' });
