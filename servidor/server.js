@@ -29,6 +29,7 @@ const backupNuvem = require('./backup-nuvem');
 const diarioMod = require('./diario');
 const axiordos = require('./axiordos');
 const custoPrevisto = require('./custo-previsto');
+const aceite = require('./aceite');
 const whatsappMod = require('./whatsapp');
 // módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
 const modulos = require('./modulos').criar(process.env);
@@ -48,7 +49,7 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // novidadesVistas: até qual novidade do sistema cada pessoa já viu (novidades-sistema.js); nunca vai à tela (vista).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
@@ -57,9 +58,10 @@ const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'not
 // aprovacoes: pedidos de aprovação da atendente (visita, desmarcar, virar projeto; whatsapp/aprovacoes.js); a tela lê
 // com whatsapp.aprovar e decide por /api/whatsapp/aprovacao.
 // axiordosProjetos: o .axarq do Axiordos por projeto, com as versões (axiordos.js); grava só por /api/axiordos.
+// aceitesCliente: o pedido de aprovação do cliente (aceite.js); grava só pelas rotas /api/aceite
 // custosPrevistos: o custo previsto fechado de cada projeto (custo-previsto.js); grava só por /api/custo/fechar.
 // Quem não tem proj.custo recebe a lista sem dinheiro (vista.js); o celular da obra não recebe a coleção.
-const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos'];
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -144,7 +146,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {}, axiordosProjetos: {}, custosPrevistos: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -417,6 +419,7 @@ function limparLixeira() {
 }
 // algum projeto ainda usa esta foto ou este arquivo? (as versões do .axarq do Axiordos também seguram o arquivo)
 function emUso(campo, id) {
+  if (campo === 'arquivos' && aceite.pedidoComArquivo(db.cols.aceitesCliente, id)) return true;
   if (campo === 'arquivos' && Object.values(db.cols.axiordosProjetos).some((d) => d && Array.isArray(d.versoes) && d.versoes.some((v) => v && v.id === id))) return true;
   return Object.values(db.cols.projetos).some((p) => (campo === 'fotos' ? (Array.isArray(p.fotos) ? p.fotos : []).includes(id) : (p.arquivos || []).some((a) => a && a.id === id)));
 }
@@ -994,7 +997,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
-      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/axiordos') || p.startsWith('/api/custo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/axiordos') || p.startsWith('/api/custo') || p.startsWith('/api/aceite') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // ---------- novidades do sistema (caixa ao entrar) ----------
       // na nuvem, por login; no computador (sem login), um registro só para o escritório; no celular do marceneiro, o
@@ -1266,6 +1269,8 @@ const server = http.createServer(async (req, res) => {
       if (ma && req.method === 'DELETE' && !ma[2]) {
         // a logo da empresa mora na mesma pasta, mas só sai pelo cadastro (só administrador)
         if (ma[1] === empresa.dados(cfg).logo) return json(res, 409, { erro: 'em_uso', mensagem: 'Esse arquivo é a logo da empresa. Troque ou remova em Configurações → Empresa.' });
+        const pedidoDoArquivo = aceite.pedidoComArquivo(db.cols.aceitesCliente, ma[1]);
+        if (pedidoDoArquivo) return json(res, 409, { erro: 'em_uso', mensagem: pedidoDoArquivo.como === 'comprovante' ? 'Este arquivo é o comprovante do pedido de aprovação nº ' + pedidoDoArquivo.n + ' e não pode ser apagado.' : 'Este arquivo está no pedido de aprovação nº ' + pedidoDoArquivo.n + ' e não pode ser apagado.' });
         if (emUso('arquivos', ma[1])) return json(res, 409, { erro: 'em_uso', mensagem: 'O arquivo ainda está em um projeto.' });
         paraLixeira(ARQUIVOS, ma[1]);
         return json(res, 200, { ok: true });
@@ -1286,6 +1291,7 @@ const server = http.createServer(async (req, res) => {
       if (ma && req.method === 'GET') {
         // o celular da obra não recebe o projeto do Axiordos (só o escritório)
         if (campo && ma[1].endsWith('.axarq')) return json(res, 403, { erro: 'so_escritorio' });
+        if (campo && aceite.ehComprovante(db.cols.aceitesCliente, ma[1])) return json(res, 403, { erro: 'so_escritorio' });
         const arq = path.join(ARQUIVOS, ma[1]);
         if (!fs.existsSync(arq)) { res.writeHead(404); return res.end(); }
         const nome = String(url.searchParams.get('nome') || ma[1]).replace(/["\r\n]/g, '');
@@ -1403,6 +1409,188 @@ const server = http.createServer(async (req, res) => {
         try { aplicarVarios(lote, { chave: m.chave, alvo, resposta }); }
         catch (e) { if (e.codigo && e.status) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
         return json(res, 200, Object.assign({}, resposta, { previsto: db.cols.custosPrevistos[id] }));
+      }
+      // ---------- aprovação do cliente (aceite.js): o pedido nasce, prende a versão do desenho e registra a resposta ----------
+      // Só o servidor grava. A tela manda o que a pessoa viu e o servidor confere de novo. Os awaits são só o sha256 dos
+      // arquivos e do comprovante; depois deles a conferência é refeita sem await e a gravação sai num lote só (aplicarVarios).
+      if (p.startsWith('/api/aceite/') && req.method === 'POST') {
+        const acao = p.slice('/api/aceite/'.length);
+        if (!['fechar', 'enviado', 'resposta', 'cancelar', 'anular'].includes(acao)) return json(res, 404, { erro: 'rota' });
+        if (acao === 'anular' && !podeConfigurar(req, papelDe)) {
+          return json(res, 403, { erro: 'so_admin', mensagem: NUVEM ? 'Só um administrador anula uma resposta.' : 'Só o computador do servidor anula uma resposta.' });
+        }
+        const PEDIDO_ERRO = 'Pedido sem os dados certos.';
+        let m = null;
+        try { m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}'); }
+        catch (e) { if (!(e instanceof SyntaxError)) throw e; m = null; } // 413 e 408 vão ao handler geral; só JSON ruim vira 400
+        if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.chave !== 'string' || !CHAVE_OP.test(m.chave)) {
+          return json(res, 400, { erro: 'pedido', mensagem: PEDIDO_ERRO });
+        }
+        // quem fez: o mesmo nome que as outras rotas gravam
+        const por = NUVEM ? (req.usuario.nome || req.usuario.usuario) : (local(req) ? 'Computador do sistema' : 'Outro computador');
+        // o código do país do WhatsApp (whatsapp/index.js): o telefone entra com ele
+        const gWa = (((db.cols.config || {}).geral || {}).wa) || {};
+        const ddi = String(gWa.ddi || '55').replace(/\D/g, '') || '55';
+        const agora = new Date().toISOString();
+        const hoje = dataLocal();
+        const docDe = (id) => (Object.hasOwn(db.cols.aceitesCliente, id) ? db.cols.aceitesCliente[id] : null);
+        const tamanhoDe = (id) => { try { return fs.statSync(path.join(ARQUIVOS, id)).size; } catch (e) { return 0; } };
+        const erroAceite = (e) => json(res, e.status, Object.assign({ erro: e.codigo, mensagem: e.message }, e.extra));
+        const tratar = (e) => {
+          if (e instanceof aceite.ErroAceite) return erroAceite(e);
+          if (e && e.codigo && e.status) return json(res, e.status, { erro: e.codigo, mensagem: e.message });
+          throw e;
+        };
+        // chave já usada: o mesmo alvo devolve a resposta guardada (X-Op-Repetida); outro alvo, 409. Devolve true se respondeu.
+        const repetida = (alvo) => {
+          const antiga = db.cols.chavesOp[m.chave];
+          if (!antiga) return false;
+          if (antiga.alvo !== alvo) {
+            json(res, 409, { erro: 'chave_repetida', mensagem: 'Esta chave de operação já foi usada em outro registro. Nada foi gravado.' });
+            return true;
+          }
+          const corpo = Object.assign({}, antiga.corpo || { ok: true });
+          if (corpo.id && docDe(corpo.id)) corpo.pedido = docDe(corpo.id);
+          res.setHeader('X-Op-Repetida', '1');
+          json(res, antiga.status || 200, corpo);
+          return true;
+        };
+        const gravar = (ops, alvo, resposta) => aplicarVarios(ops, { chave: m.chave, alvo, resposta });
+        const versaoVelha = () => json(res, 409, { erro: 'versao', mensagem: 'Este pedido mudou enquanto você olhava. Confira de novo.' });
+        // muda o estado do pedido; se o estado novo não prende mais o desenho, solta a versão no projeto (mesmo lote)
+        const gravaEstado = (id, doc, novo, resposta) => {
+          const ops = [{ op: 'update', coll: 'aceitesCliente', id, data: novo }];
+          const ax = Object.hasOwn(db.cols.axiordosProjetos, doc.projetoId) ? db.cols.axiordosProjetos[doc.projetoId] : null;
+          if (!aceite.prendeDesenho(novo.estado)) {
+            const solto = aceite.soltar(ax, id);
+            if (solto) ops.push({ op: 'set', coll: 'axiordosProjetos', id: doc.projetoId, data: solto });
+          } else if (doc.estado === 'anulado' && doc.desenho) {
+            // corrigido depois da anulação: a versão tem de estar guardada e volta a ser presa, no mesmo lote
+            const guardada = !!ax && Array.isArray(ax.versoes) && ax.versoes.some((v) => v && v.id === doc.desenho.versao);
+            if (!guardada) throw new aceite.ErroAceite(409, 'versao_sumiu', 'A versão do desenho deste pedido não está mais guardada. Feche um pedido novo e peça a resposta do cliente nele.');
+            ops.push({ op: 'set', coll: 'axiordosProjetos', id: doc.projetoId, data: aceite.segurar(ax, doc.desenho.versao, id) });
+          }
+          gravar(ops, 'aceite-' + acao + '/' + id, resposta);
+        };
+
+        if (acao === 'fechar') {
+          const projetoId = m.projetoId;
+          if (typeof projetoId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(projetoId)) return json(res, 400, { erro: 'pedido', mensagem: PEDIDO_ERRO });
+          const alvo = 'aceite-fechar/' + projetoId;
+          if (repetida(alvo)) return;
+          if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+          // o que está gravado agora (lido sem await)
+          const snap = () => {
+            const proj = db.cols.projetos[projetoId];
+            const cli = proj && proj.clienteId && Object.hasOwn(db.cols.clientes, proj.clienteId) ? db.cols.clientes[proj.clienteId] : null;
+            const ax = Object.hasOwn(db.cols.axiordosProjetos, projetoId) ? db.cols.axiordosProjetos[projetoId] : null;
+            return { projeto: proj, cliente: cli, axiordos: ax, col: db.cols.aceitesCliente, projetoId };
+          };
+          const sumiu = (a) => new aceite.ErroAceite(422, 'arquivo_sumiu', 'O arquivo "' + a.nome + '" não está mais no servidor. Anexe de novo.');
+          const faltando = (conf) => {
+            for (const a of conf.anexos) if (!(tamanhoDe(a.id) > 0)) throw sumiu(a);
+            if (conf.versao && !fs.existsSync(path.join(ARQUIVOS, conf.versao))) throw new aceite.ErroAceite(422, 'desenho_sumiu', 'A versão do desenho não está mais no servidor. Escolha outra.');
+          };
+          try {
+            const dados = aceite.sanearFechar(m);
+            const conf1 = aceite.conferir(dados, snap());
+            faltando(conf1);
+            const hashes = {}, tamanhos = {};
+            for (const a of conf1.anexos) {
+              try { hashes[a.id] = await axiordos.sha256Arquivo(path.join(ARQUIVOS, a.id)); }
+              catch (e) { if (e.code === 'ENOENT') throw sumiu(a); throw e; }
+              tamanhos[a.id] = tamanhoDe(a.id);
+            }
+            // depois do último await: tudo de novo, sem await
+            if (repetida(alvo)) return;
+            if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+            const agoraSnap = snap();
+            const conf = aceite.conferir(dados, agoraSnap);
+            faltando(conf);
+            const atual = custoPrevisto.atualDe(db.cols.custosPrevistos, projetoId);
+            const id = 'ac' + crypto.randomBytes(8).toString('hex');
+            const mont = aceite.montar({ id, projetoId, pedido: dados, conf, projeto: agoraSnap.projeto, cliente: agoraSnap.cliente,
+              axiordos: agoraSnap.axiordos, col: db.cols.aceitesCliente, previsto: atual ? { id: atual.id, n: atual.doc.n } : null,
+              hashes, tamanhos, agora, hoje, por, ddi });
+            const resposta = { ok: true, id, n: mont.doc.n, estado: 'aberto' };
+            gravar(mont.ops, alvo, resposta);
+            return json(res, 200, Object.assign({}, resposta, { pedido: docDe(id) }));
+          } catch (e) { return tratar(e); }
+        }
+
+        if (acao === 'enviado') {
+          if (typeof m.id !== 'string' || !aceite.ID_ACEITE.test(m.id)) return json(res, 400, { erro: 'pedido', mensagem: PEDIDO_ERRO });
+          const alvo = 'aceite-enviado/' + m.id;
+          if (repetida(alvo)) return;
+          const doc = docDe(m.id);
+          if (!doc) return json(res, 404, { erro: 'aceite', mensagem: 'Pedido de aprovação não encontrado.' });
+          try {
+            const r = aceite.enviado(doc, aceite.sanearEnviado(m), { agora, por });
+            const resposta = { ok: true, id: m.id, n: doc.n, estado: doc.estado };
+            gravar([{ op: 'update', coll: 'aceitesCliente', id: m.id, data: { envios: r.envios } }], alvo, resposta);
+            return json(res, 200, Object.assign({}, resposta, { pedido: docDe(m.id) }));
+          } catch (e) { return tratar(e); }
+        }
+
+        // resposta, cancelar e anular: o id e a versão do pedido (o estado vem antes da versão)
+        if (typeof m.id !== 'string' || !aceite.ID_ACEITE.test(m.id)) return json(res, 400, { erro: 'pedido', mensagem: PEDIDO_ERRO });
+        if (!Number.isSafeInteger(m.v) || m.v < 0) return json(res, 400, { erro: 'pedido', mensagem: PEDIDO_ERRO });
+        const alvo = 'aceite-' + acao + '/' + m.id;
+        if (repetida(alvo)) return;
+
+        if (acao === 'cancelar' || acao === 'anular') {
+          try {
+            const doc = docDe(m.id);
+            if (!doc) return json(res, 404, { erro: 'aceite', mensagem: 'Pedido de aprovação não encontrado.' });
+            const motivo = aceite.sanearMotivo(m);
+            const novo = acao === 'cancelar' ? aceite.cancelar(doc, motivo, { agora, por }) : aceite.anular(doc, motivo, { agora, por });
+            if ((Number(doc.v) || 0) !== m.v) return versaoVelha();
+            const resposta = { ok: true, id: m.id, n: doc.n, estado: novo.estado };
+            gravaEstado(m.id, doc, novo, resposta);
+            return json(res, 200, Object.assign({}, resposta, { pedido: docDe(m.id) }));
+          } catch (e) { return tratar(e); }
+        }
+
+        // resposta do cliente
+        try {
+          const doc = docDe(m.id);
+          if (!doc) return json(res, 404, { erro: 'aceite', mensagem: 'Pedido de aprovação não encontrado.' });
+          const dados = aceite.sanearResposta(m);
+          const cid = dados.comprovante;
+          // o pedido é o último do projeto (que não está cancelado) e o estado desse último, para a mensagem certa
+          const posicao = (d) => {
+            const u = aceite.ultimo(db.cols.aceitesCliente, d.projetoId);
+            return { ultimo: !!u && u.id === m.id, ultimoEstado: u ? u.doc.estado : null };
+          };
+          // estado, data e confirmações antes de qualquer await (o comprovante entra só para conferir o formato)
+          aceite.responder(doc, dados, Object.assign({ agora, por, comprovante: cid ? { id: cid, sha256: '' } : null, ddi }, posicao(doc)));
+          if ((Number(doc.v) || 0) !== m.v) return versaoVelha();
+          // o comprovante não pode ser a logo, um anexo de projeto nem anexo de outro pedido, e tem de estar no disco
+          const comprovanteOk = (c) => {
+            // o comprovante do próprio pedido anulado é aceito de novo (mesma foto na correção); logo e anexo de projeto não
+            const usado = c === empresa.dados(cfg).logo || aceite.usadoEmPedido(db.cols.aceitesCliente, c, m.id) ||
+              Object.values(db.cols.projetos).some((x) => x && Array.isArray(x.arquivos) && x.arquivos.some((a) => a && a.id === c));
+            if (usado) throw new aceite.ErroAceite(422, 'comprovante', 'Envie a foto da conversa por aqui: este arquivo já é usado em outro lugar.');
+            if (!(tamanhoDe(c) > 0)) throw new aceite.ErroAceite(422, 'comprovante', 'O comprovante não chegou ao servidor. Envie de novo.');
+          };
+          let sha = '';
+          if (cid) {
+            comprovanteOk(cid);
+            try { sha = await axiordos.sha256Arquivo(path.join(ARQUIVOS, cid)); }
+            catch (e) { if (e.code === 'ENOENT') throw new aceite.ErroAceite(422, 'comprovante', 'O comprovante não chegou ao servidor. Envie de novo.'); throw e; }
+          }
+          // depois do último await: tudo de novo, sem await
+          if (repetida(alvo)) return;
+          const doc2 = docDe(m.id);
+          if (!doc2) return json(res, 404, { erro: 'aceite', mensagem: 'Pedido de aprovação não encontrado.' });
+          // estado e versão antes do comprovante: quem chega em segundo recebe 409, não "arquivo já usado"
+          const r = aceite.responder(doc2, dados, Object.assign({ agora, por, comprovante: cid ? { id: cid, sha256: sha } : null, ddi }, posicao(doc2)));
+          if ((Number(doc2.v) || 0) !== m.v) return versaoVelha();
+          if (cid) comprovanteOk(cid);
+          const resposta = { ok: true, id: m.id, n: doc2.n, estado: r.estado };
+          gravaEstado(m.id, doc2, r, resposta);
+          return json(res, 200, Object.assign({}, resposta, { pedido: docDe(m.id) }));
+        } catch (e) { return tratar(e); }
       }
       // ---------- notas de compra e matérias-primas ----------
       if (p === '/api/notas/xml' && req.method === 'POST') {
@@ -1681,10 +1869,28 @@ const server = http.createServer(async (req, res) => {
         if (axDoc) lote.push({ op: 'delete', coll: 'axiordosProjetos', id });
         // os previstos do custo do projeto excluído saem no mesmo lote (junto do Axiordos)
         if (m.coll === 'projetos' && m.op === 'delete') for (const cid of custoPrevisto.doProjeto(db.cols.custosPrevistos, id)) lote.push({ op: 'delete', coll: 'custosPrevistos', id: cid });
+        // os pedidos de aprovação do projeto excluído saem no mesmo lote; o comprovante de cada um vai para a lixeira depois de gravado
+        const comprovantesAceite = [];
+        if (m.coll === 'projetos' && m.op === 'delete') for (const aid of aceite.doProjeto(db.cols.aceitesCliente, id)) {
+          const pa = db.cols.aceitesCliente[aid];
+          for (const cid of aceite.comprovantesDe(pa)) comprovantesAceite.push(cid);
+          lote.push({ op: 'delete', coll: 'aceitesCliente', id: aid });
+        }
         // a lista de fotos do projeto excluído, guardada antes de gravar (a tela não manda; o que vale é o gravado)
         const projExcluido = m.coll === 'projetos' && m.op === 'delete' && Object.hasOwn(db.cols.projetos, id) ? db.cols.projetos[id] : null;
         const fotosDoExcluido = projExcluido && Array.isArray(projExcluido.fotos) ? projExcluido.fotos.slice() : [];
+        // arquivos que só o pedido ainda leva (tirados do projeto depois do pedido): os que seguem no projeto não entram
+        const arquivosSoDoPedido = [];
+        if (m.coll === 'projetos' && m.op === 'delete') {
+          const noProjeto = new Set(projExcluido && Array.isArray(projExcluido.arquivos) ? projExcluido.arquivos.map((a) => a && a.id) : []);
+          for (const aid of aceite.doProjeto(db.cols.aceitesCliente, id)) {
+            const pa = db.cols.aceitesCliente[aid];
+            for (const a of pa && Array.isArray(pa.arquivos) ? pa.arquivos : []) if (a && !noProjeto.has(a.id)) arquivosSoDoPedido.push(a.id);
+          }
+        }
         const seq = aplicarVarios(lote, chave ? { chave, alvo, resposta } : null);
+        for (const cid of comprovantesAceite) if (aceite.ID_ARQUIVO.test(cid) && cid !== empresa.dados(cfg).logo && !emUso('arquivos', cid)) paraLixeira(ARQUIVOS, cid);
+        for (const aid of new Set(arquivosSoDoPedido)) if (aceite.ID_ARQUIVO.test(aid) && aid !== empresa.dados(cfg).logo && !emUso('arquivos', aid)) paraLixeira(ARQUIVOS, aid);
         // os arquivos das versões vão para a lixeira depois de gravado (a lixeira guarda 30 dias)
         if (axDoc) for (const v of Array.isArray(axDoc.versoes) ? axDoc.versoes : []) if (v && axiordos.versaoOk(v.id)) paraLixeira(ARQUIVOS, v.id);
         // as fotos do projeto excluído: só nome no formato de foto do servidor, sem repetir, e só se nenhum outro projeto usa
