@@ -31,6 +31,82 @@ const textoDe = (page, nome) => page.evaluate((n) => {
   const s = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === n);
   return s ? s.textContent : null;
 }, nome);
+// ----- E5a: impressão da ficha (contrato M5, E5a) -----
+const zlib = require('zlib');
+// foto de teste diferente a cada n (um tEXt a mais antes do IEND): cada uma ganha outro id no servidor
+const pngDiferente = (n) => {
+  const txt = Buffer.from('Comment\0' + n);
+  const len = Buffer.alloc(4); len.writeUInt32BE(txt.length, 0);
+  const tipo = Buffer.from('tEXt'); const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(Buffer.concat([tipo, txt])), 0);
+  return Buffer.concat([PNG.subarray(0, PNG.length - 12), len, tipo, txt, crc, PNG.subarray(PNG.length - 12)]);
+};
+const subeFotoDe = (buf) => new Promise((res, rej) => {
+  const h = { host: A.DOM, origin: 'https://' + A.DOM, 'x-forwarded-proto': 'https', cookie: A.M.cookie, 'content-type': 'image/png', 'content-length': buf.length };
+  const q = http.request({ host: '127.0.0.1', port: A.M.PSERV, method: 'POST', path: '/api/foto', headers: h }, (rs) => {
+    const partes = []; rs.on('data', (d) => partes.push(d));
+    rs.on('end', () => {
+      let j = null; try { j = JSON.parse(Buffer.concat(partes).toString('utf8')); } catch (e) { j = null; }
+      if (rs.statusCode !== 200 || !j || !j.id) rej(new Error('foto de teste recusada: ' + rs.statusCode)); else res(j.id);
+    });
+  });
+  q.on('error', rej); q.end(buf);
+});
+// fotos devagar: cada imagem chega `ms` depois da anterior, uma de cada vez (instala antes de abrir a ficha)
+const fotosDevagar = async (page, ms) => {
+  let fila = Promise.resolve();
+  await page.route('**/*', (r) => {
+    if (r.request().resourceType() !== 'image') return r.continue().catch(() => {});
+    fila = fila.then(() => A.sleep(ms)).then(() => r.continue()).catch(() => {});
+    return undefined;
+  });
+};
+// fotos presas: chegam só quando a função devolvida é chamada (instala antes de abrir a ficha)
+const fotosPresas = async (page) => {
+  const presas = [];
+  await page.route('**/*', (r) => {
+    if (r.request().resourceType() !== 'image') return r.continue().catch(() => {});
+    presas.push(r);
+    return undefined;
+  });
+  return () => presas.splice(0).forEach((r) => r.continue().catch(() => {}));
+};
+// fotos que dão 404 (instala antes de abrir a ficha)
+const fotosNaoAbrem = (page) => page.route('**/*', (r) => {
+  if (r.request().resourceType() === 'image') return r.fulfill({ status: 404, body: '' }).catch(() => {});
+  return r.continue().catch(() => {});
+});
+// registra window.print: cada chamada guarda o que a folha tinha naquele instante
+const registraImpressao = (page) => page.evaluate(() => {
+  window.__impr = [];
+  window.print = function () {
+    const f = document.getElementById('folha-lista');
+    const imgs = f ? Array.from(f.querySelectorAll('img')) : [];
+    window.__impr.push({
+      folha: !!f,
+      h1: f && f.querySelector('h1') ? f.querySelector('h1').textContent : '',
+      texto: f ? f.textContent : '',
+      temBotao: f ? f.querySelectorAll('button').length : -1,
+      temLink: f ? f.querySelectorAll('a').length : -1,
+      temLazy: f ? f.querySelectorAll('img[loading]').length : -1,
+      imgs: imgs.length,
+      imgsOk: imgs.every((i) => i.complete && i.naturalWidth > 0),
+      secs: f ? Array.from(f.querySelectorAll('.med-ficha-c')).map((s) => ({
+        nome: s.querySelector('h3') ? s.querySelector('h3').textContent : '',
+        selo: s.querySelector('.badge') ? s.querySelector('.badge').textContent.trim() : '',
+        texto: s.textContent,
+        imgs: s.querySelectorAll('img').length,
+        imgsOk: Array.from(s.querySelectorAll('img')).every((i) => i.complete && i.naturalWidth > 0),
+        lis: Array.from(s.querySelectorAll('li')).map((l) => l.textContent),
+      })) : [],
+    });
+  };
+});
+const impressoes = (page) => page.evaluate(() => window.__impr || []);
+const esperaImpressao = (page, n, ms) => A.espera(async () => (await impressoes(page)).length >= n, ms);
+const secao = (reg, nome) => reg.secs.find((s) => s.nome === nome) || null;
+const BOTAO_IMPRIME = '[data-action="med-imprimir"]:not([data-sem="1"])';
+const BOTAO_SEM = '[data-action="med-imprimir"][data-sem="1"]';
+
 // abre a ficha do projeto e a janela de leitura "Ver ficha completa"
 const abreVista = async (page, pid) => {
   await A.abreFichaNuvem(page, pid);
@@ -258,6 +334,196 @@ const abreVista = async (page, pid) => {
       const semRede = await A.espera(async () => (await aviso()) === 'Sem internet para mostrar.', 15000);
       await ana.ctx.setOffline(false);
       A.ok('P14 aviso com 404 e sem rede; a legenda "Parede B · Parede do fogão" continua', com404 && semRede && legenda.indexOf('Parede B · Parede do fogão') >= 0, JSON.stringify({ com404, semRede, legenda: legenda.slice(0, 120) }));
+    });
+
+    // ----- E5a: impressão da ficha (contrato M5, E5a) -----
+    await A.bloco('Q1 imprimir: uma chamada, com folha, selo, medidas, legendas e fotos carregadas', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      await A.semeiaComodo('Cozinha Q1', pid, {}, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda Q1 A', parede: 'A' }, i_foto0002: { t: 'foto', foto: fid, legenda: 'Legenda Q1 B', parede: 'B' } });
+      await A.semeiaComodo('Sala Q1', pid, {}, { i_altu0001: { t: 'altura', comp: 2650 } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME);
+      const chegou = await esperaImpressao(ana.page, 1, 20000);
+      const r = await impressoes(ana.page);
+      const cz = r.length ? secao(r[0], 'Cozinha Q1') : null;
+      const sl = r.length ? secao(r[0], 'Sala Q1') : null;
+      A.ok('Q1 imprimir: uma chamada, com folha, selo, medidas, legendas e fotos carregadas', chegou && r.length === 1 && r[0].folha && r[0].h1 === 'Ficha de medição' && !!cz && cz.selo === 'Não conferida' && cz.texto.indexOf('3520') >= 0 && cz.texto.indexOf('Legenda Q1 A') >= 0 && cz.texto.indexOf('Legenda Q1 B') >= 0 && cz.imgs === 2 && cz.imgsOk && !!sl && sl.texto.indexOf('2650') >= 0, JSON.stringify({ n: r.length, cz: cz && { selo: cz.selo, imgs: cz.imgs, imgsOk: cz.imgsOk }, sl: !!sl }));
+    });
+
+    await A.bloco('Q2 impressão: só a folha aparece no papel', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q2', pid, {}, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME);
+      await esperaImpressao(ana.page, 1, 20000);
+      await ana.page.emulateMedia({ media: 'print' });
+      const visiveis = await ana.page.evaluate(() => [...document.body.children].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.id || e.tagName));
+      await ana.page.emulateMedia({ media: 'screen' });
+      A.ok('Q2 impressão: só a folha aparece (o resto da tela fica oculto)', JSON.stringify(visiveis) === '["folha-lista"]', JSON.stringify(visiveis));
+    });
+
+    await A.bloco('Q3 foto que não abre: a folha sai com "Foto não abriu." e a legenda', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      await A.semeiaComodo('Cozinha Q3', pid, {}, { i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda Q3', parede: 'B' } });
+      const ana = await A.aparelho(A.USUARIO);
+      await fotosNaoAbrem(ana.page);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME);
+      const chegou = await esperaImpressao(ana.page, 1, 25000);
+      const r = await impressoes(ana.page);
+      const cz = r.length ? secao(r[0], 'Cozinha Q3') : null;
+      A.ok('Q3 foto que dá 404: a folha sai com "Foto não abriu." e a legenda', chegou && r.length === 1 && !!cz && cz.imgs === 0 && cz.texto.indexOf('Foto não abriu.') >= 0 && cz.texto.indexOf('Legenda Q3') >= 0, JSON.stringify({ n: r.length, cz: cz && { imgs: cz.imgs, texto: cz.texto.slice(0, 120) } }));
+    });
+
+    await A.bloco('Q4 fechar a janela durante a espera: não imprime e não deixa folha', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      await A.semeiaComodo('Cozinha Q4', pid, {}, { i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda Q4', parede: 'A' } });
+      const ana = await A.aparelho(A.USUARIO);
+      const solta = await fotosPresas(ana.page);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME);
+      await A.sleep(1500);
+      const preso = await ana.page.evaluate(() => !!document.getElementById('folha-lista'));
+      await ana.page.click('#modal [data-action="close-modal"]');
+      await A.sleep(1000);
+      const sobrou = await ana.page.evaluate(() => !!document.getElementById('folha-lista'));
+      solta();
+      await A.sleep(2500);
+      const r = await impressoes(ana.page);
+      A.ok('Q4 fechar durante a espera: não imprime e não deixa folha', preso && !sobrou && r.length === 0, JSON.stringify({ preso, sobrou, impressoes: r.length }));
+    });
+
+    await A.bloco('Q5 tema escuro: texto preto e fundo branco na folha', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      await A.semeiaComodo('Cozinha Q5', pid, {}, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_altu0001: { t: 'altura', comp: 2600 }, i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda Q5', parede: 'A' } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await ana.page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME);
+      await esperaImpressao(ana.page, 1, 20000);
+      await ana.page.emulateMedia({ media: 'print' });
+      const cores = await ana.page.evaluate(() => {
+        const f = document.getElementById('folha-lista');
+        if (!f) return null;
+        const comTexto = Array.from(f.querySelectorAll('*')).filter((e) => Array.from(e.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim()));
+        const t = f.querySelector('.med-esq-svg text');
+        return { textos: comTexto.length, todasPretas: comTexto.every((e) => getComputedStyle(e).color === 'rgb(0, 0, 0)'), fundo: getComputedStyle(f).backgroundColor, svg: t ? getComputedStyle(t).fill : null };
+      });
+      await ana.page.emulateMedia({ media: 'screen' });
+      A.ok('Q5 tema escuro: texto preto e fundo branco na folha', !!cores && cores.textos > 0 && cores.todasPretas && cores.fundo === 'rgb(255, 255, 255)' && (cores.svg === null || cores.svg === 'rgb(0, 0, 0)'), JSON.stringify(cores));
+    });
+
+    await A.bloco('Q6 clique duplo: uma impressão só', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      await A.semeiaComodo('Cozinha Q6', pid, {}, { i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda Q6', parede: 'A' } });
+      const ana = await A.aparelho(A.USUARIO);
+      await fotosDevagar(ana.page, 800);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.dblclick(BOTAO_IMPRIME);
+      await esperaImpressao(ana.page, 1, 20000);
+      await A.sleep(1500);
+      const r = await impressoes(ana.page);
+      A.ok('Q6 clique duplo: uma impressão só', r.length === 1, JSON.stringify({ n: r.length }));
+    });
+
+    await A.bloco('Q7 quarenta fotos: o PDF termina e o cômodo seguinte começa em outra página', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      const itens = {};
+      for (let n = 1; n <= 40; n++) itens['i_foto' + String(n).padStart(4, '0')] = { t: 'foto', foto: fid, legenda: 'Legenda Q7 ' + n, parede: 'A' };
+      await A.semeiaComodo('Cozinha Q7', pid, {}, itens);
+      await A.semeiaComodo('Sala Q7', pid, {}, { i_altu0001: { t: 'altura', comp: 2650 } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME);
+      await esperaImpressao(ana.page, 1, 60000);
+      const r = await impressoes(ana.page);
+      await ana.page.emulateMedia({ media: 'print' });
+      const quebras = await ana.page.evaluate(() => {
+        const d = {};
+        Array.from(document.querySelectorAll('#folha-lista .med-ficha-c')).forEach((s) => { d[s.querySelector('h3').textContent] = getComputedStyle(s).breakBefore; });
+        return d;
+      });
+      await ana.page.emulateMedia({ media: null });
+      const pdf = await ana.page.pdf({ format: 'A4', printBackground: true });
+      const paginas = (pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
+      const cz = r.length ? secao(r[0], 'Cozinha Q7') : null;
+      A.ok('Q7 quarenta fotos: o PDF termina e a Sala Q7 começa em outra página', r.length === 1 && !!cz && cz.imgs === 40 && ['page', 'always'].indexOf(quebras['Sala Q7']) >= 0 && paginas >= 3, JSON.stringify({ n: r.length, imgs: cz && cz.imgs, sala: quebras['Sala Q7'], paginas }));
+    });
+
+    await A.bloco('Q11 vinte fotos que chegam devagar: todas saem (espera conta da última que chegou)', async () => {
+      const pid = A.projetoDaVez();
+      const itens = {};
+      for (let n = 1; n <= 20; n++) itens['i_foto' + String(n).padStart(4, '0')] = { t: 'foto', foto: await subeFotoDe(pngDiferente(n)), legenda: 'Legenda Q11 ' + n, parede: 'A' };
+      await A.semeiaComodo('Cozinha Q11', pid, {}, itens);
+      const ana = await A.aparelho(A.USUARIO);
+      await fotosDevagar(ana.page, 500);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_IMPRIME);
+      const chegou = await esperaImpressao(ana.page, 1, 60000);
+      const r = await impressoes(ana.page);
+      const cz = r.length ? secao(r[0], 'Cozinha Q11') : null;
+      A.ok('Q11 vinte fotos devagar: todas saem na folha', chegou && r.length === 1 && !!cz && cz.imgs === 20 && cz.imgsOk && cz.texto.indexOf('Foto não abriu.') < 0, JSON.stringify({ n: r.length, imgs: cz && cz.imgs, ok: cz && cz.imgsOk }));
+    });
+
+    await A.bloco('Q12 imprimir sem fotos: sai na hora, sem imagem, com as legendas em lista', async () => {
+      const pid = A.projetoDaVez();
+      const fid = await subeFoto();
+      await A.semeiaComodo('Cozinha Q12', pid, {}, { i_foto0001: { t: 'foto', foto: fid, legenda: 'Legenda Q12 A', parede: 'A' }, i_foto0002: { t: 'foto', foto: fid, legenda: 'Legenda Q12 B', parede: 'C' } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await registraImpressao(ana.page);
+      await ana.page.click(BOTAO_SEM);
+      const chegou = await esperaImpressao(ana.page, 1, 2000);
+      const r = await impressoes(ana.page);
+      const cz = r.length ? secao(r[0], 'Cozinha Q12') : null;
+      A.ok('Q12 imprimir sem fotos: sai na hora, sem imagem, com as legendas em lista', chegou && r.length === 1 && !!cz && cz.imgs === 0 && r[0].temLink === 0 && cz.lis.indexOf('Parede A · Legenda Q12 A') >= 0 && cz.lis.indexOf('Parede C · Legenda Q12 B') >= 0, JSON.stringify({ n: r.length, imgs: cz && cz.imgs, lis: cz && cz.lis }));
+    });
+
+    // P8b (E5a): <b> sai como texto na ressalva e no motivo do desfazer; a ficha mostra as ressalvas
+    await A.bloco('P8b <b> sai como texto na ressalva e no motivo do desfazer', async () => {
+      const pid = A.projetoDaVez();
+      const cid = await A.semeiaComodo('Cozinha P8b', pid, { acabamento: { paredes: 'falta' } }, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 }, i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 }, i_altu0001: { t: 'altura', comp: 2600 } });
+      const d = await A.doc(cid, (x) => !!x.i_parede_a);
+      const c = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/conferir', { chave: A.chaveOp(), id: cid, v: d ? d.v : 0, ressalvas: [{ conta: 'paredes_acabadas', texto: '<b>negrito</b> na ressalva' }] }, { cookie: A.M.cookie });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const txt = async () => (await textoDe(ana.page, 'Cozinha P8b')) || '';
+      const ressalvaOk = await A.espera(async () => (await txt()).indexOf('<b>negrito</b> na ressalva') >= 0, 15000);
+      const negritoRessalva = await ana.page.evaluate(() => Array.from(document.querySelectorAll('#med-vista b')).some((b) => b.textContent.indexOf('negrito') >= 0));
+      const d2 = await A.doc(cid, (x) => x.estado === 'conferida');
+      const des = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/desfazer', { chave: A.chaveOp(), id: cid, v: d2 ? d2.v : 0, motivo: '<b>motivo</b> neg' }, { cookie: A.M.cookie });
+      const motivoOk = await A.espera(async () => (await txt()).indexOf('<b>motivo</b> neg') >= 0, 15000);
+      const negritoMotivo = await ana.page.evaluate(() => Array.from(document.querySelectorAll('#med-vista b')).some((b) => b.textContent.indexOf('motivo') >= 0));
+      A.ok('P8b <b> em ressalva e motivo do desfazer sai como texto', c.s === 200 && des.s === 200 && ressalvaOk && !negritoRessalva && motivoOk && !negritoMotivo, JSON.stringify({ conferir: c.s, desfazer: des.s, ressalvaOk, negritoRessalva, motivoOk, negritoMotivo }));
+    });
+
+    // P10b (E5a): selo "Conferida com ressalva" na ficha
+    await A.bloco('P10b selo: Conferida com ressalva na ficha', async () => {
+      const pid = A.projetoDaVez();
+      const cid = await A.semeiaComodo('Cozinha P10b', pid, { acabamento: { paredes: 'falta' } }, { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 }, i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 }, i_altu0001: { t: 'altura', comp: 2600 } });
+      const d = await A.doc(cid, (x) => !!x.i_parede_a);
+      const c = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/conferir', { chave: A.chaveOp(), id: cid, v: d ? d.v : 0, ressalvas: [{ conta: 'paredes_acabadas', texto: 'Ressalva do P10b' }] }, { cookie: A.M.cookie });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const selo = () => ana.page.evaluate(() => { const s = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha P10b'); const b = s && s.querySelector('.badge'); return b ? b.textContent.trim() : null; });
+      const ok1 = await A.espera(async () => (await selo()) === 'Conferida com ressalva', 15000);
+      A.ok('P10b selo: Conferida com ressalva na ficha', c.s === 200 && ok1, JSON.stringify({ conferir: c.s, selo: await selo() }));
     });
 
     // P13 (os textos da conferência na ficha do cômodo) fica com o teste-medicao-contas-tela, rodado no aceite da E4b

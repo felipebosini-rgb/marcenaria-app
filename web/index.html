@@ -666,6 +666,18 @@ input[type=file]{max-width:100%}
   #folha-lista .muted,#folha-lista .small{color:#000}
   #folha-lista .lf-quad{border-color:#000}
   #folha-lista p{margin:4px 0}
+  #folha-lista .med-ficha-c+.med-ficha-c{break-before:page;page-break-before:always}
+  #folha-lista .med-ficha-c h3{font-size:14pt;margin:0 0 4px;break-after:avoid}
+  #folha-lista .med-ficha-c h4{font-size:12pt;margin:10px 0 4px;break-after:avoid}
+  #folha-lista .med-ficha-c .badge{border:1px solid #000}
+  #folha-lista .med-ficha-c .tbl-wrap{overflow:visible}
+  #folha-lista .med-fotos-vista{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4mm;margin-top:6px}
+  #folha-lista .med-foto-cartao{border:0;padding:0;background:transparent;break-inside:avoid;page-break-inside:avoid}
+  #folha-lista .med-foto-cartao img{display:block;width:100%;height:auto;max-height:60mm;aspect-ratio:auto;object-fit:contain;border-radius:0;background:transparent}
+  #folha-lista .med-foto-cartao p{margin:2px 0}
+  #folha-lista .med-esq-svg .med-esq-rect{fill:#fff;stroke:#000}
+  #folha-lista .med-esq-svg .med-esq-diag{fill:none;stroke:#000}
+  #folha-lista .med-esq-svg text{fill:#000}
 }
 </style>
 </head><body>
@@ -1525,6 +1537,7 @@ async function act(a,el,e){
     case 'med-abrir':medAbreComodo(el.dataset.id);break;
     case 'med-vista':if(S.med)medVistaAbre(S.med.projetoId);break;
     case 'med-vista-comodo':medVistaAbreComodo(el.dataset.p,el.dataset.id);break;
+    case 'med-imprimir':medImprime(el);break;
     case 'med-novo':medNovo();break;
     case 'med-mais':{var mk=el.dataset.chave;if(S.med&&!medSemCopia()){S.med.mais[mk]=!medMaisAberto(mk);medEstrutura(true)}break}
     case 'med-certo':{var ck=el.dataset.chave;if(S.med&&el.dataset.v!==undefined)S.med.certo[ck]=Number(el.dataset.v);var bx=el.closest('.med-aviso');if(bx&&bx.parentNode)bx.parentNode.removeChild(bx);break}
@@ -4567,17 +4580,25 @@ function listaFolhaDepois(){
   LISTA_FOLHA_EVENTOS.forEach(function(t){document.addEventListener(t,listaFolhaToque,true)});
 }
 function listaFolhaToque(){if(LISTA_FOLHA_PRONTA)listaFolhaSai()}
-// monta a folha no body (fora da janela), liga a classe que só o CSS de impressão usa e chama a impressão
-function listaImprimir(){
-  var d=listaDados();
-  if(!d){listaSemPrevisto();return}
+// monta a folha no body (fora da janela), liga a classe que só o CSS de impressão usa; quem chama manda imprimir (folhaManda)
+function folhaMonta(html){
   listaFolhaSai();
-  var f=document.createElement('div');f.id='folha-lista';f.innerHTML=listaFolhaHTML(d);
+  var f=document.createElement('div');f.id='folha-lista';f.innerHTML=html;
   document.body.appendChild(f);
   document.documentElement.classList.add('imprimindo-lista');
   document.body.classList.add('imprimindo-lista');
   window.addEventListener('afterprint',listaFolhaDepois);
+  return f;
+}
+// chama a impressão; se o navegador recusar, tira a folha e avisa
+function folhaManda(){
   try{window.print()}catch(err){listaFolhaSai();toast('Não consegui abrir a impressão.',true)}
+}
+function listaImprimir(){
+  var d=listaDados();
+  if(!d){listaSemPrevisto();return}
+  folhaMonta(listaFolhaHTML(d));
+  folhaManda();
 }
 document.addEventListener('change',function(e){
   var t=e.target;
@@ -7673,7 +7694,12 @@ function medFichaItens(c,tits,t,titulo,cols,campos){
     }));
 }
 // um cômodo da ficha: paredes, diagonais, alturas, vãos, pontos, obstáculos, anotações e os avisos de conferência (sem fotos: E4b)
-function medFichaComodoHTML(c){
+// ressalvas da conferência na ficha inteira (contrato M5, E5a): o texto como a pessoa escreveu, sem negrito
+function medFichaRessalvas(c){
+  var rs=c.estado==='conferida'&&c.conferencia&&Array.isArray(c.conferencia.ressalvas)?c.conferencia.ressalvas:[];
+  return rs.length?'<h4>Ressalvas</h4><ul>'+rs.map(function(r){return '<li>'+esc(r&&r.texto?String(r.texto):'')+'</li>'}).join('')+'</ul>':'';
+}
+function medFichaComodoHTML(c,folha){
   var tits=medTitulos(c),conf=medConferencia(c,tits),sl=medSelo(c),a=c.acabamento||{},quatro=c.forma==='quatro',croqui=c.paredes==='croqui',letras=medLetras(c),partes=[],dg,al,mins,pl;
   partes.push('<p class="med-acab">Paredes: '+(a.paredes==='acabadas'?'acabadas':'falta revestir')+' · Piso: '+(a.piso==='acabado'?'acabado':'falta o piso')+'</p>');
   if(quatro&&!croqui)partes.push(medEsquemaHTML());
@@ -7700,15 +7726,15 @@ function medFichaComodoHTML(c){
   partes.push(medFichaItens(c,tits,'obstaculo','Vigas, pilares e outros',['O que é','Parede','Do canto esquerdo','Largura','Do piso até a peça','Altura da peça','Quanto sai'],['desc','parede','dist','largura','alturaPiso','altura','sai']));
   partes.push(medFichaItens(c,tits,'nota','Anotações',['Texto'],['texto']));
   if(conf.avisos.length)partes.push('<h4>Avisos de conferência</h4>'+medConfHTML(conf.avisos));
-  if(medIdsDo(c,'foto').length)partes.push(medFichaFotos(c));
-  partes.push('<div class="card-actions"><button class="btn sm" type="button" data-action="med-vista-comodo" data-p="'+esc(c.projetoId||'')+'" data-id="'+esc(c.id)+'">Abrir cômodo</button></div>');
+  if(medIdsDo(c,'foto').length)partes.push(medFichaFotos(c,folha));
+  if(!folha)partes.push('<div class="card-actions"><button class="btn sm" type="button" data-action="med-vista-comodo" data-p="'+esc(c.projetoId||'')+'" data-id="'+esc(c.id)+'">Abrir cômodo</button></div>');
   if(medItensVivos(c)===0)partes.push('<p class="med-vazio">Sem medidas ainda.</p>');
-  return '<section class="med-sec med-ficha-c"><h3>'+esc(c.nome||'Cômodo')+'</h3><p><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span> <span class="small muted">'+esc(medSeloDet(c))+'</span></p>'+partes.join('')+'</section>';
+  return '<section class="med-sec med-ficha-c"><h3>'+esc(c.nome||'Cômodo')+'</h3><p><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span> <span class="small muted">'+esc(medSeloDet(c))+'</span></p>'+medFichaRessalvas(c)+partes.join('')+'</section>';
 }
 // a ficha de todos os cômodos do projeto, em ordem; medidas deste aparelho ainda não gravadas são avisadas
-function medFichaHTML(pid){
-  var vivos=medOrdena(medComodosVivos(pid)),pend=vivos.some(function(x){return !!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',x.id))});
-  var corpo=vivos.length?vivos.map(function(x){return medFichaComodoHTML(x)}).join(''):'<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor.')+'</p>';
+function medFichaHTML(pid,folha){
+  var vivos=medOrdena(medComodosVivos(pid)),pend=!folha&&vivos.some(function(x){return !!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',x.id))});
+  var corpo=vivos.length?vivos.map(function(x){return medFichaComodoHTML(x,folha)}).join(''):'<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor.')+'</p>';
   if(pend)corpo='<p class="med-faixa">Há medidas deste aparelho que ainda não subiram.</p>'+corpo;
   return '<p class="small muted">Medidas em milímetros.</p>'+corpo;
 }
@@ -7717,7 +7743,7 @@ function medVistaAbre(pid){
   var p=projById(pid);
   openModal('<h2>Ficha de medição</h2><p class="small muted">'+esc(p?p.nome:'Projeto')+(p?' · '+esc(nomeCliente(p.clienteId)):'')+'</p>'+
     '<div id="med-vista" data-p="'+esc(pid)+'">'+medFichaHTML(pid)+'</div>'+
-    '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div>');
+    '<div class="actions"><span id="med-vista-imp">'+medVistaBotoes(pid)+'</span><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div>');
   var caixa=$('#modal .modal');if(caixa)caixa.classList.add('modal-larga');
 }
 // ponto 6 (E4b): a janela acompanha o dado; redesenha só o miolo, a rolagem da caixa fica. Projeto excluído fecha a janela.
@@ -7726,6 +7752,7 @@ function medVistaRele(){
   var pid=el.dataset.p;
   if(S.lida.projetos&&!projById(pid)){closeModal();toast('Este projeto foi excluído.');return}
   medSetHTML(el,medFichaHTML(pid));
+  var im=document.getElementById('med-vista-imp');if(im)medSetHTML(im,medVistaBotoes(pid));
 }
 // "Abrir cômodo" da ficha inteira: fecha a janela e abre o cômodo na ficha de medição
 function medVistaAbreComodo(pid,id){
@@ -7734,14 +7761,68 @@ function medVistaAbreComodo(pid,id){
   if(S.med&&medComodo(id))medAbreComodo(id);
 }
 // fotos da ficha inteira (só leitura): grade, legenda e parede; sem endereço, sem link
-function medFichaFotos(c){
-  return '<h4>Fotos</h4><div class="med-fotos-vista">'+medIdsDo(c,'foto').map(function(id,i){
-    var it=c[id],u=blobUrl(it.foto),leg=String(it.legenda==null?'':it.legenda).trim(),par=it.parede?'Parede '+String(it.parede).toUpperCase():'',
-      cap=[par,leg].filter(Boolean).join(' · ')||'Foto '+(i+1),
-      img='<img data-med-foto="'+esc(id)+'" alt="'+esc(cap)+'" loading="lazy" decoding="async" src="'+esc(u)+'">';
-    return '<div class="med-foto-cartao">'+(u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+img+'</a>':img)+
-      '<p class="med-foto-aviso small muted" role="status"></p><p class="small">'+esc(cap)+'</p></div>';
+function medFotoCap(it,i){
+  var par=it.parede?'Parede '+String(it.parede).toUpperCase():'',leg=String(it.legenda==null?'':it.legenda).trim();
+  return [par,leg].filter(Boolean).join(' · ')||'Foto '+(i+1);
+}
+// fotos da ficha inteira (só leitura): grade, legenda e parede; sem endereço, sem link. Na folha (folha=true): sem link nem carregamento preguiçoso; folha='sem': legendas em lista
+function medFichaFotos(c,folha){
+  var ids=medIdsDo(c,'foto');
+  if(folha==='sem')return '<h4>Fotos</h4><ul>'+ids.map(function(id,i){return '<li>'+esc(medFotoCap(c[id],i))+'</li>'}).join('')+'</ul>';
+  return '<h4>Fotos</h4><div class="med-fotos-vista">'+ids.map(function(id,i){
+    var it=c[id],u=blobUrl(it.foto),cap=medFotoCap(it,i),
+      img='<img data-med-foto="'+esc(id)+'" alt="'+esc(cap)+'"'+(folha?'':' loading="lazy"')+' decoding="async" src="'+esc(u)+'">';
+    return '<div class="med-foto-cartao">'+(u&&!folha?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+img+'</a>':img)+
+      (folha?'':'<p class="med-foto-aviso small muted" role="status"></p>')+'<p class="small">'+esc(cap)+'</p></div>';
   }).join('')+'</div>';
+}
+// botões de impressão da ficha inteira: só com cômodo (contrato M5, E5a)
+function medVistaBotoes(pid){
+  if(!medComodosVivos(pid).length)return '';
+  return '<button class="btn" type="button" data-action="med-imprimir">Imprimir</button> <button class="btn" type="button" data-action="med-imprimir" data-sem="1">Imprimir sem fotos</button>';
+}
+function medImprimeBotoes(){
+  Array.prototype.forEach.call(document.querySelectorAll('#med-vista [data-action="med-imprimir"]'),function(b){b.disabled=false;b.textContent=b.dataset.sem==='1'?'Imprimir sem fotos':'Imprimir'});
+}
+// cabeçalho da folha da ficha: empresa (se houver), título, projeto, cliente e a hora da impressão
+function medFolhaCabecalho(pid){
+  var p=projById(pid);
+  return (S.marca&&S.marca.nome?'<p class="small">'+esc(S.marca.nome)+'</p>':'')+
+    '<h1>Ficha de medição</h1><p>Projeto: '+esc(p?p.nome:'Projeto')+(p?'<br>Cliente: '+esc(nomeCliente(p.clienteId)):'')+'<br>Impressa em '+custoQuandoTxt(new Date().toISOString())+'</p>';
+}
+// Imprimir da ficha inteira (contrato M5, E5a): a folha espera as fotos, até 15 s depois da última que terminou.
+// Fechar a janela, closeModal ou outra impressão durante a espera cancela esta.
+var MED_FOLHA_TOKEN=0;
+function medImprime(el){
+  var v=document.getElementById('med-vista');if(!v||el.disabled)return;
+  var sem=el.dataset.sem==='1',tok=++MED_FOLHA_TOKEN,f,ims,feitas=0,ultimo=Date.now(),falhas=0,timer=null;
+  medImprimeBotoes();
+  f=folhaMonta(medFolhaCabecalho(v.dataset.p)+medFichaHTML(v.dataset.p,sem?'sem':true));
+  ims=Array.prototype.slice.call(f.querySelectorAll('img[data-med-foto]'));
+  function viva(){return tok===MED_FOLHA_TOKEN&&f.isConnected}
+  function pronta(im){return im.complete||!im.getAttribute('src')}
+  function acaba(){
+    if(timer)clearInterval(timer);
+    if(!viva())return;
+    ims.forEach(function(im){
+      if(!im.parentNode||(im.complete&&im.naturalWidth>0))return;
+      var p=document.createElement('p');p.className='small muted';p.textContent='Foto não abriu.';
+      im.parentNode.replaceChild(p,im);falhas++;
+    });
+    medImprimeBotoes();
+    folhaManda();
+    if(falhas)window.addEventListener('afterprint',function uma(){window.removeEventListener('afterprint',uma);toast(falhas+(falhas===1?' foto não abriu e saiu':' fotos não abriram e saíram')+' só com a legenda.')});
+  }
+  function passo(){
+    if(!viva()){if(timer)clearInterval(timer);return}
+    var n=ims.filter(pronta).length;
+    if(n>feitas){feitas=n;ultimo=Date.now()}
+    if(n===ims.length||Date.now()-ultimo>15000){acaba();return}
+    el.disabled=true;el.textContent='Preparando '+n+' de '+ims.length+' fotos…';
+  }
+  if(!ims.length){acaba();return}
+  timer=setInterval(passo,250);
+  passo();
 }
 function medConfTitulo(c,k,tits){
   if(tits)return tits[k]||'Item';
