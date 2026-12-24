@@ -159,6 +159,7 @@ async function aguardaTabs(page) {
 const DOM = 'klistocch.teste.app';
 const USUARIO = 'felipe', SENHA = 'senha-forte-123', ESCRITORIO = 'esc.medicao';
 const CLIENTE = 'climedicao01', PROJETO = 'promedicao01', NOME_PROJETO = 'Projeto Medição Teste', NOME_CLIENTE = 'Cliente Medição Teste';
+const PROJETO2 = 'promedicao02'; // segundo projeto: o F7 cria o cômodo nele, porque o primeiro já chega ao limite de 20 (correções 3, D1)
 const LETRAS = ['a', 'b', 'c', 'd'];
 
 function pedido(porta, metodo, caminho, corpo, extra) {
@@ -210,10 +211,11 @@ async function esperaDoc(porta, cookie, id, teste, ms) {
 const leitura = (page, id) => page.evaluate((i) => { const c = document.getElementById(i); const cartao = c && c.closest('.med-campo'); const l = cartao && cartao.querySelector('.med-leitura'); return l ? l.textContent : null; }, id);
 const erroDo = (page, id) => page.evaluate((i) => { const c = document.getElementById(i); const cartao = c && c.closest('.med-campo'); const e = cartao && cartao.querySelector('.med-erro'); return e ? e.textContent : ''; }, id);
 const campo = (paredeLetra, f) => 'med-i_parede_' + paredeLetra.toLowerCase() + '-' + (f || 'comp');
-async function abreFichaNuvem(page) {
+async function abreFichaNuvem(page, pid) {
+  const p = pid || PROJETO;
   await page.click('#tab-projetos', { timeout: 15000 });
-  await page.waitForSelector('[data-action="medicao"][data-id="' + PROJETO + '"]', { timeout: 15000 });
-  await page.click('[data-action="medicao"][data-id="' + PROJETO + '"]');
+  await page.waitForSelector('[data-action="medicao"][data-id="' + p + '"]', { timeout: 15000 });
+  await page.click('[data-action="medicao"][data-id="' + p + '"]');
   await page.waitForSelector('#ficha-med .med-ov', { timeout: 8000 });
 }
 async function fechaFicha(page) {
@@ -221,8 +223,8 @@ async function fechaFicha(page) {
   await page.waitForFunction(() => document.querySelectorAll('#ficha-med .med-ov').length === 0, null, { timeout: 8000 });
 }
 // cria um cômodo pela janela (quatro paredes, acabado) e devolve o id que o servidor recebeu
-async function criaComodo(page, ctl, nome) {
-  await abreFichaNuvem(page);
+async function criaComodo(page, ctl, nome, pid) {
+  await abreFichaNuvem(page, pid);
   await page.click('[data-action="med-novo"]');
   await page.waitForSelector('#modal form[data-form="med-comodo"]', { timeout: 8000 });
   await page.fill('#med-nome', nome);
@@ -292,7 +294,8 @@ async function nuvemCasos() {
   const cli = await pedido(PSERV, 'POST', '/api/op', { op: 'set', coll: 'clientes', id: CLIENTE, data: { nome: NOME_CLIENTE } }, { cookie, 'x-op': 'op-med-cli' });
   const pro = await pedido(PSERV, 'POST', '/api/op', { op: 'set', coll: 'projetos', id: PROJETO, data: { nome: NOME_PROJETO, clienteId: CLIENTE, status: 'orcamento' } }, { cookie, 'x-op': 'op-med-pro' });
   const usu = await pedido(PSERV, 'POST', '/api/usuarios', { usuario: ESCRITORIO, senha: SENHA, nome: 'Escritório Medição', perfil: 'escritorio' }, { cookie });
-  if (cli.s !== 200 || pro.s !== 200 || usu.s !== 200) throw new Error('não criou os dados de teste: ' + cli.s + ' ' + pro.s + ' ' + usu.s);
+  const pro2 = await pedido(PSERV, 'POST', '/api/op', { op: 'set', coll: 'projetos', id: PROJETO2, data: { nome: NOME_PROJETO + ' Dois', clienteId: CLIENTE, status: 'orcamento' } }, { cookie, 'x-op': 'op-med-pro2' });
+  if (cli.s !== 200 || pro.s !== 200 || pro2.s !== 200 || usu.s !== 200) throw new Error('não criou os dados de teste: ' + cli.s + ' ' + pro.s + ' ' + pro2.s + ' ' + usu.s);
   const ctl = { cortado: false, ops: [], rotas: [] };
   const proxy = repassador(PSERV, ctl);
   await new Promise((ok2) => proxy.listen(PPROXY, '127.0.0.1', ok2));
@@ -663,7 +666,8 @@ async function nuvemCasos() {
   await fechaFicha(A);
 
   // F7: arquivo que não é imagem: a mensagem diz qual foi e a outra entra
-  const idTxt = await criaComodo(A, ctl, 'Arquivo Texto');
+  // F7 vai ao segundo projeto: o primeiro já tem 20 cômodos (limite da tela) desde o bloco F1 (correções 3, D1)
+  const idTxt = await criaComodo(A, ctl, 'Arquivo Texto', PROJETO2);
   await A.click('#ficha-med [data-action="med-foto-add"]');
   await A.setInputFiles('#med-add', [fotoArq('nota.txt', 'text/plain', Buffer.from('isto nao e foto')), fotoArq('ok.png')]);
   const msgT = await espera(() => A.evaluate(() => document.body.innerText.indexOf('Foto 1 de 2: Formato de foto') >= 0), 15000);
@@ -893,18 +897,15 @@ async function capturas(browser, pagina) {
         await page.goto('file://' + pagina);
         await page.waitForSelector('#tab-inicio');
         await sleep(800);
-        await abreFicha(page);
-        await criaComodoDemo(page, 'Cozinha', 'quatro');
-        await page.fill('#med-i_parede_a-comp', '3520');
-        await page.press('#med-i_parede_a-comp', 'Enter');
-        // cômodo com duas fotos (contrato M3b)
-        await page.click('#ficha-med [data-action="med-foto-add"]');
-        await page.setInputFiles('#med-add', [fotoArq('a.png'), fotoArq('b.png')]);
+        // a Cozinha do projeto p1 da demonstração, com as medidas e as fotos de exemplo dela (correções 3, C5)
+        await page.click('#tab-projetos');
+        await page.waitForSelector('[data-action="medicao"][data-id="p1"]', { timeout: 8000 });
+        await page.click('[data-action="medicao"][data-id="p1"]');
+        await page.waitForSelector('#ficha-med .med-comodo', { timeout: 5000 });
+        await page.screenshot({ path: path.join(dir, 'lista-' + largura + '-' + nomeTema + '.png') });
+        await page.locator('#ficha-med .med-comodo', { hasText: 'Cozinha' }).first().click({ timeout: 5000 });
         await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 8000);
         await page.screenshot({ path: path.join(dir, 'comodo-' + largura + '-' + nomeTema + '.png') });
-        await page.click('#ficha-med [data-action="med-voltar"]');
-        await sleep(300);
-        await page.screenshot({ path: path.join(dir, 'lista-' + largura + '-' + nomeTema + '.png') });
         console.log('captura: lista e cômodo, ' + largura + ' px, ' + nomeTema);
       } finally { await ctx.close(); }
     }
@@ -1105,6 +1106,90 @@ async function casosCorrecoes(browser, pagina) {
   });
 }
 
+// ---------- D2 (correções 3): testes que faltavam nos pontos das rodadas anteriores, na demonstração ----------
+// a gravação de medicoes passa a falhar enquanto window.__falhaMed for verdadeiro (a mesma troca do caso de erro de gravação)
+async function trocaFalhaMed(page) {
+  await page.evaluate(() => window.KL_CAPS.use('db').then(function (d) {
+    var col = d.collection;
+    window.__falhaMed = false;
+    d.collection = function (n) {
+      var c = col.call(d, n);
+      if (n !== 'medicoes') return c;
+      return { doc: function (id) {
+        var x = c.doc(id);
+        return { id: x.id,
+          set: function () { return x.set.apply(x, arguments); },
+          update: function (o) { return window.__falhaMed ? Promise.reject(new Error('Falha de teste na gravação')) : x.update(o); } };
+      } };
+    };
+  }));
+}
+async function casosD2(browser, pagina) {
+  // D2.1: o cômodo sai da cópia com a limpeza de um campo em foco não gravada: avisa que foi apagado, cita a limpeza e volta à lista
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Apagado Um', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '3520');
+    await page.press('#med-i_parede_a-comp', 'Enter');
+    await sleep(400);
+    await page.click('#med-i_parede_a-comp');
+    await page.fill('#med-i_parede_a-comp', '');
+    await page.evaluate(() => { const e = __estado(); e.medicoes = e.medicoes.filter((c) => c.id !== e.med.comodoId); __medRele(); });
+    const aviso = await espera(() => page.evaluate(() => /Este cômodo foi apagado\./.test(document.getElementById('toast').textContent)), 4000);
+    const txt = await page.evaluate(() => document.getElementById('toast').textContent);
+    ok('D2. "Este cômodo foi apagado." quando o cômodo sai da cópia', aviso, txt);
+    ok('D2. volta à lista de cômodos', await page.evaluate(() => !!document.querySelector('#ficha-med .med-lista') || !!document.querySelector('#ficha-med .med-vazio')));
+    ok('D2. a limpeza do campo não gravada é citada no aviso', txt.indexOf('Parede A: a limpeza do campo não foi gravada.') >= 0, txt);
+    ok('D2. sem erro de JavaScript (cômodo apagado)', erros.length === 0, erros.join(' | '));
+  });
+
+  // D2.2: Esc segurado (repetição) não conta como segundo Esc; com o texto inválido, a ficha continua aberta
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Esc Repetido', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '3,52');
+    await page.keyboard.down('Escape');
+    await sleep(300);
+    const primeiro = await page.locator('#ficha-med .med-ov').count();
+    await page.keyboard.down('Escape');
+    await sleep(300);
+    const repetido = await page.locator('#ficha-med .med-ov').count();
+    await page.keyboard.up('Escape');
+    ok('D2. Esc segurado (repetição) não fecha a ficha com texto inválido', primeiro === 1 && repetido === 1, primeiro + ' / ' + repetido);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    ok('D2. o Esc seguinte, já solto, fecha a ficha', (await page.locator('#ficha-med .med-ov').count()) === 0);
+    ok('D2. sem erro de JavaScript (Esc com repetição)', erros.length === 0, erros.join(' | '));
+  });
+
+  // D2.3: Remover que falha não põe a anotação duas vezes na tela
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Remover Falha', 'quatro');
+    await page.click('#ficha-med [data-action="med-nota-mais"]');
+    await page.keyboard.type('anotação para remover');
+    await page.locator('#ficha-med textarea[data-t="nota"]').first().blur();
+    await sleep(500);
+    await trocaFalhaMed(page);
+    await page.evaluate(() => { window.__falhaMed = true; });
+    const rem = '#ficha-med [data-action="med-remover"][data-t="nota"]';
+    await page.click(rem);
+    await page.click(rem);
+    await sleep(800);
+    await page.evaluate(() => { window.__falhaMed = false; });
+    const linhas = await page.locator('#ficha-med textarea[data-t="nota"]').count();
+    const texto = await page.evaluate(() => { const t = document.querySelector('#ficha-med textarea[data-t="nota"]'); return t ? t.value : null; });
+    ok('D2. Remover que falha: a anotação volta uma vez só, sem linha duplicada', linhas === 1 && texto === 'anotação para remover', linhas + ' / ' + texto);
+    ok('D2. sem erro de JavaScript (remover que falha)', erros.length === 0, erros.join(' | '));
+  });
+
+  // D2.4: com recusa do servidor, a faixa diz que não aceitou e não diz "Tudo salvo"
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Recusa Faixa', 'quatro');
+    await page.evaluate(() => { KlNet.recusadasDesde = function () { return 1; }; __medRele(); });
+    const faixa = (await page.textContent('#med-faixa')).trim();
+    ok('D2. com recusa do servidor, a faixa diz que não aceitou e não diz "Tudo salvo"', faixa.indexOf('O servidor não aceitou 1 alteração desta medição.') === 0 && faixa.indexOf('Tudo salvo') < 0, faixa);
+    ok('D2. sem erro de JavaScript (recusa)', erros.length === 0, erros.join(' | '));
+  });
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-medicao-'));
   const pagina = preparaPagina(tmp);
@@ -1115,6 +1200,7 @@ async function casosCorrecoes(browser, pagina) {
     await casosExtras(demo, pagina, tmp);
     await casosFotosDemo(demo, pagina);
     await casosCorrecoes(demo, pagina);
+    await casosD2(demo, pagina);
     await capturas(demo, pagina);
   } catch (e) {
     falhas++;
