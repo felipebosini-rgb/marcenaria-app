@@ -388,10 +388,10 @@ async function nuvemCasos() {
   await A.fill('#' + campo('A'), '3520');
   await B.fill('#' + campo('C'), '2000');
   await A.press('#' + campo('A'), 'Enter');
-  await espera(() => B.evaluate(() => document.getElementById('med-i_parede_a-comp').value === '3520'), 8000);
+  const viu7 = await espera(() => B.evaluate(() => document.getElementById('med-i_parede_a-comp').value === '3520'), 8000);
   const focoB = await B.evaluate(() => document.activeElement && document.activeElement.id);
   const valB = await B.inputValue('#' + campo('C'));
-  reg('7. B mantém o foco e o texto na parede C enquanto A grava a A', focoB === campo('C') && valB === '2000', focoB + ' / ' + valB);
+  reg('7. B mantém o foco e o texto na parede C enquanto A grava a A (B viu a gravação de A)', focoB === campo('C') && valB === '2000' && viu7, focoB + ' / ' + valB + ' / viu=' + viu7);
   await B.press('#' + campo('C'), 'Enter');
   const d7 = id7 ? await doc(id7, (d) => d.i_parede_a && d.i_parede_c && d.i_parede_a.comp === 3520 && d.i_parede_c.comp === 2000) : null;
   reg('7. os dois valores estão no servidor', !!d7, JSON.stringify(d7));
@@ -404,9 +404,12 @@ async function nuvemCasos() {
   await A.click('#' + campo('B'));
   await B.fill('#' + campo('B'), '2700'); await B.press('#' + campo('B'), 'Enter');
   await doc(id8, (d) => d.i_parede_b && d.i_parede_b.comp === 2700);
+  // sentinela na tela de A: a parede D (que A não toca) mostra 1111 quando A já recebeu a gravação de B
+  await B.fill('#' + campo('D'), '1111'); await B.press('#' + campo('D'), 'Enter');
+  const sent8 = await espera(() => A.evaluate(() => document.getElementById('med-i_parede_d-comp').value === '1111'), 8000);
   await A.fill('#' + campo('B'), '2650'); await A.press('#' + campo('B'), 'Enter');
   const d8 = id8 ? await doc(id8, (d) => d.i_parede_b && d.i_parede_b.comp === 2650 && Array.isArray(d.i_parede_b.antes) && d.i_parede_b.antes.some((l) => l.valor === 2700)) : null;
-  reg('8. no servidor, antes guarda o valor 2700 que B gravou', !!d8, JSON.stringify(d8 && d8.i_parede_b));
+  reg('8. no servidor, antes guarda o valor 2700 que B gravou (A viu a sentinela da parede D)', !!d8 && sent8, JSON.stringify(d8 && d8.i_parede_b) + ' sentinela=' + sent8);
   await fechaFicha(A); await fechaFicha(B);
 
   // caso 9: página escondida com texto não salvo grava
@@ -447,9 +450,12 @@ async function nuvemCasos() {
   await abreComodo(B, 'Antes Quatorze');
   await B.fill('#' + campo('D'), '2000'); await B.press('#' + campo('D'), 'Enter');
   await doc(id14, (d) => d.i_parede_d && d.i_parede_d.comp === 2000);
+  // sentinela na tela de A: a parede C (que A não toca) mostra 1111 quando A já recebeu a gravação de B
+  await B.fill('#' + campo('C'), '1111'); await B.press('#' + campo('C'), 'Enter');
+  const sent14 = await espera(() => A.evaluate(() => document.getElementById('med-i_parede_c-comp').value === '1111'), 8000);
   await A.fill('#' + campo('D'), '2100'); await A.press('#' + campo('D'), 'Enter');
   const d14 = id14 ? await doc(id14, (d) => d.i_parede_d && d.i_parede_d.comp === 2100 && Array.isArray(d.i_parede_d.antes) && d.i_parede_d.antes.some((l) => l.valor === 2000)) : null;
-  reg('14. parede nunca medida: antes guarda o 2000 de B', !!d14, JSON.stringify(d14 && d14.i_parede_d));
+  reg('14. parede nunca medida: antes guarda o 2000 de B (A viu a sentinela da parede C)', !!d14 && sent14, JSON.stringify(d14 && d14.i_parede_d) + ' sentinela=' + sent14);
   await fechaFicha(A); await fechaFicha(B);
 
   // caso 15: A entra e sai do campo sem digitar; B muda o valor no meio: nada sai de A e A passa a mostrar o valor de B
@@ -517,6 +523,21 @@ async function nuvemCasos() {
   reg('6. religa: cada medida chega uma vez', ops6('"comp":1717') === 1 && ops6('"comp":2727') === 1, ops6('"comp":1717') + ' / ' + ops6('"comp":2727') + ' || ' + medOps(ctl).filter((o) => JSON.stringify(o).indexOf('"comp":1717') >= 0 || JSON.stringify(o).indexOf('"comp":2727') >= 0).map((o) => JSON.stringify(o).slice(0, 260)).join(' || '));
   reg('6. religa: a faixa diz "Tudo salvo no servidor."', tudo6);
   await fechaFicha(A);
+
+  // correções 2, ponto 1 (teste 3): sessão vencida com texto digitado; o aviso sobrevive ao login, aparece uma vez e não volta na segunda recarga
+  await criaComodo(A, ctl, 'Sessao Perdida Nuvem');
+  await espera(() => A.evaluate(() => !window.KlNet || !KlNet.naFila || KlNet.naFila() === 0), 8000);
+  await A.fill('#' + campo('A'), '1600');
+  await ctxA.clearCookies();
+  await A.evaluate(() => { if (window.KlNet && KlNet.api) KlNet.api('GET', '/api/sessao'); });
+  await A.waitForSelector('#kl-u', { timeout: 15000 });
+  await entra(A, USUARIO, SENHA);
+  await aguardaTabs(A);
+  const avisou1 = await espera(() => A.evaluate(() => { const t = document.getElementById('toast'); return !!t && /A sessão tinha vencido/.test(t.textContent) && /1600/.test(t.textContent); }), 15000);
+  const guardado1 = await A.evaluate(() => sessionStorage.getItem('kl_med_perdido'));
+  await A.reload({ waitUntil: 'load' }); await aguardaTabs(A); await sleep(2000);
+  const avisou2 = await A.evaluate(() => { const t = document.getElementById('toast'); return !!t && /A sessão tinha vencido/.test(t.textContent); });
+  reg('correções 2 (1). depois do login o aviso aparece, sai do armazenamento da aba e não volta na segunda recarga', avisou1 && guardado1 === null && !avisou2, 'aviso=' + avisou1 + ' guardado=' + guardado1 + ' segunda=' + avisou2);
 
   // caso 11: perfil Escritório mede: B grava a parede A de um cômodo que A criou (o campo não está travado)
   const id11 = await criaComodo(A, ctl, 'Escritorio Onze');
@@ -949,12 +970,15 @@ async function casosCorrecoes(browser, pagina) {
   // achado 4: cômodo excluído por outra pessoa com campo em foco: volta à lista, sem formulário morto
   await bloco(browser, pagina, async (page, erros) => {
     await criaComodoDemo(page, 'Excluido Campo', 'quatro');
-    await page.fill('#med-i_parede_a-comp', '2222');
-    await page.evaluate(() => { const id = __estado().med.comodoId; __estado().medicoes = __estado().medicoes.map((c) => (c.id === id ? Object.assign({}, c, { excluido: true }) : c)); __medRele(); });
+    await page.fill('#med-i_parede_a-comp', '3,52');
+    // o cômodo é excluído pelo banco da demonstração (não só na cópia S): o caminho real de chegada de dados
+    await page.evaluate(() => window.KL_CAPS.use('db').then((d) => d.collection('medicoes').doc(__estado().med.comodoId).update({ excluido: true })));
+    await espera(() => page.evaluate(() => /foi excluído por outra pessoa/.test(document.getElementById('toast').textContent)), 8000);
     await sleep(400);
     const lista = await page.evaluate(() => !document.querySelector('#ficha-med .med-titulo h2') && (!!document.querySelector('#ficha-med .med-lista') || !!document.querySelector('#ficha-med .med-vazio')));
     ok('M3a-rev 4. cômodo excluído com campo em foco: volta à lista, sem formulário morto', lista);
     ok('M3a-rev 4. avisa que o cômodo foi excluído por outra pessoa', await page.evaluate(() => /foi excluído por outra pessoa/.test(document.getElementById('toast').textContent)));
+    ok('M3a-rev 4. o aviso cita o "3,52" que não foi gravado (texto inválido)', await page.evaluate(() => /Parede A: "3,52" não foi gravado\./.test(document.getElementById('toast').textContent)));
     ok('M3a-rev 4. sem erro de JavaScript (cômodo excluído)', erros.length === 0, erros.join(' | '));
   });
 
@@ -1017,13 +1041,63 @@ async function casosCorrecoes(browser, pagina) {
     ok('M3a-rev 12. sem erro de JavaScript (ação armada)', erros.length === 0, erros.join(' | '));
   });
 
+  // correções 2, ponto 2: o aviso de "Está certo" é o mesmo nó depois do redesenho, e o toque real nele funciona com B em foco
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Aviso Estavel', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '352'); await page.press('#med-i_parede_a-comp', 'Enter');
+    await espera(() => page.evaluate(() => !!document.querySelector('#ficha-med .med-aviso')), 5000);
+    await page.evaluate(() => { window.__avisoA = document.querySelector('#ficha-med .med-aviso'); });
+    await page.fill('#med-i_parede_b-comp', '2610');
+    await sleep(2300);
+    const mesmo = await page.evaluate(() => document.querySelector('#ficha-med .med-aviso') === window.__avisoA);
+    ok('correções 2 (2). o aviso de "Está certo" é o mesmo nó depois do redesenho com B em foco', mesmo);
+    await page.click('#ficha-med .med-aviso [data-action="med-certo"]');
+    const sumiu2 = await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med .med-aviso').length === 0), 4000);
+    const gravouB = await espera(() => page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); return !!c && !!c.i_parede_b && c.i_parede_b.comp === 2610; }), 6000);
+    ok('correções 2 (2). toque real em "Está certo" com B em foco: aviso some e B gravou', sumiu2 && gravouB, sumiu2 + ' / ' + gravouB);
+    ok('correções 2 (2). sem erro de JavaScript ("Está certo" com redesenho)', erros.length === 0, erros.join(' | '));
+  });
+
+  // correções 2, ponto 5: cômodo excluído cita o rascunho que não está em foco
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Rascunho Fora', 'quatro');
+    await page.fill('#med-i_parede_b-comp', '3,52'); await page.click('#ficha-med .med-titulo h2');
+    await sleep(300);
+    await page.evaluate(() => window.KL_CAPS.use('db').then((d) => d.collection('medicoes').doc(__estado().med.comodoId).update({ excluido: true })));
+    const citou = await espera(() => page.evaluate(() => /Parede B: "3,52" não foi gravado\./.test(document.getElementById('toast').textContent)), 8000);
+    ok('correções 2 (5). cômodo excluído cita o rascunho da parede B, que não está em foco', citou);
+    ok('correções 2 (5). sem erro de JavaScript (rascunho fora de foco)', erros.length === 0, erros.join(' | '));
+  });
+
+  // correções 2, ponto 11 (caso 5): "outra forma", parede com junto ao piso, Remover e medir de novo
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Outra Cinco', 'outra');
+    await page.click('[data-action="med-parede-mais"]');
+    await page.fill('#med-i_parede_a-comp', '2000'); await page.press('#med-i_parede_a-comp', 'Enter');
+    await page.click('#ficha-med [data-chave="i_parede_a"]');
+    await page.fill('#med-i_parede_a-compBaixo', '1800'); await page.press('#med-i_parede_a-compBaixo', 'Enter');
+    await sleep(300);
+    const remove = '[data-action="med-remover"][data-rot="A"]';
+    await page.click(remove); await page.click(remove);
+    await sleep(400);
+    await page.click('[data-action="med-parede-mais"]');
+    await page.fill('#med-i_parede_a-comp', '2000'); await page.press('#med-i_parede_a-comp', 'Enter');
+    await sleep(400);
+    const baixoTela = await page.evaluate(() => { const i = document.getElementById('med-i_parede_a-compBaixo'); return i ? i.value : 'sem campo'; });
+    ok('correções 2 (11, caso 5). "junto ao piso" de 1800 não volta na tela com "Mais medidas" aberto', baixoTela === '', baixoTela);
+    const baixoCopia = await page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); return c.i_parede_a.compBaixo === undefined ? 'undefined' : c.i_parede_a.compBaixo; });
+    ok('correções 2 (11, caso 5). na cópia, compBaixo não tem o 1800 velho', baixoCopia === null || baixoCopia === 'undefined', baixoCopia);
+    ok('correções 2 (11, caso 5). sem erro de JavaScript (Remover e medir de novo)', erros.length === 0, erros.join(' | '));
+  });
+
+  // correções 2, ponto 2: o aviso de "Está certo" sobrevive ao redesenho; ver o bloco acima
   // achado 13: "Está certo" de 352 não vale para 300 que chegou depois
   await bloco(browser, pagina, async (page, erros) => {
     await criaComodoDemo(page, 'Certo Valor', 'quatro');
     await page.fill('#med-i_parede_a-comp', '352'); await page.press('#med-i_parede_a-comp', 'Enter');
     await espera(() => page.evaluate(() => !!document.querySelector('#ficha-med .med-aviso')), 5000);
-    await page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); c.i_parede_a.comp = 300; });
-    await page.click('#ficha-med [data-action="med-certo"]');
+    // mudar o valor e tocar em "Está certo" no mesmo passo: o aviso de 352 sai antes de qualquer redesenho
+    await page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); c.i_parede_a.comp = 300; document.querySelector('#ficha-med [data-action="med-certo"]').click(); });
     await page.evaluate(() => __medRele());
     const aviso300 = await espera(() => page.evaluate(() => { const a = document.querySelector('#ficha-med .med-aviso'); return !!a && a.textContent.indexOf('300 mm são 30 cm') >= 0; }), 4000);
     ok('M3a-rev 13. "Está certo" de 352 não vale para o 300 que chegou depois', aviso300);

@@ -576,7 +576,7 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .med-fotos>.med-foto-cartao{flex:0 0 160px;scroll-snap-align:start}
 .med-foto-aviso{font-size:13.5px;margin:4px 0 0}
 .med-foto-aviso:empty{display:none}
-.med-sug-sel{display:block;width:100%;min-height:44px;margin-top:8px;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:inherit}
+.med-sug-sel{display:block;width:100%;min-height:44px;margin-top:0;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:inherit}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* celular: a página não rola de lado (tabelas, agenda e cronograma rolam dentro do próprio quadro) e os campos têm
    16 px, porque o Safari do iPhone dá zoom ao tocar num campo com letra menor e a página passa a escorregar de lado */
@@ -1494,8 +1494,8 @@ async function act(a,el,e){
     case 'med-voltar':if(!medSaiBloqueado(el))medVoltaLista();break;
     case 'med-abrir':medAbreComodo(el.dataset.id);break;
     case 'med-novo':medNovo();break;
-    case 'med-mais':{var mk=el.dataset.chave;if(S.med){S.med.mais[mk]=!medMaisAberto(mk);medEstrutura(true)}break}
-    case 'med-certo':{var ck=el.dataset.chave;if(S.med&&el.dataset.v!==undefined)S.med.certo[ck]=Number(el.dataset.v);var bx=el.closest('.med-aviso');if(bx)bx.parentNode.removeChild(bx);break}
+    case 'med-mais':{var mk=el.dataset.chave;if(S.med&&!medSemCopia()){S.med.mais[mk]=!medMaisAberto(mk);medEstrutura(true)}break}
+    case 'med-certo':{var ck=el.dataset.chave;if(S.med&&el.dataset.v!==undefined)S.med.certo[ck]=Number(el.dataset.v);var bx=el.closest('.med-aviso');if(bx&&bx.parentNode)bx.parentNode.removeChild(bx);break}
     case 'med-parede-mais':medNovaParede();break;
     case 'med-altura-mais':medNovaLinha('altura');break;
     case 'med-nota-mais':medNovaLinha('nota');break;
@@ -1642,7 +1642,7 @@ async function act(a,el,e){
     case 'banco-testar':bancoTestar(el);break;
     case 'backup-salvar':backupSalvar(el,false);break;
     case 'backup-agora':backupSalvar(el,true);break;
-    case 'ac-sair':window.KlNet.sair();break;
+    case 'ac-sair':try{sessionStorage.removeItem('kl_med_perdido')}catch(e){}window.KlNet.sair();break;
     case 'ac-remover':acessoRemover(el);break;
     case 'ac-senha-redef':acessoRedefinir(el);break;
     case 'ver-senha':senhaVer(el,el.getAttribute('aria-pressed')!=='true');break;
@@ -1776,7 +1776,7 @@ document.addEventListener('input',function(e){
 document.addEventListener('keydown',function(e){
   var tag=(e.target&&e.target.tagName)||'',typing=/^(INPUT|TEXTAREA|SELECT)$/.test(tag);
   if(e.key==='Escape'){
-    if($('#modal').innerHTML)closeModal();else if(S.med){medGravaAberto();if(!medSaiBloqueado(null))medFecha()}else if(S.clienteId){S.clienteId=null;render()}
+    if($('#modal').innerHTML)closeModal();else if(S.med){if(e.repeat)return;medGravaAberto();if(!medSaiBloqueado(null))medFecha()}else if(S.clienteId){S.clienteId=null;render()}
     return;
   }
   if(typing||e.ctrlKey||e.metaKey||e.altKey||S.med||$('#modal').innerHTML)return;
@@ -6662,7 +6662,9 @@ function medFaixa(){
   if(rs.length)return 'Falta salvar: '+rs.map(function(r){return r.nome}).join(', ')+'. Corrija ou apague o valor.';
   if(S.medFotosPreparo>0)return 'Guardando fotos… Não feche a tela.';
   var t=medSituacao(),nr=medRecusas();
-  return nr?'O servidor não aceitou '+nr+(nr===1?' alteração':' alterações')+' desta medição. Toque no aviso da conexão para ver. '+t:t;
+  // com recusa, a situação só entra quando há item na fila ou falta internet: nunca "Tudo salvo" depois de "não aceitou" (ponto 8)
+  var na=window.KlNet&&KlNet.naFila?KlNet.naFila():0,on=!!(window.KlNet&&KlNet.online&&KlNet.online());
+  return nr?'O servidor não aceitou '+nr+(nr===1?' alteração':' alterações')+' desta medição. Toque no aviso da conexão para ver.'+((na||!on)?' '+t:''):t;
 }
 function medFaixaSelo(){
   var f=$('#med-faixa'),tf=medFaixa();if(f&&f.textContent!==tf)f.textContent=tf;
@@ -6802,9 +6804,9 @@ function medCampoAtualiza(el,forca){
   medSetTxt(cartao,'.med-erro','');
   if(el.dataset.tipo==='medida')medSetTxt(cartao,'.med-leitura',medLeitura(el.value));
   if(parado){
-    var old=cartao.querySelector('.med-aviso');if(old)old.parentNode.removeChild(old);
-    var av=el.dataset.aviso==='1'&&it?medAvisoTexto(k,medValorDe(it,campo)):'';
-    if(av)cartao.insertAdjacentHTML('beforeend',medAvisoHTML(k,av,medValorDe(it,campo)));
+    // só recria o aviso se mudou: o redesenho a cada 2 s não pode trocar o botão "Está certo" debaixo do toque (ponto 2)
+    var va=medValorDe(it,campo),old=cartao.querySelector('.med-aviso'),bt=old&&old.querySelector('[data-v]'),av=el.dataset.aviso==='1'&&it?medAvisoTexto(k,va):'';
+    if(!(old&&av&&bt&&bt.dataset.v===String(va))){if(old)old.parentNode.removeChild(old);if(av)cartao.insertAdjacentHTML('beforeend',medAvisoHTML(k,av,va))}
   }
 }
 function medAtualizaCampos(){
@@ -6840,6 +6842,15 @@ function medRele(){
   if(medAssinatura()!==m.sig){m.sujo=true;setTimeout(function(){medEstrutura(false)},0)}
 }
 function medRascZera(){if(S.med)S.med.rasc={}}
+// texto que não saiu por sessão vencida: fica na aba (sessionStorage) até as medições chegarem de novo (contrato M3a, ponto 3; correções 2, ponto 1)
+function medGuardaPerdido(texto){
+  try{var antes=sessionStorage.getItem('kl_med_perdido');sessionStorage.setItem('kl_med_perdido',antes?antes+' '+texto:texto)}catch(e){}
+}
+// lê e apaga o que ficou guardado; mostra uma vez, depois que a sessão voltou
+function medAvisaPerdido(){
+  var t=null;try{t=sessionStorage.getItem('kl_med_perdido');sessionStorage.removeItem('kl_med_perdido')}catch(e){}
+  if(t)toast(t+' A sessão tinha vencido. Abra a Medição e digite outra vez.',true);
+}
 // estado que vale só para uma visita ao cômodo (paredes acrescentadas, "mais medidas", avisos aceitos, rascunho)
 function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={};m.rasc={};m.sairAte=0;m.descarta=false;m.alt=null;m.nota=null;m.fotos=null;m.novas=[]}
 function medAbre(pid){
@@ -6854,12 +6865,17 @@ function medTopo(){var p=$('#ficha-med .panel');if(p)p.scrollTop=0}
 function medSemCopia(){var m=S.med;return !!m&&!!m.comodoId&&!medComodo(m.comodoId)&&!S.lida.medicoes}
 // texto digitado e ainda não gravado no campo em foco; o aviso de cômodo que sumiu o cita
 function medCitaPerdido(){
-  var a=document.activeElement;
-  if(!a||!a.dataset||!a.dataset.item||!a.closest||!a.closest('#ficha-med'))return '';
-  var t=String(a.value==null?'':a.value).trim(),ini=a.dataset.ini===undefined?'':String(a.dataset.ini).trim();
-  if(t===ini)return '';
-  return ' '+(a.dataset.nome||'Medida')+': "'+t+'" não foi gravado.';
+  var m=S.med,out=[],vistos={},a=document.activeElement;
+  // rascunhos (texto que não saiu), inclusive os que não estão em foco (ponto 5)
+  if(m&&m.rasc)Object.keys(m.rasc).forEach(function(k){vistos[k]=1;out.push(medFraseNaoGravado(m.rasc[k].nome||'Medida',String(m.rasc[k].texto==null?'':m.rasc[k].texto).trim()))});
+  if(a&&a.dataset&&a.dataset.item&&a.closest&&a.closest('#ficha-med')&&!vistos[a.dataset.item+'.'+a.dataset.campo]){
+    var t=String(a.value==null?'':a.value).trim(),ini=a.dataset.ini===undefined?'':String(a.dataset.ini).trim();
+    if(t!==ini)out.push(medFraseNaoGravado(a.dataset.nome||'Medida',t));
+  }
+  return out.map(function(s){return ' '+s}).join('');
 }
+// frase de uma medida que não saiu; campo esvaziado tem a sua própria frase
+function medFraseNaoGravado(nome,t){return t===''?nome+': a limpeza do campo não foi gravada.':nome+': "'+t+'" não foi gravado.'}
 function medFecha(){
   if(!S.med)return;
   var m=S.med;medGravaAberto();
@@ -6896,6 +6912,8 @@ function medSaiBloqueado(el){
   var quem=el&&el.getAttribute?(el.getAttribute('data-action')||'botao'):'esc';
   if(m.sairAte&&Date.now()<m.sairAte&&m.sairQuem===quem){m.rasc={};m.sairAte=0;m.descarta=true;return false}
   m.sairAte=Date.now()+4000;m.sairQuem=quem;
+  // só um botão mostra "Sair sem salvar": os outros da ficha voltam ao rótulo (ponto 4)
+  document.querySelectorAll('#ficha-med [data-rot0]').forEach(function(x){if(x!==el){x.textContent=x.getAttribute('data-rot0');x.removeAttribute('data-rot0')}});
   if(el){
     if(el.getAttribute('data-rot0')===null)el.setAttribute('data-rot0',el.textContent);
     el.textContent='Sair sem salvar';
@@ -6995,7 +7013,7 @@ function medRemove(el){
     if(S.med!==m||m.comodoId!==cid){toast(quem+' não foi removida. Tente de novo.',true);return}
     toast(erro(e)||'Não foi possível remover. Tente de novo.');
     if(t==='parede'){m.novas=(m.novas||[]).concat([rot]);m.extra=(m.extra||[]).concat([rot])}
-    else m[lista]=(m[lista]||[]).concat([item]);
+    else{m[lista]=m[lista]||[];if(m[lista].indexOf(item)<0)m[lista].push(item)} // sem concat: a linha não pode entrar duas vezes (ponto 7)
     m.sujo=true;medEstrutura(false);
   });
 }
@@ -7026,7 +7044,7 @@ function medFotosBloco(c){
 function medFotoHTML(c,id,n){
   var it=c[id],nome='Foto '+n,leg=String(it.legenda==null?'':it.legenda).trim(),sugs=medSugestoesFoto(c);
   var mostra=S.canWrite&&(!leg||sugs.some(function(s){return s.texto===leg}));
-  var sel=mostra?'<select class="med-sug-sel" data-foto-item="'+esc(id)+'" aria-label="Sugestões de legenda da '+esc(nome)+'"><option value="">Escolher legenda…</option>'+sugs.map(function(s){return '<option value="'+esc(s.texto)+'"'+(s.parede?' data-parede="'+esc(s.parede)+'"':'')+'>'+esc(s.texto)+'</option>'}).join('')+'</select>':'';
+  var sel=mostra?'<select class="med-sug-sel" data-foto-item="'+esc(id)+'" aria-label="Sugestões de legenda da '+esc(nome)+'"><option value="">Sugestões…</option>'+sugs.map(function(s){return '<option value="'+esc(s.texto)+'"'+(s.parede?' data-parede="'+esc(s.parede)+'"':'')+'>'+esc(s.texto)+'</option>'}).join('')+'</select>':'';
   return '<div class="med-foto-cartao"><button class="med-foto-ver" type="button" data-action="med-foto-ver" data-item="'+esc(id)+'" aria-label="Ampliar '+esc(nome)+'"><img data-med-foto="'+esc(id)+'" alt="'+esc(nome)+'" loading="lazy" decoding="async" src="'+esc(blobUrl(it.foto))+'"></button>'+
     '<p class="med-foto-aviso small muted" role="status"></p>'+
     medCampo(id,'legenda','texto','Legenda',{t:'foto',max:200,nome:nome})+sel+
@@ -7107,8 +7125,10 @@ async function medFotoRemessa(cid,lista){
   }
   var nome=(medComodo(cid)||{}).nome||'Cômodo',aqui=!!S.med&&S.med.comodoId===cid,avisos=erros.slice();
   if(limite)avisos.push(medMsgLimite(limite,total-k));
-  if(sumiu)toast('O cômodo foi excluído; a foto não foi guardada.',true);
-  if(feitas)toast(tmps?(feitas===1?'Foto guardada neste aparelho. Ela sobe assim que houver internet.':feitas+' fotos guardadas neste aparelho. Elas sobem assim que houver internet.'):(feitas===1?'Foto salva.':feitas+' fotos salvas.'));
+  // um texto só: o que foi guardado e o aviso do cômodo excluído (o segundo toast apagava o primeiro, ponto 9)
+  var txtOk=feitas?(tmps?(feitas===1?'Foto guardada neste aparelho. Ela sobe assim que houver internet.':feitas+' fotos guardadas neste aparelho. Elas sobem assim que houver internet.'):(feitas===1?'Foto salva.':feitas+' fotos salvas.')):'',
+    txtSumiu=sumiu?'O cômodo foi excluído; a foto não foi guardada.':'';
+  if(txtOk||txtSumiu)toast([txtOk,txtSumiu].filter(Boolean).join(' '),sumiu?true:undefined);
   if(avisos.length){
     S.medFotoErros=S.medFotoErros||{};
     S.medFotoErros[cid]=medFotoErrosDo(cid).concat(avisos);
@@ -7280,6 +7300,7 @@ function medGravaCampo(el){
     // sessão vencida (ponto 3): o que foi digitado não sai; a pessoa é avisada e o texto fica no campo
     if(m.comodoId&&el.dataset.ini!==undefined&&el.value.trim()!==String(el.dataset.ini).trim()){
       toast((el.dataset.nome||'Medida')+': "'+el.value.trim()+'" não foi gravado. Entre de novo e digite outra vez.',true);
+      medGuardaPerdido((el.dataset.nome||'Medida')+': "'+el.value.trim()+'" não foi gravado.');
       el.dataset.ini=el.value;
     }
     return;
@@ -7307,14 +7328,14 @@ function medGravaCampo(el){
     todos.forEach(function(f){if(f!==campo)upd[f]=null});
   }
   if(t==='parede'&&el.dataset.rot&&m.extra.indexOf(el.dataset.rot)<0)m.extra.push(el.dataset.rot);
-  var ant=ini;
-  m.seq=m.seq||{};var sq=(m.seq[k]||0)+1;m.seq[k]=sq; // só o último envio de cada campo pode dar erro que vale
+  var ant=ini,sk=m.comodoId+'/'+k; // a chave leva o cômodo: a parede A de um cômodo não se confunde com a de outro
+  m.seq=m.seq||{};var sq=(m.seq[sk]||0)+1;m.seq[sk]=sq; // só o último envio de cada campo pode dar erro que vale
   el.dataset.ini=val===null?'':String(val);
   var obj={};obj[item]=upd;
   var cid=m.comodoId,pr;
   try{pr=Promise.resolve(db.collection('medicoes').doc(cid).update(obj))}catch(e){pr=Promise.reject(e)}
   pr.then(function(){if(S.med===m){medCampoAtualiza(el);medFaixaSelo()}},function(e){
-    if(m.seq[k]!==sq)return; // erro de um envio já trocado por outro: o último decide
+    if(m.seq[sk]!==sq)return; // erro de um envio já trocado por outro: o último decide
     var msg=erro(e)||'Não foi possível salvar. Tente de novo.';
     // a pessoa saiu do cômodo ou da ficha antes do erro: só avisa o que não entrou
     if(S.med!==m||m.comodoId!==cid){toast((el.dataset.nome||k)+': "'+txt.trim()+'" não foi gravado.',true);return}
@@ -7325,7 +7346,7 @@ function medGravaCampo(el){
     m.sujo=true;setTimeout(function(){medEstrutura(false)},0);medFaixaSelo();
   });
 }
-document.addEventListener('pointerdown',function(e){if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med'))medToque=true});
+document.addEventListener('pointerdown',function(e){if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med')){clearTimeout(medSoltaT);medToque=true}});
 var medSoltaT=0;
 function medSolta(){clearTimeout(medSoltaT);medSoltaT=setTimeout(function(){medToque=false;medEstrutura(false)},350)}
 document.addEventListener('pointerup',function(){if(medToque)medSolta()});
@@ -7371,7 +7392,7 @@ function sub(nome){
     S[nome]=snap.docs.map(function(d){var o=Object.assign({},d.data());o.id=d.id;return o});
     // cópia guardada no aparelho (metadata.incompleto) não é a lista do servidor: enquanto não chega, a tela não fala dela.
     // Enquanto este aparelho nunca recebeu a lista completa do servidor (primeira abertura, ou cópia antiga sem a coleção), a caixa e o selo não falam da aprovação. Sem conexão, com cópia completa, valem os dados da última vez que o aparelho conversou com o servidor.
-    S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos')avisosRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);if(nome==='medicoes'||nome==='projetos'||nome==='clientes')medRele();if(!(nome==='medicoes'&&S.med))render();
+    S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos')avisosRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);if(nome==='medicoes'&&S.lida.medicoes)medAvisaPerdido();if(nome==='medicoes'||nome==='projetos'||nome==='clientes')medRele();if(!(nome==='medicoes'&&S.med))render();
   },function(err){S.err=err&&err.code||'erro';S.lida[nome]=false;S.ready[nome]=true;render()});
 }
 function avisosServidor(){
