@@ -59,4 +59,6 @@ module.exports = [
     texto: 'Com o custo previsto fechado, o projeto ganha a lista do que comprar, por fornecedor ou por tipo. Você copia, imprime ou manda no WhatsApp. Os preços só aparecem se você marcar Mostrar preços.' },
   { id: 21, data: '2026-12-24', para: 'escritorio', titulo: 'Aviso ao aprovar sem custo previsto fechado',
     texto: 'Ao aprovar um orçamento ou iniciar a produção, a tela avisa se o custo previsto não foi fechado ou ficou velho, porque sem ele não há lista de compras. Você pode continuar mesmo assim.' },
+  { id: 22, data: '2026-12-24', para: 'escritorio', titulo: 'Aprovação do cliente guardada no projeto',
+    texto: 'Em Arquivos do projeto você pede a aprovação do cliente: escolhe as imagens e a versão do desenho. Depois registra o que ele respondeu e vê tudo no histórico. O sistema ainda não envia ao cliente: mande os arquivos você mesmo. Resposta errada? Um administrador anula.' },
 ];
