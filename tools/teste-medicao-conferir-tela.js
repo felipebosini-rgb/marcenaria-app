@@ -31,6 +31,10 @@ const DIAGONAIS = { i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4410 }
 const ITENS_SEM_DIAG = (extra) => Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 } }, extra || {});
 const ITENS_COZINHA = (extra) => Object.assign({}, ITENS_SEM_DIAG(), DIAGONAIS, extra || {});
 const abreConferir = async (p) => { await p.click('#med-conferir [data-action="med-conferir"]', { timeout: 15000 }); await p.waitForSelector('#modal #med-conf-form, #modal h2', { timeout: 15000 }); };
+// abre a janela de conferir; se a sessão ainda não disse quem entrou, a tela avisa e não abre: toca de novo (rodada G, item 1)
+const abreConferirJa = async (p) => { for (let i = 0; i < 10; i++) { await p.click('#med-conferir [data-action="med-conferir"]', { timeout: 15000 }); if (await A.espera(async () => p.evaluate(() => !!document.querySelector('#modal #med-conf-form textarea[data-conta]')), 3000)) return true; await A.sleep(1500); } return false; };
+// espera as abas (como aguardaTabs), sem falhar se a sessão ainda não chegou
+const tabsProntas = (p) => A.espera(async () => p.evaluate(() => !document.getElementById('splash') && document.querySelectorAll('button.tab[role="tab"]').length > 0), 20000);
 const textosDaJanela = (p) => p.evaluate(() => Array.from(document.querySelectorAll('#med-conf-form textarea[data-conta]')).map((t) => t.dataset.conta));
 const textoDaSecao = (p) => p.evaluate(() => (document.getElementById('med-conferir') || {}).textContent || '');
 // a conferência pela rota (sem a janela), com a versão de agora: para pôr a ficha conferida antes de outro passo
@@ -1233,6 +1237,62 @@ async function conferePorRota(cid, ressalvas) {
       const valor = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return t ? t.value : null; });
       const semMsg = (await formTexto(p)).indexOf('O texto escrito antes voltou.') < 0;
       A.ok('V26 entrou o Beto: a caixa abre vazia e sem "O texto escrito antes voltou."', valor === '' && semMsg, JSON.stringify({ valor, semMsg }));
+    });
+    await A.bloco('V27 sessão vencida e volta com /api/sessao segurado: conferir dá o aviso e não abre; soltar e tocar de novo traz a ressalva', async () => {
+      // como o V22: conflito com ressalva escrita; a sessão vence; entra de novo, mas a resposta de /api/sessao fica segurada até soltar
+      const cid = await A.semeiaComodo('Cozinha V27', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_c: { t: 'parede', rot: 'C', comp: 3250 } }));
+      await A.escreveSemVer(cid, 'i_parede_c', { comp: 3520 }, A.M.cookieBeto);
+      const ap = await A.aparelho(A.USUARIO), p = ap.page;
+      await A.abreComodo(p, 'Cozinha V27');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      await p.fill('#med-conf-form textarea[data-conta]', 'Ressalva teste V27');
+      await ap.ctx.clearCookies();
+      await p.evaluate(() => { if (window.KlNet && KlNet.api) KlNet.api('GET', '/api/sessao'); });
+      await A.sleep(4000);
+      let soltar;
+      const segurado = new Promise((r) => { soltar = r; });
+      A.M.ctl.antes = { re: /\/api\/sessao/, fn: () => segurado };
+      await Promise.all([p.waitForEvent('load', { timeout: 30000 }), A.entra(p, A.USUARIO, A.SENHA)]);
+      await tabsProntas(p);
+      await A.abreComodo(p, 'Cozinha V27');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await p.click('#med-conferir [data-action="med-conferir"]', { timeout: 15000 });
+      const aviso = await A.espera(async () => (await p.evaluate(() => { const t = document.getElementById('toast'); return t ? t.textContent : ''; })).indexOf('Ainda estou confirmando quem entrou') >= 0, 10000);
+      const naoAbriu = await p.evaluate(() => !document.querySelector('#modal #med-conf-form'));
+      soltar();
+      A.M.ctl.antes = null;
+      await A.sleep(3000);
+      const abriu = await abreConferirJa(p);
+      const valor = await p.evaluate(() => { const t = document.querySelector('#modal #med-conf-form textarea[data-conta]'); return t ? t.value : null; });
+      const voltou = (await formTexto(p)).indexOf('O texto escrito antes voltou.') >= 0;
+      A.ok('V27 com /api/sessao segurado: conferir dá o aviso e não abre; soltar e tocar de novo traz a ressalva', aviso && naoAbriu && abriu && valor === 'Ressalva teste V27' && voltou, JSON.stringify({ aviso, naoAbriu, abriu, valor, voltou }));
+    });
+    await A.bloco('V28 Beto entra na aba da Ana, abre a mesma janela e cancela: a chave kl_med_ress continua com o usuário da Ana', async () => {
+      const cid = await A.semeiaComodo('Cozinha V28', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_c: { t: 'parede', rot: 'C', comp: 3250 } }));
+      await A.escreveSemVer(cid, 'i_parede_c', { comp: 3520 }, A.M.cookieBeto);
+      const ap = await A.aparelho(A.USUARIO), p = ap.page;
+      await A.abreComodo(p, 'Cozinha V28');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await abreConferir(p);
+      await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+      await p.fill('#med-conf-form textarea[data-conta]', 'Ressalva teste V28');
+      await ap.ctx.clearCookies();
+      await p.evaluate(() => { if (window.KlNet && KlNet.api) KlNet.api('GET', '/api/sessao'); });
+      await A.sleep(4000);
+      await Promise.all([p.waitForEvent('load', { timeout: 30000 }), A.entra(p, A.BETO, A.SENHA)]);
+      await A.aguardaTabs(p);
+      await A.abreComodo(p, 'Cozinha V28');
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      const abriu = await abreConferirJa(p);
+      await p.click('#modal button[data-action="close-modal"]');
+      await A.sleep(1000);
+      const guardada = await p.evaluate(() => sessionStorage.getItem('kl_med_ress'));
+      let r = null;
+      try { r = JSON.parse(guardada); } catch (e) { r = null; }
+      const comTexto = !!r && typeof r.textos === 'object' && Object.keys(r.textos).some((k) => r.textos[k] === 'Ressalva teste V28');
+      A.ok('V28 Beto cancela a janela da Ana: kl_med_ress continua, com o usuário da Ana e a ressalva', abriu && !!r && r.usuario === A.USUARIO && r.cid === cid && comTexto, JSON.stringify({ abriu, usuario: r && r.usuario, cid: r && r.cid, comTexto }));
     });
     await A.bloco('V23 toque duplo em Vi a mudança: nenhum pedido de conferir e a ficha segue não conferida', async () => {
       const cid = await A.semeiaComodo('Cozinha V23', A.projetoDaVez(), {}, ITENS_COZINHA({ i_parede_a: { t: 'parede', rot: 'A', comp: 3520 } }));

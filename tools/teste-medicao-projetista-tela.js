@@ -884,6 +884,38 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       A.ok('P19 ressalva de paredes por acabar sai como "Ressalva (Paredes por acabar): ..."', c.s === 200 && com, JSON.stringify({ conferir: c.s, com }));
     });
 
+    // P20 (rodada G, item 3): em 390x844, a janela rolada até o fim deixa o botão de fechar livre; o botão de conexão, por cima, não o cobre
+    const abreConferirP20 = async (page) => { for (let i = 0; i < 10; i++) { await page.click('#med-conferir [data-action="med-conferir"]', { timeout: 15000 }); if (await A.espera(async () => page.evaluate(() => !!document.querySelector('#modal #med-conf-form textarea[data-conta]')), 3000)) return true; await A.sleep(1500); } return false; };
+    const fimDaJanela = (page, seletor) => page.evaluate((s) => {
+      const m = document.querySelector('#modal .modal');
+      if (!m) return { janela: false };
+      m.scrollTop = m.scrollHeight;
+      const b = document.querySelector('#modal ' + s);
+      if (!b) return { janela: true, botao: false };
+      const r = b.getBoundingClientRect();
+      // o centro e os quatro cantos (8 px para dentro): o botão de conexão cobre um canto, não o centro
+      const pontos = [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 8, r.top + 8], [r.right - 8, r.top + 8], [r.left + 8, r.bottom - 8], [r.right - 8, r.bottom - 8]];
+      const els = pontos.map((q) => document.elementFromPoint(q[0], q[1]));
+      const outro = els.filter((e) => e !== b)[0];
+      return { janela: true, botao: true, rola: m.scrollHeight > m.clientHeight, ao: !outro, cobre: outro ? String(outro.id || outro.className || outro.tagName) : null };
+    }, seletor);
+    await A.bloco('P20 390x844: ficha inteira e janela de conferir, rolada até o fim: o centro do botão de fechar é o próprio botão', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha P20', pid, {}, A.itensTodos());
+      const ana = await A.aparelho(A.USUARIO, { largura: 390 });
+      await abreVista(ana.page, pid);
+      const ficha = await fimDaJanela(ana.page, '[data-action="close-modal"]');
+      const cid = await A.semeiaComodo('Cozinha P20b', pid, { acabamento: { paredes: 'falta' } }, quatroParedes);
+      for (const id of ['i_parede_a', 'i_parede_b', 'i_parede_c', 'i_parede_d']) await A.escreveSemVer(cid, id, { comp: 3520 }, A.M.cookieBeto);
+      const ana2 = await A.aparelho(A.USUARIO, { largura: 390 });
+      await A.abreComodo(ana2.page, 'Cozinha P20b');
+      const abriu = await abreConferirP20(ana2.page);
+      const janela = await fimDaJanela(ana2.page, '[data-action="close-modal"]');
+      // o último botão da linha (Conferir com ressalva) é o que o botão de conexão cobre sem o recuo de 64 px
+      const ultimo = await fimDaJanela(ana2.page, 'button[type="submit"]');
+      A.ok('P20 390x844: ficha e janela de conferir rolam até o fim; o centro do Fechar e do Cancelar, e o último botão da conferência, são eles mesmos', ficha.janela && ficha.botao && ficha.rola && ficha.ao && abriu && janela.botao && janela.rola && janela.ao && ultimo.botao && ultimo.rola && ultimo.ao, JSON.stringify({ ficha, abriu, janela, ultimo }));
+    });
+
     // P13 (os textos da conferência na ficha do cômodo) fica com o teste-medicao-contas-tela, rodado no aceite da E4b
   } catch (e) {
     A.falhaExecucao(e.message);

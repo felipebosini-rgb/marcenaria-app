@@ -236,6 +236,7 @@ ol.visitas li{margin-bottom:2px}
 .modal-wrap{position:fixed;inset:0;z-index:30;background:var(--scrim);display:flex;align-items:center;justify-content:center;
   padding-top:max(16px,env(safe-area-inset-top,0px));padding-bottom:max(16px,env(safe-area-inset-bottom,0px));
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+@media(max-width:700px){.modal-wrap{padding-bottom:64px}}
 .modal{width:min(580px,100%);max-height:100%;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px}
 .modal h2{font-size:24px;margin-bottom:4px;font-weight:500}
 .modal .lead{margin:0 0 12px;color:var(--ink-2);font-size:14px;overflow-wrap:anywhere}
@@ -8166,7 +8167,7 @@ function medApagaRess(cid,tipo){
   try{
     if(cid!==undefined){
       var r=null;try{r=JSON.parse(sessionStorage.getItem('kl_med_ress')||'null')}catch(e){r=null}
-      if(r&&typeof r==='object'&&(r.cid!==cid||r.tipo!==tipo))return;
+      if(r&&typeof r==='object'&&(r.cid!==cid||r.tipo!==tipo||(r.usuario||'')!==(S.usuario||'')))return;
     }
     sessionStorage.removeItem('kl_med_ress');
   }catch(e){}
@@ -8316,12 +8317,15 @@ function medAbreConferir(){
   if(!c||!S.canWrite)return;
   var motivo=medNaoPode(c);
   if(motivo){toast(motivo);return}
+  // sem usuário conhecido na nuvem, a ressalva guardada não pode ser lida nem apagada: espera a sessão (rodada G, item 1)
+  if(window.KL_NUVEM&&!S.usuario){permsCarregar();toast('Ainda estou confirmando quem entrou. Toque de novo em instantes.');return}
   // a ficha mudou sem a pessoa ver: redesenha e não abre; ela olha de novo e toca de novo (correção A4)
   if(m.sujo||medAssinatura()!==m.sig||Date.now()-(m.trocou||0)<2000){m.trocou=0;medEstrutura(true);toast('A ficha mudou. Olhe de novo antes de conferir.');return}
   var exig=medExigidos(c),volta=medRessGuardada(c.id,'conferir');
-  // a mensagem sobre o texto antigo só sai se alguma conta desta janela tem texto guardado
-  var voltou=!!volta&&exig.some(function(x){return typeof volta[x.conta]==='string'&&volta[x.conta].trim()!==''});
-  S.medConf={cid:c.id,v:c.v,visto:JSON.parse(JSON.stringify(c)),mudancas:[],vNovo:null,aguarda:false,liberaEm:0,chave:KlNet.novaChave(),textos:volta||{},msg:voltou?'O texto escrito antes voltou. Confira antes de enviar.':'',exigidos:exig,tipo:'conferir',sig:medSigConf(c),falta:!!medFaltas(c),tentou:false,resposta:false,enviando:false};
+  // o texto antigo entra só nas contas desta janela que têm texto guardado; sem nenhuma, a mensagem não sai (rodada G, item 2)
+  var textos={};exig.forEach(function(x){if(volta&&typeof volta[x.conta]==='string'&&volta[x.conta].trim()!=='')textos[x.conta]=volta[x.conta]});
+  var voltou=Object.keys(textos).length>0;
+  S.medConf={cid:c.id,v:c.v,visto:JSON.parse(JSON.stringify(c)),mudancas:[],vNovo:null,aguarda:false,liberaEm:0,chave:KlNet.novaChave(),textos:textos,msg:voltou?'O texto escrito antes voltou. Confira antes de enviar.':'',exigidos:exig,tipo:'conferir',sig:medSigConf(c),falta:!!medFaltas(c),tentou:false,resposta:false,enviando:false};
   openModal(medConfModalHTML());
 }
 // abre a janela "Desfazer a conferência": o motivo vai para o histórico (contrato M5, E2b, ponto 9)
@@ -8330,6 +8334,8 @@ function medAbreDesfazer(){
   if(!c||!S.canWrite)return;
   var motivo=medNaoPode(c);
   if(motivo){toast(motivo);return}
+  // sem usuário conhecido na nuvem, espera a sessão (rodada G, item 1)
+  if(window.KL_NUVEM&&!S.usuario){permsCarregar();toast('Ainda estou confirmando quem entrou. Toque de novo em instantes.');return}
   var volta=medRessGuardada(c.id,'desfazer');
   S.medConf={cid:c.id,v:c.v,chave:KlNet.novaChave(),textos:volta||{},msg:volta?'O texto escrito antes voltou. Confira antes de enviar.':'',exigidos:[],tipo:'desfazer',sig:'',falta:false,tentou:false,resposta:false,enviando:false};
   openModal(medConfModalHTML());
