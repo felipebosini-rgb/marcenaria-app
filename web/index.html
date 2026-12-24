@@ -1535,6 +1535,8 @@ async function act(a,el,e){
     case 'med-editar':medModalComodo();break;
     case 'med-excluir':medExclui(el);break;
     case 'med-restaurar':medRestaura(el);break;
+    case 'med-apagar':medApagarAbre(el);break;
+    case 'med-apagar-ok':medApagarOk();break;
     case 'med-foto-cam':medFotoAbre('med-cam');break;
     case 'med-foto-add':medFotoAbre('med-add');break;
     case 'med-foto-ver':medFotoAmplia(el.dataset.item);break;
@@ -1579,7 +1581,7 @@ async function act(a,el,e){
       break}
     case 'del':{
       if(!el.dataset.armed){
-        el.dataset.armed='1';el.dataset.t=el.textContent;el.textContent='Confirmar exclusão';var avEx=aceiteAvisoExclusao(el.dataset.kind,id);if(avEx)el.parentNode.insertAdjacentHTML('beforebegin','<p class="banner warn" data-aceite-excl>'+esc(avEx)+'</p>');
+        el.dataset.armed='1';el.dataset.t=el.textContent;el.textContent='Confirmar exclusão';var avEx=aceiteAvisoExclusao(el.dataset.kind,id);if(avEx)el.parentNode.insertAdjacentHTML('beforebegin','<p class="banner warn" data-aceite-excl>'+esc(avEx)+'</p>');var avMed=medAvisoExclusao(el.dataset.kind,id);if(avMed)el.parentNode.insertAdjacentHTML('beforebegin','<p class="banner warn" data-aceite-excl>'+esc(avMed)+'</p>');
         setTimeout(function(){if(el.isConnected){delete el.dataset.armed;el.textContent=el.dataset.t;var fx=el.closest('form');if(fx)fx.querySelectorAll('[data-aceite-excl]').forEach(function(n){n.remove()})}},4000);
         break}
       var okd=await apagar(el.dataset.kind,id);if(okd)closeModal();break}
@@ -1862,7 +1864,7 @@ function mergeCfg(d){
 S.cfg=mergeCfg(null);
 function modOn(k){return k==='gcal'||k==='fiscal'?S.cfg.mod[k]===true:S.cfg.mod[k]!==false}
 function subCfg(){
-  db.doc('config/geral').onSnapshot(function(snap){S.cfgDoc=snap.exists;S.cfg=mergeCfg(snap.exists?snap.data():null);render();if(S.med){medContasAtualiza();medConfRele()}},function(){});
+  db.doc('config/geral').onSnapshot(function(snap){S.cfgDoc=snap.exists;S.cfg=mergeCfg(snap.exists?snap.data():null);render();if(S.med){medContasSe();medConfRele()}},function(){});
 }
 function saveCfg(patch,ok){
   return save(function(){return S.cfgDoc?db.doc('config/geral').update(patch):db.doc('config/geral').set(patch)},ok);
@@ -7174,6 +7176,7 @@ function medConfRele(){
   var cf=S.medConf;if(!cf)return;
   if(cf.resposta){closeModal();return}
   var c=medComodo(cf.cid);
+  if(cf.tipo==='apagar'){if(!cf.enviando)medApagarRele(cf,c);return}
   if(!c||c.excluido){closeModal();return}
   if(cf.enviando)return;
   if(cf.tipo==='desfazer'){
@@ -7283,10 +7286,85 @@ function medExcluidosHTML(pid){
       var quem=x.excluidoPor?'Excluído por '+esc(x.excluidoPor)+(x.excluidoEm?' em '+esc(custoQuandoTxt(x.excluidoEm)):'')+'.':'Excluído neste aparelho.';
       return '<div class="med-excl-linha"><p><b>'+esc(x.nome||'Cômodo')+'</b></p><p class="small muted">'+quem+'</p>'+
         (x.chegouDepois===true?'<p class="small">Chegaram medidas depois de excluído. Confira antes de deixar de fora.</p>':'')+
-        (S.canWrite?'<button class="btn sm" type="button" data-action="med-restaurar" data-id="'+esc(x.id)+'">Restaurar</button>':'')+'</div>'
+        (S.canWrite?'<button class="btn sm" type="button" data-action="med-restaurar" data-id="'+esc(x.id)+'">Restaurar</button>':'')+(medApagarVisivel()?medApagarBotoes(x):'')+'</div>'
     }).join('')+'</details>';
 }
 // excluir: dois toques; a volta à lista vem antes de gravar, para medRele não dizer que foi outra pessoa (contrato M5, E3, ponto 2)
+// "Apagar de vez" (contrato M5, E7): o servidor decide quem pode; aqui só se mostra o botão e o motivo de estar desligado
+function medApagarVisivel(){return !!S.canWrite&&!(naNuvem()&&S.euAdmin===false)}
+function medApagarMotivo(c){
+  if(!(window.KlNet&&KlNet.online&&KlNet.online()))return 'Para apagar é preciso internet.';
+  if((window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',c.id))||!Number.isInteger(c.v))return 'Espere as medidas subirem para apagar.';
+  return '';
+}
+function medApagarBotoes(c){
+  var motivo=medApagarMotivo(c);
+  return '<button class="btn sm danger" type="button" data-action="med-apagar" data-id="'+esc(c.id)+'"'+(motivo?' disabled':'')+'>Apagar de vez</button>'+(motivo?'<p class="small muted">'+esc(motivo)+'</p>':'');
+}
+// fotos vivas do cômodo (a foto apagada não conta)
+function medFotosVivas(c){return medIdsDo(c||{},'foto').length}
+function medApagarAbre(el){
+  var id=el.dataset.id,c=id?medComodo(id):null;
+  if(!c||!c.excluido||!medApagarVisivel()){toast('Este cômodo não está mais na lista.');return}
+  var motivo=medApagarMotivo(c);
+  if(motivo){toast(motivo,true);return}
+  S.medConf={cid:c.id,v:c.v,chave:KlNet.novaChave(),textos:{},msg:'',exigidos:[],tipo:'apagar',sig:'',falta:false,tentou:false,resposta:false,enviando:false,chegouDepois:c.chegouDepois===true};
+  openModal(medConfModalHTML());
+  var fc=document.querySelector('#med-conf-form [data-action="close-modal"]');if(fc&&fc.focus)fc.focus();
+}
+// a janela: Cancelar com o foco inicial; o botão de apagar leva o nome do cômodo; o texto de fotos some quando não há nenhuma
+function medApagarHTML(cf){
+  var c=medComodo(cf.cid)||{},nome=esc(c.nome||'Cômodo'),n=medFotosVivas(c),
+    fotos=n>1?'As '+n+' fotos ficam 30 dias na lixeira. ':n===1?'A foto fica 30 dias na lixeira. ':'',
+    txt='As medidas não podem ser recuperadas. '+fotos+'A cópia do backup externo não some. Medidas ainda guardadas em outro celular serão perdidas.',
+    msg='<div id="med-conf-msg" class="med-erro" role="alert"'+(cf.msg?'':' style="display:none"')+'>'+esc(cf.msg||'')+'</div>';
+  return '<form data-form="med-apagar" data-id="'+esc(cf.cid)+'" id="med-conf-form" novalidate><h2>Apagar de vez: '+nome+'</h2><p class="lead">'+esc(txt)+'</p>'+
+    (c.chegouDepois===true?'<p class="small">Chegaram medidas depois de excluído.</p>':'')+msg+
+    '<div class="actions"><button type="button" class="btn" data-action="close-modal">Cancelar</button><span class="sp"></span><button type="button" class="btn danger" data-action="med-apagar-ok" data-id="'+esc(cf.cid)+'"'+(cf.enviando?' disabled':'')+'>Apagar '+nome+'</button></div></form>';
+}
+// o pedido: a chave é a mesma até a resposta de sucesso ou de falha sem resposta; Enter não apaga (o botão é type="button")
+async function medApagarOk(){
+  var cf=S.medConf;if(!cf||cf.tipo!=='apagar'||cf.enviando)return;
+  var f=document.getElementById('med-conf-form');
+  if(!window.KlNet||typeof KlNet.api!=='function'){toast('Recurso indisponível nesta tela.',true);return}
+  cf.msg='';cf.tentou=true;cf.enviando=true;
+  var bt=f&&f.querySelector('[data-action="med-apagar-ok"]');if(bt)bt.disabled=true;
+  var r=null;
+  try{r=await KlNet.api('POST','/api/medicao/apagar',{chave:cf.chave,id:cf.cid,v:cf.v})}catch(e){r=null}finally{cf.enviando=false}
+  return medRespostaApagar(cf,f,r);
+}
+// 200 com ok tira o cômodo da lista e fecha; 404 fecha; 409 de versão e os outros erros ficam abertos, com chave nova; rede e 200 sem ok guardam a mesma chave
+function medRespostaApagar(cf,f,r){
+  var st=r?r.status:0,j=r&&r.json,mens=j&&j.mensagem?String(j.mensagem):'',ag=function(){if(window.KlNet&&KlNet.agora)KlNet.agora()};
+  var valeu=st===200&&!!j&&j.ok===true;
+  if(r&&!(st===200&&!valeu))cf.tentou=false;
+  var tiraEFecha=function(txt){S.medicoes=(S.medicoes||[]).filter(function(x){return !x||x.id!==cf.cid});if(txt)toast(txt);ag();cf.resposta=true;closeModal();if(S.med)medEstrutura(true);return false};
+  if(valeu)return tiraEFecha('Cômodo apagado.');
+  if(st===404)return tiraEFecha('Este cômodo já foi apagado.');
+  if(st===401){toast('Sua sessão terminou. Entre de novo.',true);return false}
+  if(!r||st>=500||st===200){toast('Não consegui falar com o servidor. Tente de novo.',true);if(f&&f.isConnected)openModal(medConfModalHTML());return false}
+  cf.msg=mens||(st===409?'Este cômodo mudou enquanto você olhava. Confira antes de apagar.':'Não foi possível apagar. Tente de novo.');
+  cf.chave=KlNet.novaChave();ag();
+  if(f&&f.isConnected)openModal(medConfModalHTML());
+  return false;
+}
+// a janela de apagar acompanha a ficha: some ou volta a lista (com aviso); v ou "chegou depois" mudou refaz a janela
+function medApagarRele(cf,c){
+  if(!c){if(cf.tentou)toast('Cômodo apagado.');closeModal();return}
+  if(!c.excluido){toast('Este cômodo foi restaurado.',true);closeModal();return}
+  var ch=c.chegouDepois===true;
+  if(c.v!==cf.v||ch!==(cf.chegouDepois===true)){cf.v=c.v;cf.chegouDepois=ch;cf.msg='O cômodo mudou enquanto a janela estava aberta.';openModal(medConfModalHTML())}
+}
+// aviso ao excluir projeto ou cliente com medição: conta as fotos vivas, dos cômodos excluídos também (contrato M5, E7, ponto 3)
+function medAvisoExclusao(kind,id){
+  var pids=kind==='projeto'?[id]:kind==='cliente'?S.projetos.filter(function(p){return p.clienteId===id}).map(function(p){return p.id}):[];
+  var cs=(S.medicoes||[]).filter(function(c){return !!c&&typeof c==='object'&&pids.indexOf(c.projetoId)>=0});
+  if(!cs.length)return '';
+  var n=cs.reduce(function(s,c){return s+medFotosVivas(c)},0),
+    quem=kind==='cliente'?'Os projetos deste cliente têm medição':'Este projeto tem medição',
+    fotos=n>1?' com '+n+' fotos':n===1?' com 1 foto':'';
+  return quem+fotos+'. Excluir apaga tudo.';
+}
 function medExclui(el){
   var m=S.med,f=el.closest('form'),id=f?f.dataset.id:'',c=id?medComodo(id):null;
   if(!m||!S.canWrite)return;
@@ -7809,6 +7887,7 @@ function medGuardaTextos(){
 function medConfModalHTML(){
   var cf=S.medConf,c=medComodo(cf.cid),nome=c?c.nome:'Cômodo',fal=c?medFaltas(c):'';
   var msg='<div id="med-conf-msg" class="med-erro" role="alert"'+(cf.msg?'':' style="display:none"')+'>'+esc(cf.msg||'')+'</div>';
+  if(cf.tipo==='apagar')return medApagarHTML(cf);
   if(cf.tipo==='desfazer')return '<form data-form="med-desfazer" data-id="'+esc(cf.cid)+'" id="med-conf-form" novalidate><h2>Desfazer a conferência: '+esc(nome)+'</h2><p class="lead">A medição volta para não conferida. O motivo fica no histórico.</p>'+msg+'<label class="med-ressalva"><span>Por que desfazer?</span><textarea name="motivo" maxlength="200" rows="3">'+esc(cf.textos.motivo||'')+'</textarea></label><div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">Desfazer a conferência</button></div></form>';
   if(fal)return '<h2>Marcar como conferida: '+esc(nome)+'</h2><p class="lead">'+esc(fal)+'</p><div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div>';
   var h='<form data-form="med-conferir" data-id="'+esc(cf.cid)+'" id="med-conf-form" novalidate><h2>Marcar como conferida: '+esc(nome)+'</h2><p class="lead">Confira no local, com as paredes acabadas. O seu nome fica registrado.</p>'+msg+'<div id="med-conf-contas">';
@@ -7888,9 +7967,9 @@ async function subMedConferir(f){
 }
 // a resposta de /api/medicao/conferir (contrato M5, E2a, ponto 7): 200 fecha; o resto fica aberto; rede ou 500 guardam a mesma chave
 function medRespostaConferir(cf,f,r){
-  if(r)cf.tentou=false;
+  if(r&&!(r.status===200&&!(r.json&&r.json.ok===true)))cf.tentou=false;
   var st=r?r.status:0,j=r&&r.json,mens=j&&j.mensagem?String(j.mensagem):'',ag=function(){if(window.KlNet&&KlNet.agora)KlNet.agora()};
-  if(!r||st>=500){toast('Não consegui falar com o servidor. Tente de novo.',true);return false}
+  if(!r||st>=500||(st===200&&(!j||j.ok!==true))){toast('Não consegui falar com o servidor. Tente de novo.',true);return false}
   if(st===401){toast('Sua sessão terminou. Entre de novo.',true);return false}
   if(st===403){toast(mens||'Sem permissão.',true);return false}
   if(st===200&&j&&j.medicao){
@@ -8199,7 +8278,7 @@ function medJanela(c){
     (pend?'<p class="small" role="note">Há uma medida de parede ou diagonal por salvar. Corrija ou apague antes de trocar.</p>':'')+
     (tem?'<p class="small muted">As medidas já digitadas ficam guardadas.</p>':'')+
     (ed?'<p class="small muted">As medidas e as fotos ficam guardadas. Dá para restaurar na lista de cômodos.</p>':'')+
-    '<div class="actions"><span class="sp"></span>'+(ed?'<button type="button" class="btn" data-action="med-excluir">Excluir cômodo</button>':'')+'<button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(ed?'Salvar':'Criar cômodo')+'</button></div></form>');
+    '<div class="actions">'+(ed?'<button type="button" class="btn danger" data-action="med-excluir">Excluir cômodo</button>':'')+'<span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(ed?'Salvar':'Criar cômodo')+'</button></div></form>');
 }
 function medMostraErros(f,erros){
   f.querySelectorAll('.med-erro').forEach(function(e){e.parentNode.removeChild(e)});

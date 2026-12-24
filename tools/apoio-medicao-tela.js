@@ -445,8 +445,29 @@ async function fumacaGanchos() {
   rep.closeAllConnections(); fundo.closeAllConnections(); rep.close(); fundo.close();
 }
 
+// (C2, E7) lê o estado da tela no IndexedDB: a fila, para saber se a gravação já foi guardada no aparelho
+async function kvLer(page) {
+  const s = await page.evaluate(() => new Promise((res) => {
+    let semBanco = false;
+    const r = indexedDB.open('klistocch');
+    r.onupgradeneeded = function () { semBanco = true; r.transaction.abort(); };
+    r.onerror = function () { res(semBanco ? JSON.stringify({ estado: null, tela: null }) : 'ERRO'); };
+    r.onsuccess = function () {
+      const db = r.result;
+      if (!db.objectStoreNames.contains('kv')) { db.close(); res(JSON.stringify({ estado: null, tela: null })); return; }
+      const tx = db.transaction('kv', 'readonly');
+      const st = tx.objectStore('kv');
+      const a = st.get('estado'), b = st.get('tela');
+      tx.oncomplete = function () { db.close(); res(JSON.stringify({ estado: a.result === undefined ? null : a.result, tela: b.result === undefined ? null : b.result })); };
+      tx.onerror = function () { db.close(); res('ERRO'); };
+    };
+  }));
+  if (s === 'ERRO') throw new Error('não consegui ler kv/estado e kv/tela no navegador');
+  return JSON.parse(s);
+}
+
 module.exports = {
-  pedido, repassador, medOps, opsDoItem, lerDoc, esperaDoc, doc, espera, sleep, entra, aguardaTabs, aparelho,
+  kvLer, pedido, repassador, medOps, opsDoItem, lerDoc, esperaDoc, doc, espera, sleep, entra, aguardaTabs, aparelho,
   abreFichaNuvem, fechaFicha, fechaToastFixo, criaComodo, abreComodo, revDe, esperaRevNova, sel, digita,
   novoObstaculo, novoVao, novoPonto, abreMais, remove, focado, esperaCampo, tituloDe, esperaNasceu, textoDe,
   esperaValor, chaveOp, semeiaComodo, itensTodos, layout, capturaFicha, limpaT, bloco, sobeNuvem, COZINHA,
