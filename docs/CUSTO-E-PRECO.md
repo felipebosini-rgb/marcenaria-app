@@ -138,6 +138,18 @@ Só o servidor grava o custo previsto. A tela só chama a rota `/api/custo/fecha
 ### Desfazer
 - Ao reverter esta entrega, manter a regra de `custosPrevistos` em `servidor/vista.js` e o módulo `servidor/custo-previsto.js`, porque coleção sem regra é entregue inteira a todos os perfis, com os preços.
 
+## Aviso ao aprovar o orçamento
+
+Quando alguém tira o projeto de "orçamento", a tela avisa o que falta no custo antes de começar a produção. Não bloqueia: quem quiser segue mesmo assim.
+
+- Quem vê: só quem tem `proj.custo` e pode gravar. Sem essa permissão, a caixa não aparece e a aprovação segue como antes.
+- Os avisos: sem custo lançado, sem custo previsto fechado (com custo lançado) ou custo mudado depois do último previsto. Com previsto igual ao custo salvo, nada aparece.
+- Os dois caminhos: a janela "Orçamento aprovado" (botão Iniciar produção) mostra a caixa entre os campos e os botões. Na edição do projeto, ao escolher outra etapa que não seja Orçamento, a caixa aparece; voltar para Orçamento a esconde.
+- Projeto novo ou já fora de orçamento não recebe o aviso.
+- O botão "Abrir o Custo" pede confirmação se houver alteração não salva na janela; recusar mantém tudo como está.
+- "Voltar etapa" não avisa: voltar de instalação não é aprovação.
+- Teste: `tools/teste-aviso-producao-tela.js` (navegador, precisa de Playwright). Sem ele, escreve NÃO EXECUTADO e sai com 0, então leia a saída.
+
 ## Lista de compras
 
 Lista do que comprar para um projeto, tirada do custo previsto fechado. Serve para imprimir, copiar e mandar no WhatsApp. Abre pelo botão "Lista de compras" no cartão do projeto e na faixa "Custo previsto" da tela Custo. Quem só lê o projeto também vê o botão.
