@@ -9,7 +9,7 @@
   window.KL_CAMPO = CAMPO;
   window.confirm = function () { return true; }; // na demonstração, confirmações seguem direto
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'axiordosProjetos', 'custosPrevistos', 'medicoes', 'aceitesCliente'];
-  var CHAVE = 'kl_demo_v6'; // v6: entrou a medição de exemplo (medicoes)
+  var CHAVE = 'kl_demo_v7'; // v7: fotos de exemplo na medição (medicoes)
 
   // ---------- datas relativas a hoje (a agenda sempre mostra a semana atual) ----------
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -57,7 +57,8 @@
       cozinhamed1: { projetoId: 'p1', nome: 'Cozinha', ordem: 1, paredes: 'ficha', forma: 'quatro', acabamento: { paredes: 'falta', piso: 'acabado' }, estado: 'nao_conferida',
         i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 },
         i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2600 },
-        i_altura01: { t: 'altura', comp: 2598 } }
+        i_altura01: { t: 'altura', comp: 2598 },
+        i_foto0001: { t: 'foto', foto: 'ex-cozinha', legenda: 'Vista geral' }, i_foto0002: { t: 'foto', foto: 'ex-cozinha', legenda: 'Parede A', parede: 'A' } }
     };
   }
   function semente() {

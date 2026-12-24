@@ -2,7 +2,7 @@
 
 A ficha de medição guarda, por cômodo, as medidas tiradas na obra: paredes, alturas, vãos, pontos (água, esgoto, tomada), obstáculos, fotos e notas. Com as medidas, o sistema faz as contas que pegam erro de trena antes do corte: o esquadro do cômodo, o vão mínimo, o pé-direito mínimo e a soma dos trechos de cada parede.
 
-**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **Ainda não há tela:** a tela da obra e a do escritório vêm nos PRs seguintes.
+**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela da obra existe** (no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as alturas do piso ao teto (até 3), escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Ainda não estão na tela: diagonais, vãos, pontos, obstáculos, conferir, excluir cômodo e imprimir. A tela do escritório para conferir vem depois.
 
 ## Servidor: como a ficha chega e o que o servidor faz
 

@@ -17,6 +17,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let falhas = 0;
 const ok = (n, c, x) => { if (!c) falhas++; console.log((c ? 'PASSOU ' : 'FALHOU ') + n + (!c && x !== undefined ? ' → ' + String(x).slice(0, 400) : '')); };
 
+// fotos (contrato M3b): PNG de 1 x 1 pixel, e uma função que monta o arquivo para setInputFiles
+const PNG1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const fotoArq = (nome, tipo, buf) => ({ name: nome, mimeType: tipo || 'image/png', buffer: buf || PNG1 });
+
 // a demonstração (tools/demo.js) com a meta viewport da tela, como nos outros testes de celular
 // só leitura: a demonstração responde que o usuário não pode escrever (o programa lê data.write ao abrir)
 function trocaPermissao(html, somenteLeitura) {
@@ -249,6 +253,17 @@ async function kvLer(page) {
   }));
   if (s === 'ERRO') throw new Error('não consegui ler kv/estado e kv/tela no navegador');
   return JSON.parse(s);
+}
+// envia a foto crua ao servidor, com a sessão; devolve a resposta (j.id é o nome que o servidor deu)
+function pedidoFoto(porta, cookie, buf) {
+  return new Promise((res, rej) => {
+    const h = { host: DOM, origin: 'https://' + DOM, 'x-forwarded-proto': 'https', cookie: cookie, 'content-type': 'image/png', 'content-length': buf.length };
+    const q = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: '/api/foto', headers: h }, (rs) => {
+      const partes = []; rs.on('data', (d) => partes.push(d));
+      rs.on('end', () => { let j = null; try { j = JSON.parse(Buffer.concat(partes).toString('utf8')); } catch (e) { j = null; } res({ s: rs.statusCode, j: j }); });
+    });
+    q.on('error', rej); q.end(buf);
+  });
 }
 async function nuvemCasos() {
   const PSERV = 19700 + Math.floor(Math.random() * 40);
@@ -521,6 +536,102 @@ async function nuvemCasos() {
   reg('17. Remover: o segundo toque grava o item como apagado', !!d17e, JSON.stringify(d17e && d17e[item17]));
   reg('17. Remover: a linha sai da tela', (await A.locator(altSel('comp')).count()) === 0);
   await fechaFicha(A);
+  // ---------- fotos (contrato M3b), pelo servidor de verdade ----------
+  const fotoDoc = (d) => Object.keys(d).filter((k) => k.indexOf('i_') === 0 && d[k] && d[k].t === 'foto' && d[k].apagado !== true);
+  // F1: duas fotos sem rede, uma com legenda digitada e outra com a sugestão "Parede A"; recarrega sem rede; religa
+  const idF = await criaComodo(A, ctl, 'Fotos Sem Rede');
+  ctl.cortado = true; await ctxA.setOffline(true);
+  await A.click('#ficha-med [data-action="med-foto-add"]');
+  await A.setInputFiles('#med-add', [fotoArq('foto-um.png'), fotoArq('foto-dois.png')]);
+  const doisNaTela = await espera(() => A.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 20000);
+  reg('F1 sem rede: as duas fotos aparecem na ficha', doisNaTela);
+  const legIds = await A.evaluate(() => Array.from(document.querySelectorAll('#ficha-med input[data-campo="legenda"]')).map((i) => i.id));
+  await A.fill('#' + legIds[0], 'Vista geral'); await A.press('#' + legIds[0], 'Enter');
+  await A.locator('#ficha-med .med-foto-cartao').nth(1).locator('[data-action="med-foto-sug"][data-texto="Parede A"]').click();
+  await sleep(500);
+  await A.reload({ waitUntil: 'load' }); await aguardaTabs(A);
+  await abreComodo(A, 'Fotos Sem Rede');
+  const duasDeNovo = await espera(() => A.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 15000);
+  const legDeNovo = await A.evaluate(() => Array.from(document.querySelectorAll('#ficha-med input[data-campo="legenda"]')).map((i) => i.value));
+  const srcsF = await A.evaluate(() => Array.from(document.querySelectorAll('#ficha-med img[data-med-foto]')).map((i) => i.getAttribute('src') || ''));
+  reg('F1 recarregada sem rede: duas fotos e a legenda digitada', duasDeNovo && legDeNovo.indexOf('Vista geral') >= 0, JSON.stringify({ legDeNovo, srcsF }));
+  const idsFotosF = await A.evaluate(() => Array.from(document.querySelectorAll('#ficha-med img[data-med-foto]')).map((i) => i.dataset.medFoto));
+  ctl.cortado = false; await ctxA.setOffline(false);
+  const tudoF = await espera(() => A.evaluate(() => /Tudo salvo no servidor/.test((document.getElementById('med-faixa') || {}).textContent || '')), 30000);
+  const dF = idF ? await doc(idF, (d) => fotoDoc(d).length === 2 && fotoDoc(d).every((k) => /^[a-f0-9]{16}\.(jpg|png|webp|gif)$/.test(d[k].foto))) : null;
+  const legF = dF ? fotoDoc(dF).map((k) => dF[k].legenda).sort() : [];
+  reg('F1 religa: duas fotos no servidor, com nome do servidor (nenhum tmp-) e as legendas certas', tudoF && !!dF && JSON.stringify(legF) === JSON.stringify(['Parede A', 'Vista geral']), JSON.stringify(dF && fotoDoc(dF).map((k) => dF[k])));
+  const paredeF = dF ? fotoDoc(dF).find((k) => dF[k].legenda === 'Parede A') : null;
+  reg('F1 "Parede A" grava também a parede A', !!paredeF && dF[paredeF].parede === 'A', JSON.stringify(paredeF && dF[paredeF]));
+  const opParede = medOps(ctl).map((o) => o.data && Object.values(o.data).find((x) => x && x.legenda === 'Parede A')).find((x) => !!x);
+  reg('F1 a gravação da legenda "Parede A" não manda foto', !!opParede && !('foto' in opParede), JSON.stringify(opParede));
+  const blobsF = dF ? await Promise.all(fotoDoc(dF).map((k) => pedido(PSERV, 'GET', '/blob/' + encodeURIComponent(dF[k].foto), undefined, { cookie }))) : [];
+  reg('F1 os dois arquivos abrem no servidor (200)', blobsF.length === 2 && blobsF.every((r) => r.s === 200), blobsF.map((r) => r.s).join(','));
+  // F3: remover (dois toques): o item fica apagado e a foto sai de /blob
+  const remF = idsFotosF[0];
+  const fotoRem = dF && dF[remF] ? dF[remF].foto : null;
+  const botRem = '#ficha-med [data-action="med-foto-remover"][data-item="' + remF + '"]';
+  await A.click(botRem);
+  const rotRem = (await A.textContent(botRem)).trim();
+  reg('F3 remover foto: o primeiro toque pede confirmação', rotRem === 'Remover?', rotRem);
+  await A.click(botRem);
+  const dRem = idF ? await doc(idF, (d) => d[remF] && d[remF].apagado === true) : null;
+  reg('F3 remover foto: o segundo toque grava o item como apagado', !!dRem, JSON.stringify(dRem && dRem[remF]));
+  const sumiuF = fotoRem ? await espera(async () => (await pedido(PSERV, 'GET', '/blob/' + encodeURIComponent(fotoRem), undefined, { cookie })).s === 404, 20000) : false;
+  reg('F3 remover foto: a foto sai de /blob (404) depois', sumiuF);
+  await fechaFicha(A);
+
+  // F4: 41 fotos: 39 pela API num lote só; a tela recebe a 40ª e a 41ª, entra uma e diz que uma ficou de fora
+  const idL = await criaComodo(A, ctl, 'Limite Fotos');
+  const fApi = await pedidoFoto(PSERV, cookie, PNG1);
+  const nomeApi = fApi.j && fApi.j.id;
+  const loteF4 = {};
+  for (let i = 0; i < 39; i++) loteF4['i_f' + String(i).padStart(7, '0')] = { t: 'foto', foto: nomeApi, legenda: null };
+  const lotF4 = await pedido(PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: idL, data: loteF4 }, { cookie, 'x-op': 'op-med-lote-fotos' });
+  reg('F4 39 fotos pela API num lote só', lotF4.s === 200 && !!nomeApi, lotF4.s + ' ' + String(nomeApi));
+  await A.reload({ waitUntil: 'load' }); await aguardaTabs(A); await abreComodo(A, 'Limite Fotos');
+  const trintaNove = await espera(() => A.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 39), 15000);
+  await A.click('#ficha-med [data-action="med-foto-add"]');
+  await A.setInputFiles('#med-add', [fotoArq('quarenta.png'), fotoArq('quarenta-e-uma.png')]);
+  const deFora = await espera(() => A.evaluate(() => /ficou de fora/.test(document.body.innerText)), 20000);
+  const quarenta = idL ? await doc(idL, (d) => fotoDoc(d).length === 40) : null;
+  reg('F4 41 fotos: entra uma só e a tela diz que uma ficou de fora', trintaNove && deFora && !!quarenta, 'tela39=' + trintaNove + ' de fora=' + deFora + ' servidor40=' + !!quarenta);
+  await fechaFicha(A);
+
+  // F5: 200 itens: 199 anotações por uma gravação pela API; a 200ª pela tela; a tela para e avisa
+  const idD = await criaComodo(A, ctl, 'Duzentos Itens');
+  const lote200 = {};
+  for (let i = 0; i < 199; i++) lote200['i_n' + String(i).padStart(7, '0')] = { t: 'nota', texto: 'nota ' + i };
+  const lot200 = await pedido(PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: idD, data: lote200 }, { cookie, 'x-op': 'op-med-lote-199' });
+  await A.reload({ waitUntil: 'load' }); await aguardaTabs(A); await abreComodo(A, 'Duzentos Itens');
+  const n199 = await espera(() => A.evaluate(() => document.querySelectorAll('#ficha-med textarea[data-t="nota"]').length === 199), 15000);
+  reg('F5 199 anotações pela API aparecem e ainda há + Anotação', lot200.s === 200 && n199 && (await A.locator('#ficha-med [data-action="med-nota-mais"]').count()) === 1, lot200.s);
+  await A.click('#ficha-med [data-action="med-nota-mais"]');
+  await A.keyboard.type('a ducentésima');
+  await A.locator('#ficha-med textarea[data-t="nota"]').last().blur();
+  const parou200 = await espera(() => A.evaluate(() => /chegou a 200 itens/.test(document.body.innerText) && !document.querySelector('#ficha-med [data-action="med-nota-mais"]')), 15000);
+  reg('F5 com 200 itens: + Anotação some e a tela avisa', parou200);
+  await fechaFicha(A);
+
+  // F6: trocar de cômodo com a câmera aberta: a foto que chega vai para o cômodo em que a pessoa estava
+  const idCam = await criaComodo(A, ctl, 'Camera Seis');
+  await A.click('#ficha-med [data-action="med-foto-cam"]');
+  await A.setInputFiles('#med-cam', [fotoArq('camera.png')]);
+  await A.click('#ficha-med [data-action="med-voltar"]');
+  await A.locator('#ficha-med .med-comodo', { hasText: 'Fotos Sem Rede' }).first().click({ timeout: 8000 });
+  const cam6 = idCam ? await doc(idCam, (d) => fotoDoc(d).length === 1) : null;
+  reg('F6 trocar de cômodo com a câmera aberta: a foto vai para o cômodo de origem', !!cam6, JSON.stringify(cam6 && fotoDoc(cam6)));
+  await fechaFicha(A);
+
+  // F7: arquivo que não é imagem: a mensagem diz qual foi e a outra entra
+  const idTxt = await criaComodo(A, ctl, 'Arquivo Texto');
+  await A.click('#ficha-med [data-action="med-foto-add"]');
+  await A.setInputFiles('#med-add', [fotoArq('nota.txt', 'text/plain', Buffer.from('isto nao e foto')), fotoArq('ok.png')]);
+  const msgT = await espera(() => A.evaluate(() => document.body.innerText.indexOf('Foto 1 de 2: Formato de foto') >= 0), 15000);
+  const entrouT = await espera(() => A.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 1), 15000);
+  const dTxt = idTxt ? await doc(idTxt, (d) => fotoDoc(d).length === 1) : null;
+  reg('F7 arquivo que não é imagem: a mensagem diz qual foi e a outra entra', msgT && entrouT && !!dTxt, 'mensagem=' + msgT + ' tela=' + entrouT + ' servidor=' + !!dTxt);
+  await fechaFicha(A);
   void id16;
   await ctxA.close(); await ctxB.close();
 }
@@ -674,6 +785,56 @@ async function casosExtras(browser, pagina, tmp) {
   }
 }
 
+// ---------- M3b na demonstração: fotos (entram, legenda por sugestão, ampliar, remover, arquivo que não é imagem) e o layout das paredes ----------
+async function casosFotosDemo(browser, pagina) {
+  const { ctx, page, erros } = await abreContexto(browser, pagina, 390, 844);
+  try {
+    await abreFicha(page);
+    await criaComodoDemo(page, 'Tres Paredes', 'quatro');
+    const fundos = await page.evaluate(() => Array.from(document.querySelectorAll('#ficha-med .med-parede')).slice(0, 3).map((p) => Math.round(p.getBoundingClientRect().bottom)));
+    console.log('M3b. medida: fundo das três primeiras paredes em 390x844, com a seção Fotos vazia: ' + JSON.stringify(fundos));
+    ok('M3b. as três primeiras paredes inteiras cabem em 390x844', fundos.length === 3 && fundos.every((b) => b <= 844), JSON.stringify(fundos));
+    ok('M3b. "Mais medidas" fica na linha do título de cada parede', (await page.locator('#ficha-med .med-parede .med-cab button[data-action="med-mais"]').count()) === 4);
+    await page.fill('#med-i_parede_a-comp', '3520');
+    await page.press('#med-i_parede_a-comp', 'Enter');
+    const leitura = await page.evaluate(() => { const c = document.getElementById('med-i_parede_a-comp'); const l = c.closest('.med-campo').querySelector('.med-rotulo .med-leitura'); return l ? l.textContent : null; });
+    ok('M3b. "3520 mm = 3,52 m" fica na linha do rótulo', leitura === '3520 mm = 3,52 m', leitura);
+    const vazia = await page.evaluate(() => Array.from(document.querySelectorAll('#ficha-med .med-leitura')).filter((s) => s.textContent === '').every((s) => getComputedStyle(s).display === 'none'));
+    ok('M3b. leitura vazia não ocupa linha', vazia);
+    await page.click('#ficha-med [data-action="med-voltar"]');
+    const margem = await page.evaluate(() => { const l = document.querySelector('#ficha-med .med-lista'); return l ? getComputedStyle(l).marginTop : null; });
+    ok('M3b. 12 px entre + Cômodo e a lista', margem === '12px', margem);
+    await page.click('#ficha-med .med-comodo');
+    await page.waitForSelector('#med-i_parede_a-comp', { timeout: 5000 });
+    await page.click('#ficha-med [data-action="med-foto-add"]');
+    await page.setInputFiles('#med-add', [fotoArq('a.png'), fotoArq('b.png')]);
+    const duas = await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 8000);
+    ok('M3b. duas fotos entram na seção Fotos (demonstração)', duas);
+    await page.locator('#ficha-med .med-foto-cartao').nth(1).locator('[data-action="med-foto-sug"][data-texto="Parede B"]').click();
+    const legB = await page.locator('#ficha-med .med-foto-cartao').nth(1).locator('input[data-campo="legenda"]').inputValue();
+    ok('M3b. sugestão "Parede B" preenche a legenda', legB === 'Parede B', legB);
+    await page.locator('#ficha-med .med-foto-cartao').nth(0).locator('[data-action="med-foto-sug"][data-texto="Vista geral"]').click();
+    const legA = await page.locator('#ficha-med .med-foto-cartao').nth(0).locator('input[data-campo="legenda"]').inputValue();
+    ok('M3b. sugestão "Vista geral" preenche a legenda', legA === 'Vista geral', legA);
+    await page.locator('#ficha-med .med-foto-ver').first().click();
+    const amp = await espera(() => page.evaluate(() => !!document.querySelector('.lightbox img') && document.querySelectorAll('.lightbox button').length === 1), 5000);
+    ok('M3b. tocar numa foto abre a ampliada, com só o botão Fechar', amp);
+    await page.keyboard.press('Escape');
+    const fechou = await espera(() => page.evaluate(() => document.getElementById('modal').innerHTML === ''), 3000);
+    ok('M3b. Esc fecha a ampliada e a ficha continua aberta', fechou && (await page.locator('#ficha-med .med-ov').count()) === 1);
+    const botRem = page.locator('#ficha-med .med-foto-cartao').nth(1).locator('[data-action="med-foto-remover"]');
+    await botRem.click();
+    await botRem.click();
+    const sumiu = await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 1), 5000);
+    ok('M3b. remover (dois toques): a foto some da tela', sumiu);
+    await page.click('#ficha-med [data-action="med-foto-add"]');
+    await page.setInputFiles('#med-add', [fotoArq('nota.txt', 'text/plain', Buffer.from('x')), fotoArq('c.png')]);
+    const msgT = await espera(() => page.evaluate(() => document.body.innerText.indexOf('Foto 1 de 2: Formato de foto') >= 0), 8000);
+    const entrouC = await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 8000);
+    ok('M3b. arquivo que não é imagem: a mensagem diz qual foi e a outra entra', msgT && entrouC);
+    ok('M3b. sem erro de JavaScript (fotos e medidas da demonstração)', erros.length === 0, erros.join(' | '));
+  } finally { await ctx.close(); }
+}
 // capturas (MEDICAO_CAPTURAS=pasta): lista e cômodo em 390 e 1280 px, tema claro e escuro
 async function capturas(browser, pagina) {
   const dir = process.env.MEDICAO_CAPTURAS;
@@ -694,6 +855,10 @@ async function capturas(browser, pagina) {
         await criaComodoDemo(page, 'Cozinha', 'quatro');
         await page.fill('#med-i_parede_a-comp', '3520');
         await page.press('#med-i_parede_a-comp', 'Enter');
+        // cômodo com duas fotos (contrato M3b)
+        await page.click('#ficha-med [data-action="med-foto-add"]');
+        await page.setInputFiles('#med-add', [fotoArq('a.png'), fotoArq('b.png')]);
+        await espera(() => page.evaluate(() => document.querySelectorAll('#ficha-med img[data-med-foto]').length === 2), 8000);
         await page.screenshot({ path: path.join(dir, 'comodo-' + largura + '-' + nomeTema + '.png') });
         await page.click('#ficha-med [data-action="med-voltar"]');
         await sleep(300);
@@ -712,6 +877,7 @@ async function capturas(browser, pagina) {
     await caso1(demo, pagina);
     await caso10(demo, pagina);
     await casosExtras(demo, pagina, tmp);
+    await casosFotosDemo(demo, pagina);
     await capturas(demo, pagina);
   } catch (e) {
     falhas++;
