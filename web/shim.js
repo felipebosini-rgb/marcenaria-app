@@ -13,6 +13,10 @@
 
   var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0 };
   var subs = [];
+  // o que a tela normal lembra da nuvem (kv/tela, fora do estado()): nuvem e as permissões da última sessão
+  var telaMem = { nuvem: false, sessao: null, sairPendente: false };
+  var liberaTela = null; // a partida libera o GET /api/sessao depois de ler kv/tela
+  var telaPronta = new Promise(function (ok) { liberaTela = ok; });
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
   var idb = null;
@@ -89,11 +93,18 @@
       if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
       if (st.semDisco && !window.confirm('Pode haver alterações guardadas neste aparelho que ainda não chegaram ao servidor. Sair apaga tudo. Sair mesmo assim?')) return;
       st.saindo = true; clearTimeout(tmrSalva);
-      try { await net('POST', '/api/sair', '{}', 'application/json', 10000); } catch (e) { }
+      var saiu = false;
+      try { var rs = await net('POST', '/api/sair', '{}', 'application/json', 10000); saiu = !!rs && rs.status === 200; } catch (e) { }
       try { await idbDel('kv', 'estado'); await idbLimpar('fotos'); } catch (e) { }
+      // na tela normal, sem 200 do servidor a sessão pode continuar valendo: a marca faz a tela repetir o sair antes de buscar dados (contrato M2b, ponto 2)
+      if (telaNormal()) { try { if (saiu) await idbDel('kv', 'tela'); else await idbPut('kv', 'tela', { nuvem: true, sessao: null, sairPendente: true }); } catch (e) { } }
       location.reload();
     },
-    api: function (m, p, obj) { return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000); },
+    api: function (m, p, obj) {
+      // permissões na tela normal: a resposta da rede, ou a guardada quando não há rede (contrato M2b, ponto 3)
+      if (m === 'GET' && p === '/api/sessao' && telaNormal()) return telaPronta.then(function () { return sessaoApi(); });
+      return net(m, p, obj == null ? undefined : JSON.stringify(obj), 'application/json', 60000);
+    },
     // envia um arquivo do projeto (SketchUp, PDF, imagem) direto para o servidor
     enviar: function (arquivo) { return net('POST', '/api/arquivo?nome=' + encodeURIComponent(arquivo.name || 'arquivo'), arquivo, arquivo.type || 'application/octet-stream', 30 * 60000); },
     // envia o projeto do Axiordos (.axarq) como versão nova: o servidor guarda, confere a base e decide (contrato M1-B)
@@ -138,9 +149,9 @@
 
   // ---------- cache e notificação ----------
   function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
-  function docsDe(c) { return Object.keys(st.cache[c]).map(function (id) { return mkDoc(c, id); }); }
+  function docsDe(c) { if (st.esconde) return []; return Object.keys(st.cache[c]).map(function (id) { return mkDoc(c, id); }); }
   function mkDoc(c, id) {
-    var v = st.cache[c][id];
+    var v = st.esconde ? undefined : st.cache[c][id]; // sessão vencida (ponto 4): a cópia fica no aparelho, mas não aparece
     return { id: id, exists: v != null, data: function () { return clone(v); } };
   }
   function notificar(cols) {
@@ -674,11 +685,16 @@
         COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false;
         if (!st.semDisco) idbDel('kv', 'estado'); notificar(); // sem leitura do disco nesta abertura, o que está guardado não se apaga
       }
+      if (st.login) sessaoApagar(); // a sessão guardada era de quem saiu; o aparelho continua sendo da nuvem
       if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); }
       return;
     }
     if (r.status !== 200 || !r.json) throw new Error('resposta');
     st.auth = false;
+    // a conexão voltou (pontos 5 e 6): as permissões guardadas são conferidas com o servidor, e o ping que falhou repete uma vez
+    var voltou = !st.online;
+    if (st.sessaoGuardada) sessaoReconecta();
+    if (voltou && st.pingFalhou && !APP) { st.pingFalhou = false; pingar(); }
     var j = r.json, tocadas = [];
     if (j.versao) versaoServidor(j.versao);
     // o perfil mudou (o servidor recorta de outro jeito): pega a lista inteira e larga o que não pode mais ver
@@ -703,13 +719,14 @@
     if (mudou) { salvar(); }
     st.online = true;
     if (tocadas.length) notificar(tocadas);
+    if (st.esconde) { st.esconde = false; notificar(); } // a sessão voltou: a cópia aparece (ponto 4)
     try { await buscarRever(); } catch (e) { } // a falha de rede só adia (a chave continua em rever)
   }
   // ---------- versão do programa no servidor (§13.7) ----------
   // Guarda a versão da primeira resposta; quando o servidor é atualizado, a tela recarrega sozinha assim que a fila
   // estiver vazia (com alterações esperando envio, avisa e espera elas chegarem). No app Android a tela vem do próprio app.
   function versaoServidor(v) {
-    if (!st.versao) { st.versao = v; return; }
+    if (!st.versao) { st.versao = v; guardaVersaoTela(); return; }
     if (v === st.versao || APP || st.recarregar) return;
     st.versao = v; // uma recarga por versão nova (se o navegador não recarregar, não insiste a cada volta)
     st.recarregar = true;
@@ -729,7 +746,16 @@
   function recarregarAgora() {
     st.recarregar = false;
     try { if (st.faixaVersao) { st.faixaVersao.remove(); st.faixaVersao = null; } } catch (e) { }
-    salvar(true).then(function () { try { location.reload(); } catch (e) { } });
+    // a versão nova vai para kv/tela antes da recarga: senão a próxima abertura recarregaria de novo (contrato M2b, ponto 1)
+    var grava = telaNormal() && telaMem.nuvem ? gravaTela() : Promise.resolve(true);
+    Promise.all([salvar(true), grava]).then(function (r) {
+      if (r[1] === false && !recargaSemGravar()) return; // a gravação falhou: recarrega só uma vez por versão nesta aba
+      try { location.reload(); } catch (e) { }
+    });
+  }
+  function recargaSemGravar() {
+    var chave = 'kl_recarga_' + st.versao;
+    try { if (sessionStorage.getItem(chave)) return false; sessionStorage.setItem(chave, '1'); return true; } catch (e) { return false; }
   }
   // faixa fixa (não some sozinha) com o botão; sem tela (testes) fica só o aviso
   function avisoVersaoAdiada() {
@@ -764,12 +790,15 @@
     rodando = true;
     try {
       if (APP && !cfgApp().addr) { st.online = false; return; }
+      // sair sem resposta (ponto 2): repete o sair antes da fila e da leitura; só 200 ou 401 libera
+      if (telaMem.sairPendente && !(await sairPendenteTenta())) { st.online = false; return; }
       var ok = await enviarFila();
       await buscar();
       if (!ok && st.online) { /* fila segue na próxima volta */ }
     } catch (e) { st.online = false; }
     finally {
       rodando = false;
+      if (st.esconde && !st.online && !st.auth && !st.avisouEsconde) { st.avisouEsconde = true; avisoTela('Entre com internet para ver os dados guardados neste aparelho.', 8000); }
       if (!st.pronto) { st.pronto = true; notificar(); }
       pill();
       recarregarSePuder();
@@ -824,11 +853,91 @@
       });
     } catch (e) { }
     window.addEventListener('beforeinstallprompt', function (e) { pedidoInstalar = e; });
-    // o navegador só aceita service worker com https (ou no próprio computador, para testar)
+    ligarSw();
+  }
+  // service worker (sw.js), uma vez só. Chamam: o ?campo (no começo) e a tela normal quando sabe que está na nuvem.
+  // Só com https (ou no próprio computador, para testar). Instalação local e app Android nunca chamam.
+  var swLigado = false;
+  function ligarSw() {
+    if (swLigado) return;
     var seguro = location.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
     if (seguro && 'serviceWorker' in navigator) {
+      swLigado = true;
       try { navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { }); } catch (e) { }
     }
+  }
+  // kv/tela: nuvem (resposta do ping) e sessao (json de /api/sessao). Só na tela normal; fora do estado()
+  function telaNormal() { return !APP && !window.KL_CAMPO; }
+  function gravaTela() {
+    if (st.saindo) return Promise.resolve(); // saindo da sessão: não grava mais nada neste navegador
+    if (!telaMem.nuvem) return idbDel('kv', 'tela'); // sem nuvem, não há registro
+    var reg = { nuvem: true, sessao: telaMem.sessao };
+    if (telaMem.sairPendente) reg.sairPendente = true;
+    if (st.versao) reg.versao = st.versao; // a última versão vista na nuvem (ponto 1)
+    return idbPut('kv', 'tela', reg);
+  }
+  function telaNuvem(nuvem) {
+    telaMem.nuvem = nuvem;
+    if (!nuvem) telaMem.sessao = null;
+    return telaNormal() ? gravaTela() : Promise.resolve();
+  }
+  function sessaoGuardar(j) { telaMem.sessao = clone(j); return telaNormal() ? gravaTela() : Promise.resolve(); }
+  function sessaoApagar() { telaMem.sessao = null; return telaNormal() ? gravaTela() : Promise.resolve(); }
+  // a versão vista na nuvem vai para kv/tela (ponto 1): só na tela normal e na nuvem
+  function guardaVersaoTela() { if (telaNormal() && telaMem.nuvem) gravaTela(); }
+  // ping da partida e o que volta com a conexão (ponto 6): só muda kv/tela com 200 e nuvem booleano; senão, repete na volta
+  function pingar() {
+    return net('GET', '/api/ping').then(function (r) {
+      if (r.json && r.json.nuvem && !window.KL_NUVEM) { window.KL_NUVEM = true; try { window.dispatchEvent(new Event('kl-nuvem')); } catch (e) { } }
+      var valido = r.status === 200 && !!r.json && typeof r.json.nuvem === 'boolean';
+      if (valido && telaNormal()) { telaNuvem(r.json.nuvem); if (r.json.nuvem) ligarSw(); }
+      if (r.json && r.json.versao) versaoServidor(r.json.versao);
+      st.pingFalhou = !valido;
+    }, function () { st.pingFalhou = true; });
+  }
+  // a conexão voltou com permissões guardadas (ponto 5): pede /api/sessao, no máximo a cada 30 s. Igual: só desmarca;
+  // diferente: guarda e avisa a tela uma vez; sem resposta: continua marcada
+  async function sessaoReconecta() {
+    if (st.sessaoAte && Date.now() < st.sessaoAte) return;
+    st.sessaoAte = Date.now() + 30000;
+    var r = null;
+    try { r = await net('GET', '/api/sessao', undefined, undefined, 15000); } catch (e) { r = null; }
+    if (!r || r.status !== 200 || !r.json || !Array.isArray(r.json.perms)) return;
+    st.sessaoGuardada = false;
+    if (igualMed(r.json, telaMem.sessao)) return;
+    await sessaoGuardar(r.json);
+    try { if (typeof window.klPermsMudaram === 'function') window.klPermsMudaram(); } catch (e) { }
+  }
+  // sair sem resposta 200 (ponto 2): repete o POST /api/sair a cada volta; 200 ou 401 encerra de vez e libera a fila e a leitura
+  async function sairPendenteTenta() {
+    var r = null;
+    try { r = await net('POST', '/api/sair', '{}', 'application/json', 10000); } catch (e) { r = null; }
+    if (!r || (r.status !== 200 && r.status !== 401)) return false;
+    telaMem.sairPendente = false;
+    await gravaTela();
+    return true;
+  }
+  // leitura de kv/tela na partida: erro segue sem (como antes)
+  async function lerTela() { try { var v = await idbGet('kv', 'tela'); return isObjT(v) ? v : null; } catch (e) { return null; } }
+  // GET /api/sessao na tela normal: 200 guarda; 401 apaga; sem conexão, ou 502/503/504, devolve a guardada, se houver
+  function sessaoApi() {
+    var guardada = telaMem.sessao;
+    var rede = net('GET', '/api/sessao', undefined, undefined, 60000).then(function (r) {
+      if (r.status === 200 && r.json && Array.isArray(r.json.perms)) { sessaoGuardar(r.json); return r; }
+      if (r.status === 401) { sessaoApagar(); return r; }
+      if ((r.status === 502 || r.status === 503 || r.status === 504) && telaMem.sessao) { st.sessaoGuardada = true; return { status: 200, json: clone(telaMem.sessao) }; }
+      return r;
+    }, function (err) {
+      if (!telaMem.sessao) throw err; // sem guardada: como antes, o erro segue
+      st.sessaoGuardada = true;
+      return { status: 200, json: clone(telaMem.sessao) };
+    });
+    // com sessão guardada, não espera mais de 4 s pela rede (ponto 3); a resposta que chegar depois ainda é tratada
+    if (!guardada) return rede;
+    return new Promise(function (ok, no) {
+      var t = setTimeout(function () { st.sessaoGuardada = true; ok({ status: 200, json: clone(guardada) }); }, 4000);
+      rede.then(function (r) { clearTimeout(t); ok(r); }, function (err) { clearTimeout(t); no(err); });
+    });
   }
   function dicaTelaInicial() {
     if (APP || !window.KL_CAMPO || instalado()) return '';
@@ -919,7 +1028,7 @@
         var b = caixa.querySelector('#kl-ok'); b.disabled = true; m.textContent = '';
         try {
           var r = await net('POST', '/api/login', JSON.stringify({ usuario: caixa.querySelector('#kl-u').value.trim(), senha: caixa.querySelector('#kl-s').value }), 'application/json', 20000);
-          if (r.status === 200) { st.auth = false; st.login = false; fechar(); location.reload(); return; }
+          if (r.status === 200) { st.auth = false; st.login = false; telaMem.sairPendente = false; fechar(); await sessaoApagar(); location.reload(); return; } // a sessão guardada pode ser de outra pessoa
           m.textContent = (r.json && r.json.mensagem) || 'Não foi possível entrar. Tente de novo.';
         } catch (e) { m.textContent = 'Sem conexão com o servidor. Confira a internet e tente de novo.'; }
         b.disabled = false;
@@ -986,6 +1095,17 @@
     var lido = await lerEstado();
     if (!lido.ok) { st.semDisco = true; avisoTela('Não consegui ler o que está guardado neste aparelho. Feche e abra a tela de novo.', 10000); }
     var e = lido.ok ? lido.v : undefined;
+    // a tela normal lê kv/tela antes da primeira mostra: se a nuvem já foi vista, sabe que é nuvem e tem as permissões guardadas
+    if (telaNormal()) {
+      var kvTela = await lerTela();
+      if (kvTela && kvTela.nuvem === true) {
+        telaMem.nuvem = true; telaMem.sessao = kvTela.sessao || null; telaMem.sairPendente = kvTela.sairPendente === true;
+        if (typeof kvTela.versao === 'string' && kvTela.versao) st.versao = kvTela.versao; // a última versão vista na nuvem (ponto 1)
+        if (!telaMem.sessao) st.esconde = true; // nuvem sem sessão (saiu ou venceu): a cópia fica no aparelho, mas não aparece (ponto 4)
+        window.KL_NUVEM = true; try { window.dispatchEvent(new Event('kl-nuvem')); } catch (ex) { } ligarSw();
+      }
+    }
+    liberaTela();
     // número do aparelho (ficha de medição): sorteado uma vez e guardado; estado antigo sem ele sorteia e salva
     var apValido = !!e && RE_APARELHO_TELA.test(String(e.aparelho || ''));
     st.aparelho = apValido ? e.aparelho : (st.aparelho || sorteiaAparelho());
@@ -1004,7 +1124,7 @@
     }
     if (st.temCache) { st.pronto = true; notificar(); }
     // a tela precisa saber se o servidor está na nuvem (login, backup, textos)
-    if (!APP) net('GET', '/api/ping').then(function (r) { if (r.json && r.json.nuvem && !window.KL_NUVEM) { window.KL_NUVEM = true; try { window.dispatchEvent(new Event('kl-nuvem')); } catch (e) { } } if (r.json && r.json.versao) versaoServidor(r.json.versao); }, function () { });
+    if (!APP) pingar();
     function inicia() { pill(); tick(true); setInterval(function () { tick(); }, 3000); }
     if (document.body) inicia(); else document.addEventListener('DOMContentLoaded', inicia);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(true); });
