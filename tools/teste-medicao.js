@@ -1439,6 +1439,78 @@ ok('C2 a conta da tela dá o mesmo resultado que a do servidor em 51 cômodos (e
   });
 });
 
+// ---------- M5 (R1): remoção não vista, conflito que a ficha não mostra (contrato M5, R1) ----------
+// um ponto (ou vão) que o João pôs (rev 1) e a Maria removeu com a rev 1 vista (rev 2)
+const removidoPelaMaria = (tipoAntes, extra) => {
+  const base = tipoAntes === 'ponto'
+    ? { i_pont0001: { t: 'ponto', tipo: 'tomada', altura: 300, aparelho: APA_J } }
+    : { i_vao00001: { t: 'vao', tipo: 'porta', parede: 'A', dist: 100, largura: 800, altura: 2100, aparelho: APA_J } };
+  let d = grava(criada(), base).doc;
+  const nome = Object.keys(base)[0];
+  d = grava(d, { [nome]: Object.assign({ apagado: true, revVista: 1, aparelho: APA_M }, extra || {}) }, { por: 'Maria' }).doc;
+  return { d, nome };
+};
+
+ok('M5-1: trocar o tipo de item que outro celular removeu, sem ter visto a remoção, traz o item de volta e a remoção vai para antes (ponto e vão)', () => {
+  let { d, nome } = removidoPelaMaria('ponto');
+  let it = grava(d, { [nome]: { t: 'ponto', tipo: 'luz', revVista: 1, aparelho: APA_J } }).doc[nome];
+  assert.strictEqual(it.apagado, undefined, 'ponto: sem apagado');
+  assert.strictEqual(it.tipo, 'luz', 'ponto: tipo novo');
+  assert.strictEqual(it.altura, 300, 'ponto: altura mantida');
+  const lp = (it.antes || []).filter((l) => l.campo === 'apagado');
+  assert.strictEqual(lp.length, 1, 'ponto: uma linha de apagado em antes');
+  assert.deepStrictEqual([lp[0].valor, lp[0].por], [true, 'Maria'], 'ponto: a remoção da Maria');
+  ({ d, nome } = removidoPelaMaria('vao'));
+  it = grava(d, { [nome]: { t: 'vao', tipo: 'janela', revVista: 1, aparelho: APA_J } }).doc[nome];
+  assert.strictEqual(it.apagado, undefined, 'vão: sem apagado');
+  assert.strictEqual(it.tipo, 'janela', 'vão: tipo novo');
+  assert.strictEqual(it.largura, 800, 'vão: largura mantida');
+  const lv = (it.antes || []).filter((l) => l.campo === 'apagado');
+  assert.strictEqual(lv.length, 1, 'vão: uma linha de apagado em antes');
+  assert.deepStrictEqual([lv[0].valor, lv[0].por], [true, 'Maria'], 'vão: a remoção da Maria');
+});
+
+ok('M5-2: trocar o tipo com a remoção já vista não traz o item de volta e não põe linha em antes', () => {
+  for (const tipo of ['ponto', 'vao']) {
+    const { d, nome } = removidoPelaMaria(tipo);
+    const novo = tipo === 'ponto' ? 'luz' : 'janela';
+    const it = grava(d, { [nome]: { t: tipo, tipo: novo, revVista: 2, aparelho: APA_J } }).doc[nome];
+    assert.strictEqual(it.apagado, true, tipo + ': continua apagado');
+    assert.ok(!(it.antes || []).some((l) => l.campo === 'apagado'), tipo + ': sem linha de apagado em antes');
+  }
+});
+
+ok('M5-3: mesmo tipo que já estava, com a remoção não vista: nada muda e o item continua apagado', () => {
+  const { d, nome } = removidoPelaMaria('ponto');
+  const r = grava(d, { [nome]: { t: 'ponto', tipo: 'tomada', revVista: 1, aparelho: APA_J } });
+  assert.strictEqual(r.mudou, false, 'sem gravação');
+  assert.strictEqual(r.doc[nome].apagado, true, 'continua apagado');
+});
+
+ok('M5-4: cômodo no croqui não conta conflito de parede; cômodo com paredes na ficha conta e exige ressalva', () => {
+  const itens = { i_parede_a: P('A', 3250, { antes: [{ campo: 'comp', valor: 3520, rev: 2, em: AGORA, por: 'Maria' }] }), i_altu0001: { t: 'altura', comp: 2600 } };
+  const croqui = doc(itens, { paredes: 'croqui' });
+  assert.strictEqual(avisoDe(contasDaMedicao(croqui, 5), 'conflito:i_parede_a'), undefined, 'croqui: sem aviso');
+  assert.strictEqual(seloDaMedicao(confere(croqui).doc), 'conferida', 'croqui: confere sem ressalva');
+  // ficha completa (quatro paredes e as duas diagonais), para a conferência chegar à ressalva
+  const ficha = quad({ A: 3250 }, { d13: 4410, d24: 4348 });
+  ficha.i_parede_a.antes = [{ campo: 'comp', valor: 3520, rev: 2, em: AGORA, por: 'Maria' }];
+  const av = avisoDe(contasDaMedicao(ficha, 5), 'conflito:i_parede_a');
+  assert.ok(av && av.exigeRessalva === true, 'ficha: aviso que exige ressalva');
+  const e = recusa(() => confere(ficha), 422, 'ressalva');
+  assert.ok(e.extra.contas.includes('conflito:i_parede_a'), e.extra.contas.join(' '));
+});
+
+ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; vão com conflito no croqui conta', () => {
+  const diagonal = { i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4410, antes: [{ campo: 'comp', valor: 4400, rev: 2, em: AGORA, por: 'Maria' }] } };
+  assert.strictEqual(avisoDe(contasDaMedicao(doc(diagonal, { forma: 'outra' }), 5), 'conflito:i_diagonal_1_3'), undefined, 'forma outra: sem aviso');
+  const av = avisoDe(contasDaMedicao(doc(diagonal, { forma: 'quatro', paredes: 'ficha' }), 5), 'conflito:i_diagonal_1_3');
+  assert.ok(av && av.exigeRessalva === true, 'quatro e ficha: aviso que exige ressalva');
+  const vao = { i_parede_a: P('A', 3520), i_vao00001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 100, largura: 800, altura: 1000, antes: [{ campo: 'largura', valor: 750, rev: 2, em: AGORA, por: 'Maria' }] } };
+  const avVao = avisoDe(contasDaMedicao(doc(vao, { paredes: 'croqui' }), 5), 'conflito:i_vao00001');
+  assert.ok(avVao && avVao.exigeRessalva === true, 'vão no croqui: aviso que exige ressalva');
+});
+
 // ---------------- fechamento ----------------
 console.log(`\n${passou} passaram, ${falhas} falharam`);
 process.exit(falhas ? 1 : 0);

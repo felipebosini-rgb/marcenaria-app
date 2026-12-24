@@ -2,7 +2,7 @@
 
 A ficha de medição guarda, por cômodo, as medidas tiradas na obra: paredes, alturas, vãos, pontos (água, esgoto, tomada), obstáculos, fotos e notas. Com as medidas, o sistema faz as contas que pegam erro de trena antes do corte: o esquadro do cômodo, o vão mínimo, o pé-direito mínimo e a soma dos trechos de cada parede.
 
-**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela de medir existe** (no sistema do escritório, também no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as diagonais, as alturas do piso ao teto (até 3), os vãos (porta, janela ou vão livre), os pontos (água, esgoto, tomada) e os obstáculos, escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Ainda não estão na tela: conferir, excluir cômodo e imprimir. A tela do escritório para conferir vem depois.
+**Estado atual:** o servidor já guarda a ficha (`coleção medicoes`), confere cada gravação e protege as fotos. As regras e as contas estão em `servidor/medicao.js`, testadas em `tools/teste-medicao.js`; o servidor, em `tools/teste-medicao-servidor.js`. **A tela de medir existe** (no sistema do escritório, também no celular, botão Medição no cartão do projeto): a pessoa cria o cômodo (nome, acabamento, quatro paredes ou outra forma), mede as paredes A a H, as diagonais, as alturas do piso ao teto (até 3), os vãos (porta, janela ou vão livre), os pontos (água, esgoto, tomada) e os obstáculos, escreve anotações e tira fotos com legenda (até 40 por cômodo). Cada valor é gravado ao sair do campo; sem internet, fica na fila do aparelho. Na tela também estão a conferência (com quem e quando), a escolha entre dois valores, excluir e restaurar cômodo, a ficha completa, a impressão, a tolerância em Configurações e, nos cômodos excluídos, apagar de vez. As seções abaixo dizem como cada uma funciona.
 
 ## Servidor: como a ficha chega e o que o servidor faz
 
@@ -40,7 +40,7 @@ Corpo sempre com `chave` (formato de chave de operação) e `id` (letras, númer
 - `POST /api/foto` aceita a chave de envio (`x-op` ou `?xop=`): a mesma chave dá o mesmo nome e a repetição devolve a foto já gravada (`X-Op-Repetida: 1`), sem gravar outra; chave usada com outro conteúdo dá 409 `chave_repetida`.
 - `DELETE /api/foto/<nome>` dá 409 enquanto a foto estiver em um projeto ou em um item de medição não apagado (inclusive de cômodo excluído).
 - Apagar um item de foto só marca o item e libera a foto. O arquivo só vai para a lixeira quando a tela pede `DELETE /api/foto`, ou quando o cômodo ou o projeto é apagado.
-- **Apagar de vez um cômodo** (`/api/medicao/apagar`): o documento sai e as fotos dele (inclusive as de itens apagados) vão para a lixeira, se nenhum projeto nem outro cômodo as usa. A lixeira guarda 30 dias.
+- **Apagar de vez um cômodo** (`/api/medicao/apagar`): o documento sai e as fotos dele (inclusive as de itens apagados) vão para a lixeira, se nenhum projeto nem outro cômodo as usa. A lixeira guarda 30 dias. Na tela, quem faz isso é o botão **Apagar de vez**, descrito na seção própria, mais abaixo.
 - **Excluir o projeto:** os cômodos dele (inclusive os excluídos) saem no mesmo lote do projeto, e as fotos deles seguem a mesma regra de lixeira.
 - A cópia no backup externo não some com a lixeira: ver a seção 4.10 do plano (LGPD).
 
@@ -66,15 +66,25 @@ Com as duas diagonais medidas, o sistema também mostra a diferença entre elas 
 
 Para conferir, a ficha precisa de pelo menos uma altura e das paredes necessárias para a forma do cômodo. Avisos que pedem ressalva (paredes não acabadas, diagonal que não fecha, trechos que não somam, conflito entre celulares numa medida) só saem da conferência com um texto escrito de pelo menos 10 letras. Para cada aviso, vale a primeira ressalva válida.
 
+Na tela, a seção **Medição conferida** da ficha do cômodo mostra quem conferiu e quando, ou a última vez que a conferência foi desfeita ou voltou, e tem o histórico. **Marcar como conferida** abre a janela: é preciso escrever uma ressalva, com pelo menos 10 letras, para cada aviso que pede ressalva. Conferir precisa de internet, de nenhuma medida do cômodo por salvar e de a ficha já ter subido. O selo mostra o estado: verde para conferida, amarelo para conferida com ressalva. **Desfazer a conferência** pede o motivo, que fica no histórico.
+
+Se a ficha mudar com a janela aberta, a janela lista o que mudou e pede **Vi a mudança** antes de deixar conferir. O texto já escrito fica. Se a resposta do servidor se perdeu no caminho, tentar de novo não conferir duas vezes: a chave da operação é a mesma e o servidor devolve a resposta guardada.
+
 ## Dois celulares sem rede
 
 Dois aparelhos podem medir o mesmo item sem rede. Cada gravação leva a revisão que a tela viu e um número do aparelho. O conflito é **por campo**: cada campo guarda quem gravou o valor atual dele (aparelho, quem, quando). Se uma gravação atrasada, de outro aparelho, muda um campo que já tinha valor, o valor novo vale e o anterior vai para a lista `antes` do item, com o nome do campo, o valor antigo, quem e quando o gravou. Cada campo guarda no máximo 5 valores anteriores, os mais recentes.
 
-Preencher campo vazio não é conflito. Gravar o mesmo valor não muda nada. Duas gravações seguidas do mesmo aparelho, com a mesma revisão vista, também não são conflito. Uma linha de `antes` com o mesmo valor que o campo tem hoje também não é conflito: não aparece como conflito, mas continua guardada. A gravação nunca é recusada por conflito. A tela mostra o valor que ficou e o do outro celular. Ainda falta dizer quem e quando, e o botão para escolher; a escolha tirar a linha de `antes` também ainda não existe. O `tools/teste-medicao-tela.js` confere só que o valor do outro aparelho fica em `antes`.
+Preencher campo vazio não é conflito. Gravar o mesmo valor não muda nada. Duas gravações seguidas do mesmo aparelho, com a mesma revisão vista, também não são conflito. Uma linha de `antes` com o mesmo valor que o campo tem hoje também não é conflito: não aparece como conflito, mas continua guardada. A gravação nunca é recusada por conflito. Quando os celulares discordam, a tela mostra o valor que ficou e o dos outros, com quem gravou e quando (por exemplo: "1100 mm: Ana, 24/12/2026 às 10h05. 2100 mm: Beto, 24/12/2026 às 10h02."), e pergunta: **Manter** o que está, ou **Voltar para** o outro valor. Manter ou voltar tira da lista `antes` as linhas daquele campo. Se o valor que ficou foi digitado antes do outro, a tela avisa. Com três valores diferentes, há um botão **Voltar** para cada um. Quem só lê vê os valores e os nomes, sem botões.
 
 Quando um apagar chega atrasado e o item tem medida que quem apagou não viu (um campo mudou por outro aparelho depois da revisão vista, ou há linha de `antes` mais nova que ela, que não seja de apagado), o item continua vivo e o apagar vai para `antes`. Se o apagar já está lá, não se põe outro. Apagar com a revisão atual apaga de verdade. Quando uma medida atrasada chega em item que outro aparelho apagou, o item volta e o apagado vai para `antes`. Foto apagada não volta, nem quando chega legenda nova.
 
+Trocar o tipo de um vão ou de um ponto que outro celular removeu, sem ter visto a remoção, também traz o item de volta: o tipo novo fica, a altura e as outras medidas ficam, e a remoção vai para `antes`. Na tela, o item removido aparece com **Manter** e **Remover**; em foto, só **Manter** (a foto sai pelo Remover do cartão).
+
+Conflito de parede no croqui (medidas no desenho do Axiordos), e de diagonal no croqui ou em cômodo que não tem quatro paredes, não entra nas contas nem na ficha, porque a ficha não tem como mostrar a medida para conferir. Se o cômodo voltar a ter as paredes na ficha, o conflito volta a contar.
+
 **Cômodo excluído.** Quem exclui manda, junto com o pedido, `vistos` (a revisão que viu de cada item) e o seu aparelho. Esses dois dados não são gravados. Se algum item vivo tem medida que essa pessoa não viu, o cômodo sai excluído com `chegouDepois` verdadeiro, para o conferente saber que há medida de outro aparelho que quem excluiu não viu. Sem `vistos`, conta cada item que outro aparelho gravou; sem aparelho válido, conta todo item gravado. Medida que chega depois de excluído também põe a marca.
+
+Na tela, **Excluir cômodo** fica na janela Editar cômodo, com dois toques: o botão pede a confirmação de novo por 4 segundos. Não exclui com medida do cômodo por salvar nem com foto ainda subindo. Funciona sem internet: vai pela fila. Os cômodos excluídos aparecem na lista, em **Cômodos excluídos (n)**, com quem excluiu e quando. Se chegaram medidas depois de excluído, a lista avisa "Chegaram medidas depois de excluído. Confira antes de deixar de fora." e o bloco abre sozinho. **Restaurar** devolve o cômodo com todas as medidas, e a conferência que ele tinha continua. Não restaura se o projeto já tem 20 cômodos vivos.
 
 ## Limites
 
@@ -117,7 +127,46 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - O esquema (A em cima, B à direita, C embaixo, D à esquerda, cantos 1 a 4, diagonais tracejadas) aparece só em cômodo de quatro paredes, inclusive no croqui.
 - No croqui (medidas no desenho do Axiordos) os campos de parede e de diagonal saem da ficha, mas as medidas já digitadas ficam guardadas e voltam se a pessoa trocar de novo.
 - Quando a diagonal não fecha, a tela não mostra o desvio de esquadro nem a fresta.
-- A tela lê a tolerância em `config/geral.medicaoTolerancia` (padrão 5 mm, de 1 a 30). Ainda não há tela de Configurações para mudá-la: isso é da próxima rodada.
+- A tolerância (`config/geral.medicaoTolerancia`, padrão 5 mm, de 1 a 30) muda em **Configurações**, no bloco **Medição da obra**, no campo **Tolerância das contas (mm)**. O campo só aceita número inteiro de 1 a 30; outro valor não é gravado e a tela avisa. Quem muda os módulos em Configurações também muda a tolerância: não cria permissão nova. Mudar a tolerância não desfaz ficha já conferida, e a ficha conferida com 10 continua conferida quando a tolerância volta a 5. Esse bloco não aparece no celular da obra.
+
+## A ficha completa e a impressão
+
+A **ficha completa** mostra o projeto inteiro de uma vez, só para leitura, para o projetista ver ao lado do desenho do Axiordos. Abre pelo botão **Ver ficha completa**, na lista de cômodos da medição, ou pelo **Abrir ficha** do quadro da medição, que fica em **Arquivos do projeto**. A janela se chama "Ficha de medição" e traz o projeto e o cliente.
+
+Por cômodo, a ficha mostra, nesta ordem:
+
+- o nome, o selo e as ressalvas;
+- o esquema (A em cima, B à direita, C embaixo, D à esquerda), só em cômodo de quatro paredes;
+- a tabela das paredes: A a 1 m do piso, junto ao piso, junto ao teto e vão mínimo (o menor dos três, em negrito). No croqui, no lugar da tabela aparece "As medidas das paredes deste cômodo estão no desenho do Axiordos.";
+- as diagonais e o esquadro, só em cômodo de quatro paredes;
+- as alturas do piso ao teto, com a altura mínima em negrito quando há mais de uma;
+- portas e janelas, pontos, vigas, pilares e outros;
+- as anotações, os avisos de conferência e as fotos com legenda.
+
+Campo vazio aparece como "—"; zero aparece como "0". Seção sem item não aparece. Os nomes dos itens são os mesmos dos cartões (Janela 1, Janela 2, Porta 1, e assim por diante). Esquerda e direita são de quem olha a parede de dentro do cômodo. O botão **Abrir cômodo** leva para a edição, para corrigir ou conferir.
+
+A ficha se atualiza sozinha quando outro celular muda uma medida, sem perder a rolagem. Se o projeto for excluído com a janela aberta, a janela fecha com o aviso "Este projeto foi excluído."
+
+**Imprimir** fica na janela da ficha. A impressão usa a mesma folha da lista de compras, e não existe um segundo jeito de imprimir. No alto da folha: o nome da empresa (se houver), "Ficha de medição", o projeto, o cliente e a data da impressão. Cada cômodo começa em página nova, menos o primeiro, com o selo escrito. As fotos saem três por linha, sem partir entre as páginas.
+
+Antes de imprimir, a tela espera as fotos carregarem. O botão mostra, por exemplo, "Preparando 12 de 40 fotos…" e desiste 15 segundos depois da última foto que terminou. Foto que não abre sai como "Foto não abriu.", com a legenda, e depois da impressão a tela diz quantas fotos saíram assim. **Imprimir sem fotos** imprime sem esperar. Se a janela for fechada durante a espera, nada é impresso.
+
+No quadro do Axiordos, em **Arquivos do projeto**, a linha "Medição: 2 cômodos, 1 não conferido" resume a medição do projeto, com o botão **Abrir ficha**. No cartão do projeto, o botão **Medição** mostra um selo: "1 não conferido", "com ressalva" ou "conferida". Sem nenhum cômodo, nada disso aparece.
+
+## Apagar de vez um cômodo excluído
+
+O botão **Apagar de vez** aparece só em **Cômodos excluídos**. Não aparece em cômodo ativo nem na ficha aberta.
+
+- Na nuvem, o botão só aparece para o administrador. Na instalação local, aparece para quem pode mexer na medição, mas o servidor só aceita o pedido de quem está no computador do servidor: outro computador recebe 403, e a tela mostra a mensagem que o servidor mandou.
+- Sem internet, ou com medida do cômodo por salvar ou subindo, o botão fica desligado e diz o motivo.
+- Ao tocar, abre a janela "Apagar de vez: (nome do cômodo)". O texto diz que as medidas não podem ser recuperadas, que as fotos ficam 30 dias na lixeira, que a cópia do backup externo não some e que medidas ainda guardadas em outro celular serão perdidas. Se chegaram medidas depois de excluído, a janela repete o aviso.
+- O foco começa em **Cancelar**, e Enter não apaga. O botão de apagar leva o nome do cômodo e fica desligado enquanto o pedido vai.
+
+Quando o pedido dá certo: o cômodo sai do sistema, com as medidas e os itens. As fotos vão para a lixeira (30 dias), se nenhum projeto nem outro cômodo as usa. Depois disso, as medidas não voltam.
+
+Respostas: se o cômodo mudou desde que a janela abriu (409), a janela fecha e avisa; para apagar, abra de novo. Se a resposta se perdeu, tentar de novo com a mesma chave não apaga duas vezes: o servidor devolve a resposta guardada.
+
+A rota de apagar (`/api/medicao/apagar`) escreve no registro técnico do servidor o id, quem apagou, quantas fotos havia e a hora; a tela não mostra esse registro.
 
 ## O que a ficha NÃO promete
 
@@ -125,3 +174,7 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - A ficha não substitui conferir no local, principalmente com a obra em andamento: medida com azulejo ou gesso ainda não colocado serve para orçar, não para cortar.
 - Cômodo que não tem quatro paredes (forma "outra" ou croqui) não tem conta de esquadro: o sistema não calcula esquadro para ele e, por enquanto, não mostra aviso sobre isso. Esse cômodo não tem prova.
 - A folga para cada parede ou vão é da marcenaria, não do sistema.
+
+## Como validar a tela
+
+Mexeu na tela da medição, rode os testes de tela que tratam dela. Sem Playwright, o teste escreve NÃO EXECUTADO e sai com 0: isso não é aprovação, leia a saída. Os testes do M5 são `tools/teste-medicao-conferir-tela.js` (conferir, desfazer, excluir e restaurar), `tools/teste-medicao-projetista-tela.js` (ficha completa, impressão e tolerância) e `tools/teste-medicao-contas-tela.js` (dois valores e as contas). As contas do servidor e a cópia delas na tela são conferidas por `tools/teste-medicao.js`. Se a tela mudou sem o servidor mudar, rode também `tools/teste-medicao-tela.js`.

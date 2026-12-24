@@ -75,4 +75,6 @@ module.exports = [
     texto: 'Na tela Início, em Avisos, você volta a ver quando o backup falhou, atrasou ou não foi configurado, quando o certificado digital venceu ou vence em até 30 dias, e quando a busca de notas na Receita deu erro. Clique no aviso para ir a Configurações.' },
   { id: 29, data: '2026-12-24', para: 'escritorio', titulo: 'Medição: portas, janelas, pontos e conferência das medidas',
     texto: 'A medição agora guarda portas, janelas, tomadas, pontos de água, vigas e as diagonais do cômodo. Ela faz as contas na hora e avisa se uma medida não fecha com as outras, ainda na casa do cliente.' },
+  { id: 30, data: '2026-12-24', para: 'escritorio', titulo: 'Medição conferida e ficha para o projetista',
+    texto: 'Na medição, marque o cômodo como conferido, com o seu nome. Se dois celulares anotaram valores diferentes, escolha qual vale. O projetista abre a ficha completa e imprime com as fotos. Dá para excluir, restaurar e apagar cômodo. Apagar de vez é só do administrador.' },
 ];

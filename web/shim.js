@@ -99,6 +99,8 @@
       var saiu = false;
       try { var rs = await net('POST', '/api/sair', '{}', 'application/json', 10000); saiu = !!rs && rs.status === 200; } catch (e) { }
       try { await idbDel('kv', 'estado'); await idbLimpar('fotos'); } catch (e) { }
+      // a ressalva de texto da janela de conferir não sobrevive a sair
+      try { sessionStorage.removeItem('kl_med_ress'); } catch (e) { }
       // na tela normal, sem 200 do servidor a sessão pode continuar valendo: a marca faz a tela repetir o sair antes de buscar dados (contrato M2b, ponto 2)
       // na nuvem, sair com 200 deixa o registro sem sessão (ponto 8); sem 200, a marca faz a tela repetir o sair (ponto 2). Instalação local: sem registro
       if (telaNormal()) { try { if (!telaMem.nuvem) await idbDel('kv', 'tela'); else await idbPut('kv', 'tela', regTela(!saiu)); } catch (e) { } }
@@ -275,11 +277,11 @@
     var mud = campos.filter(function (c) { return c !== 't' && muda(c, raw, at); });
     var resolvido = Array.isArray(raw.resolvido) ? raw.resolvido : null;
     if (at && !mud.length && !resolvido && !volta) return null;
-    var envia = (cheia ? campos : mud).filter(function (c) { return c !== 't'; });
-    // vão e ponto: o tipo só vai se mudou ou se a cópia ainda não tem rev (senão desfaria a troca de um colega)
-    if (t === 'vao' || t === 'ponto') {
-      if (!(mud.indexOf('tipo') >= 0) && at && typeof at.rev === 'number') envia = envia.filter(function (c) { return c !== 'tipo'; });
-    }
+    // campo resolvido leva o valor escolhido mesmo igual ao da cópia: um colega pode ter gravado outro sem este aparelho saber (contrato M5)
+    var vai = function (c) { return mud.indexOf(c) >= 0 || (!!resolvido && resolvido.indexOf(c) >= 0); };
+    var envia = (cheia ? campos : campos.filter(vai)).filter(function (c) { return c !== 't'; });
+    // vão e ponto: o tipo só vai se mudou, se foi resolvido ou se a cópia ainda não tem rev (senão desfaria a troca de um colega)
+    if ((t === 'vao' || t === 'ponto') && !vai('tipo') && at && typeof at.rev === 'number') envia = envia.filter(function (c) { return c !== 'tipo'; });
     var fila = {};
     envia.forEach(function (c) { fila[c] = raw[c]; });
     // cópia sem rev (criada sem rede e ainda não gravada): o tipo vai sempre, o da tela ou o da cópia

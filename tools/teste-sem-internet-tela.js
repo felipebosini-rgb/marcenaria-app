@@ -116,7 +116,7 @@ const pilula = (page) => page.evaluate(() => {
 });
 // abre a aba Projetos (a tela volta para Início depois de recarregar; só Compras e Agenda são lembradas)
 async function abreProjetos(page) {
-  await page.waitForFunction(() => !document.getElementById('splash') && !!document.getElementById('tab-projetos'), null, { timeout: 20000 });
+  await page.waitForFunction(() => !window.__paginaAntiga && !document.getElementById('splash') && !!document.getElementById('tab-projetos'), null, { timeout: 20000 });
   // a ficha de um cliente aberta fica por cima das abas: fecha antes de clicar
   const fecha = page.locator('[data-action="fechar-painel"]').first();
   if (await fecha.isVisible()) await fecha.click({ timeout: 10000 });
@@ -133,7 +133,9 @@ async function conectado(page) {
 }
 async function entra(page, usuario, senha) {
   await page.waitForSelector('#kl-u', { timeout: 15000 });
-  await page.fill('#kl-u', usuario); await page.fill('#kl-s', senha); await page.click('#kl-ok');
+  await page.fill('#kl-u', usuario); await page.fill('#kl-s', senha);
+  // entrar recarrega a página: a marca some com a página antiga, e aguardaTabs só aceita a nova
+  await page.evaluate(() => { window.__paginaAntiga = true; }); await page.click('#kl-ok');
 }
 // sair pela pílula de conexão, como o usuário faz: botão "Sair deste computador"
 async function sair(page) {

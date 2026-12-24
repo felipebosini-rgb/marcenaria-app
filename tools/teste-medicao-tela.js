@@ -148,10 +148,12 @@ async function espera(cond, ms) {
 const novaPagina = (ctx) => ctx.newPage();
 async function entra(page, usuario, senha) {
   await page.waitForSelector('#kl-u', { timeout: 15000 });
-  await page.fill('#kl-u', usuario); await page.fill('#kl-s', senha); await page.click('#kl-ok');
+  await page.fill('#kl-u', usuario); await page.fill('#kl-s', senha);
+  // entrar recarrega a página: a marca some com a página antiga, e aguardaTabs só aceita a nova
+  await page.evaluate(() => { window.__paginaAntiga = true; }); await page.click('#kl-ok');
 }
 async function aguardaTabs(page) {
-  await page.waitForFunction(() => !document.getElementById('splash') && document.querySelectorAll('button.tab[role="tab"]').length > 0, null, { timeout: 20000 });
+  await page.waitForFunction(() => !window.__paginaAntiga && !document.getElementById('splash') && document.querySelectorAll('button.tab[role="tab"]').length > 0, null, { timeout: 20000 });
 }
 
 // ---------- nuvem: servidor de verdade, repassador que conta e corta pedidos, duas pessoas em dois contextos ----------
