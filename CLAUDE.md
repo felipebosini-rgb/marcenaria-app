@@ -31,5 +31,6 @@ Nunca apague, ignore ou afrouxe um teste para ele passar.
 - **A tela ajuda, o servidor decide.** Regra nova de valor ou permissão é conferida no servidor. Não suponha que já é: `/api/op` confere permissão, versão e boleto ativo, mas aceita qualquer valor.
 - **Coleção ou campo novo com dado sensível** precisa de regra em `servidor/vista.js`: sem regra, todos os perfis veem. Coleção nova entra em `COLS` no `server.js` e, se a tela a usa, no `shim.js`; e em `SO_SERVIDOR` se a tela não puder gravar.
 - Imposto e regra fiscal só mudam com a fonte citada e com teste. Dúvida de contador vira pergunta, não palpite.
+- **Custo previsto fechado:** o previsto só nasce pela rota `/api/custo/fechar`, e a conta é refeita no servidor (`servidor/custo-previsto.js`); a tela não grava `custosPrevistos`.
 - Senha e chave ficam cifradas por `servidor/segredo.js`, **mas só os campos listados em `caminhos()`**: credencial nova entra lá e em `tools/teste-regressao-segredo.js`. Nunca imprima, nem em log de erro. Não leia `.env`, `servidor/config.json` nem `servidor/dados/`.
 - O orçamento do Axiordos Arq chega por CSV. `tools/fixtures/axiordos-orcamento.csv` é cópia byte a byte de `crates/fabricacao/tests/dados/orcamento.csv`, do repositório `moveis-cad`. O formato nasce lá: mudou lá, copie para cá e rode `node tools/teste-contrato-axiordos.js`.

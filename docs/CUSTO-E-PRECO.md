@@ -85,3 +85,46 @@ OpenCutList**: o leitor aceita os nomes acima e, com várias etiquetas na mesma 
 - Projeto sem itens do CSV recebe o orçamento direto, sem painel.
 - A conta fica em `oclItens`, `custoComItens`, `oclGrupos` e `custoComparaImporta`, no bloco testado por
   `tools/teste-custo.js`; o painel é testado no navegador por `tools/teste-custo-tela.js`.
+
+## Custo previsto fechado
+
+Hoje só o servidor fecha o custo previsto. A tela ainda não chama a rota.
+
+### Como fecha
+- A rota é `POST /api/custo/fechar` (`servidor/server.js`). A conta fica em `servidor/custo-previsto.js`.
+- Quem fecha precisa de `proj.custo`. Sem ele, a resposta é 403 `sem_permissao`.
+- O servidor refaz a conta com o cadastro de agora e confere com os números que a pessoa viu. Se mudaram, responde 409 `numeros`.
+- Se a versão do projeto mudou, responde 409 `versao`. Se o previsto atual mudou, responde 409 `previsto`. Nada é gravado nesses casos.
+- Projeto que já tem previsto pede motivo. Sem motivo, responde 422 `motivo`. O motivo tem até 200 letras.
+- Chave de operação já usada no mesmo projeto: devolve a resposta guardada, com o cabeçalho `X-Op-Repetida: 1`. Chave já usada em outro registro: 409 `chave_repetida`.
+- A conta é feita em centavos inteiros e volta para reais ao gravar.
+
+### O que é gravado
+- Num lote só entram: o custo do projeto (`projetos.custo`), o documento novo em `custosPrevistos` e a marca `substituidoPor` no anterior. A chave de operação entra junto.
+- O documento guarda número, quem fechou, data, motivo, o previsto que ele substitui, perda, folga, arquivo, o desenho da versão atual do Axiordos (ou nulo), itens, materiais, mão de obra, total, valor do projeto e a contagem do que está incompleto.
+- Quem fechou é o nome do usuário na nuvem. No computador, é "Computador do sistema" ou "Outro computador".
+- A resposta traz `ok`, `id`, `n`, `total` e `fechadoEm`. Quando o previsto existe, traz também `previsto`.
+
+### Regras de entrada
+- Número negativo é recusado antes de arredondar.
+- Horas com valor da hora zero dão 422 `valor_hora`, como na tela. O zero do projeto não cai no padrão.
+- Preço zero no cadastro é "sem preço": conta como zero e entra em `semPreco`.
+- Nome longo não é recusado, é cortado.
+  - Nome do ambiente: corta em 120 letras. Ambientes que ficam iguais depois do corte somam.
+  - Mais de 200 ambientes continua recusado, pedindo correção no desenho e nova importação.
+  - Nome do material no desenho e nome do arquivo: cortam em 200 letras.
+- Descrição do item: corta em 300 letras no rascunho e em 120 na foto do previsto.
+- Com matéria-prima, o `precoManual` da tela não entra no rascunho.
+- Com preço de nota, a nota, a data e o fornecedor são os da última entrada do histórico da matéria-prima.
+- Autor, data, número, total, materiais e `precoSalvo` que vierem da tela são ignorados. Campo que o servidor não conhece é descartado.
+
+### Quem vê
+- Quem não tem `proj.custo` recebe a coleção sem nenhum campo de dinheiro (`semDinheiro`, em `servidor/vista.js`).
+- Essa versão traz só os itens de compra, com material, unidade, quantidade, base e fornecedor. Marca "sem preço" quando for o caso. Não traz preço, total, nota, motivo, valor do projeto, conta de mão de obra nem materiais.
+- O celular da obra não recebe a coleção.
+- `/api/op` recusa `custosPrevistos` com 403 `so_servidor`.
+- `/api/import` recusa o arquivo com 400 `so_servidor` e não importa nada. Com `?ignorar=1`, importa o resto e diz o que ficou de fora.
+- Excluir o projeto leva os previstos dele no mesmo lote.
+
+### Desfazer
+- Ao reverter esta entrega, manter a regra de `custosPrevistos` em `servidor/vista.js` e o módulo `servidor/custo-previsto.js`, porque coleção sem regra é entregue inteira a todos os perfis, com os preços.
