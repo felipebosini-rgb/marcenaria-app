@@ -786,14 +786,68 @@ async function conferePorRota(cid, ressalvas) {
     const textoDaJanela = (p) => p.evaluate(() => { const f = document.getElementById('med-conf-form'); return f ? f.innerText : ''; });
     const temToast = (p, txt) => A.espera(async () => (await p.evaluate(() => document.body.innerText)).indexOf(txt) >= 0, 15000);
 
-    await A.bloco('G1 administrador apaga: toast, e o cômodo sai do servidor', async () => {
-      const { cid, p } = await excluidaPelaAna('Cozinha G1', A.projetoDaVez());
+    // ---------- E7t (contrato M5, E7; rodada E4b): helpers de foto de verdade e de projeto explícito ----------
+    const zlib = require('zlib');
+    let contadorPng = 0;
+    // PNG de 1 x 1 com cor própria (como o teste de fotos): bytes diferentes para o servidor não reaproveitar uma foto
+    function novaPng() {
+      contadorPng++;
+      const r = contadorPng % 256, g = (contadorPng * 37) % 256, b = (contadorPng * 91 + 7) % 256;
+      const bloco = (tipo, dados) => {
+        const t = Buffer.from(tipo, 'ascii');
+        const tam = Buffer.alloc(4); tam.writeUInt32BE(dados.length, 0);
+        const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(Buffer.concat([t, dados])) >>> 0, 0);
+        return Buffer.concat([tam, t, dados, crc]);
+      };
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(1, 0); ihdr.writeUInt32BE(1, 4); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+      return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), bloco('IHDR', ihdr),
+        bloco('IDAT', zlib.deflateSync(Buffer.from([0, r, g, b]))), bloco('IEND', Buffer.alloc(0))]);
+    }
+    // nomes (blob) das fotos vivas do cômodo
+    const fotosVivas = async (cid) => {
+      const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+      return Object.keys(d || {}).filter((k) => k.indexOf('i_') === 0 && d[k] && d[k].t === 'foto' && d[k].apagado !== true).map((k) => d[k].foto);
+    };
+    // ficha do projeto dado e cômodo pelo nome (não depende de M.projetoDe)
+    const abreComodoDe = async (p, pid, nome) => {
+      await A.abreFichaNuvem(p, pid);
+      await p.locator('#ficha-med .med-comodo', { hasText: nome }).first().click({ timeout: 15000 });
+      await p.waitForFunction((n) => { const h = document.querySelector('#ficha-med .med-titulo h2'); return !!h && h.textContent.trim() === n; }, nome, { timeout: 15000 });
+    };
+    // sobe n fotos pelo botão Escolher fotos, como a tela (#med-add); true quando o servidor tem as n
+    const sobeFotos = async (p, cid, n) => {
+      await p.click('#ficha-med [data-action="med-foto-add"]', { timeout: 8000 });
+      const arqs = [];
+      for (let i = 0; i < n; i++) arqs.push({ name: 'foto' + i + '.png', mimeType: 'image/png', buffer: novaPng() });
+      await p.setInputFiles('#med-add', arqs);
+      return A.espera(async () => (await fotosVivas(cid)).length >= n, 20000);
+    };
+    // cômodo com n fotos, excluído pela tela de Ana, com a lista de excluídos aberta
+    const excluidaComFotos = async (nome, pid, n) => {
+      const cid = await A.semeiaComodo(nome, pid, {}, ITENS_COZINHA());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await abreComodoDe(p, pid, nome);
+      if (n > 0 && !(await sobeFotos(p, cid, n))) throw new Error('as fotos não chegaram ao servidor: ' + nome);
+      await excluiPelaTela(p);
+      await p.waitForSelector('.med-excluidos', { timeout: 15000 });
+      await abreExcluidos(p);
+      return { cid, p };
+    };
+
+    await A.bloco('G1 administrador apaga com foto de verdade: toast, cômodo fora do servidor e foto fora do /blob', async () => {
+      const pid = A.projetoDaVez();
+      const { cid, p } = await excluidaComFotos('Cozinha G1', pid, 1);
+      const nomes = await fotosVivas(cid);
       await abreJanelaApagar(p, cid);
       await p.click('#med-conf-form [data-action="med-apagar-ok"]', { timeout: 8000 });
       const toast = await temToast(p, 'Cômodo apagado.');
       const sumiu = await semDoc(cid);
-      A.ok('G1 administrador apaga: toast e cômodo fora do servidor', toast && sumiu, JSON.stringify({ toast, sumiu }));
+      const blob = await A.espera(async () => (await A.pedido(A.M.PSERV, 'GET', '/blob/' + encodeURIComponent(nomes[0]), undefined, { cookie: A.M.cookie })).s === 404, 15000);
+      const rota = await A.pedido(A.M.PSERV, 'GET', '/api/foto/' + encodeURIComponent(nomes[0]), undefined, { cookie: A.M.cookie });
+      A.ok('G1 administrador apaga: toast, cômodo fora do servidor e foto fora do /blob', toast && sumiu && blob, JSON.stringify({ toast, sumiu, blob, fotos: nomes.length, apiFotoGet: rota.s }));
     });
+
     await A.bloco('G2 escritório: sem botão, e a rota responde 403 com a mensagem', async () => {
       const pid = A.projetoDaVez();
       const { cid, p } = await excluidaPelaAna('Cozinha G2', pid);
@@ -826,33 +880,120 @@ async function conferePorRota(cid, ressalvas) {
       const toast = await temToast(p, 'Cômodo apagado.');
       A.ok('G4 resposta perdida: aviso, nova tentativa, cômodo apagado', falhou && sumiu && toast, JSON.stringify({ falhou, sumiu, toast }));
     });
-    await A.bloco('G5 medida atrasada de outro celular: o cômodo não renasce', async () => {
+    await A.bloco('G5 medida atrasada de outro celular: a fila de Beto guarda a altura, Ana exclui, Beto vê o aviso e o cômodo não renasce', async () => {
       const pid = A.projetoDaVez();
       const cid = await A.semeiaComodo('Cozinha G5', pid, {}, ITENS_COZINHA());
       const bAp = await A.aparelho(A.BETO), b = bAp.page;
-      await A.abreComodo(b, 'Cozinha G5');
+      await abreComodoDe(b, pid, 'Cozinha G5');
       await bAp.ctx.setOffline(true);
       await b.fill(A.sel('i_altu0001', 'comp'), '2700');
       await b.press(A.sel('i_altu0001', 'comp'), 'Enter');
+      const naFila = await A.espera(async () => (await b.evaluate(() => KlNet.naFila())) >= 1, 15000);
       const p = (await A.aparelho(A.USUARIO)).page;
-      await A.abreComodo(p, 'Cozinha G5');
+      await abreComodoDe(p, pid, 'Cozinha G5');
       await excluiPelaTela(p);
       await p.waitForSelector('.med-excluidos', { timeout: 15000 });
       await abreExcluidos(p);
       await abreJanelaApagar(p, cid);
       await p.click('#med-conf-form [data-action="med-apagar-ok"]', { timeout: 8000 });
-      await semDoc(cid);
+      const sumiu = await semDoc(cid);
       await bAp.ctx.setOffline(false);
-      await b.waitForTimeout(4000);
+      const aviso = await A.espera(async () => (await b.evaluate(() => document.body.innerText)).indexOf('não aceit') >= 0, 20000);
       const renasceu = (await A.lerDoc(A.M.PSERV, A.M.cookie, cid)) !== null;
-      A.ok('G5 medida atrasada: o cômodo não renasce (o aviso do Beto não foi conferido)', !renasceu, JSON.stringify({ renasceu }));
+      A.ok('G5 medida atrasada: fila com a altura, aviso ao Beto, cômodo não renasce', naFila && sumiu && aviso && !renasceu, JSON.stringify({ naFila, sumiu, aviso, renasceu }));
     });
+
     await A.bloco('G6 medida chega com a janela de apagar aberta: a janela mostra que chegou depois', async () => {
       const { cid, p } = await excluidaPelaAna('Cozinha G6', A.projetoDaVez());
       await abreJanelaApagar(p, cid);
       await A.escreveSemVer(cid, 'i_altu0001', { comp: 2750 }, A.M.cookieBeto);
       const aviso = await A.espera(async () => (await textoDaJanela(p)).indexOf('Chegaram medidas depois de excluído.') >= 0, 15000);
       A.ok('G6 janela aberta: aviso de medida que chegou depois', aviso, JSON.stringify({ aviso }));
+    });
+
+    await A.bloco('G7 aviso ao excluir projeto: diz quantas fotos a medição tem (2, 1 e nenhuma)', async () => {
+      const [pA, pB, pC] = A.PROJETOS;
+      const pg = (await A.aparelho(A.USUARIO)).page;
+      const cA = await A.semeiaComodo('Cozinha G7a', pA, {}, ITENS_COZINHA());
+      await abreComodoDe(pg, pA, 'Cozinha G7a');
+      const subiu2 = await sobeFotos(pg, cA, 2);
+      const cB = await A.semeiaComodo('Cozinha G7b', pB, {}, ITENS_COZINHA());
+      await abreComodoDe(pg, pB, 'Cozinha G7b');
+      const subiu1 = await sobeFotos(pg, cB, 1);
+      await A.semeiaComodo('Cozinha G7c', pC, {}, ITENS_COZINHA());
+      // cada projeto numa aba nova: a janela de um não atrapalha o outro
+      const avisoDe = async (pid) => {
+        const q = (await A.aparelho(A.USUARIO)).page;
+        await q.click('#tab-projetos', { timeout: 15000 });
+        await q.click('[data-action="editar-projeto"][data-id="' + pid + '"]', { timeout: 15000 });
+        await q.waitForSelector('form[data-form="projeto"] [data-action="del"]', { timeout: 15000 });
+        await q.click('form[data-form="projeto"] [data-action="del"]', { timeout: 8000 });
+        await A.espera(async () => (await q.locator('[data-aceite-excl]').count()) > 0, 8000);
+        return q.evaluate(() => Array.from(document.querySelectorAll('[data-aceite-excl]')).map((n) => n.textContent).join(' | '));
+      };
+      const t2 = await avisoDe(pA), t1 = await avisoDe(pB), t0 = await avisoDe(pC);
+      A.ok('G7 projeto com 2 fotos: aviso com 2 fotos', subiu2 && t2.indexOf('Este projeto tem medição com 2 fotos. Excluir apaga tudo.') >= 0, JSON.stringify({ subiu2, t2 }));
+      A.ok('G7 projeto com 1 foto: aviso com 1 foto', subiu1 && t1.indexOf('Este projeto tem medição com 1 foto. Excluir apaga tudo.') >= 0, JSON.stringify({ subiu1, t1 }));
+      A.ok('G7 projeto com medição sem foto: aviso sem contagem', t0.indexOf('Este projeto tem medição. Excluir apaga tudo.') >= 0, JSON.stringify({ t0 }));
+    });
+    await A.bloco('G8 Enter com a janela de apagar aberta não apaga: foco inicial em Cancelar e nenhum pedido', async () => {
+      const { cid, p } = await excluidaComFotos('Cozinha G8', A.projetoDaVez(), 0);
+      await abreJanelaApagar(p, cid);
+      const foco = await p.evaluate(() => { const a = document.activeElement; return a ? String(a.dataset.action || '') : ''; });
+      const contaApagar = () => A.M.ctl.rotas.filter((r) => r.indexOf('/api/medicao/apagar') >= 0).length;
+      const antes = contaApagar();
+      await p.keyboard.press('Enter');
+      await A.sleep(2000);
+      const pedidos = contaApagar() - antes;
+      const ainda = await A.doc(cid, (x) => x.excluido === true, 3000);
+      A.ok('G8 foco em Cancelar, Enter sem pedido e o cômodo segue', foco === 'close-modal' && pedidos === 0 && !!ainda, JSON.stringify({ foco, pedidos, ainda: !!ainda }));
+    });
+    await A.bloco('G9 lista aberta: um colega muda outro cômodo e a lista de excluídos continua aberta', async () => {
+      const pid = A.projetoDaVez();
+      const outro = await A.semeiaComodo('Quarto G9', pid, {}, ITENS_COZINHA());
+      const { p } = await excluidaComFotos('Cozinha G9', pid, 0);
+      await A.escreveSemVer(outro, 'i_altu0001', { comp: 2650 }, A.M.cookieBeto);
+      const gravou = await A.doc(outro, (x) => !!x.i_altu0001 && x.i_altu0001.comp === 2650, 10000);
+      await A.sleep(3000);
+      const aberta = await p.evaluate(() => { const d = document.querySelector('details.med-excluidos'); return !!d && d.open === true; });
+      A.ok('G9 colega muda outro cômodo: a lista de excluídos segue aberta', !!gravou && aberta, JSON.stringify({ gravou: !!gravou, aberta }));
+    });
+    await A.bloco('G10 sem rede com a lista aberta: Apagar de vez desliga com o motivo; volta e liga', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha G10', pid, {}, ITENS_COZINHA());
+      const ap = await A.aparelho(A.USUARIO), p = ap.page;
+      await abreComodoDe(p, pid, 'Cozinha G10');
+      await excluiPelaTela(p);
+      await p.waitForSelector('.med-excluidos', { timeout: 15000 });
+      await abreExcluidos(p);
+      await ap.ctx.setOffline(true);
+      const motivo = await A.espera(async () => (await p.evaluate(() => (document.querySelector('.med-excluidos') || {}).textContent || '')).indexOf('Para apagar é preciso internet.') >= 0, 15000);
+      const desligado = await p.evaluate(() => { const b = document.querySelector('[data-action="med-apagar"]'); return !!b && b.disabled === true; });
+      await ap.ctx.setOffline(false);
+      const liga = await A.espera(async () => p.evaluate(() => { const b = document.querySelector('[data-action="med-apagar"]'); return !!b && b.disabled === false; }), 20000);
+      A.ok('G10 sem rede: desligado com o motivo; com a rede, liga', motivo && desligado && liga, JSON.stringify({ motivo, desligado, liga }));
+    });
+    await A.bloco('G11 administradora abre a ficha logo depois de entrar: o botão aparece em até 5 s, com a lista aberta', async () => {
+      const pid = A.projetoDaVez();
+      await excluidaComFotos('Cozinha G11', pid, 0);
+      const q = (await A.aparelho(A.USUARIO)).page;
+      await A.abreFichaNuvem(q, pid);
+      await q.waitForSelector('.med-excluidos', { timeout: 15000 });
+      await abreExcluidos(q);
+      const apareceu = await A.espera(async () => (await q.locator('[data-action="med-apagar"]').count()) > 0, 5000);
+      A.ok('G11 botão Apagar de vez aparece em até 5 s, com a lista aberta', apareceu, JSON.stringify({ apareceu }));
+    });
+    await A.bloco('K16 redesenho por dado novo com o foco num botão de escolha: nada é gravado (0 pedidos)', async () => {
+      const { cid, p } = await cenarioC('Conflito K16', 3250, 3520);
+      await esperaTexto(p, 'tinha anotado 3250 mm');
+      await p.focus(seletorAcao('manter', 'i_parede_c', 'comp'));
+      const antes = A.opsDoItem('i_parede_c').length;
+      await A.escreveSemVer(cid, 'i_altu0001', { t: 'altura', comp: 2650 }, A.M.cookieBeto);
+      await A.sleep(4000);
+      const depois = A.opsDoItem('i_parede_c').length;
+      const foco = await p.evaluate(() => (document.activeElement && document.activeElement.dataset.acao) || '');
+      const naFila = await p.evaluate(() => KlNet.naFila());
+      A.ok('K16 redesenho por dado novo: nenhum pedido de escolha, fila vazia', depois === antes && naFila === 0, JSON.stringify({ antes, depois, foco, naFila }));
     });
 
   } catch (e) {

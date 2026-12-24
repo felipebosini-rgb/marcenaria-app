@@ -350,6 +350,11 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .pl-t{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .cc-arqs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .modal:has(.custo){width:min(1040px,100%)}
+.modal-larga{width:min(1100px,100%);max-width:none}
+#med-vista .med-fotos-vista{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+@media (min-width:900px){#med-vista .med-fotos-vista{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#med-vista .med-foto-cartao img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:var(--surface-2)}
+#med-vista img.med-foto-falhou{opacity:.4}
 .custo .tbl input,.custo .tbl select{min-width:0;width:100%;padding:6px 8px;font-size:14px}
 /* tabelas editáveis da nota fiscal (itens, operações, impostos): rolam dentro da caixa no celular */
 .tbl-ed input,.tbl-ed select{min-width:5.5em;width:100%;padding:6px 8px;font-size:14px}
@@ -1519,6 +1524,7 @@ async function act(a,el,e){
     case 'med-voltar':if(!medSaiBloqueado(el))medVoltaLista();break;
     case 'med-abrir':medAbreComodo(el.dataset.id);break;
     case 'med-vista':if(S.med)medVistaAbre(S.med.projetoId);break;
+    case 'med-vista-comodo':medVistaAbreComodo(el.dataset.p,el.dataset.id);break;
     case 'med-novo':medNovo();break;
     case 'med-mais':{var mk=el.dataset.chave;if(S.med&&!medSemCopia()){S.med.mais[mk]=!medMaisAberto(mk);medEstrutura(true)}break}
     case 'med-certo':{var ck=el.dataset.chave;if(S.med&&el.dataset.v!==undefined)S.med.certo[ck]=Number(el.dataset.v);var bx=el.closest('.med-aviso');if(bx&&bx.parentNode)bx.parentNode.removeChild(bx);break}
@@ -1865,7 +1871,7 @@ function mergeCfg(d){
 S.cfg=mergeCfg(null);
 function modOn(k){return k==='gcal'||k==='fiscal'?S.cfg.mod[k]===true:S.cfg.mod[k]!==false}
 function subCfg(){
-  db.doc('config/geral').onSnapshot(function(snap){S.cfgDoc=snap.exists;S.cfg=mergeCfg(snap.exists?snap.data():null);render();if(S.med){medContasSe();medConfRele()}},function(){});
+  db.doc('config/geral').onSnapshot(function(snap){S.cfgDoc=snap.exists;S.cfg=mergeCfg(snap.exists?snap.data():null);render();if(S.med){medContasSe();medConfRele()}medVistaRele()},function(){});
 }
 function saveCfg(patch,ok){
   return save(function(){return S.cfgDoc?db.doc('config/geral').update(patch):db.doc('config/geral').set(patch)},ok);
@@ -7202,6 +7208,7 @@ function medConfRele(){
   medConfListaAtualiza();
 }
 function medRele(){
+  medVistaRele();
   var m=S.med;if(!m)return;
   medConfRele();
   if(S.lida.projetos&&!projById(m.projetoId)){medFecha();toast('Este projeto foi excluído.');return}
@@ -7693,6 +7700,8 @@ function medFichaComodoHTML(c){
   partes.push(medFichaItens(c,tits,'obstaculo','Vigas, pilares e outros',['O que é','Parede','Do canto esquerdo','Largura','Do piso até a peça','Altura da peça','Quanto sai'],['desc','parede','dist','largura','alturaPiso','altura','sai']));
   partes.push(medFichaItens(c,tits,'nota','Anotações',['Texto'],['texto']));
   if(conf.avisos.length)partes.push('<h4>Avisos de conferência</h4>'+medConfHTML(conf.avisos));
+  if(medIdsDo(c,'foto').length)partes.push(medFichaFotos(c));
+  partes.push('<div class="card-actions"><button class="btn sm" type="button" data-action="med-vista-comodo" data-p="'+esc(c.projetoId||'')+'" data-id="'+esc(c.id)+'">Abrir cômodo</button></div>');
   if(medItensVivos(c)===0)partes.push('<p class="med-vazio">Sem medidas ainda.</p>');
   return '<section class="med-sec med-ficha-c"><h3>'+esc(c.nome||'Cômodo')+'</h3><p><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span> <span class="small muted">'+esc(medSeloDet(c))+'</span></p>'+partes.join('')+'</section>';
 }
@@ -7707,8 +7716,32 @@ function medFichaHTML(pid){
 function medVistaAbre(pid){
   var p=projById(pid);
   openModal('<h2>Ficha de medição</h2><p class="small muted">'+esc(p?p.nome:'Projeto')+(p?' · '+esc(nomeCliente(p.clienteId)):'')+'</p>'+
-    '<div id="med-vista" data-p="'+esc(pid)+'" style="max-width:min(1100px,100%)">'+medFichaHTML(pid)+'</div>'+
+    '<div id="med-vista" data-p="'+esc(pid)+'">'+medFichaHTML(pid)+'</div>'+
     '<div class="actions"><span class="sp"></span><button type="button" class="btn primary" data-action="close-modal">Fechar</button></div>');
+  var caixa=$('#modal .modal');if(caixa)caixa.classList.add('modal-larga');
+}
+// ponto 6 (E4b): a janela acompanha o dado; redesenha só o miolo, a rolagem da caixa fica. Projeto excluído fecha a janela.
+function medVistaRele(){
+  var el=document.getElementById('med-vista');if(!el)return;
+  var pid=el.dataset.p;
+  if(S.lida.projetos&&!projById(pid)){closeModal();toast('Este projeto foi excluído.');return}
+  medSetHTML(el,medFichaHTML(pid));
+}
+// "Abrir cômodo" da ficha inteira: fecha a janela e abre o cômodo na ficha de medição
+function medVistaAbreComodo(pid,id){
+  closeModal();
+  if(!S.med||S.med.projetoId!==pid)medAbre(pid);
+  if(S.med&&medComodo(id))medAbreComodo(id);
+}
+// fotos da ficha inteira (só leitura): grade, legenda e parede; sem endereço, sem link
+function medFichaFotos(c){
+  return '<h4>Fotos</h4><div class="med-fotos-vista">'+medIdsDo(c,'foto').map(function(id,i){
+    var it=c[id],u=blobUrl(it.foto),leg=String(it.legenda==null?'':it.legenda).trim(),par=it.parede?'Parede '+String(it.parede).toUpperCase():'',
+      cap=[par,leg].filter(Boolean).join(' · ')||'Foto '+(i+1),
+      img='<img data-med-foto="'+esc(id)+'" alt="'+esc(cap)+'" loading="lazy" decoding="async" src="'+esc(u)+'">';
+    return '<div class="med-foto-cartao">'+(u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+img+'</a>':img)+
+      '<p class="med-foto-aviso small muted" role="status"></p><p class="small">'+esc(cap)+'</p></div>';
+  }).join('')+'</div>';
 }
 function medConfTitulo(c,k,tits){
   if(tits)return tits[k]||'Item';
@@ -8288,7 +8321,7 @@ function medFotosAtualiza(){
 }
 // foto que não abriu tenta de novo quando a conexão volta (a da ficha e a da janela ampliada)
 function medTentaFotos(){
-  document.querySelectorAll('#ficha-med img.med-foto-falhou,#med-foto-grande.med-foto-falhou').forEach(function(im){
+  document.querySelectorAll('#ficha-med img.med-foto-falhou,#med-vista img.med-foto-falhou,#med-foto-grande.med-foto-falhou').forEach(function(im){
     var s=im.getAttribute('src');im.classList.remove('med-foto-falhou');
     var cartao=im.closest('.med-foto-cartao'),av=cartao&&cartao.querySelector('.med-foto-aviso');if(av)av.textContent='';
     var pm=document.getElementById('med-foto-msg');if(im.id==='med-foto-grande'&&pm)pm.textContent='';
