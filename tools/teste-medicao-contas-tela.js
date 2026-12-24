@@ -433,7 +433,7 @@ async function conflito() {
   await escreveSemVer(cid, 'i_janel001', { altura: 1100 });
   const a = await aparelho(USUARIO), p = a.page;
   await abreComodo(p, 'Conflito Largura');
-  const esperado = 'Janela 1, altura: ficou 1100 mm, e outro celular tinha anotado 2100 mm. Confira no local. Se o certo for 2100, digite 2100 no campo.';
+  const esperado = 'Janela 1, altura: ficou 1100 mm, e outro celular tinha anotado 2100 mm. Confira no local e escolha qual vale.';
   const chegou = await espera(() => p.evaluate((t) => document.getElementById('med-contas').textContent.indexOf(t) >= 0, esperado), 15000);
   const topo = await topoDe(p);
   // conflito é texto comum: a frase aparece e o botão do topo NÃO conta (contrato M4b, ajustes, ponto 16)
@@ -460,7 +460,7 @@ async function textoComB() {
   ok('X1 o texto <b>Viga</b> aparece como texto na conta, sem negrito', chegou && negrito === 0, JSON.stringify({ negrito, texto: await contasTexto(p) }));
   // campo de digitar manda digitar; campo de lista manda escolher
   const frases = await contasTexto(p);
-  ok('X1 texto livre diz "digite" e lista diz "escolha"', frases.indexOf('digite <b>Viga</b> no campo.') >= 0 && frases.indexOf('Obstáculo 1, parede: ficou B, e outro celular tinha anotado A. Confira no local. Se o certo for A, escolha A no campo.') >= 0, frases);
+  ok('X1 texto livre e lista mostram os dois valores e mandam escolher', frases.indexOf('ficou Pilar, e outro celular tinha anotado <b>Viga</b>. Confira no local e escolha qual vale.') >= 0 && frases.indexOf('Obstáculo 1, parede: ficou B, e outro celular tinha anotado A. Confira no local e escolha qual vale.') >= 0, frases);
 }
 
 // C9: tolerância 10 na configuração some o aviso do trecho de 8 mm, sem reabrir a ficha (até 3 s)
@@ -672,9 +672,10 @@ async function A6() {
   const txt = await contasTexto(p);
   ok('A6 parede A apagada com 3520 guardado: o bloco tem "ficou vazio" e não tem "foi mantida"', vazio && !/foi mantida/.test(txt), txt);
   await digita(p, sel('i_parede_a', 'comp'), '3520');
-  const esvazie = await espera(async () => /esvazie o campo/.test(await contasTexto(p)), 15000);
+  const removeu = await espera(async () => /outra pessoa removeu, mas a medida foi mantida/.test(await contasTexto(p)), 15000);
   const txt2 = await contasTexto(p);
-  ok('A6 digitei 3520: aparece "esvazie o campo" e o aviso não diz "Remover"', esvazie && !/outra pessoa removeu[^]*Remover/.test(txt2), txt2);
+  const botoes = await p.evaluate(() => ['manter', 'remover'].every((a) => !!document.querySelector('#med-contas [data-action="med-resolve"][data-acao="' + a + '"][data-campo="apagado"]')));
+  ok('A6 digitei 3520: aparece "outra pessoa removeu, mas a medida foi mantida" com os botões Manter e Remover', removeu && botoes, txt2);
 }
 
 // A7: croqui com alturas 2602 e 2595 mostra a altura mínima; com uma parede acabada, sem nada a dizer, mostra a frase nova

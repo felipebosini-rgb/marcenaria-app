@@ -562,6 +562,8 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .med-parede h4{font-size:15px;margin:0 0 6px}
 .med-ov textarea{font-size:16px;font-family:inherit;min-height:88px;width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:inherit}
 .med-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.med-conflito{margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:14px}
+.med-conflito .btn{min-height:44px;white-space:normal}
 .med-cab{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
 .med-cab h4{margin:0;min-width:0;overflow-wrap:anywhere}
 .med-rotulo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px}
@@ -1528,6 +1530,7 @@ async function act(a,el,e){
     case 'med-ponto-mais':medNovaLinha('ponto');break;
     case 'med-desc':medDescSugestao(el);break;
     case 'med-remover':medRemove(el);break;
+    case 'med-resolve':medResolve(el);break;
     case 'med-editar':medModalComodo();break;
     case 'med-foto-cam':medFotoAbre('med-cam');break;
     case 'med-foto-add':medFotoAbre('med-add');break;
@@ -7501,12 +7504,42 @@ function medConfValor(t,campo,v){
   if(campo==='abre')return medRotulo(MED_ABRE,v)||String(v);
   return String(v);
 }
-// conflito de um item: uma mensagem por campo, com a última linha de antes desse campo (contrato M4b, conflito)
+// quem e quando de um valor, como a tela mostra: "Ana, 24/12/2026 às 10h05"; sem nome nem data, vazio (contrato M5, E1)
+function medQuem(o){var q=[];if(o&&o.por)q.push(String(o.por));var d=o&&(o.medidoEm||o.em);if(d&&!isNaN(Date.parse(d)))q.push(custoQuandoTxt(d));return q.join(', ')}
+// escolha de um dos dois valores: manter o que a tela mostra, voltar ao valor do outro celular, ou remover o item que outro celular tirou (contrato M5, E1)
+function medResolve(el){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,item=el.dataset.item,campo=el.dataset.campo,acao=el.dataset.acao,it=c&&c[item];
+  if(!m||!c||!S.canWrite)return;
+  if(!db){toast('Armazenamento indisponível nesta visualização.');return}
+  if(!it||typeof it!=='object'||it.apagado===true){toast('Este item mudou. Confira de novo.');medContasSe();return}
+  if(acao==='remover'&&!el.hasAttribute('data-armed')){
+    el.setAttribute('data-armed','1');el.textContent='Remover?';
+    setTimeout(function(){if(el.isConnected&&el.hasAttribute('data-armed')){el.removeAttribute('data-armed');el.textContent='Remover'}},4000);
+    return;
+  }
+  var t=it.t,cps=MED_CAMPOS_ITEM[t],semValor=!!cps&&!medTemValor(it,cps.concat(['tipo'])),upd={t:t,revVista:Number(el.dataset.rev)||0,resolvido:[campo]};
+  if(t==='parede')upd.rot=item.slice(-1).toUpperCase();
+  if(acao==='voltar')upd[campo]=JSON.parse(el.dataset.v);
+  if(acao==='manter')upd[campo]=campo==='apagado'?false:JSON.parse(el.dataset.v);
+  if(acao==='remover')upd.apagado=true;
+  // legenda que volta a "Parede X" também devolve a parede da foto (E1, B2)
+  if(t==='foto'&&campo==='legenda'&&acao==='voltar'){var mp=/^Parede ([A-Z])$/.exec(upd[campo]);upd.parede=mp?mp[1]:null}
+  // altura e anotação que outro celular tirou saem da lista de novos, como medRemove (E1, B1)
+  if(acao==='remover'&&(t==='altura'||t==='nota')){var lst=medLista(t);m[lst]=(m[lst]||[]).filter(function(x){return x!==item})}
+  // item sem valor nenhum: a linha "removeu" não aparece na tela e tem de sair junto; deixar vazio é remover
+  var outros=(Array.isArray(it.antes)?it.antes:[]).some(function(l){return !!l&&typeof l==='object'&&l.campo!==campo&&l.campo!=='apagado'&&!medValorVazio(l.valor)});
+  if(semValor&&campo!=='apagado'){if(acao==='voltar'||!outros)upd.resolvido.push('apagado');if(acao==='manter'&&!outros&&!medAvulso(t))upd.apagado=true}
+  var cid=c.id;
+  delete m.rasc[item+'.'+campo];
+  var obj={};obj[item]=upd;
+  save(function(){return db.collection('medicoes').doc(cid).update(obj)}).then(function(){if(S.med===m){m.sujo=true;medAtualizaCampos();medContasSe();medFaixaSelo();medEstrutura(false)}});
+}
+// conflito de um item: um registro por campo, com a última linha de antes desse campo e os outros valores (contrato M4b; M5, E1: botões e autores)
 function medConfConflito(c,k){
   var it=c[k]&&typeof c[k]==='object'?c[k]:{},t=it.t,out=[],ord=[],ult={};
   if(c.paredes==='croqui'&&(k.indexOf('i_parede_')===0||k.indexOf('i_diagonal_')===0))return out;
   if(k.indexOf('i_diagonal_')===0&&c.forma!=='quatro')return out;
-  var tit=medConfTitulo(c,k);
+  var tit=medConfTitulo(c,k),pode=!!(S.canWrite&&S.med),og=it.origem&&typeof it.origem==='object'?it.origem:{},pend=!!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',c.id)),rev=medRevDe(it),longo=function(s){return Array.from(String(s)).length>24};
   (Array.isArray(it.antes)?it.antes:[]).forEach(function(l){
     if(!l||typeof l!=='object'||Array.isArray(l)||typeof l.campo!=='string')return;
     if(l.campo!=='apagado'){var at=Object.prototype.hasOwnProperty.call(it,l.campo)&&it[l.campo]!==undefined?it[l.campo]:null;if((l.valor===undefined?null:l.valor)===at)return}
@@ -7517,14 +7550,43 @@ function medConfConflito(c,k){
     if(t==='foto'&&campo==='parede')return;
     var l=ult[campo],v=l.valor===undefined?null:l.valor,atual=Object.prototype.hasOwnProperty.call(it,campo)&&it[campo]!==undefined?it[campo]:null;
     if(v===atual)return;
-    // apagado: não conta no botão do topo (texto comum)
+    // apagado: outro celular tirou o item; é texto comum e nunca conta no botão do topo (contrato M4b, ponto 16)
     if(campo==='apagado'){var cps=MED_CAMPOS_ITEM[t],tem=!cps||medTemValor(it,cps.concat(['tipo']));
-      if(v===true&&tem)out.push({txt:tit+': outra pessoa removeu, mas a medida foi mantida. Se for para tirar, '+(t==='parede'||t==='diagonal'?'esvazie o campo.':'toque em Remover.'),ressalva:false});return}
+      if(v===true&&tem){
+        var qr=medQuem(l),bts=[];
+        if(pode){bts.push({acao:'manter',rotulo:'Manter',v:false});if(t!=='foto')bts.push({acao:'remover',rotulo:'Remover'})}
+        var coisa=t==='foto'?'a foto':t==='nota'?'a anotação':'a medida';
+        out.push({conf:true,txt:tit+': outra pessoa removeu, mas '+coisa+' foi mantida.'+(bts.length?' Escolha se ela fica.':''),ressalva:false,det:qr?'Removeu: '+qr+'.':'',item:k,campo:campo,rev:rev,botoes:bts});
+      }
+      return;
+    }
     var medida=MED_CONF_MEDIDAS.indexOf(campo)>=0,nome=(MED_CONF_NOMES[t]||{})[campo],rot=nome?tit+', '+nome:tit;
-    var atualTxt=medConfValor(t,campo,atual),antesTxt=medConfValor(t,campo,v),digita=medida?String(v):antesTxt;
-    // conflito é texto comum: nunca conta no botão do topo (contrato M4b, ponto 16, ajustes)
-    out.push({txt:rot+': '+(atualTxt===null?'ficou vazio':'ficou '+atualTxt)+', e outro celular '+(antesTxt===null?'deixou o campo vazio':'tinha anotado '+antesTxt)+'. Confira no local.'+(antesTxt===null?'':' Se o certo for '+digita+(['tipo','parede','abre'].indexOf(campo)>=0?', escolha ':', digite ')+digita+' no campo.'),
-      ressalva:false});
+    var atualTxt=medConfValor(t,campo,atual),antesTxt=medConfValor(t,campo,v);
+    // outros valores diferentes do atual, sem repetir; o valor do último antes (v) é "o do outro celular"
+    var outros=[];
+    (Array.isArray(it.antes)?it.antes:[]).forEach(function(x){
+      if(!x||typeof x!=='object'||x.campo!==campo)return;
+      var xv=x.valor===undefined?null:x.valor;
+      if(JSON.stringify(xv)===JSON.stringify(atual))return;
+      if(outros.some(function(o){return JSON.stringify(o.v)===JSON.stringify(xv)}))return;
+      outros.push({v:xv,txt:medConfValor(t,campo,xv)});
+    });
+    var extras=outros.filter(function(o){return JSON.stringify(o.v)!==JSON.stringify(v)});
+    var og2=og[campo],atencao=!!og2&&!!og2.medidoEm&&!!l.medidoEm&&!isNaN(Date.parse(og2.medidoEm))&&!isNaN(Date.parse(l.medidoEm))&&Date.parse(og2.medidoEm)<Date.parse(l.medidoEm);
+    // autor de cada valor: o que ficou (de origem, sem autor enquanto a cópia não subiu) e o do outro celular
+    var qa=(atual===null||pend)?'':medQuem(og2||it),qo=medQuem(l),det=[];
+    if(atual!==null&&qa)det.push(atualTxt+': '+qa+'.');
+    if(qo)det.push((antesTxt===null?'vazio':antesTxt)+': '+qo+'.');
+    var txt=rot+': '+(atualTxt===null?'ficou vazio':'ficou '+atualTxt)+', e outro celular '+(antesTxt===null?'deixou o campo vazio':'tinha anotado '+antesTxt)+'.';
+    if(extras.length)txt+=' Também foi anotado '+extras.map(function(o){return o.txt===null?'vazio':o.txt}).join(', ')+'.';
+    if(atencao)txt='Atenção: o valor que ficou foi digitado antes. '+txt;
+    var botoes=[];
+    if(pode){
+      botoes.push({acao:'manter',rotulo:atualTxt===null?'Deixar vazio':longo(atualTxt)?'Manter o texto atual':'Manter '+atualTxt,v:atual});
+      outros.forEach(function(o){if(o.v!==null)botoes.push({acao:'voltar',rotulo:longo(o.txt)?'Voltar para o outro texto':'Voltar para '+o.txt,v:o.v})});
+    }
+    txt+=botoes.length?' Confira no local e escolha qual vale.':' Confira no local.';
+    out.push({conf:true,txt:txt,ressalva:false,det:det.join(' '),item:k,campo:campo,rev:rev,botoes:botoes});
   });
   return out;
 }
@@ -7559,7 +7621,7 @@ function medConferencia(c){
         if(e&&e.prova&&!temDiag){var d=e.desvios.reduce(function(m,x){return x.mm>m.mm?x:m});if(d.comprimento>0)add(esq,'Numa bancada de 600 mm de fundo, a fresta no canto '+d.canto+' é de '+Math.round(600*d.mm/d.comprimento)+' mm.')}
       }
       else if(a.conta.indexOf('trechos:')===0){k=a.conta.slice(8);tx=medConfTitulo(c,k)+': '+a.texto;add(avisos,tx,a.exigeRessalva);porAqui[k]=(porAqui[k]||[]).concat([{txt:tx,ressalva:!!a.exigeRessalva}])}
-      else if(a.conta.indexOf('conflito:')===0)medConfConflito(c,a.conta.slice(9)).forEach(function(x){add(avisos,x.txt,x.ressalva)});
+      else if(a.conta.indexOf('conflito:')===0)medConfConflito(c,a.conta.slice(9)).forEach(function(x){avisos.push(x)});
       else if(a.conta==='paredes_acabadas'||a.conta==='piso_acabado')add(acab,a.texto);
       else add(avisos,a.texto,a.exigeRessalva);
     });
@@ -7570,7 +7632,12 @@ function medConferencia(c){
   var nTopo=esq.concat(avisos).filter(function(x){return x.ressalva}).length;
   return {esquadro:esq,linhas:linhas,avisos:avisos,porItem:porItem,nTopo:nTopo};
 }
-function medConfHTML(lista){return lista.map(function(x){return x.ressalva?'<div class="med-aviso" role="note"><span>'+esc(x.txt)+'</span></div>':'<p class="small">'+esc(x.txt)+'</p>'}).join('')}
+function medConfHTML(lista){return lista.map(function(x){
+  if(x.conf){
+    var bts=(x.botoes||[]).map(function(b){return '<button class="btn sm" type="button" data-action="med-resolve" data-acao="'+b.acao+'" data-item="'+esc(x.item)+'" data-campo="'+esc(x.campo)+'" data-rev="'+esc(x.rev)+'"'+(b.v===undefined?'':' data-v="'+esc(JSON.stringify(b.v))+'"')+'>'+esc(b.rotulo)+'</button>'}).join('');
+    return '<div class="med-conflito"><p class="small">'+esc(x.txt)+'</p>'+(x.det?'<p class="small muted">'+esc(x.det)+'</p>':'')+(bts?'<div class="med-acoes">'+bts+'</div>':'')+'</div>';
+  }
+  return x.ressalva?'<div class="med-aviso" role="note"><span>'+esc(x.txt)+'</span></div>':'<p class="small">'+esc(x.txt)+'</p>'}).join('')}
 // troca o conteúdo só se o texto mudou (guardado no próprio nó): o que está em foco fica como está
 function medSetHTML(el,html){if(!el||el.getAttribute('data-sig')===html)return;el.setAttribute('data-sig',html);el.innerHTML=html}
 // troca só o texto: o bloco, os avisos dos cartões e das diagonais, e a linha do topo. Nunca redesenha a ficha nem tira o foco
@@ -7922,6 +7989,7 @@ function medGravaAberto(){
 // grava um campo de medida ou de texto: um item por gravação, com revVista (a rev vista na tela). Só grava se o valor mudou
 // em relação ao que o campo mostrava quando recebeu o foco (ini). Valor inválido ou erro vão para o rascunho (m.rasc).
 function medGravaCampo(el){
+  if(!el||!/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))return; // botão com data-item também perde o foco, e não é campo
   var m=S.med;
   if(!m||m.descarta||!el||!el.dataset||!el.dataset.item||!el.closest||!el.closest('#ficha-med')||!S.canWrite||!db)return;
   var c=m.comodoId?medComodo(m.comodoId):null;
