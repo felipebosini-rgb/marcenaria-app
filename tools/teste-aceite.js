@@ -61,7 +61,7 @@ const docAberto = (extra) => Object.assign({
 }, extra || {});
 const respBase = (extra) => Object.assign({
   tipo: 'aprovado', pessoa: 0, canal: 'whatsapp', respondeuEm: '2026-12-23T11:50:00.000Z', textoCliente: 'Pode seguir, aprovado.',
-  audio: false, depoisDoEnvio: true, citaPedido: true, comprovante: '', semComprovante: '',
+  audio: false, depoisDoEnvio: true, citaPedido: true, comprovante: '', semComprovante: 'Cliente só respondeu pelo WhatsApp',
 }, extra || {});
 const opsResp = (extra) => Object.assign({ agora: AGORA, por: 'Ana', comprovante: null, ddi: '55' }, extra || {});
 const LINHA_FINAL = (n) => 'Para aprovar, responda: *Aprovo o pedido ' + n + '*. Se quiser mudar algo, é só dizer o quê.';
@@ -427,6 +427,23 @@ confere('sanearResposta: texto vazio com whatsapp, e-mail ou áudio dá 422 com 
   assert.strictEqual(e2.message, 'Escreva o que o cliente disse no áudio.');
   sanearResposta(respBase({ canal: 'telefone', textoCliente: '' }));
 });
+confere('sanearResposta: whatsapp sem foto e sem motivo dá 422 com a mensagem certa; espaço sozinho não vale', () => {
+  const e1 = recusa(() => sanearResposta(respBase({ semComprovante: '' })), 'sem_comprovante', 422);
+  assert.strictEqual(e1.message, 'Anexe a foto da conversa ou escreva por que não tem.');
+  recusa(() => sanearResposta(respBase({ semComprovante: '   \t  ' })), 'sem_comprovante', 422);
+  recusa(() => sanearResposta(respBase({ semComprovante: '\u0007\u0007' })), 'sem_comprovante', 422);
+  recusa(() => sanearResposta(respBase({ semComprovante: undefined, comprovante: undefined })), 'sem_comprovante', 422);
+});
+confere('sanearResposta: whatsapp com foto, ou com motivo, passa; o motivo sai limpo', () => {
+  assert.strictEqual(sanearResposta(respBase({ comprovante: arq(9, 'pdf'), semComprovante: '' })).comprovante, arq(9, 'pdf'));
+  assert.strictEqual(sanearResposta(respBase({ semComprovante: ' Só\tpelo  zap ' })).semComprovante, 'Só pelo zap');
+});
+confere('sanearResposta: outros canais não exigem foto nem motivo', () => {
+  sanearResposta(respBase({ canal: 'pessoalmente', semComprovante: '', textoCliente: '' }));
+  sanearResposta(respBase({ canal: 'telefone', semComprovante: '  ', textoCliente: 'Falei por telefone.' }));
+  sanearResposta(respBase({ canal: 'email', semComprovante: '', textoCliente: 'Respondeu por e-mail.' }));
+  sanearResposta(respBase({ canal: 'outro', semComprovante: '', textoCliente: 'Outro canal.' }));
+});
 confere('responder: registra com a pessoa da lista, data e autor; não altera o recebido', () => {
   const dados = sanearResposta(respBase());
   const doc = docAberto();
@@ -444,7 +461,7 @@ confere('responder: registra com a pessoa da lista, data e autor; não altera o 
   assert.strictEqual(r.resposta.registradoPor, 'Ana');
   assert.strictEqual(r.resposta.transcrito, false);
   assert.strictEqual(r.resposta.comprovante, null);
-  assert.strictEqual(r.resposta.semComprovante, '');
+  assert.strictEqual(r.resposta.semComprovante, 'Cliente só respondeu pelo WhatsApp');
   assert.strictEqual(JSON.stringify([doc, dados]), antes);
 });
 confere('responder: mudança, de outra pessoa com telefone normalizado', () => {

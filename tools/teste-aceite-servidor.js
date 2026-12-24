@@ -257,6 +257,74 @@ async function testesDocumentoQuatro() {
   } finally { await desliga(s); }
 }
 
+// ---------- parte S: foto da conversa no WhatsApp e pessoas do pedido (servidor ligado, com as regras de agora) ----------
+async function testesFotoDaConversa() {
+  const dados = novaPasta();
+  const s = await liga(dados);
+  try {
+    const st = await prepara(s, 'p1');
+    // um pedido novo com as pessoas dadas (o cliente entra sozinho); o último visto vem do servidor, como a tela leria
+    const novo = async (pessoas) => {
+      const r = await pedido(s, 'POST', '/api/aceite/fechar', corpoFechar(st, { pessoas: pessoas || [], ultimoVisto: await vistoUltimo(s, 'p1') }));
+      if (r.s !== 200 || !r.j || !r.j.id) throw new Error('fechar pedido: ' + r.s + ' ' + r.t);
+      return r.j.id;
+    };
+    // a resposta usa a versão atual do pedido (v) lida agora
+    const responde = async (id, extra) => pedido(s, 'POST', '/api/aceite/resposta', respostaBody(id, (await docAceite(s, id)).v, extra || {}));
+    const conjuge = [{ nome: 'Carlos Souza', vinculo: 'conjuge', telefone: '(11) 98888-7777' }];
+
+    const idA = await novo(conjuge);
+    let doc = await docAceite(s, idA);
+    confere('S. pedido com cônjuge na lista: cliente e cônjuge no documento', !!doc && doc.pessoas.length === 2 && doc.pessoas[0].vinculo === 'cliente' && doc.pessoas[1].vinculo === 'conjuge', JSON.stringify(doc && doc.pessoas));
+    let r = await responde(idA, { semComprovante: '' });
+    confere('S. WhatsApp sem foto e sem motivo: 422 com a mensagem certa', r.s === 422 && !!r.j && r.j.erro === 'sem_comprovante' && r.j.mensagem === 'Anexe a foto da conversa ou escreva por que não tem.', r.t);
+    r = await responde(idA, { semComprovante: '   \t  ' });
+    confere('S. WhatsApp com só espaços no motivo: 422', r.s === 422 && !!r.j && r.j.erro === 'sem_comprovante', r.t);
+    doc = await docAceite(s, idA);
+    confere('S. a recusa não grava nada: o pedido segue aberto e sem resposta', !!doc && doc.estado === 'aberto' && doc.resposta === null, JSON.stringify(doc && doc.estado));
+    r = await responde(idA, { canal: 'pessoalmente', textoCliente: '', semComprovante: '' });
+    confere('S. pessoalmente sem foto nem motivo: 200 e aprovado', r.s === 200 && !!r.j && r.j.estado === 'aprovado', r.t);
+
+    const idB = await novo([]);
+    r = await responde(idB, { semComprovante: '  Só pelo\tWhatsApp  ' });
+    doc = await docAceite(s, idB);
+    confere('S. WhatsApp com motivo: 200 e o motivo gravado já limpo', r.s === 200 && !!doc && !!doc.resposta && doc.resposta.semComprovante === 'Só pelo WhatsApp', r.t);
+
+    const bytes = crypto.randomBytes(300);
+    const foto = await sobe(s, 'conversa.png', bytes);
+    const idC = await novo([]);
+    r = await responde(idC, { comprovante: foto.id, semComprovante: '' });
+    doc = await docAceite(s, idC);
+    confere('S. WhatsApp com foto: 200 e o comprovante guarda o sha256 do arquivo', r.s === 200 && !!doc && !!doc.resposta && !!doc.resposta.comprovante &&
+      doc.resposta.comprovante.id === foto.id && doc.resposta.comprovante.sha256 === sha256(bytes), r.t);
+    const rDel = await pedido(s, 'DELETE', '/api/arquivo/' + foto.id);
+    confere('S. apagar a foto da conversa presa: 409 com o texto exato', rDel.s === 409 && !!rDel.j &&
+      rDel.j.mensagem === 'Este arquivo é o comprovante do pedido de aprovação nº ' + (doc && doc.n) + ' e não pode ser apagado.', rDel.t);
+
+    // quem respondeu não estava na lista: a pessoa vai com foraDaLista
+    const idD = await novo(conjuge);
+    r = await responde(idD, { pessoa: 'outra', quem: 'Vó Ana', vinculo: 'outro', canal: 'telefone', textoCliente: 'Falei com a vó.', semComprovante: 'Não tinha como fotografar.' });
+    doc = await docAceite(s, idD);
+    confere('S. resposta de outra pessoa: 200 e fica foraDaLista', r.s === 200 && !!doc && !!doc.resposta && doc.resposta.foraDaLista === true && doc.resposta.quem === 'Vó Ana', JSON.stringify(doc && doc.resposta));
+
+    // o cônjuge da lista responde: não fica fora da lista
+    const idE = await novo(conjuge);
+    r = await responde(idE, { pessoa: 1, canal: 'telefone', textoCliente: 'Pode seguir.', semComprovante: 'Ligou para o escritório.' });
+    doc = await docAceite(s, idE);
+    confere('S. cônjuge da lista responde: 200, o nome da lista e não fica fora da lista', r.s === 200 && !!doc && !!doc.resposta && doc.resposta.foraDaLista === false && doc.resposta.quem === 'Carlos Souza', JSON.stringify(doc && doc.resposta));
+
+    // a correção de pedido anulado segue a mesma regra
+    const ra = await pedido(s, 'POST', '/api/aceite/anular', { chave: novaChave(), id: idE, v: doc.v, motivo: 'Cliente quer corrigir' });
+    confere('S. anular o pedido aprovado: 200', ra.s === 200 && !!ra.j && ra.j.estado === 'anulado', ra.t);
+    r = await responde(idE, { tipo: 'mudanca', textoCliente: 'Pediu mudança.', semComprovante: '' });
+    confere('S. correção de anulado pelo WhatsApp sem foto e sem motivo: 422', r.s === 422 && !!r.j && r.j.erro === 'sem_comprovante', r.t);
+    r = await responde(idE, { tipo: 'mudanca', textoCliente: 'Pediu mudança.', semComprovante: 'Mandou de novo pelo WhatsApp.' });
+    confere('S. a mesma correção com motivo: 200 e mudança', r.s === 200 && !!r.j && r.j.estado === 'mudanca', r.t);
+    doc = await docAceite(s, idE);
+    confere('S. a correção leva a resposta anulada ao histórico', !!doc && Array.isArray(doc.respostasAnuladas) && doc.respostasAnuladas.length === 1, JSON.stringify(doc && doc.respostasAnuladas));
+  } finally { await desliga(s); }
+}
+
 // ---------- servidor na nuvem: quem fecha e registra é o usuário; anular só o administrador; sem sessão, 401 ----------
 const DOM = 'gestao.teste.com.br';
 async function ligaNuvem(dados) {
@@ -899,6 +967,7 @@ async function main() {
     await roda('13. banco antigo sem a coleção aceitesCliente', testesBancoSemAceite);
     await roda('14. nuvem: autor é o nome do usuário, anular só administrador, sem sessão 401', testesNuvemAceite);
     await roda('15. documento de um pedido com 4 arquivos', testesDocumentoQuatro);
+    await roda('S. foto da conversa e pessoas do pedido', testesFotoDaConversa);
     await testesCorrecaoAnulado(s, st, dados);
     await roda('previsto no pedido', () => testesPrevistoNoPedido(s, st));
   } finally {

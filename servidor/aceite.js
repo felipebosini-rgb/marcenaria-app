@@ -398,6 +398,10 @@ function sanearResposta(corpo) {
   if (!ausente(corpo.semComprovante) && typeof corpo.semComprovante !== 'string') throw new ErroAceite(400, 'pedido', 'Pedido sem os dados certos.');
   const semComprovante = limpar(corpo.semComprovante);
   if (letras(semComprovante) > 200) throw new ErroAceite(422, 'sem_comprovante', 'O motivo de não ter comprovante leva até 200 letras.');
+  // pelo WhatsApp a prova é obrigatória: a foto da conversa ou o motivo (depois de limpar, espaço sozinho não vale)
+  if (corpo.canal === 'whatsapp' && comprovante === '' && semComprovante === '') {
+    throw new ErroAceite(422, 'sem_comprovante', 'Anexe a foto da conversa ou escreva por que não tem.');
+  }
   return {
     tipo, pessoa: outra ? 'outra' : corpo.pessoa, quem, vinculo, telefone, canal: corpo.canal,
     respondeuEm, textoCliente, audio, comprovante, semComprovante,
