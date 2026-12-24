@@ -581,6 +581,29 @@ async function computador(browser) {
   ok('lista vazia: "Atualizar lista" põe a linha (4 unidades) e tira o aviso', linhaPc === '4 unidades' && (await page.$('#lista-novo')) === null && (await page.$('#lista-modo')) !== null, 'linha: ' + linhaPc);
   await fechaModal(page);
 
+  // ----- B (PR 6b): o projeto é excluído com a lista aberta: o cartão some, a janela não muda sozinha, e trocar o agrupamento ou imprimir avisa, sem folha -----
+  await abreLista(page, 'pa');
+  const antesB = await page.evaluate(() => ({ modo: document.getElementById('lista-modo').value, corpo: document.querySelector('#modal tbody').innerHTML }));
+  const excluiu = await rede(PORTA, 'POST', '/api/op', { op: 'delete', coll: 'projetos', id: 'pa' }, { 'x-op': 'op' + crypto.randomBytes(12).toString('hex') });
+  ok('B: o projeto pa é excluído pela API (200)', excluiu.s === 200, excluiu.t.slice(0, 200));
+  const cartaoSumiu = await page.waitForSelector('[data-action="lista-compras"][data-id="pa"]', { state: 'detached', timeout: 15000 }).then(() => true, () => false);
+  ok('B: a tela sincroniza e o cartão de pa some', cartaoSumiu);
+  ok('B: a janela da lista continua aberta depois da exclusão', (await tituloModal(page)) === 'Lista de compras', await tituloModal(page));
+  await page.selectOption('#lista-modo', 'tipo');
+  await page.waitForFunction(() => /Este previsto não está mais disponível/.test((document.getElementById('toast') || {}).textContent || ''), null, { timeout: 10000 }).catch(() => null);
+  await sleep(300);
+  const depoisB = await page.evaluate(() => ({ modo: document.getElementById('lista-modo').value, corpo: document.querySelector('#modal tbody').innerHTML, toast: (document.getElementById('toast') || {}).textContent || '' }));
+  ok('B: trocar o agrupamento volta ao valor anterior (fornecedor)', depoisB.modo === antesB.modo && depoisB.modo === 'fornecedor', depoisB.modo);
+  ok('B: a tabela não muda com o previsto sumido', depoisB.corpo === antesB.corpo, depoisB.corpo.slice(0, 200));
+  ok('B: aparece o toast "Este previsto não está mais disponível. Feche a janela e abra de novo."', /Este previsto não está mais disponível\. Feche a janela e abra de novo\./.test(depoisB.toast), depoisB.toast);
+  const imprAntes = await page.evaluate(() => (window.__impr || []).length);
+  const botaoImprimir = (await page.$('[data-action="lista-imprimir"]')) !== null;
+  ok('B: o botão Imprimir continua na janela', botaoImprimir);
+  if (botaoImprimir) await clica(page, '[data-action="lista-imprimir"]');
+  await sleep(300);
+  const imprDepois = await page.evaluate(() => ({ folha: !!document.getElementById('folha-lista'), n: (window.__impr || []).length }));
+  ok('B: Imprimir com o previsto sumido não cria #folha-lista nem chama a impressão', !imprDepois.folha && imprDepois.n === imprAntes, JSON.stringify(imprDepois));
+
   ok('sem erros de JavaScript na tela (1280 px)', erros.length === 0, erros.join(' | '));
   await ctx.close();
 }

@@ -121,6 +121,7 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 .banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;margin-bottom:12px;border:1px solid var(--line);background:var(--surface);border-radius:4px;font-size:14px}
 .banner.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
 .banner .sp{flex:1}
+#avisos-produzir{display:block}#avisos-produzir p{margin:6px 0 0}
 
 /* barra de controles */
 .bar{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
@@ -1147,6 +1148,7 @@ function modalProjeto(id,clienteId,statusIni){
     fld('f-mat',tx.material,'<input id="f-mat" name="material" type="text" list="l-mat" placeholder="'+esc(tx.matEx)+'" value="'+esc(v.material)+'"><datalist id="l-mat">'+matOpcoes(sg)+'</datalist>')+
     '<div class="two">'+fld('f-val','Valor (R$)','<input id="f-val" name="valor" type="number" min="0" step="0.01" inputmode="decimal" value="'+(typeof v.valor==='number'?v.valor:'')+'">')+
     fld('f-st','Etapa','<select id="f-st" name="status">'+STATUS.map(function(s){return opt(s,LABEL[s],s===st)}).join('')+'</select>')+'</div>'+
+    '<div id="w-avisos" hidden></div>'+
     '<div id="w-fech" class="two"'+(st==='orcamento'?' hidden':'')+'>'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" value="'+esc(v.fechouEm||'')+'">')+
     fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(v.previsao||'')+'">')+'</div>'+
     '<div id="w-ent" class="two"'+(st==='finalizado'?'':' hidden')+'>'+fld('f-ent','Data da entrega','<input id="f-ent" name="entregueEm" type="date" value="'+esc(v.entregueEm||'')+'">')+'</div>'+
@@ -1160,11 +1162,29 @@ function projSegTroca(sg){
   var tx=SEG_TXT[sg]||SEG_TXT.marcenaria,lb=document.querySelector('label[for="f-mat"]'),m=$('#f-mat'),dl=$('#l-mat'),n=$('#f-pnome');
   if(lb)lb.textContent=tx.material;if(m)m.placeholder=tx.matEx;if(dl)dl.innerHTML=matOpcoes(sg);if(n)n.placeholder=tx.projEx;
 }
+// Avisos antes de iniciar a produção (tirar o projeto de orçamento). Nunca bloqueia. Outra frente acrescenta as suas
+// linhas dentro de avisosAntesDeProduzir, no mesmo formato {id, txt, acao, rotulo}; a acao vai para act().
+function avisosAntesDeProduzir(p){
+  var out=[];
+  if(p&&p.id&&!window.KL_CAMPO&&S.canWrite&&temPerm('proj.custo')){
+    var prev=previstoAtual(p.id),tem=!!(p.custo&&((p.custo.itens&&p.custo.itens.length)||p.custo.total)),txt='';
+    if(!prev)txt=tem?'O custo previsto ainda não foi fechado. Sem ele, o projeto fica sem lista de compras.':'Este projeto ainda não tem custo lançado, então não haverá lista de compras.';
+    else if(custoDifere(p.custo,prev))txt='O custo mudou depois do último previsto fechado. A lista de compras ainda usa o previsto antigo.';
+    if(txt)out.push({id:'custo',txt:txt,acao:'aviso-custo',rotulo:'Abrir o Custo'});
+  }
+  return out;
+}
+function avisosProduzirHTML(p){
+  var a=avisosAntesDeProduzir(p);if(!a.length)return '';
+  return '<div id="avisos-produzir" class="banner warn" role="status"><p><b>Antes de iniciar a produção</b></p>'+
+    a.map(function(x){return '<p>'+esc(x.txt)+' <button type="button" class="btn sm" data-action="'+esc(x.acao)+'" data-id="'+esc(p.id)+'">'+esc(x.rotulo)+'</button></p>'}).join('')+
+    '<p class="small">Você pode continuar mesmo assim.</p></div>';
+}
 function modalAprovar(id){
   var p=projById(id);if(!p)return;
   openModal('<form data-form="aprovar" data-id="'+esc(id)+'"><h2>Orçamento aprovado</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'. O projeto passa para produção e a data da compra fica registrada.</p>'+
     '<div class="two">'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" required value="'+todayISO()+'">')+
-    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(p.previsao||'')+'">')+'</div>'+actions('','Iniciar produção')+'</form>');
+    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(p.previsao||'')+'">')+'</div>'+avisosProduzirHTML(p)+actions('','Iniciar produção')+'</form>');
 }
 function modalConcluir(id){
   var p=projById(id);if(!p)return;
@@ -1460,6 +1480,7 @@ async function act(a,el,e){
     case 'del-material':if(window.confirm('Excluir esta matéria-prima?')){await save(function(){return db.doc('materiais/'+id).delete()},'Matéria-prima excluída.');closeModal()}break;
     case 'ligar-item':modalLigar(el.dataset.ch,Number(el.dataset.n));break;
     case 'custo':if(temPerm('proj.custo'))modalCusto(id);break;
+    case 'aviso-custo':if(klAlteracaoPendente()&&!window.confirm('As alterações desta janela ainda não foram salvas e serão perdidas. Abrir o Custo?'))break;if(temPerm('proj.custo'))modalCusto(id);break;
     case 'lista-compras':listaAbre(id,el.dataset.de==='custo');break;
     case 'lista-copiar':listaCopia();break;
     case 'lista-atualizar':listaAtualiza();break;
@@ -1606,6 +1627,9 @@ document.addEventListener('change',function(e){
     var fe=$('#f-fech'),en=$('#f-ent');
     if(t.value!=='orcamento'&&fe&&!fe.value)fe.value=todayISO();
     if(t.value==='finalizado'&&en&&!en.value)en.value=todayISO();
+    // aviso ao sair de orçamento: só para projeto já gravado em orçamento (o que está salvo, não o que está na janela)
+    var wa=$('#w-avisos'),pg=projById(t.form?t.form.dataset.id:''),hb=pg&&pg.status==='orcamento'&&t.value!=='orcamento'?avisosProduzirHTML(pg):'';
+    if(wa){wa.innerHTML=hb;wa.hidden=!hb}
   }
   if(t.id==='f-fotos'){
     var pv=$('#prev');pv.innerHTML='';
