@@ -1758,7 +1758,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario,'ac-wa':subWaUsuario,'med-comodo':subMedComodo,'med-conferir':subMedConferir,'med-desfazer':subMedDesfazer})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario,'ac-wa':subWaUsuario,'med-comodo':subMedComodo,'med-conferir':subMedConferir,'med-desfazer':subMedDesfazer,'med-tol':subMedTol})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1929,6 +1929,7 @@ function viewConfig(){
     (window.KL_CAMPO?'':mod('fiscal','Nota fiscal eletrônica (NF-e)','Emite a NF-e do móvel por um provedor (Focus NFe ou Nuvem Fiscal), para empresa de qualquer estado, com DANFE, cancelamento e carta de correção. Os padrões fiscais são sugestões: confirme com o contador.'))+
     mod('whatsapp','Mensagens prontas pelo WhatsApp','Abre o WhatsApp com a mensagem pronta sobre o andamento do projeto, a cobrança de parcelas e o cronograma do cliente.')+
     (S.mcp?mod('gcal','Google Agenda do proprietário','Cria, atualiza e apaga na sua agenda do Google os compromissos de produção, instalação e entrega prevista. Só a sua agenda é alterada: nenhum convite é enviado a clientes.'):'');
+  if(!window.KL_CAMPO)h+=medTolCfgHTML();
   if(m.gcal)h+=gcalCfgHTML();
   if(!window.KL_CAMPO){
     if(naNuvem())h+=acessoCfgHTML();
@@ -2463,6 +2464,18 @@ async function subWa(f){
   return saveCfg({wa:{empresa:String(fd.get('empresa')||'').trim(),ddi:String(fd.get('ddi')||'').replace(/\D/g,'')||'55',modelos:mod}},'Mensagens salvas.');
 }
 
+/* ---------- medição da obra: tolerância das contas (E6). Inteiro de 1 a 30 mm; sem valor válido, mostra 5 ---------- */
+function medTolCfgHTML(){
+  var v=S.cfg.medicaoTolerancia,n=typeof v==='number'&&v%1===0&&v>=1&&v<=30?v:5,dis=S.canWrite?'':' disabled';
+  return '<h2>Medição da obra</h2><form data-form="med-tol" novalidate>'+
+    fld('f-medtol','Tolerância das contas (mm)','<input id="f-medtol" name="tolerancia" type="text" inputmode="numeric" autocomplete="off" value="'+n+'"'+dis+'>','De 1 a 30. O padrão é 5. A ficha avisa quando a soma dos trechos de uma parede, a segunda diagonal ou o esquadro passam dessa diferença. Mudar aqui não desfaz medição já conferida.')+
+    '<div class="actions"><span class="sp"></span><button class="btn primary" type="submit"'+dis+'>Salvar tolerância</button></div></form>';
+}
+async function subMedTol(f){
+  var t=String(formObj(f).get('tolerancia')||'').trim();
+  if(!/^\d{1,2}$/.test(t)||+t<1||+t>30){toast('A tolerância vai de 1 a 30 mm.');return false}
+  return saveCfg({medicaoTolerancia:+t},'Tolerância salva.');
+}
 /* ---------- financeiro ---------- */
 function parcInfo(p){
   var L=p.parcelas||[],hoje=todayISO(),tot=0,pago=0,venc=[],prox=null,vs=0;
@@ -7921,6 +7934,7 @@ function medResolve(el){
     setTimeout(function(){if(el.isConnected&&el.hasAttribute('data-armed')){el.removeAttribute('data-armed');el.textContent='Remover'}},4000);
     return;
   }
+  if(el.dataset.indo)return;el.dataset.indo='1';setTimeout(function(){delete el.dataset.indo},1500); // toque duplo: uma escolha, um pedido
   var t=it.t,cps=MED_CAMPOS_ITEM[t],semValor=!!cps&&!medTemValor(it,cps.concat(['tipo'])),upd={t:t,revVista:Number(el.dataset.rev)||0,resolvido:[campo]};
   if(t==='parede')upd.rot=item.slice(-1).toUpperCase();
   if(acao==='voltar')upd[campo]=JSON.parse(el.dataset.v);

@@ -302,6 +302,19 @@ async function conferePorRota(cid, ressalvas) {
       const atual = d ? null : await A.lerDoc(A.M.PSERV, A.M.cookie, cid).catch(() => null);
       A.ok('K5 caso d: Deixar vazio na largura mantém a pergunta da altura e não apaga o vão', pergunta && !!d, JSON.stringify({ pergunta, d: d && d.i_vaopor10, atual: atual && atual.i_vaopor10 }));
     });
+    // K5, caso e (A14): obstáculo sem tipo, desc e largura esvaziados por outro celular; o caminho "outros" (largura antiga ainda anotada) não apaga o obstáculo
+    await A.bloco('K5 caso e: obstáculo sem tipo com dois campos esvaziados; Deixar vazio na descrição mantém a pergunta da largura e o obstáculo não some', async () => {
+      const cid = await A.semeiaComodo('Conflito K5e', A.projetoDaVez(), {}, { i_obst0001: { t: 'obstaculo', desc: 'Pilar', largura: 400 } });
+      await A.escreveSemVer(cid, 'i_obst0001', { t: 'obstaculo', desc: null, largura: null }, A.M.cookieBeto);
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await A.abreComodo(p, 'Conflito K5e');
+      await esperaTexto(p, 'ficou vazio');
+      await p.click(seletorAcao('manter', 'i_obst0001', 'desc'));
+      await A.sleep(2500);
+      const pergunta = await temBotao(p, 'manter', 'i_obst0001', 'largura');
+      const d = await A.doc(cid, (x) => !!x.i_obst0001 && x.i_obst0001.apagado !== true && x.i_obst0001.t === 'obstaculo');
+      A.ok('K5 caso e: Deixar vazio na descrição mantém a pergunta da largura e o obstáculo não é apagado', pergunta && !!d, JSON.stringify({ pergunta, d: d && d.i_obst0001 }));
+    });
     // V1: cozinha acabada, com altura e diagonais: confere sem ressalva; a tela e o servidor mostram quem e quando
     await A.bloco('V1 cozinha acabada com altura e diagonais: confere sem ressalva', async () => {
       const cid = await A.semeiaComodo('Cozinha V1', A.projetoDaVez(), {}, ITENS_COZINHA());
@@ -991,6 +1004,29 @@ async function conferePorRota(cid, ressalvas) {
       const apareceu = await A.espera(async () => (await q.locator('[data-action="med-apagar"]').count()) > 0, 5000);
       A.ok('G11 botão Apagar de vez aparece em até 5 s, com a lista aberta', apareceu, JSON.stringify({ apareceu }));
     });
+    await A.bloco('G12 resposta de apagar segurada: Ana cancela, abre outro cômodo e escreve a ressalva; chega o 200 e a janela e o texto continuam', async () => {
+      const pid = A.projetoDaVez();
+      const { cid, p } = await excluidaPelaAna('Cozinha G12', pid);
+      await abreJanelaApagar(p, cid);
+      let liberaApagar = () => {};
+      // a resposta de apagar fica segurada no repassador (gancho antes) até a liberação
+      A.M.ctl.antes = { re: /\/api\/medicao\/apagar/, fn: () => new Promise((r) => { liberaApagar = r; }) };
+      try {
+        await p.click('#med-conf-form [data-action="med-apagar-ok"]', { timeout: 8000 });
+        await A.sleep(1000);
+        await p.click('#med-conf-form [data-action="close-modal"]', { timeout: 8000 });
+        await A.semeiaComodo('Cozinha G12b', pid, { acabamento: { paredes: 'falta', piso: 'acabado' } }, ITENS_SEM_DIAG());
+        await abreComodoDe(p, pid, 'Cozinha G12b');
+        await abreConferir(p);
+        await p.waitForSelector('#med-conf-form textarea[data-conta]', { timeout: 15000 });
+        await p.fill('#med-conf-form textarea[data-conta]', 'Ressalva escrita com a janela aberta');
+        liberaApagar();
+        const apagou = await semDoc(cid);
+        await A.sleep(1500);
+        const janela = await p.evaluate(() => { const f = document.querySelector('#modal #med-conf-form'); const t = f && f.querySelector('textarea[data-conta]'); return { janela: !!f, tipo: f ? f.dataset.form : '', texto: t ? t.value : null }; });
+        A.ok('G12 o 200 chega, e a janela de conferir e o texto continuam', apagou && janela.janela && janela.tipo === 'med-conferir' && janela.texto === 'Ressalva escrita com a janela aberta', JSON.stringify({ apagou, janela }));
+      } finally { liberaApagar(); A.M.ctl.antes = null; }
+    });
     await A.bloco('K16 redesenho por dado novo com o foco num botão de escolha: nada é gravado (0 pedidos)', async () => {
       const { cid, p } = await cenarioC('Conflito K16', 3250, 3520);
       await esperaTexto(p, 'tinha anotado 3250 mm');
@@ -1017,19 +1053,20 @@ async function conferePorRota(cid, ressalvas) {
       await A.escreveSemVer(cid, 'i_parede_a', { t: 'parede', rot: 'A', comp: 3600 }, A.M.cookieBeto);
       const mostrou = await A.espera(async () => (await formTexto(p)).indexOf('3520 mm virou 3600 mm, por Beto') >= 0, 15000);
       const viNoLugar = await p.evaluate(() => { const v = document.getElementById('med-conf-vi'), o = document.getElementById('med-conf-ok'); return !!v && v.style.display !== 'none' && !!o && o.style.display === 'none'; });
-      await p.evaluate(() => { const o = document.getElementById('med-conf-ok'); if (o) o.click(); });
+      await p.evaluate(() => { const t = document.getElementById('toast'); if (t) t.textContent = ''; const o = document.getElementById('med-conf-ok'); if (o) o.click(); });
       await A.sleep(2000);
       const toast = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
       A.ok('V18 a janela diz "3520 mm virou 3600 mm, por Beto" e troca o botão Conferir por Vi a mudança', mostrou && viNoLugar, JSON.stringify({ mostrou, viNoLugar, janela: (await formTexto(p)).slice(0, 300) }));
       A.ok('V18 tocar onde estava Conferir: 0 pedidos e o aviso "Toque em Vi a mudança"', contaConferir() === antes && toast.indexOf('Toque em Vi a mudança') >= 0, JSON.stringify({ pedidos: contaConferir() - antes, toast }));
       await p.click('#med-conf-vi');
       const liga = await A.espera(() => botaoOk(p), 5000);
+      const caixas = await textosDaJanela(p);
+      A.ok('V18 depois de Vi a mudança, a janela pede ressalva (há caixa data-conta)', caixas.length >= 1, JSON.stringify({ caixas }));
+      await preenche(p, 'Medi no local e confirmei a medida.');
       await p.click('#med-conf-ok');
-      await A.sleep(3000);
       const d = await A.doc(cid, (x) => x.estado === 'conferida' && !!x.i_parede_a && x.i_parede_a.comp === 3600);
-      const toast2 = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
-      console.log('DIAG V18 lista: ' + await p.evaluate(() => { const l = document.getElementById('med-conf-mudou'); return l ? l.textContent.slice(0, 400) : 'sem lista'; }) + ' | vi=' + await p.evaluate(() => (document.getElementById('med-conf-vi') || {}).style.display) + ' ok=' + await p.evaluate(() => (document.getElementById('med-conf-ok') || {}).style.display));
-      A.ok('V18 depois de Vi a mudança, Conferir grava a versão nova (comp 3600)', liga && !!d && contaConferir() - antes === 1, JSON.stringify({ liga, d: d && d.i_parede_a, estado: d && d.estado, pedidos: contaConferir() - antes, rotasConf: A.M.ctl.rotas.filter((x) => x.indexOf('/api/medicao/conferir') >= 0).slice(-2), toast2, mudancasNaJanela: await p.evaluate(() => { const l = document.getElementById('med-conf-mudou'); return l ? l.textContent.slice(0, 300) : 'sem lista'; }) }));
+      const rota = A.M.ctl.rotas.filter((x) => x.indexOf('/api/medicao/conferir') >= 0).slice(-1)[0] || '';
+      A.ok('V18 depois de Vi a mudança, Conferir grava a versão nova (comp 3600) em um pedido com 200', liga && !!d && contaConferir() - antes === 1 && / 200$/.test(rota), JSON.stringify({ liga, caixas: caixas.length, pedidos: contaConferir() - antes, rota, estado: d && d.estado, comp: d && d.i_parede_a && d.i_parede_a.comp }));
     });
     await A.bloco('V19 Beto só acrescenta anotação: nenhuma mensagem de mudança, e Conferir passa', async () => {
       const cid = await A.semeiaComodo('Cozinha V19', A.projetoDaVez(), {}, ITENS_COZINHA());
@@ -1077,13 +1114,12 @@ async function conferePorRota(cid, ressalvas) {
       let feito = false, depois = '';
       try {
         await p.click('#med-conf-ok');
-        feito = await A.espera(async () => /conferid/i.test(await selo()), 8000);
+        feito = await A.espera(async () => (await selo()).trim() === 'Conferida', 8000);
         depois = await selo();
       } finally { A.M.ctl.segura = null; }
       await A.sleep(2000);
       const dd = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
-      const toast2 = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
-      A.ok('V21 com /api/changes segurado, o selo vira conferida na hora', !/conferid/i.test(antes) && feito, JSON.stringify({ antes, depois, estadoNoServidor: dd && dd.estado, rotasConf: A.M.ctl.rotas.filter((x) => x.indexOf('/api/medicao/conferir') >= 0).slice(-2), toast2 }));
+      A.ok('V21 com /api/changes segurado, o selo vai de "Não conferida" a "Conferida" na hora', antes.trim() === 'Não conferida' && feito, JSON.stringify({ antes, depois, estadoNoServidor: dd && dd.estado }));
     });
     await A.bloco('V22 sessão vencida com a janela aberta: a janela e a ressalva escrita continuam', async () => {
       // conflito aberto (como o V4) pede ressalva com texto; a sessão vence com a janela aberta
@@ -1183,13 +1219,13 @@ async function conferePorRota(cid, ressalvas) {
       await A.escreveSemVer(cid, idF, { t: 'foto', foto: nomeF, legenda: 'Parede K' }, A.M.cookie);
       const doc0 = await A.doc(cid, (x) => !!x[idF] && x[idF].legenda === 'Parede K');
       await A.escreveSemVer(cid, idF, { t: 'foto', foto: nomeF, legenda: 'Parede B' }, A.M.cookieBeto);
-      const apareceu = await A.espera(async () => (await botoes(p, idF)).some((s) => s.indexOf('voltar:Parede K') >= 0), 15000);
+      const apareceu = await A.espera(async () => (await botoes(p, idF)).some((s) => s.indexOf('voltar:"Parede K"') >= 0), 15000);
       const r0 = A.M.ctl.rotas.length;
       if (apareceu) await p.click(seletorAcao('voltar', idF, 'legenda'));
       await A.sleep(3000);
       const erro422 = A.M.ctl.rotas.slice(r0).some((x) => / 422$/.test(x));
       const d = await A.doc(cid, (x) => !!x[idF] && x[idF].legenda === 'Parede K');
-      A.ok('K17 legenda "Parede K" voltada: sem 422 e a parede fica nula', !!doc0 && apareceu && !erro422 && !!d && !d[idF].parede, JSON.stringify({ apareceu, erro422, d: d && d[idF], rotas: A.M.ctl.rotas.slice(r0), contas: (await A.contasTexto(p)).slice(0, 400), botoesFoto: await botoes(p, idF) }));
+      A.ok('K17 legenda "Parede K" voltada: sem 422, legenda no servidor e parede nula', !!doc0 && apareceu && !erro422 && !!d && d[idF].parede == null, JSON.stringify({ apareceu, erro422, legenda: d && d[idF] && d[idF].legenda, parede: d && d[idF] && d[idF].parede, chaveParede: !!d && 'parede' in d[idF], rotas: A.M.ctl.rotas.slice(r0) }));
     });
   } catch (e) {
     A.falhaExecucao(e.message);

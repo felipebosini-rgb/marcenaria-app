@@ -114,6 +114,18 @@ const abreVista = async (page, pid) => {
   await page.waitForSelector('#med-vista', { timeout: 15000 });
 };
 
+// ----- E6: tolerância em Configurações (contrato M5, E6) -----
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+const cfgTol = (v) => A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'config', id: 'geral', data: { medicaoTolerancia: v } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
+const vaiConfig = async (p) => { await p.click('#tab-config', { timeout: 15000 }); await p.waitForSelector('#f-medtol', { timeout: 15000 }); };
+// corpos das escritas que a página manda ao servidor (para ver o tipo gravado)
+const escritas = (p) => { const lista = []; p.on('request', (r) => { if (r.method() === 'POST' && /\/api\//.test(r.url())) lista.push(r.postData() || ''); }); return lista; };
+const enviaTol = (p) => p.click('form[data-form="med-tol"] button[type="submit"]', { timeout: 15000 });
+// a conferência pela rota, com a versão de agora (sem a janela)
+const confere = async (cid, ressalvas) => { const doc = await A.lerDoc(A.M.PSERV, A.M.cookie, cid); return A.pedido(A.M.PSERV, 'POST', '/api/medicao/conferir', { chave: A.chaveOp(), id: cid, v: doc.v, ressalvas: ressalvas || [] }, { cookie: A.M.cookie }); };
+// cômodo com a parede A de 3520 e uma janela cuja soma dos trechos dá 3528 (8 mm a mais)
+const COZINHA_JANELA_8MM = () => Object.assign({}, A.COZINHA, { i_altu0001: { t: 'altura', comp: 2600 }, i_diagonal_1_3: { t: 'diagonal', de: 1, ate: 3, comp: 4410 }, i_diagonal_2_4: { t: 'diagonal', de: 2, ate: 4, comp: 4348 }, i_janel001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1478, altura: 1100 } });
+
 (async () => {
   try {
     if (!A.temPlaywright()) await A.termina(true);
@@ -201,7 +213,7 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const ana = await A.aparelho(A.USUARIO);
       await abreVista(ana.page, pid);
       for (const nome of ['Cozinha P1', 'Sala P1']) {
-        const itens = ((await linhasDe(ana.page, nome)) || []).map((l) => l[0]);
+        const itens = ((await linhasDe(ana.page, nome)) || []).map((l) => l[0]).filter((v) => ['A', 'B', 'C', 'D'].indexOf(v) < 0);
         A.ok('P1 ' + nome + ': Janela 1, Janela 2 e Porta 1', JSON.stringify(itens) === JSON.stringify(['Janela 1', 'Janela 2', 'Porta 1']), JSON.stringify(itens));
       }
     });
@@ -227,7 +239,7 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       await A.semeiaComodo('Cozinha P3', pid, {}, { i_janel001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 0, largura: 1200, altura: 1100 } });
       const ana = await A.aparelho(A.USUARIO);
       await abreVista(ana.page, pid);
-      const l = ((await linhasDe(ana.page, 'Cozinha P3')) || [])[0];
+      const l = ((await linhasDe(ana.page, 'Cozinha P3')) || []).find((x) => x[0] === 'Janela 1');
       // colunas: Item, Parede, Do canto esquerdo, Largura, Até o canto direito, Altura, Peitoril, Guarnição, Abre para
       A.ok('P3 distância 0 sai 0 e peitoril e guarnição vazios saem —', !!l && l[2] === '0' && l[6] === '—' && l[7] === '—', JSON.stringify(l));
     });
@@ -630,6 +642,91 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const selo = () => ana.page.evaluate(() => { const s = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha P10b'); const b = s && s.querySelector('.badge'); return b ? b.textContent.trim() : null; });
       const ok1 = await A.espera(async () => (await selo()) === 'Conferida com ressalva', 15000);
       A.ok('P10b selo: Conferida com ressalva na ficha', c.s === 200 && ok1, JSON.stringify({ conferir: c.s, selo: await selo() }));
+    });
+
+    // ----- E6: tolerância em Configurações (contrato M5, E6): T1 a T6 -----
+    await A.bloco('T1 tolerância inválida (vazio, 0, 31, 2,5, -1 e abc): aviso e nenhum pedido', async () => {
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await vaiConfig(p);
+      const pedidos = escritas(p);
+      let avisos = 0;
+      for (const v of ['', '0', '31', '2,5', '-1', 'abc']) {
+        await p.fill('#f-medtol', v);
+        await p.evaluate(() => { const t = document.getElementById('toast'); if (t) t.textContent = ''; });
+        await enviaTol(p);
+        if (await A.espera(async () => ((await p.textContent('#toast')) || '').indexOf('A tolerância vai de 1 a 30 mm.') >= 0, 4000)) avisos++;
+      }
+      await pausa(800);
+      A.ok('T1 seis valores inválidos: seis avisos e nenhum pedido ao servidor', avisos === 6 && pedidos.length === 0, JSON.stringify({ avisos, pedidos: pedidos.length }));
+    });
+
+    await A.bloco('T2 tolerância 10 vai como número e, recarregando, a tela mostra 10', async () => {
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await vaiConfig(p);
+      const pedidos = escritas(p);
+      await p.fill('#f-medtol', '10');
+      await enviaTol(p);
+      const numero = await A.espera(async () => pedidos.some((c) => /"medicaoTolerancia":10[,}]/.test(c)), 8000);
+      const texto = pedidos.some((c) => /"medicaoTolerancia":"/.test(c));
+      await p.reload({ waitUntil: 'load' });
+      await vaiConfig(p);
+      const mostra = await A.espera(async () => (await p.inputValue('#f-medtol')) === '10', 8000);
+      A.ok('T2 10 gravado como número (não texto) e a tela mostra 10 depois de recarregar', numero && !texto && mostra, JSON.stringify({ numero, texto, mostra }));
+      await cfgTol(5);
+    });
+
+    await A.bloco('T3 janela com 8 mm a mais: com 5 avisa e a conferência pede ressalva; com 10 não, na tela e na rota', async () => {
+      const cid = await A.semeiaComodo('Cozinha T3', A.projetoDaVez(), {}, COZINHA_JANELA_8MM());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      try {
+        await cfgTol(5);
+        await A.abreComodo(p, 'Cozinha T3');
+        const com5 = await A.espera(async () => /soma dos trechos/.test(await A.contasTexto(p)), 8000);
+        const r5 = await confere(cid, []);
+        await cfgTol(10);
+        const sem10 = await A.espera(async () => !/soma dos trechos/.test(await A.contasTexto(p)), 8000);
+        const r10 = await confere(cid, []);
+        A.ok('T3 com 5 avisa e a rota recusa sem ressalva; com 10 não avisa e a rota confere', com5 && r5.s !== 200 && sem10 && r10.s === 200, JSON.stringify({ com5, r5: r5.s, sem10, r10: r10.s }));
+      } finally { await cfgTol(5); }
+    });
+
+    await A.bloco('T4 tolerância gravada como texto: a tela mostra 5', async () => {
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await vaiConfig(p);
+      await cfgTol(7);
+      const sete = await A.espera(async () => (await p.inputValue('#f-medtol')) === '7', 8000);
+      await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'config', id: 'geral', data: { medicaoTolerancia: 'abc' } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });
+      const cinco = await A.espera(async () => (await p.inputValue('#f-medtol')) === '5', 8000);
+      A.ok('T4 valor "abc" gravado: a tela mostra 5', sete && cinco, JSON.stringify({ sete, cinco }));
+      await cfgTol(5);
+    });
+
+    await A.bloco('T5 gravar a tolerância não muda módulos nem mensagens', async () => {
+      const p = (await A.aparelho(A.USUARIO)).page;
+      await vaiConfig(p);
+      const estado = () => p.evaluate(() => JSON.stringify([Array.from(document.querySelectorAll('[data-mod]')).map((i) => [i.dataset.mod, i.checked]), Array.from(document.querySelectorAll('#content textarea')).map((t) => t.value)]));
+      const antes = await estado();
+      const pedidos = escritas(p);
+      await p.fill('#f-medtol', '12');
+      await enviaTol(p);
+      const gravou = await A.espera(async () => pedidos.some((c) => /"medicaoTolerancia":12[,}]/.test(c)), 8000);
+      await pausa(800);
+      const depois = await estado();
+      A.ok('T5 gravar 12 não muda módulos nem mensagens', gravou && antes === depois, JSON.stringify({ gravou, iguais: antes === depois }));
+      await cfgTol(5);
+    });
+
+    await A.bloco('T6 ficha conferida com 10 continua conferida depois de voltar para 5', async () => {
+      const cid = await A.semeiaComodo('Cozinha T6', A.projetoDaVez(), {}, COZINHA_JANELA_8MM());
+      const p = (await A.aparelho(A.USUARIO)).page;
+      try {
+        await cfgTol(10);
+        const c = await confere(cid, []);
+        await cfgTol(5);
+        await A.abreComodo(p, 'Cozinha T6');
+        const selo = await A.espera(async () => (await p.textContent('#med-conferir .badge')) === 'Conferida', 15000);
+        A.ok('T6 conferida com 10 segue conferida com 5', c.s === 200 && selo, JSON.stringify({ conferir: c.s, selo }));
+      } finally { await cfgTol(5); }
     });
 
     // P13 (os textos da conferência na ficha do cômodo) fica com o teste-medicao-contas-tela, rodado no aceite da E4b
