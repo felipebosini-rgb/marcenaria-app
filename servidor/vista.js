@@ -8,6 +8,7 @@
  * função doc → doc recortado | null (não vê este documento). Coleção sem regra: vê tudo.
  * Hoje valem contasPagar, notas, projetos, chavesOp, contatosWhatsapp e conversas; as coleções da fase 2 já ficam com a regra pronta.
  */
+const { semDinheiro } = require('./custo-previsto');
 const sem = (d, campos) => { const o = Object.assign({}, d); for (const k of campos) delete o[k]; return o; };
 const CAMPOS_RECEBER = ['parcelas', 'cobranca']; // do projeto: plano de pagamento e boletos (fin.receber)
 // do projeto: custo e margem (proj.custo, D28). `custo` guarda os itens do SketchUp/OpenCutList, preços, multiplicador
@@ -64,6 +65,8 @@ function criar(cols, modulo) {
     // o .axarq do Axiordos por projeto (axiordos.js): quem vê o projeto vê as versões do desenho; não há dinheiro, só nome e
     // data. O celular da obra não recebe (colsCampo, e o campo não entra em /api/changes).
     axiordosProjetos: () => true,
+    // o previsto do custo (custo-previsto.js): quem tem proj.custo vê tudo; os outros, só a lista sem dinheiro
+    custosPrevistos: (p) => p.has('proj.custo') || semDinheiro,
   };
   const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;

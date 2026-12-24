@@ -47,6 +47,8 @@ jobs:
           node tools/teste-assinatura.js
           node tools/teste-financeiro.js
           node tools/teste-custo.js
+          node tools/teste-custo-previsto.js
+          node tools/teste-custo-previsto-servidor.js servidor
           node tools/teste-contrato-axiordos.js
           node tools/teste-axiordos-versoes.js servidor
           node tools/teste-fiscal-regras.js

@@ -28,6 +28,7 @@ const acessoMod = require('./acesso');
 const backupNuvem = require('./backup-nuvem');
 const diarioMod = require('./diario');
 const axiordos = require('./axiordos');
+const custoPrevisto = require('./custo-previsto');
 const whatsappMod = require('./whatsapp');
 // módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
 const modulos = require('./modulos').criar(process.env);
@@ -47,7 +48,7 @@ const ARQUIVOS = path.join(DADOS, 'arquivos');
 const WEB = fs.existsSync(path.join(RAIZ, 'web')) ? path.join(RAIZ, 'web') : path.join(RAIZ, '..', 'web');
 const CFG_ARQ = path.join(process.env.KLISTOCCH_DADOS ? DADOS : RAIZ, 'config.json');
 const DB_ARQ = path.join(DADOS, 'db.json');
-const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos'];
+const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'chavesOp', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos'];
 // coleções que só o servidor grava (a tela lê, mas não escreve por /api/op nem por /api/import).
 // novidadesVistas: até qual novidade do sistema cada pessoa já viu (novidades-sistema.js); nunca vai à tela (vista).
 // chavesOp: chave de operação → resposta guardada por 72 h (§13.2); nunca vai a tela nem ao celular (vista).
@@ -56,7 +57,9 @@ const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'not
 // aprovacoes: pedidos de aprovação da atendente (visita, desmarcar, virar projeto; whatsapp/aprovacoes.js); a tela lê
 // com whatsapp.aprovar e decide por /api/whatsapp/aprovacao.
 // axiordosProjetos: o .axarq do Axiordos por projeto, com as versões (axiordos.js); grava só por /api/axiordos.
-const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos'];
+// custosPrevistos: o custo previsto fechado de cada projeto (custo-previsto.js); grava só por /api/custo/fechar.
+// Quem não tem proj.custo recebe a lista sem dinheiro (vista.js); o celular da obra não recebe a coleção.
+const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
 const MAX_FOTO = 20 * 1024 * 1024;
@@ -141,7 +144,7 @@ salvarConfig();
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
 // ---------- banco (arquivo JSON, gravação atômica) ----------
-let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {}, axiordosProjetos: {} } };
+let db = { seq: 0, cols: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, chavesOp: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, novidadesVistas: {}, axiordosProjetos: {}, custosPrevistos: {} } };
 // diário das gravações (diario.js): cada gravação vai ao disco antes de mudar a memória
 const diario = diarioMod.criar(DADOS, { teste: !!process.env.KLISTOCCH_TESTE_DIARIO });
 function bancoValido(o) { return o && typeof o === 'object' && o.cols && typeof o.cols === 'object'; }
@@ -991,7 +994,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
-      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/axiordos') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
+      if (campo && (p.startsWith('/api/whatsapp') || p.startsWith('/api/empresa') || p.startsWith('/api/cobranca') || p.startsWith('/api/notas') || p.startsWith('/api/nfe') || p.startsWith('/api/fiscal') || p.startsWith('/api/financeiro') || p.startsWith('/api/arquivo') || p.startsWith('/api/axiordos') || p.startsWith('/api/custo') || p.startsWith('/api/certificado') || p.startsWith('/api/backup') || p === '/api/desligar' || p === '/api/export' || p === '/api/import' || p === '/api/info')) return json(res, 403, { erro: 'so_escritorio' });
 
       // ---------- novidades do sistema (caixa ao entrar) ----------
       // na nuvem, por login; no computador (sem login), um registro só para o escritório; no celular do marceneiro, o
@@ -1347,6 +1350,60 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, projeto: db.cols.axiordosProjetos[m.projetoId] });
       }
 
+      // ---------- custo previsto fechado (custo-previsto.js, contrato PR 3): só quem tem proj.custo fecha ----------
+      // A tela manda o que a pessoa viu; o servidor refaz a conta com o cadastro de agora e confere. Depois de ler o corpo
+      // não há await: o projeto, o previsto novo, a marca no anterior e a chave de operação entram num lote só.
+      if (p === '/api/custo/fechar' && req.method === 'POST') {
+        if (!perms.has('proj.custo')) return semPermissao('Seu perfil não vê nem fecha o custo do projeto.');
+        let m = null;
+        try { m = JSON.parse((await lerCorpo(req, MAX_JSON)).toString('utf8') || '{}'); }
+        catch (e) { if (!(e instanceof SyntaxError)) throw e; m = null; } // 413 e 408 vão ao handler geral; só JSON ruim vira 400
+        if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.projetoId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(m.projetoId) ||
+          typeof m.chave !== 'string' || !CHAVE_OP.test(m.chave) || !Number.isSafeInteger(m.v) || m.v < 0 || typeof m.previstoVisto !== 'string') {
+          return json(res, 400, { erro: 'pedido', mensagem: 'O pedido do fechamento está em formato errado.' });
+        }
+        // o alvo da chave não é uma coleção: /api/op não consegue formá-lo, então a mesma chave lá dá 409 chave_repetida
+        const projetoId = m.projetoId, alvo = 'custo-fechar/' + projetoId;
+        // chave de operação (§13.2): a mesma chave de novo devolve a resposta guardada, com o previsto de hoje
+        const ja = db.cols.chavesOp[m.chave];
+        if (ja) {
+          if (ja.alvo !== alvo) return json(res, 409, { erro: 'chave_repetida', mensagem: 'Esta chave de operação já foi usada em outro registro. Nada foi gravado.' });
+          const corpo = Object.assign({}, ja.corpo || { ok: true });
+          if (corpo.id && Object.hasOwn(db.cols.custosPrevistos, corpo.id)) corpo.previsto = db.cols.custosPrevistos[corpo.id];
+          res.setHeader('X-Op-Repetida', '1');
+          return json(res, ja.status || 200, corpo);
+        }
+        if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+        const proj = db.cols.projetos[projetoId];
+        if ((Number(proj.v) || 0) !== m.v) return json(res, 409, { erro: 'versao', mensagem: 'Este projeto mudou enquanto você olhava. Confira e feche de novo.' });
+        const atual = custoPrevisto.atualDe(db.cols.custosPrevistos, projetoId);
+        if (m.previstoVisto !== (atual ? atual.id : '')) return json(res, 409, { erro: 'previsto', mensagem: 'Outra pessoa fechou um previsto enquanto você olhava. Confira.' });
+        const motivo = m.motivo === undefined || m.motivo === null ? '' : m.motivo;
+        if (typeof motivo !== 'string' || Array.from(motivo).length > 200) return json(res, 400, { erro: 'pedido', mensagem: 'O motivo tem de ter até 200 letras.' });
+        if (atual && motivo.trim() === '') return json(res, 422, { erro: 'motivo', mensagem: 'Já há um previsto fechado para este projeto. Diga o motivo de fechar outro.' });
+        let calc;
+        try {
+          calc = custoPrevisto.calcular(custoPrevisto.sanear(m.custo), db.cols.materiais, (((cfg.fiscal || {}).precificacao) || {}).valorHora, dataLocal());
+          custoPrevisto.conferirVisto(calc, m.visto);
+        } catch (e) {
+          if (e instanceof custoPrevisto.ErroCusto) return json(res, e.status, Object.assign({ erro: e.codigo, mensagem: e.message }, e.extra));
+          throw e;
+        }
+        const id = 'cp' + crypto.randomBytes(8).toString('hex');
+        const agora = new Date().toISOString();
+        // quem fechou: o mesmo nome que a rota do Axiordos grava
+        const por = NUVEM ? (req.usuario.nome || req.usuario.usuario) : (local(req) ? 'Computador do sistema' : 'Outro computador');
+        const ax = Object.hasOwn(db.cols.axiordosProjetos, projetoId) ? db.cols.axiordosProjetos[projetoId] : null;
+        const vAx = ax && Array.isArray(ax.versoes) ? ax.versoes.find((x) => x && x.id === ax.atual) : null;
+        const desenho = vAx ? { versao: vAx.id, idGravacao: vAx.idGravacao, gravadoEm: vAx.gravadoEm, enviadoEm: vAx.enviadoEm } : null;
+        const mont = custoPrevisto.montar({ calc, projeto: proj, projetoId, atual, id, motivo: motivo.trim(), agora, por, desenho, arquivo: calc.rascunho.arquivo });
+        const novo = mont.ops[0].data;
+        const resposta = { ok: true, id, n: novo.n, total: novo.total, fechadoEm: agora };
+        const lote = [{ op: 'update', coll: 'projetos', id: projetoId, data: { custo: calc.rascunho } }].concat(mont.ops);
+        try { aplicarVarios(lote, { chave: m.chave, alvo, resposta }); }
+        catch (e) { if (e.codigo && e.status) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
+        return json(res, 200, Object.assign({}, resposta, { previsto: db.cols.custosPrevistos[id] }));
+      }
       // ---------- notas de compra e matérias-primas ----------
       if (p === '/api/notas/xml' && req.method === 'POST') {
         const xml = (await lerCorpo(req, 10 * 1024 * 1024)).toString('utf8');
@@ -1622,6 +1679,8 @@ const server = http.createServer(async (req, res) => {
         const axDoc = m.coll === 'projetos' && m.op === 'delete' && Object.hasOwn(db.cols.axiordosProjetos, id) ? db.cols.axiordosProjetos[id] : null;
         const lote = [{ op: m.op, coll: m.coll, id, data: m.data }];
         if (axDoc) lote.push({ op: 'delete', coll: 'axiordosProjetos', id });
+        // os previstos do custo do projeto excluído saem no mesmo lote (junto do Axiordos)
+        if (m.coll === 'projetos' && m.op === 'delete') for (const cid of custoPrevisto.doProjeto(db.cols.custosPrevistos, id)) lote.push({ op: 'delete', coll: 'custosPrevistos', id: cid });
         const seq = aplicarVarios(lote, chave ? { chave, alvo, resposta } : null);
         // os arquivos das versões vão para a lixeira depois de gravado (a lixeira guarda 30 dias)
         if (axDoc) for (const v of Array.isArray(axDoc.versoes) ? axDoc.versoes : []) if (v && axiordos.versaoOk(v.id)) paraLixeira(ARQUIVOS, v.id);
