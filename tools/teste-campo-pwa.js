@@ -43,14 +43,14 @@ function pedido(metodo, caminho, corpo, o) {
 // redeLigada: { on, codigo (todo pedido responde esse status, 502/503/504), atraso (ms antes de responder) }
 // KL_SW=/caminho/sw.js roda outro sw.js (a prova com o sw.js antigo)
 function simularSw(redeLigada) {
-  const ouvintes = {}, guardado = new Map(), buscados = [], abertos = [];
+  const ouvintes = {}, guardado = new Map(), buscados = [], abertos = [], pulos = { n: 0 };
   const resposta = (corpo, st) => ({ ok: (st || 200) < 400, status: st || 200, type: 'basic', corpo, clone() { return resposta(corpo, st); } });
   const caixa = {
     put: async (k, r) => { guardado.set(typeof k === 'string' ? k : k.url, r); },
-    add: async (req) => { const u = typeof req === 'string' ? req : req.url; guardado.set(new URL(u, 'https://' + DOM).pathname, resposta('rede:' + u)); },
+    add: async (req) => { const u = typeof req === 'string' ? req : req.url, p = new URL(u, 'https://' + DOM).pathname; if ((redeLigada.falhaAdd || []).indexOf(p) >= 0) throw new Error('add falhou'); guardado.set(p, resposta('rede:' + u)); },
   };
   const ctx = {
-    self: { location: new URL('https://' + DOM + '/sw.js'), addEventListener: (n, f) => { ouvintes[n] = f; }, skipWaiting: async () => { }, clients: { claim: async () => { } } },
+    self: { location: new URL('https://' + DOM + '/sw.js'), addEventListener: (n, f) => { ouvintes[n] = f; }, skipWaiting: async () => { pulos.n++; }, clients: { claim: async () => { } } },
     caches: { open: async (nome) => { abertos.push(nome); return caixa; }, keys: async () => [], delete: async () => true, match: async (k) => guardado.get(k) },
     fetch: async (req) => {
       buscados.push(req.url);
@@ -76,7 +76,7 @@ function simularSw(redeLigada) {
     const r = await resp; await esp(5);
     return { passou: false, r };
   }
-  return { ouvintes, guardado, buscados, abertos, pedir };
+  return { ouvintes, guardado, buscados, abertos, pedir, pulos };
 }
 
 // ---------- tela normal na nuvem (contrato M2b): web/shim.js num navegador mínimo, sem servidor ----------
@@ -84,7 +84,7 @@ class Ev { constructor(t, o) { this.type = t; this.detail = o && o.detail; } }
 class Url extends URL { static createObjectURL() { return 'blob:x'; } static revokeObjectURL() { } }
 // elemento de mentira: guarda os filhos e o que foi pedido por querySelector (q), para o teste achar o formulário
 function elFalso() {
-  const el = { filhos: [], q: {}, setAttribute() { }, addEventListener() { }, appendChild(c) { el.filhos.push(c); return c; }, remove() { }, style: {}, innerHTML: '', textContent: '', value: '', disabled: false, focus() { },
+  const el = { filhos: [], q: {}, ls: {}, setAttribute() { }, addEventListener(t, f) { el.ls[t] = f; }, appendChild(c) { el.filhos.push(c); return c; }, remove() { }, style: {}, innerHTML: '', textContent: '', value: '', disabled: false, focus() { },
     querySelector(s) { return el.q[s] || (el.q[s] = elFalso()); } };
   return el;
 }
@@ -98,7 +98,7 @@ function idbFalso() {
       const m = stores[n], t = {};
       t.objectStore = () => ({
         get(k) { const r = {}; depois(() => { if (idb.leituraFalha) { if (r.onerror) r.onerror(); return; } r.result = m.has(k) ? JSON.parse(JSON.stringify(m.get(k))) : undefined; if (r.onsuccess) r.onsuccess(); }); return r; },
-        put(v, k) { m.set(k, JSON.parse(JSON.stringify(v))); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
+        put(v, k) { if (idb.falhaTela && n === 'kv' && k === 'tela') { depois(() => { if (t.onerror) t.onerror(); }); return {}; } m.set(k, JSON.parse(JSON.stringify(v))); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
         delete(k) { m.delete(k); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
         clear() { m.clear(); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
       });
@@ -126,10 +126,13 @@ async function responde(m, caminho) {
   return { status: 404, json: { erro: 'nao existe' } };
 }
 // o: { protocolo, host, campo, app, nuvem (resposta do ping), pingFalha, redeLigada, login401, loginOk, logado, versao, opFalha, cols, estado, sessao: () => resposta, kvTela }
+// sessionStorage de mentira: a recarga de cada versão é guardada na aba; ss (Map) é compartilhado entre aberturas
+function ssFalso(mapa) { const s = mapa || new Map(); return { getItem: (k) => (s.has(k) ? s.get(k) : null), setItem: (k, v) => { s.set(k, String(v)); } }; }
 function mundoShim(o) {
   const m = { reg: 0, recargas: 0, permsMudaram: 0, pronto: false, primeiroNuvem: undefined, ouvintes: {}, chamadas: [], rede: { on: o.redeLigada !== false }, nuvem: o.nuvem, pingFalha: !!o.pingFalha,
     login401: !!o.login401, loginOk: !!o.loginOk, logado: o.logado !== false, versao: o.versao || 'v1', opFalha: !!o.opFalha, pingNuvem: o.pingNuvem, cols: o.cols, idb: idbFalso(),
     sessao: o.sessao || (() => ({ status: 200, json: { perms: ['proj.ver', 'fin.ver'], admin: false } })) };
+  m.idb.falhaTela = !!o.kvTelaFalha; // gravação de kv/tela que falha (ponto 9)
   if (o.kvTela !== undefined) m.idb.stores.kv.set('tela', JSON.parse(JSON.stringify(o.kvTela)));
   if (o.estado !== undefined) m.idb.stores.kv.set('estado', JSON.parse(JSON.stringify(o.estado)));
   const loc = { protocol: o.protocolo || 'https:', hostname: o.host || DOM, search: o.campo ? '?campo' : '', reload() {
@@ -145,7 +148,7 @@ function mundoShim(o) {
     navigator: { serviceWorker: { register: () => { m.reg++; return Promise.resolve(); } }, userAgent: '' },
     localStorage: { getItem: () => '', setItem() { } }, indexedDB: m.idb,
     document: { body: elFalso(), head: elFalso(), hidden: false, addEventListener() { }, createElement: elFalso, getElementsByTagName: () => [elFalso()] },
-    matchMedia: () => ({ matches: false }), confirm: () => true,
+    matchMedia: () => ({ matches: false }), confirm: () => true, sessionStorage: ssFalso(o.ss),
     klPermsMudaram: () => { m.permsMudaram++; },
     fetch: async (caminho, opc) => { m.chamadas.push(opc.method + ' ' + caminho); const r = await responde(m, caminho); return { status: r.status, json: async () => { if (r.json === undefined) throw new Error('sem corpo'); return r.json; } }; },
     dispatchEvent: (ev) => { m.eventos = (m.eventos || []).concat([ev.type]); },
@@ -319,7 +322,8 @@ async function testaShimNuvem() {
   m = await sobe(mundoShim({ nuvem: true, kvTela: { nuvem: true, sessao: guardada } }));
   await m.ctx.KlNet.sair();
   await esp(50);
-  confere('shim: sair apaga o kv/tela e recarrega a página', !m.idb.stores.kv.has('tela') && m.recargas === 1, 'recargas ' + m.recargas + ' kv ' + [...m.idb.stores.kv.keys()].join(','));
+  const kvSair = m.idb.stores.kv.get('tela') || {};
+  confere('shim: sair (com 200) deixa o kv/tela só com a nuvem e sessão nula (ponto 8), e recarrega a página', kvSair.nuvem === true && kvSair.sessao === null && !kvSair.sairPendente && m.recargas === 1, 'recargas ' + m.recargas + ' kv ' + JSON.stringify(kvSair));
 
   // sair sem rede: a marca fica; ao religar, o primeiro pedido com sessão é o sair, e só depois vem a leitura
   m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: guardada } }));
@@ -406,6 +410,156 @@ async function testaShimNuvem() {
   confere('shim: login certo com a sessão de outra pessoa em kv/tela: ela sai antes da recarga', enviouOutra && m.recargas === 1 && !!m.kvNaRecarga && m.kvNaRecarga.nuvem === true && !m.kvNaRecarga.sessao && naRecargaOutra.indexOf('outra') < 0, 'caixa ' + enviouOutra + ' recargas ' + m.recargas + ' ' + naRecargaOutra);
 }
 
+// ---------- correções 4 do M2b: cada caso leva o número do ponto do briefing ----------
+function instalaSwResultado(rede) {
+  const sw = simularSw(rede);
+  return new Promise((ok) => sw.ouvintes.install({ waitUntil: (p) => p.then(() => ok(true), () => ok(false)) })).then((instalou) => ({ sw, instalou }));
+}
+function atraso(ms, r) { return new Promise((ok) => setTimeout(() => ok(r), ms)); }
+// a caixa Conexão que a tela abre pelo botão da barra (o clique é disparado pelo teste)
+async function abreConexao(m) {
+  const btn = m.ctx.document.body.filhos.find((f) => f.ls && f.ls.click);
+  if (!btn) return null;
+  await btn.ls.click({});
+  await esp(80);
+  const fundo = m.ctx.document.body.filhos.find((f) => f.filhos && f.filhos[0] && /Conexão/.test(String(f.filhos[0].innerHTML || '')));
+  return fundo ? fundo.filhos[0] : null;
+}
+async function testaInstalacaoSw() {
+  let r = await instalaSwResultado({ on: true, falhaAdd: ['/index.html'] });
+  confere('sw (ponto 3): se /index.html não baixa, a instalação rejeita e não assume', r.instalou === false && r.sw.pulos.n === 0, 'instalou ' + r.instalou + ' pulos ' + r.sw.pulos.n);
+  r = await instalaSwResultado({ on: true, falhaAdd: ['/shim.js'] });
+  confere('sw (ponto 3): se /shim.js não baixa, a instalação rejeita e não assume', r.instalou === false && r.sw.pulos.n === 0, 'instalou ' + r.instalou + ' pulos ' + r.sw.pulos.n);
+  r = await instalaSwResultado({ on: true, falhaAdd: ['/icone-192.png'] });
+  confere('sw (ponto 3): se um ícone não baixa, a instalação segue', r.instalou === true && r.sw.pulos.n === 1 && r.sw.guardado.has('/index.html') && r.sw.guardado.has('/shim.js'), 'instalou ' + r.instalou + ' pulos ' + r.sw.pulos.n);
+}
+async function testaCorrecoes4() {
+  const guardada = { perms: ['proj.ver', 'fin.ver'], admin: false };
+  const dormir = (perms) => ({ status: 200, json: { perms: perms, admin: false } });
+  const recusou = async (f) => { try { await f(); return false; } catch (e) { return true; } };
+
+  // ponto 1: sessão vencida (cópia escondida): nada se grava por cima do config/geral
+  const copiaCfg = { cache: { config: { geral: { telefone: '1111' } } }, queue: [], recusados: [], seq: 5, aparelho: 'abcdefghijklmnop', rever: {} };
+  let m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: null }, estado: copiaCfg }));
+  const antesDisco = JSON.stringify(m.idb.stores.kv.get('estado'));
+  const db = await m.ctx.claude.use('db');
+  const assets = await m.ctx.claude.use('assets');
+  const rSet = await recusou(() => db.doc('config/geral').set({ telefone: '2222' }));
+  const rDel = await recusou(() => db.doc('config/geral').delete());
+  const rUp = await recusou(() => assets.upload({ type: 'image/jpeg' }));
+  const rApaga = await recusou(() => assets.delete('abc0123'));
+  await esp(300);
+  confere('ponto 1: com a cópia escondida, set, delete, upload e apagar foto rejeitam', rSet && rDel && rUp && rApaga, [rSet, rDel, rUp, rApaga].join(' '));
+  confere('ponto 1: nada entra na fila nem muda a cópia do disco', m.ctx.KlNet.pendente('config', 'geral') === false && JSON.stringify(m.idb.stores.kv.get('estado')) === antesDisco, JSON.stringify(m.idb.stores.kv.get('estado')));
+  m.rede.on = true; m.chamadas.length = 0; m.ouvintes.online(); await esp(400);
+  const gravou = await db.doc('config/geral').set({ telefone: '4444' }).then(() => true, () => false);
+  await esp(400);
+  confere('ponto 1: depois do 200, a gravação entra e vai ao servidor', gravou && m.chamadas.indexOf('POST /api/op') >= 0, JSON.stringify(m.chamadas));
+
+  // ponto 2: a resposta de /api/sessao que chega depois dos 4 s
+  m = await sobe(mundoShim({ nuvem: true, kvTela: { nuvem: true, sessao: guardada }, sessao: () => atraso(4500, dormir(['proj.ver'])) }));
+  await apiSessao(m); await esp(900);
+  confere('ponto 2: resposta tardia diferente chama klPermsMudaram uma vez', m.permsMudaram === 1, 'chamadas ' + m.permsMudaram);
+  m = await sobe(mundoShim({ nuvem: true, kvTela: { nuvem: true, sessao: guardada }, sessao: () => atraso(4500, dormir(['proj.ver', 'fin.ver'])) }));
+  await apiSessao(m); await esp(900);
+  confere('ponto 2: resposta tardia igual não chama klPermsMudaram', m.permsMudaram === 0, 'chamadas ' + m.permsMudaram);
+  m = await sobe(mundoShim({ nuvem: true, kvTela: { nuvem: true, sessao: guardada }, sessao: () => atraso(4500, { status: 401, json: { erro: 'login' } }) }));
+  const r401 = await apiSessao(m); await esp(900);
+  confere('ponto 2: 401 tardio apaga a sessão guardada', r401.status === 200 && !(m.idb.stores.kv.get('tela') || {}).sessao, JSON.stringify(m.idb.stores.kv.get('tela')));
+  m = await sobe(mundoShim({ nuvem: true, kvTela: { nuvem: true, sessao: guardada }, sessao: () => atraso(4500, dormir(['proj.ver'])) }));
+  const pendente2 = apiSessao(m);
+  await esp(300); m.logado = false; m.ouvintes.online();
+  const r2 = await pendente2; await esp(900);
+  confere('ponto 2: sessão apagada durante a espera devolve 401, e a resposta tardia não a grava de volta', r2.status === 401 && !(m.idb.stores.kv.get('tela') || {}).sessao, JSON.stringify(r2) + ' ' + JSON.stringify(m.idb.stores.kv.get('tela')));
+
+  // ponto 4: com sair pendente, nenhum pedido da tela sai com a sessão antiga antes do POST /api/sair
+  m = mundoShim({ nuvem: true, kvTela: { nuvem: true, sessao: guardada, sairPendente: true } });
+  vm.runInContext(carregaShim(), m.ctx);
+  await Promise.allSettled([m.ctx.KlNet.api('GET', '/api/sessao'), m.ctx.KlNet.api('GET', '/api/changes?since=0')]);
+  await espera(() => m.chamadas.indexOf('POST /api/sair') >= 0, 3000); await esp(300);
+  const iSair = m.chamadas.indexOf('POST /api/sair');
+  const antesSair = m.chamadas.slice(0, iSair < 0 ? m.chamadas.length : iSair);
+  confere('ponto 4: com sair pendente, os pedidos da tela esperam e o primeiro com sessão é POST /api/sair', iSair >= 0 && !antesSair.some((c) => /\/api\/(sessao|changes|all|op)/.test(c)), JSON.stringify(m.chamadas));
+
+  // ponto 5: outra aba entrou (a marca sumiu do disco): nenhum POST /api/sair, e a sessão do disco continua
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: guardada, sairPendente: true } }));
+  m.idb.stores.kv.set('tela', { nuvem: true, sessao: { perms: ['proj.ver'], admin: false } });
+  m.rede.on = true; m.chamadas.length = 0; m.ouvintes.online(); await esp(500);
+  const disco5 = m.idb.stores.kv.get('tela') || {};
+  confere('ponto 5: marca de sair sumida do disco: nenhum POST /api/sair, e a sessão do disco continua', m.chamadas.indexOf('POST /api/sair') < 0 && !!disco5.sessao && disco5.sessao.perms.length === 1, JSON.stringify(m.chamadas.slice(0, 4)) + ' ' + JSON.stringify(disco5));
+
+  // ponto 6: versão nova com alteração na fila que não sobe: o disco guarda a versão velha, também numa gravação da sessão
+  const filaP6 = { cache: {}, queue: [{ op: 'set', coll: 'clientes', id: 'cfila6', data: { nome: 'Fila' }, chave: 'opfila0000000006' }], recusados: [], seq: 0, aparelho: 'abcdefghijklmnop', rever: {} };
+  m = await sobe(mundoShim({ nuvem: true, versao: 'v2', opFalha: true, estado: filaP6, kvTela: { nuvem: true, sessao: guardada, versao: 'v1' } }));
+  await esp(300);
+  const rSes6 = await apiSessao(m); await esp(60);
+  const versaoDisco = (m.idb.stores.kv.get('tela') || {}).versao;
+  confere('ponto 6: versão nova com fila que não sobe: o disco continua com a versão velha, mesmo com gravação da sessão', versaoDisco === 'v1' && m.recargas === 0 && rSes6.status === 200, 'versao ' + versaoDisco + ' recargas ' + m.recargas);
+
+  // ponto 7: janela Conexão sem rede na nuvem (o simulador desenha a caixa; o botão da barra é disparado pelo teste)
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: guardada } }));
+  let cx = await abreConexao(m);
+  confere('ponto 7: sem rede, com alguém dentro: Sem conexão, botão de sair e sem campo de chave', !!cx && cx.innerHTML.indexOf('Sem conexão') >= 0 && cx.innerHTML.indexOf('id="kl-sair"') >= 0 && cx.innerHTML.indexOf('kl-key') < 0, cx ? cx.innerHTML.slice(0, 160) : 'sem janela');
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: null } }));
+  cx = await abreConexao(m);
+  confere('ponto 7: sem rede e ninguém dentro: sem o botão de sair', !!cx && cx.innerHTML.indexOf('Sem conexão') >= 0 && cx.innerHTML.indexOf('id="kl-sair"') < 0, cx ? cx.innerHTML.slice(0, 160) : 'sem janela');
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: guardada, sairPendente: true } }));
+  cx = await abreConexao(m);
+  confere('ponto 7: com sair pendente: sem o botão de sair', !!cx && cx.innerHTML.indexOf('id="kl-sair"') < 0, cx ? cx.innerHTML.slice(0, 160) : 'sem janela');
+
+  // ponto 8: "Não aceitos" some com a sessão vencida; sair numa instalação local não cria registro; ?campo não repete o ping
+  const recusadoP8 = [{ em: new Date().toISOString(), status: 400, motivo: 'recusado de teste', op: 'set', coll: 'clientes', id: 'c8', data: {} }];
+  const estadoP8 = { cache: {}, queue: [], recusados: recusadoP8, seq: 5, aparelho: 'abcdefghijklmnop', rever: {} };
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: null }, estado: estadoP8 }));
+  cx = await abreConexao(m);
+  confere('ponto 8: com sessão vencida, "Não aceitos" não aparece na janela', !!cx && cx.innerHTML.indexOf('Não aceitos') < 0, cx ? cx.innerHTML.slice(0, 160) : 'sem janela');
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: guardada }, estado: estadoP8 }));
+  cx = await abreConexao(m);
+  confere('ponto 8: com a sessão, "Não aceitos" aparece (o caso normal continua)', !!cx && cx.innerHTML.indexOf('Não aceitos') >= 0, cx ? cx.innerHTML.slice(0, 160) : 'sem janela');
+  m = await sobe(mundoShim({ nuvem: false, kvTela: undefined }));
+  await m.ctx.KlNet.sair(); await esp(50);
+  confere('ponto 8: instalação local: sair não cria kv/tela (sem registro de nuvem)', !m.idb.stores.kv.has('tela') && m.recargas === 1, 'recargas ' + m.recargas + ' kv ' + [...m.idb.stores.kv.keys()].join(','));
+  m = await sobe(mundoShim({ nuvem: true, campo: true, redeLigada: false, pingFalha: true }));
+  m.rede.on = true; m.pingFalha = false; m.chamadas.length = 0; m.ouvintes.online(); await esp(500);
+  confere('ponto 8: ?campo não repete o ping que falhou (a repetição é só da tela normal)', m.chamadas.filter((c) => c === 'GET /api/ping').length === 0, JSON.stringify(m.chamadas));
+
+  // ponto 9: gravação de kv/tela que falha: uma recarga só (a abertura seguinte, com a mesma versão, não recarrega)
+  const ss9 = new Map();
+  const m9a = await sobe(mundoShim({ nuvem: true, versao: 'v2', kvTelaFalha: true, ss: ss9, kvTela: { nuvem: true, sessao: guardada, versao: 'v1' } }));
+  await esp(300);
+  const m9b = await sobe(mundoShim({ nuvem: true, versao: 'v2', kvTelaFalha: true, ss: ss9, kvTela: { nuvem: true, sessao: guardada, versao: 'v1' } }));
+  await esp(300);
+  confere('ponto 9: gravação de kv/tela que falha: uma recarga só entre duas aberturas', m9a.recargas === 1 && m9b.recargas === 0, 'recargas ' + m9a.recargas + ' e ' + m9b.recargas);
+
+  // ponto 9 (espera de 30 s, ponto 5 de correcoes2-m2b): /api/sessao na reconexão pede no máximo uma vez a cada 30 s
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: guardada }, sessao: () => ({ status: 503, json: null }) }));
+  await apiSessao(m);
+  m.rede.on = true; m.chamadas.length = 0; m.ouvintes.online(); await esp(400);
+  const n1 = m.chamadas.filter((c) => c === 'GET /api/sessao').length;
+  m.ouvintes.online(); await esp(400);
+  const n2 = m.chamadas.filter((c) => c === 'GET /api/sessao').length;
+  await esp(30200);
+  m.ouvintes.online(); await esp(400);
+  const n3 = m.chamadas.filter((c) => c === 'GET /api/sessao').length;
+  confere('ponto 9: a reconexão pede /api/sessao no máximo uma vez a cada 30 s', n1 === 1 && n2 === 1 && n3 === 2, [n1, n2, n3].join(' '));
+
+  // ponto 9: login depois de sair pendente: o registro que a recarga lê não tem a marca nem a sessão de quem saiu
+  m = await sobe(mundoShim({ nuvem: true, login401: true, loginOk: true, kvTela: { nuvem: true, sessao: null, sairPendente: true } }));
+  await esp(400);
+  const enviouL = await enviaLogin(m);
+  await esp(50);
+  const kvL = m.kvNaRecarga || {};
+  confere('ponto 9: login depois de sair pendente: o registro da recarga não tem marca nem sessão antiga', enviouL && m.recargas === 1 && kvL.nuvem === true && !kvL.sairPendente && !kvL.sessao, 'caixa ' + enviouL + ' recargas ' + m.recargas + ' ' + JSON.stringify(kvL));
+
+  // ponto 10: com a cópia escondida (sessão vencida), metadata.incompleto vale true na assinatura da coleção
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, kvTela: { nuvem: true, sessao: null }, estado: estadoP8 }));
+  const dbP10 = await m.ctx.claude.use('db');
+  let metaP10 = null;
+  dbP10.collection('clientes').onSnapshot((s) => { metaP10 = s.metadata; });
+  await esp(50);
+  confere('ponto 10: sessão vencida: metadata.incompleto é true na assinatura da coleção', !!metaP10 && metaP10.incompleto === true, JSON.stringify(metaP10));
+}
+
 (async () => {
   // ---------- arquivos ----------
   const man = JSON.parse(fs.readFileSync(path.join(WEB, 'manifest.webmanifest'), 'utf8'));
@@ -437,7 +591,9 @@ async function testaShimNuvem() {
   confere('arquivo fora da lista não é guardado', outro.passou && sw.guardado.size === antes, sw.guardado.size);
 
   await testaSwPagina();
+  await testaInstalacaoSw();
   await testaShimNuvem();
+  await testaCorrecoes4();
 
   // ---------- servidor de verdade (nuvem) ----------
   const dados = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-pwa-'));

@@ -18,10 +18,16 @@ function guardavel(p) { return p === '/' || p === '/marca' || TELA.indexOf(p) >=
 // a página da tela é só / e /index.html (o mesmo arquivo); outra navegação não é a tela
 function ehPagina(p) { return p === '/' || p === '/index.html'; }
 
+// a página e o shim: se um deles não baixa, a instalação rejeita e o service worker antigo segue com a cópia dele (ponto 3)
+var ESSENCIAIS = ['/index.html', '/shim.js'];
+
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
-    // um arquivo que falhe não impede a instalação (as fontes, por exemplo, podem não existir)
-    return Promise.all(TELA.map(function (u) { return c.add(new Request(u, { cache: 'no-cache' })).catch(function () { }); }));
+    // os outros arquivos (ícones, fontes) podem não existir: a instalação segue sem eles
+    return Promise.all(TELA.map(function (u) {
+      var pedido = c.add(new Request(u, { cache: 'no-cache' }));
+      return ESSENCIAIS.indexOf(u) >= 0 ? pedido : pedido.catch(function () { });
+    }));
   }).then(function () { return self.skipWaiting(); }));
 });
 
