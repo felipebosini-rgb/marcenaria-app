@@ -88,6 +88,7 @@
     novaChave: novaChave,
     // há alteração deste registro ainda na fila, sem resposta do servidor (o fechar do custo espera)
     pendente: function (c, id) { return temPendente(c, id); },
+    naFila: function () { return st.queue.length; },
     // sair (nuvem): encerra a sessão e apaga a cópia dos dados guardada neste navegador
     sair: async function () {
       if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;

@@ -530,6 +530,36 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
   .panel{width:auto;height:auto;max-height:calc(100vh - 40px);padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
   .panel .item{background:var(--bg)}
 }
+/* medição da obra: a ficha é uma camada própria por cima da tela (contrato M3a, ponto 3) */
+.overlay.med-ov{position:fixed;inset:0;z-index:25;display:flex;justify-content:center;background:var(--scrim)}
+.med-ov .panel{width:min(760px,100%);height:100%;max-height:none;border-radius:0;padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+.med-ov .fld{min-width:0}
+.med-ov input[type=text]{font-size:16px;min-height:48px;width:100%;box-sizing:border-box}
+.med-topo{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.med-topo h2,.med-titulo h2{font-size:22px;overflow-wrap:anywhere;min-width:0}
+.med-titulo{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+.med-faixa{font-size:14px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);margin-bottom:12px;overflow-wrap:anywhere}
+.med-sub{overflow-wrap:anywhere;margin:0 0 10px}
+.med-lista{display:flex;flex-direction:column;gap:8px}
+.med-comodo{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;min-height:64px;padding:12px 14px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:8px;cursor:pointer;font:inherit;color:inherit;overflow-wrap:anywhere}
+.med-nome{font-weight:700;font-size:17px}
+.med-acab{font-size:14px;margin:0 0 12px}
+.med-sec{border-top:1px solid var(--line);padding:12px 0}
+.med-sec h3{font-size:16px;margin:0 0 8px}
+.med-vazio{color:var(--ink-2)}
+.med-sugs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.med-perg{border:0;padding:0;margin:0 0 14px;min-width:0}
+.med-perg legend{font-size:14px;font-weight:600;margin-bottom:6px;padding:0}
+.med-opcs{display:flex;flex-wrap:wrap;gap:8px}
+.med-opc{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);cursor:pointer}
+.med-erro{color:var(--bad);font-size:13.5px;margin-top:4px}
+.med-campo{margin-bottom:12px}
+.med-leitura{font-size:14px;color:var(--ink-2);margin-top:4px;min-height:18px}
+.med-aviso{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:14px}
+.med-parede{border-top:1px solid var(--line);padding:10px 0}
+.med-parede h4{font-size:15px;margin:0 0 6px}
+.med-ov textarea{font-size:16px;font-family:inherit;min-height:88px;width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:inherit}
+.med-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* celular: a página não rola de lado (tabelas, agenda e cronograma rolam dentro do próprio quadro) e os campos têm
    16 px, porque o Safari do iPhone dá zoom ao tocar num campo com letra menor e a página passa a escorregar de lado */
@@ -658,6 +688,7 @@ input[type=file]{max-width:100%}
     </div>
   </div>
 </div>
+<div id="ficha-med"></div>
 <div id="modal"></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <input type="file" id="file-add" accept="image/*" multiple hidden>
@@ -710,7 +741,7 @@ function oNegocio(){return doisSegs()?'a empresa':temSeg('estofaria')?'a estofar
 
 var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],custosPrevistos:[],ready:{clientes:false,projetos:false,ocorrencias:false},lida:{},
   tab:'inicio',filtro:'todos',busca:'',buscaP:'',clienteId:null,verTodosFin:false,canWrite:true,assets:null,
-  dbOk:true,err:null,fotoTarget:null,busy:false,booting:true,cfg:null,cfgDoc:false,semana:0,mes:0,diaSel:'',agView:'mes',downloads:null,wa:null,pgValor:0};
+  dbOk:true,err:null,fotoTarget:null,busy:false,booting:true,cfg:null,cfgDoc:false,semana:0,mes:0,diaSel:'',agView:'mes',downloads:null,wa:null,pgValor:0,medicoes:[],med:null};
 var db=null, D=null;
 
 /* ---------- derivados ---------- */
@@ -983,7 +1014,7 @@ function renderPanel(){
   lockScroll();
 }
 function docked(){return !!(window.matchMedia&&matchMedia('(min-width:1100px)').matches)}
-function lockScroll(){document.documentElement.style.overflow=($('#modal').innerHTML||(S.clienteId&&S.tab==='clientes'&&!docked()))?'hidden':''}
+function lockScroll(){document.documentElement.style.overflow=($('#modal').innerHTML||S.med||(S.clienteId&&S.tab==='clientes'&&!docked()))?'hidden':''}
 window.addEventListener('resize',lockScroll);
 
 /* ---------- resumo lateral ---------- */
@@ -1091,7 +1122,7 @@ function openModal(html){
 function closeModal(){$('#modal').innerHTML='';S.modalFoto=null;avFecha();if($('#folha-lista'))listaFolhaSai();lockScroll()}
 // valores dos campos da janela aberta: a recarga por versão nova (web/shim.js) não joga fora formulário com alteração
 function modalCampos(){var m=$('#modal');if(!m||!m.innerHTML)return null;return Array.prototype.map.call(m.querySelectorAll('input,select,textarea'),function(e){return e.type==='file'?'':(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):e.value}).join('\u0001')}
-window.klAlteracaoPendente=function(){if(aceitePedidoMontado())return true;var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
+window.klAlteracaoPendente=function(){if(S.med)return true;if(aceitePedidoMontado())return true;var a=modalCampos();return a!=null&&S.modalFoto!=null&&a!==S.modalFoto};
 function fld(id,label,inner,hint){return '<div class="fld"><label for="'+id+'">'+label+'</label>'+inner+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'}
 // campo de senha com botão de olho: a pessoa escolhe ver o que digitou. Volta a ocultar ao enviar (senhaOculta).
 var OLHO_SVG='<svg class="olho" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'+
@@ -1436,8 +1467,22 @@ function menuRecolher(min){
 }
 function setTab(t){if(window.KL_CAMPO&&t!=="agenda")t="campo";S.tab=t;if(t==='financeiro')S.finRes=null;if(t!=="clientes")S.clienteId=null;try{localStorage.setItem("kl_tab",t)}catch(e){}renderControls();render()}
 async function act(a,el,e){
+  if(a.indexOf('med-')===0)medGravaAberto();
   var id=el.dataset.id;
   switch(a){
+    case 'medicao':medAbre(id);break;
+    case 'med-fechar':if(!medSaiBloqueado(el))medFecha();break;
+    case 'med-voltar':if(!medSaiBloqueado(el))medVoltaLista();break;
+    case 'med-abrir':medAbreComodo(el.dataset.id);break;
+    case 'med-novo':medNovo();break;
+    case 'med-mais':{var mk=el.dataset.chave;if(S.med){S.med.mais[mk]=!medMaisAberto(mk);medEstrutura(true)}break}
+    case 'med-certo':{var ck=el.dataset.chave,cp=ck.split('.'),cc=S.med&&S.med.comodoId?medComodo(S.med.comodoId):null;if(S.med&&cc&&cc[cp[0]])S.med.certo[ck]=cc[cp[0]][cp[1]];var bx=el.closest('.med-aviso');if(bx)bx.parentNode.removeChild(bx);break}
+    case 'med-parede-mais':medNovaParede();break;
+    case 'med-altura-mais':medNovaLinha('altura');break;
+    case 'med-nota-mais':medNovaLinha('nota');break;
+    case 'med-remover':medRemove(el);break;
+    case 'med-editar':medModalComodo();break;
+    case 'med-sugestao':{var mi=$('#med-nome');if(mi){mi.value=el.dataset.nome||'';mi.focus()}break}
     case 'tab':setTab(el.dataset.tab);break;
     case 'menu-recolher':menuRecolher(!document.body.classList.contains('menu-min'));break;
     case 'chip':S.filtro=el.dataset.f;renderContent();break;
@@ -1631,7 +1676,7 @@ document.addEventListener('submit',async function(e){
   var ok=false;
   try{
     var k=f.dataset.form;
-    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario,'ac-wa':subWaUsuario})[k](f);
+    ok=await ({cliente:subCliente,projeto:subProjeto,aprovar:subAprovar,concluir:subConcluir,ocorrencia:subOcorrencia,visita:subVisita,pagamentos:subPagamentos,nota:subNota,conta:subConta,agendar:subAgendar,compromisso:subCompromisso,perfil:subPerfil,wa:subWa,material:subMaterial,vinculo:subVinculo,custo:subCusto,'ac-novo':acessoNovo,'ac-senha':acessoSenha,'ac-perms':subPermsUsuario,'ac-wa':subWaUsuario,'med-comodo':subMedComodo})[k](f);
   }catch(err){toast(erro(err))}
   S.busy=false;
   if(ok)closeModal();else if(b&&b.isConnected){b.disabled=false;b.textContent=t}
@@ -1707,10 +1752,10 @@ document.addEventListener('input',function(e){
 document.addEventListener('keydown',function(e){
   var tag=(e.target&&e.target.tagName)||'',typing=/^(INPUT|TEXTAREA|SELECT)$/.test(tag);
   if(e.key==='Escape'){
-    if($('#modal').innerHTML)closeModal();else if(S.clienteId){S.clienteId=null;render()}
+    if($('#modal').innerHTML)closeModal();else if(S.med){if(!medSaiBloqueado(null))medFecha()}else if(S.clienteId){S.clienteId=null;render()}
     return;
   }
-  if(typing||e.ctrlKey||e.metaKey||e.altKey||$('#modal').innerHTML)return;
+  if(typing||e.ctrlKey||e.metaKey||e.altKey||S.med||$('#modal').innerHTML)return;
   if(e.key==='/'){var q=$('#q');if(q){e.preventDefault();q.focus()}}
   else if((e.key==='n'||e.key==='N')&&S.canWrite&&db){e.preventDefault();if(S.tab==='clientes')modalCliente();else if(S.tab==='projetos')modalProjeto()}
 });
@@ -2489,6 +2534,8 @@ function modBtns(p){
   if(S.canWrite&&modOn('agenda')&&(p.status==='producao'||p.status==='instalacao'))h+='<button class="btn sm" data-action="agendar" data-id="'+esc(p.id)+'">Agendar</button>';
   if(!window.KL_CAMPO){
     h+='<button class="btn sm" data-action="arquivos" data-id="'+esc(p.id)+'">Arquivos'+((p.arquivos||[]).length?' ('+p.arquivos.length+')':'')+'</button>';
+    var nMed=medComodosVivos(p.id).length;
+    if(S.canWrite||nMed)h+='<button class="btn sm" data-action="medicao" data-id="'+esc(p.id)+'">Medição'+(nMed?' ('+nMed+')':'')+'</button>';
     if(previstoAtual(p.id))h+='<button class="btn sm" data-action="lista-compras" data-id="'+esc(p.id)+'">Lista de compras</button>';
     if(S.canWrite&&temPerm('proj.custo'))h+='<button class="btn sm" data-action="custo" data-id="'+esc(p.id)+'">'+custoRotuloCartao(p)+'</button>';
     if(S.canWrite&&modOn('fiscal')&&p.status!=='orcamento')h+='<button class="btn sm" data-action="nota" data-id="'+esc(p.id)+'">Nota fiscal '+notaBadge(p)+'</button>';
@@ -6507,7 +6554,7 @@ function novidadesSistema(){
 function novAbrir(tent){
   var n=S.novLista;
   if(S.novMostrou||!n||!n.itens.length)return;
-  if($('#modal').innerHTML||S.booting){if(tent<40)setTimeout(function(){novAbrir(tent+1)},3000);return}
+  if($('#modal').innerHTML||S.med||S.booting){if(tent<40)setTimeout(function(){novAbrir(tent+1)},3000);return}
   S.novMostrou=true;
   var L=n.itens;
   function li(x){return '<li><span class="nov-dia">'+fmtDate(x.data).slice(0,5)+'</span><div><b>'+esc(x.titulo)+'</b><p>'+esc(x.texto)+'</p></div></li>'}
@@ -6534,13 +6581,508 @@ function novEntendi(el){
   });
 }
 
+/* ---------- medição da obra ---------- */
+// Ficha de medição por cômodo (contrato M3a, rodada M3a1): botão no cartão do projeto, lista de cômodos, novo cômodo
+// (a mesma janela edita), cabeçalho do cômodo e a faixa de situação. A ficha é uma camada própria (#ficha-med) e não
+// usa #modal. Paredes e campo de medida: M3a2. Alturas e anotações: M3a3.
+var MED_LIMITE_COMODOS=20,MED_SUGESTOES=['Cozinha','Sala','Quarto','Suíte','Banheiro','Lavanderia','Varanda','Escritório'];
+var MED_LETRAS='ABCDEFGH';
+var MED_CAMPOS_ITEM={parede:['comp','compBaixo','compAlto','obs'],altura:['comp','onde'],nota:['texto']};
+var medToque=false;
+function medComodosDo(pid){return (S.medicoes||[]).filter(function(c){return c&&typeof c==='object'&&c.projetoId===pid})}
+function medComodosVivos(pid){return medComodosDo(pid).filter(function(c){return !c.excluido})}
+function medComodo(id){return (S.medicoes||[]).find(function(c){return c&&c.id===id})||null}
+function medItens(c){var r=[];if(!c)return r;Object.keys(c).forEach(function(k){var v=c[k];if(k.indexOf('i_')===0&&v&&typeof v==='object'&&!Array.isArray(v)&&!v.apagado&&typeof v.t==='string')r.push(v)});return r}
+function medNumero(v){return v!==null&&v!==undefined&&v!==''&&!isNaN(Number(v))}
+function medResumo(c){
+  var np=0,na=0,nn=0;
+  medItens(c).forEach(function(x){
+    if(x.t==='parede'&&(medNumero(x.comp)||medNumero(x.compBaixo)||medNumero(x.compAlto)))np++;
+    else if(x.t==='altura'&&medNumero(x.comp))na++;
+    else if(x.t==='nota'&&String(x.texto||'').trim())nn++;
+  });
+  var p=[];
+  if(np)p.push(np+(np===1?' parede':' paredes'));
+  if(na)p.push(na+(na===1?' altura':' alturas'));
+  if(nn)p.push(nn+(nn===1?' anotação':' anotações'));
+  return p.length?p.join(', '):'Sem medidas ainda';
+}
+function medSelo(c){
+  if(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',c.id))return {cls:'warn',txt:'Não conferida'};
+  if(c.estado==='conferida'){
+    var rs=c.conferencia&&Array.isArray(c.conferencia.ressalvas)?c.conferencia.ressalvas:[];
+    return rs.length?{cls:'warn',txt:'Conferida com ressalva'}:{cls:'ok',txt:'Conferida'};
+  }
+  return {cls:'warn',txt:'Não conferida'};
+}
+function medRascs(){var m=S.med,o=[];if(m&&m.rasc)Object.keys(m.rasc).forEach(function(k){o.push(m.rasc[k])});return o}
+function medFaixa(){
+  var rs=medRascs();
+  if(rs.length)return 'Falta salvar: '+rs.map(function(r){return r.nome}).join(', ')+'. Corrija ou apague o valor.';
+  var n=window.KlNet&&KlNet.naFila?KlNet.naFila():0,on=!!(window.KlNet&&KlNet.online&&KlNet.online());
+  if(on&&!n)return 'Tudo salvo no servidor.';
+  if(on)return 'Enviando '+n+(n===1?' item':' itens')+'…';
+  if(n)return n+(n===1?' item guardado':' itens guardados')+' neste aparelho, esperando a internet. Não saia da conta e não limpe o navegador.';
+  return 'Sem internet. O que você medir fica guardado neste aparelho.';
+}
+function medFaixaSelo(){
+  var f=$('#med-faixa');if(f)f.textContent=medFaixa();
+  var c=S.med&&S.med.comodoId?medComodo(S.med.comodoId):null,s=$('#med-selo');
+  if(c&&s){var sl=medSelo(c);s.className='badge '+sl.cls;s.textContent=sl.txt}
+}
+function medOcupado(){
+  var a=document.activeElement,fm=$('#ficha-med');
+  return medToque||!!(a&&fm&&fm.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
+// letras de parede na tela. Quatro paredes: A a D e as que têm medida. Outra forma: só as que têm medida. Em qualquer
+// caso, a letra acrescentada nesta visita (m.extra) fica na tela até sair do cômodo, mesmo depois de apagada.
+function medChaveParede(l){return 'i_parede_'+l.toLowerCase()}
+function medLetras(c){
+  var ex=(S.med&&S.med.extra)||[],out=[];
+  MED_LETRAS.split('').forEach(function(l,i){
+    var it=c[medChaveParede(l)],vivo=!!it&&typeof it==='object'&&!it.apagado;
+    if((c.forma==='outra'?vivo:(i<4||vivo))||ex.indexOf(l)>=0)out.push(l);
+  });
+  return out;
+}
+function medAssinatura(){
+  var m=S.med;if(!m)return '';
+  var c=m.comodoId?medComodo(m.comodoId):null;
+  var mais=Object.keys(m.mais||{}).sort().map(function(k){return k+(m.mais[k]?'+':'-')}).join(',');
+  if(c)return 'C|'+c.id+'|'+(c.nome||'')+'|'+medSelo(c).txt+'|'+(S.canWrite?1:0)+'|'+(c.forma||'')+'|'+JSON.stringify(c.acabamento||{})+'|'+medLetras(c).join('')+'|'+mais+'|'+medLinhas('altura').join(',')+'|'+medLinhas('nota').join(',');
+  return 'L|'+(projById(m.projetoId)?1:0)+'|'+(S.canWrite?1:0)+'|'+(S.lida.medicoes?1:0)+'|'+medComodosVivos(m.projetoId).map(function(x){return x.id+'~'+(x.nome||'')+'~'+(Number(x.ordem)||0)+'~'+medSelo(x).txt+'~'+medResumo(x)}).join('|');
+}
+function medHTML(){
+  var m=S.med;if(!m)return '';
+  var p=projById(m.projetoId),pode=S.canWrite,c=m.comodoId?medComodo(m.comodoId):null,cabeca,corpo;
+  if(c){
+    var a=c.acabamento||{},sl=medSelo(c);
+    cabeca='<div class="med-topo"><button class="btn sm" data-action="med-voltar">‹ Cômodos</button><button class="btn sm" data-action="med-fechar">Fechar</button></div>'+
+      '<div class="med-titulo"><h2>'+esc(c.nome||'Cômodo')+'</h2><span id="med-selo" class="badge '+sl.cls+'">'+esc(sl.txt)+'</span>'+
+      (pode?'<button class="btn sm" data-action="med-editar">Editar cômodo</button>':'')+'</div>';
+    corpo='<div id="med-faixa" class="med-faixa" role="status">'+esc(medFaixa())+'</div>'+
+      '<p class="med-acab">Paredes: '+(a.paredes==='acabadas'?'acabadas':'falta revestir')+' · Piso: '+(a.piso==='acabado'?'acabado':'falta o piso')+'</p>'+
+      '<section class="med-sec" id="med-sec-paredes"><h3>Paredes</h3><div id="med-paredes">'+medParedesHTML(c)+'</div></section>'+
+      '<section class="med-sec" id="med-sec-alturas"><h3>Altura do piso ao teto</h3><div id="med-alturas">'+medAlturasHTML(c)+'</div></section>'+
+      '<section class="med-sec" id="med-sec-notas"><h3>Anotações</h3><div id="med-notas">'+medNotasHTML(c)+'</div>'+
+      (medItensVivos(c)>=MED_LIMITE_ITENS?'<p class="hint">Este cômodo chegou a 200 itens. Crie outro cômodo para continuar.</p>':'')+'</section>';
+  }else{
+    var vivos=medComodosVivos(m.projetoId).slice().sort(function(x,y){return (Number(x.ordem)||0)-(Number(y.ordem)||0)||String(x.nome||'').localeCompare(String(y.nome||''),'pt-BR')});
+    cabeca='<div class="med-topo"><h2>Medição</h2><button class="btn sm" data-action="med-fechar">Fechar</button></div>';
+    corpo='<p class="med-sub small muted">'+esc(p?p.nome:'Projeto')+(p?' · '+esc(nomeCliente(p.clienteId)):'')+'</p>'+
+      '<div id="med-faixa" class="med-faixa" role="status">'+esc(medFaixa())+'</div>'+
+      (pode&&vivos.length<MED_LIMITE_COMODOS?'<div class="card-actions"><button class="btn primary" data-action="med-novo">+ Cômodo</button></div>':'')+
+      (vivos.length>=MED_LIMITE_COMODOS?'<p class="hint">Este projeto já tem 20 cômodos.</p>':'')+
+      (vivos.length?'<div class="med-lista">'+vivos.map(function(x){var sl=medSelo(x);return '<button class="med-comodo" data-action="med-abrir" data-id="'+esc(x.id)+'"><span class="med-nome">'+esc(x.nome||'Cômodo')+'</span><span class="badge '+sl.cls+'">'+esc(sl.txt)+'</span><span class="small muted">'+esc(medResumo(x))+'</span></button>'}).join('')+'</div>':
+        '<p class="med-vazio">'+(S.lida.medicoes?'Nenhum cômodo medido ainda.':'Ainda não recebi as medições do servidor. As que você fizer agora ficam guardadas neste aparelho.')+'</p>');
+  }
+  return '<div class="overlay med-ov"><div class="panel" role="dialog" aria-modal="true" aria-label="Medição">'+cabeca+corpo+'</div></div>';
+}
+function medParedesHTML(c){
+  var pode=S.canWrite,letras=medLetras(c),h='<p class="med-sub small muted">Meça entre os cantos, a cerca de 1 m do piso. A parede A é a da porta de entrada; siga no sentido horário.</p>';
+  h+=letras.map(function(l){return medParedeHTML(c,l)}).join('');
+  if(c.forma==='outra'&&letras.length<MED_LETRAS.length&&pode&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn" type="button" data-action="med-parede-mais">+ Parede</button></div>';
+  if(c.forma==='outra'&&!letras.length)h+='<p class="med-vazio">Nenhuma parede ainda. Toque em + Parede.</p>';
+  return h;
+}
+function medMaisAberto(k){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,it=c&&c[k]&&typeof c[k]==='object'?c[k]:{};
+  if(m.mais[k]!==undefined)return !!m.mais[k];
+  return ['compBaixo','compAlto','obs'].some(function(f){return !medValorVazio(it[f])});
+}
+function medParedeHTML(c,l){
+  var k=medChaveParede(l),nome='Parede '+l,aberto=medMaisAberto(k),ex={t:'parede',rot:l,nome:nome},pode=S.canWrite&&c.forma==='outra'&&(S.med.novas||[]).indexOf(l)>=0;
+  return '<div class="med-parede"><h4>'+esc(nome)+'</h4>'+
+    medCampo(k,'comp','medida','Entre os cantos (mm)',Object.assign({aviso:true},ex))+
+    '<div class="med-acoes"><button class="btn sm" type="button" data-action="med-mais" data-chave="'+esc(k)+'" aria-expanded="'+(aberto?'true':'false')+'">'+(aberto?'Menos medidas':'Mais medidas')+'</button>'+
+    (pode?'<button class="btn sm" type="button" data-action="med-remover" data-item="'+esc(k)+'" data-t="parede" data-rot="'+esc(l)+'">Remover</button>':'')+'</div>'+
+    (aberto?medCampo(k,'compBaixo','medida','Junto ao piso (mm)',ex)+medCampo(k,'compAlto','medida','Junto ao teto (mm)',ex)+medCampo(k,'obs','texto','Observação',Object.assign({max:200},ex)):'')+
+    '</div>';
+}
+// campo de medida ou de texto: a função que gera todos. Mostra o valor (ou o rascunho), a leitura em mm e em m, o aviso
+// de parede fora do comum e a mensagem. ex: {t (tipo do item), rot (letra), nome (para a faixa), aviso, max}.
+// Quem grava é medGravaCampo.
+function medCampo(item,campo,tipo,rotulo,ex){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,it=c&&c[item]&&typeof c[item]==='object'?c[item]:{};
+  var k=item+'.'+campo,r=m.rasc[k],id='med-'+item+'-'+campo,medida=tipo==='medida';
+  var rev=r?r.rev:medRevDe(it),val=r?r.texto:medTextoDe(it[campo]);
+  var av=medida&&ex.aviso&&!r?medAvisoTexto(k,it[campo]):'';
+  var attrs=' data-item="'+esc(item)+'" data-campo="'+esc(campo)+'" data-tipo="'+tipo+'" data-t="'+esc(ex.t)+'" data-rev="'+rev+'" data-nome="'+esc(ex.nome||rotulo)+'"'+
+    (ex.rot?' data-rot="'+esc(ex.rot)+'"':'')+(ex.aviso?' data-aviso="1"':'');
+  var ro=S.canWrite?'':' readonly',maxa=ex.max?' maxlength="'+ex.max+'"':'';
+  var campoHTML=ex.area?'<textarea id="'+id+'" rows="3"'+maxa+attrs+ro+'>'+esc(val)+'</textarea>':
+    '<input id="'+id+'" type="text"'+(medida?' inputmode="numeric"':'')+' autocomplete="off"'+maxa+' value="'+esc(val)+'"'+attrs+ro+'>';
+  return '<div class="fld med-campo"><label for="'+id+'">'+esc(rotulo)+'</label>'+campoHTML+
+    (medida?'<div class="med-leitura">'+esc(medLeitura(val))+'</div>':'')+
+    '<div class="med-erro">'+esc(r?r.msg:'')+'</div>'+
+    (av?medAvisoHTML(k,av):'')+'</div>';
+}
+function medAvisoTexto(k,v){
+  if(typeof v!=='number'||(v>=1000&&v<=20000)||!S.med||S.med.certo[k]===v)return '';
+  if(v<1000){var cm=Math.round(v/10),tcm=cm>=100?String(v/10).replace('.',','):String(cm);return v+' mm são '+tcm+' cm. É isso mesmo?'}
+  return v+' mm são '+String(v/1000).replace('.',',')+' m. É isso mesmo?';
+}
+function medAvisoHTML(k,txt){return '<div class="med-aviso" role="note"><span>'+esc(txt)+'</span> <button class="btn sm" type="button" data-action="med-certo" data-chave="'+esc(k)+'">Está certo</button></div>'}
+function medRevDe(it){return it&&Number.isInteger(it.rev)&&it.rev>=0?it.rev:0}
+function medTextoDe(v){return v===null||v===undefined?'':String(v)}
+function medValorVazio(v){return v===null||v===undefined||v===''}
+// lê o texto de uma medida: {vazio}, {v} (milímetros inteiros) ou {erro}
+function medLe(txt){
+  var s=txt===null||txt===undefined?'':String(txt);
+  if(!s.trim())return {vazio:true};
+  var p=/^\s*(\d+|\d{1,3}(\.\d{3})+)\s*$/.exec(s);
+  if(!p)return {erro:'Digite em milímetros, sem vírgula. Exemplo: 3,52 m é 3520.'};
+  var v=Number(p[1].replace(/\./g,''));
+  if(!(v>=1&&v<=100000))return {erro:'A medida vai de 1 a 100000 mm.'};
+  return {v:v};
+}
+// chave para comparar o que a pessoa digitou com o que estava antes: número com número, texto sem espaços nas pontas
+function medChave(txt){var p=medLe(txt);return p.v!==undefined?'n'+p.v:p.vazio?'vazio':'t'+String(txt).trim()}
+function medLeitura(txt){
+  var p=medLe(txt);if(p.v===undefined)return '';
+  var s=p.v%10===0?(p.v/1000).toFixed(2):(p.v/1000).toFixed(3);
+  return p.v+' mm = '+s.replace('.',',')+' m';
+}
+function medSetTxt(cartao,sel,txt){var x=cartao.querySelector(sel);if(x)x.textContent=txt}
+// atualiza um campo com o que a tela tem (valor, data-rev, leitura, aviso). Campo com foco só ganha a leitura, salvo forca.
+// Campo com rascunho só mostra a mensagem: o texto dele é da pessoa.
+function medCampoAtualiza(el,forca){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!c||!el||!el.dataset||!el.dataset.item)return;
+  var item=el.dataset.item,campo=el.dataset.campo,k=item+'.'+campo,r=m.rasc[k],cartao=el.closest('.med-campo'),it=c[item]&&typeof c[item]==='object'?c[item]:null;
+  var parado=!!forca||el!==document.activeElement;
+  if(r){if(cartao){medSetTxt(cartao,'.med-erro',r.msg);if(el.dataset.tipo==='medida')medSetTxt(cartao,'.med-leitura',medLeitura(el.value))}return}
+  if(parado){el.value=medTextoDe(it?it[campo]:null);el.dataset.rev=String(medRevDe(it))}
+  if(!cartao)return;
+  medSetTxt(cartao,'.med-erro','');
+  if(el.dataset.tipo==='medida')medSetTxt(cartao,'.med-leitura',medLeitura(el.value));
+  if(parado){
+    var old=cartao.querySelector('.med-aviso');if(old)old.parentNode.removeChild(old);
+    var av=el.dataset.aviso==='1'&&it?medAvisoTexto(k,it[campo]):'';
+    if(av)cartao.insertAdjacentHTML('beforeend',medAvisoHTML(k,av));
+  }
+}
+function medAtualizaCampos(){
+  if(!S.med)return;
+  document.querySelectorAll('#ficha-med input[data-item]').forEach(function(el){if(el!==document.activeElement)medCampoAtualiza(el)});
+}
+// redesenha a ficha: com forca (ação da própria pessoa) na hora; sem forca, só se medRele marcou que a estrutura mudou
+// e nenhum campo tem foco nem há toque em curso
+function medEstrutura(forca){
+  var el=$('#ficha-med');if(!el)return;
+  if(!S.med){if(el.innerHTML)el.innerHTML='';return}
+  if(!forca&&(!S.med.sujo||medOcupado()))return;
+  el.innerHTML=medHTML();
+  S.med.sig=medAssinatura();S.med.sujo=false;
+}
+// chegou dado novo: atualiza só os campos parados, a faixa e o selo; estrutura diferente é refeita logo depois, sem mexer no campo em foco
+function medRele(){
+  var m=S.med;if(!m)return;
+  if(S.lida.projetos&&!projById(m.projetoId)){medFecha();toast('Este projeto foi excluído.');return}
+  if(m.comodoId){
+    var c=medComodo(m.comodoId);
+    if(c&&c.excluido){medGravaAberto();m.comodoId=null;medRascZera();toast('Este cômodo foi excluído por outra pessoa.')}
+    else if(!c&&S.lida.medicoes&&!(window.KlNet&&KlNet.pendente&&KlNet.pendente('medicoes',m.comodoId))){m.comodoId=null;medRascZera();toast('Este cômodo foi apagado.')}
+  }
+  medAtualizaCampos();
+  medFaixaSelo();
+  if(medAssinatura()!==m.sig){m.sujo=true;setTimeout(function(){medEstrutura(false)},0)}
+}
+function medRascZera(){if(S.med)S.med.rasc={}}
+// estado que vale só para uma visita ao cômodo (paredes acrescentadas, "mais medidas", avisos aceitos, rascunho)
+function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={};m.rasc={};m.sairAte=0;m.descarta=false;m.alt=null;m.nota=null;m.novas=[]}
+function medAbre(pid){
+  if(S.med)medFecha();
+  S.med={projetoId:pid,comodoId:null,sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[]};
+  medEstrutura(true);
+  lockScroll();
+}
+function medFecha(){
+  if(!S.med)return;
+  medGravaAberto();
+  clearInterval(S.med.relogio);
+  S.med=null;
+  medEstrutura(true);
+  lockScroll();
+  render();
+}
+function medAbreComodo(id){
+  if(!S.med)return;
+  medGravaAberto();
+  S.med.comodoId=id;
+  medNovaVisita();
+  medEstrutura(true);
+  var p=$('#ficha-med .panel');if(p)p.scrollTop=0;
+}
+function medVoltaLista(){
+  if(!S.med)return;
+  medGravaAberto();
+  S.med.comodoId=null;
+  medNovaVisita();
+  medEstrutura(true);
+  var p=$('#ficha-med .panel');if(p)p.scrollTop=0;
+}
+// com rascunho, o primeiro toque em sair não sai: rola até o campo e a faixa diz o que falta. Toque de novo em até 4 s descarta.
+// Devolve true quando barrou a saída.
+function medSaiBloqueado(el){
+  var m=S.med;if(!m||!medRascs().length)return false;
+  if(m.sairAte&&Date.now()<m.sairAte){m.rasc={};m.sairAte=0;m.descarta=true;return false}
+  m.sairAte=Date.now()+4000;
+  if(el){
+    if(el.getAttribute('data-rot0')===null)el.setAttribute('data-rot0',el.textContent);
+    el.textContent='Sair sem salvar';
+    setTimeout(function(){if(el.isConnected&&el.getAttribute('data-rot0')!==null){el.textContent=el.getAttribute('data-rot0');el.removeAttribute('data-rot0')}},4000);
+  }
+  var primeiro=Object.keys(m.rasc)[0],campo=primeiro?document.getElementById('med-'+primeiro.replace('.','-')):null;
+  if(campo&&campo.scrollIntoView)campo.scrollIntoView({block:'center'});
+  medFaixaSelo();
+  return true;
+}
+function medNovo(){
+  if(!S.med||!S.canWrite)return;
+  if(!db){toast('Armazenamento indisponível nesta visualização.');return}
+  if(medComodosVivos(S.med.projetoId).length>=MED_LIMITE_COMODOS){toast('Este projeto já tem 20 cômodos.');return}
+  medJanela(null);
+}
+// + Parede (só outra forma): a primeira letra que não está na tela, com o foco no campo dela
+function medNovaParede(){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!c||c.forma!=='outra'||!S.canWrite)return;
+  var letras=medLetras(c),prox=MED_LETRAS.split('').find(function(l){return letras.indexOf(l)<0});
+  if(!prox)return;
+  m.extra.push(prox);m.novas=(m.novas||[]).concat([prox]);
+  medEstrutura(true);
+  var f=document.getElementById('med-'+medChaveParede(prox)+'-comp');if(f)f.focus();
+}
+// alturas e anotações: linhas da tela nesta visita (ids). Começa com as que o cômodo já tem; sem altura, uma linha em branco.
+// O id sorteado ao tocar em + Altura ou + Anotação não muda. Quem grava é medGravaCampo.
+var MED_LIMITE_ITENS=200,MED_LIMITE_ALTURAS=3;
+function medNovoId(c){
+  var a='abcdefghijklmnopqrstuvwxyz0123456789',b=new Uint8Array(8),id;
+  do{crypto.getRandomValues(b);id='i_';for(var i=0;i<8;i++)id+=a[b[i]%36]}while(c&&c[id]!==undefined);
+  return id;
+}
+function medIdsDo(c,t){return Object.keys(c).filter(function(k){var v=c[k];return k.indexOf('i_')===0&&!!v&&typeof v==='object'&&!Array.isArray(v)&&!v.apagado&&v.t===t})}
+function medItensVivos(c){return medItens(c).length}
+function medLinhas(t){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,k=t==='altura'?'alt':'nota';
+  if(!m||!c)return [];
+  if(!m[k]){m[k]=medIdsDo(c,t);if(t==='altura'&&!m[k].length)m[k].push(medNovoId(c))}
+  medIdsDo(c,t).forEach(function(id){if(m[k].indexOf(id)<0)m[k].push(id)});
+  return m[k];
+}
+function medNovaLinha(t){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,k=t==='altura'?'alt':'nota';
+  if(!m||!c||!S.canWrite||medItensVivos(c)>=MED_LIMITE_ITENS)return;
+  if(t==='altura'&&medLinhas('altura').length>=MED_LIMITE_ALTURAS)return;
+  var id=medNovoId(c);
+  medLinhas(t);m[k].push(id);
+  medEstrutura(true);
+  var f=document.getElementById('med-'+id+'-'+(t==='altura'?'comp':'texto'));if(f)f.focus();
+}
+function medAlturasHTML(c){
+  var ids=medLinhas('altura'),h=ids.map(function(id,i){return medLinhaHTML(id,'altura',i+1)}).join('');
+  if(S.canWrite&&ids.length<MED_LIMITE_ALTURAS&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn" type="button" data-action="med-altura-mais">+ Altura</button></div>';
+  return h;
+}
+function medNotasHTML(c){
+  var ids=medLinhas('nota'),h=ids.map(function(id,i){return medLinhaHTML(id,'nota',i+1)}).join('');
+  if(!ids.length)h+='<p class="med-vazio">Nenhuma anotação ainda.</p>';
+  if(S.canWrite&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn" type="button" data-action="med-nota-mais">+ Anotação</button></div>';
+  return h;
+}
+function medLinhaHTML(id,t,n){
+  var nome=(t==='altura'?'Altura ':'Anotação ')+n,
+    corpo=t==='altura'?
+      medCampo(id,'comp','medida','Medida do piso ao teto (mm)',{t:'altura',nome:nome})+medCampo(id,'onde','texto','Onde (ex.: atrás da porta)',{t:'altura',max:200,nome:nome}):
+      medCampo(id,'texto','texto','Texto da anotação',{t:'nota',max:1000,area:true,nome:nome});
+  return '<div class="med-parede"><h4>'+esc(nome)+'</h4>'+corpo+
+    (S.canWrite?'<div class="med-acoes"><button class="btn sm" type="button" data-action="med-remover" data-item="'+esc(id)+'" data-t="'+t+'">Remover</button></div>':'')+'</div>';
+}
+// Remover: dois toques (o segundo em até 4 s). Grava o item como apagado, sem revVista. Linha que nunca foi gravada só sai da tela.
+function medRemove(el){
+  var m=S.med,item=el.dataset.item,t=el.dataset.t,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!m||!c||!S.canWrite||!item)return;
+  if(!db){toast('Armazenamento indisponível nesta visualização.');return}
+  if(!el.hasAttribute('data-armed')){
+    el.setAttribute('data-armed','1');el.textContent='Remover?';
+    setTimeout(function(){if(el.isConnected&&el.hasAttribute('data-armed')){el.removeAttribute('data-armed');el.textContent='Remover'}},4000);
+    return;
+  }
+  var rot=el.dataset.rot,lista=t==='altura'?'alt':'nota';
+  if(t==='parede'){m.novas=(m.novas||[]).filter(function(x){return x!==rot});m.extra=(m.extra||[]).filter(function(x){return x!==rot})}
+  else m[lista]=(m[lista]||[]).filter(function(x){return x!==item});
+  ['comp','compBaixo','compAlto','obs','onde','texto'].forEach(function(f){delete m.rasc[item+'.'+f]});
+  var atual=c[item]&&typeof c[item]==='object'?c[item]:null;
+  if(!atual||atual.apagado===true){medEstrutura(true);return}
+  var upd={t:t,apagado:true};if(t==='parede')upd.rot=rot;
+  var obj={};obj[item]=upd;
+  var cid=m.comodoId,pr;
+  try{pr=Promise.resolve(db.collection('medicoes').doc(cid).update(obj))}catch(e){pr=Promise.reject(e)}
+  medEstrutura(true);
+  pr.then(null,function(e){
+    if(S.med!==m)return;
+    toast(erro(e)||'Não foi possível remover. Tente de novo.');
+    if(t==='parede'){m.novas=(m.novas||[]).concat([rot]);m.extra=(m.extra||[]).concat([rot])}
+    else m[lista]=(m[lista]||[]).concat([item]);
+    medEstrutura(true);
+  });
+}
+function medModalComodo(){var c=S.med&&S.med.comodoId?medComodo(S.med.comodoId):null;if(c&&S.canWrite)medJanela(c)}
+function medRadio(f,nome){var r=f.querySelector('input[name="'+nome+'"]:checked');return r?r.value:''}
+// janela de novo cômodo (c vazio) ou de edição (c = o cômodo). O id novo é sorteado ao abrir.
+// janela de novo cômodo (c vazio) ou de edição (c = o cômodo). O id novo é sorteado ao abrir.
+function medJanela(c){
+  var ed=!!c,v=c||{},ac=v.acabamento||{};
+  var id=ed?c.id:db.collection('medicoes').doc().id;
+  var pa=ac.paredes||'',pi=ac.piso||'',fo=v.forma||'';
+  var opc=function(nome,valor,txt,atual){return '<label class="med-opc"><input type="radio" name="'+nome+'" value="'+valor+'"'+(atual===valor?' checked':'')+'><span>'+txt+'</span></label>'};
+  var perg=function(nome,titulo,a,b){return '<fieldset class="med-perg" data-perg="'+nome+'"><legend>'+titulo+'</legend><div class="med-opcs">'+a+b+'</div></fieldset>'};
+  openModal('<form data-form="med-comodo" novalidate data-id="'+esc(id)+'" data-p="'+esc(S.med.projetoId)+'"'+
+    (ed?' data-ed="1" data-n0="'+esc(v.nome||'')+'" data-pa0="'+esc(pa)+'" data-pi0="'+esc(pi)+'" data-fo0="'+esc(fo)+'"':'')+'>'+
+    '<h2>'+(ed?'Editar cômodo':'Novo cômodo')+'</h2>'+
+    '<div class="fld"><label for="med-nome">Nome do cômodo</label><input id="med-nome" name="nome" type="text" maxlength="60" autocomplete="off" value="'+esc(v.nome||'')+'">'+
+    (ed?'':'<div class="med-sugs">'+MED_SUGESTOES.map(function(s){return '<button type="button" class="btn sm" data-action="med-sugestao" data-nome="'+esc(s)+'">'+esc(s)+'</button>'}).join('')+'</div>')+'</div>'+
+    perg('ac_paredes','As paredes já estão acabadas?',opc('ac_paredes','acabadas','Sim',pa),opc('ac_paredes','falta','Falta revestir',pa))+
+    perg('ac_piso','O piso já está acabado?',opc('ac_piso','acabado','Sim',pi),opc('ac_piso','falta','Falta o piso',pi))+
+    perg('forma','O cômodo tem quatro paredes?',opc('forma','quatro','Sim',fo),opc('forma','outra','Outra forma',fo))+
+    '<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" type="submit">'+(ed?'Salvar':'Criar cômodo')+'</button></div></form>');
+}
+function medMostraErros(f,erros){
+  f.querySelectorAll('.med-erro').forEach(function(e){e.parentNode.removeChild(e)});
+  erros.forEach(function(er){
+    var onde=er[0]==='nome'?f.querySelector('#med-nome').parentNode:f.querySelector('[data-perg="'+er[0]+'"]');
+    if(!onde)return;
+    var d=document.createElement('div');d.className='med-erro';d.textContent=er[1];onde.appendChild(d);
+  });
+}
+// envio da janela (form data-form="med-comodo"): novo cômodo com set, edição só com o que mudou
+async function subMedComodo(f){
+  var ed=f.dataset.ed==='1',id=f.dataset.id,pid=f.dataset.p;
+  var nome=(f.querySelector('#med-nome').value||'').trim(),pa=medRadio(f,'ac_paredes'),pi=medRadio(f,'ac_piso'),fo=medRadio(f,'forma');
+  var erros=[];
+  if(!nome)erros.push(['nome','Digite o nome do cômodo.']);
+  else if(nome.length>60)erros.push(['nome','O nome vai até 60 letras.']);
+  if(!pa)erros.push(['ac_paredes','Escolha uma resposta.']);
+  if(!pi)erros.push(['ac_piso','Escolha uma resposta.']);
+  if(!fo)erros.push(['forma','Escolha uma resposta.']);
+  medMostraErros(f,erros);
+  if(erros.length)return false;
+  if(!db){toast('Armazenamento indisponível nesta visualização.');return false}
+  try{
+    if(!ed){
+      if(medComodosVivos(pid).length>=MED_LIMITE_COMODOS){toast('Este projeto já tem 20 cômodos.');return false}
+      var ordem=medComodosDo(pid).reduce(function(mx,x){return Math.max(mx,Number(x.ordem)||0)},0)+1;
+      await db.collection('medicoes').doc(id).set({projetoId:pid,nome:nome,ordem:ordem,paredes:'ficha',forma:fo,acabamento:{paredes:pa,piso:pi}});
+      if(S.med){S.med.comodoId=id;medNovaVisita();medEstrutura(true)}
+      return true;
+    }
+    var mud={},ac={};
+    if(nome!==f.dataset.n0)mud.nome=nome;
+    if(fo!==f.dataset.fo0)mud.forma=fo;
+    if(pa!==f.dataset.pa0)ac.paredes=pa;
+    if(pi!==f.dataset.pi0)ac.piso=pi;
+    if(Object.keys(ac).length)mud.acabamento=ac;
+    if(Object.keys(mud).length)await db.collection('medicoes').doc(id).update(mud);
+    return true;
+  }catch(e){toast(erro(e));return false}
+}
+// grava o campo em foco quando a pessoa toca num botão da ficha (no iPhone, tocar em botão não tira o foco do campo)
+function medGravaAberto(){
+  var a=document.activeElement;
+  if(S.med&&a&&a.dataset&&a.dataset.item&&a.closest&&a.closest('#ficha-med'))medGravaCampo(a);
+}
+// grava um campo de medida ou de texto: um item por gravação, com revVista (a rev vista na tela). Só grava se o valor mudou
+// em relação ao que o campo mostrava quando recebeu o foco (ini). Valor inválido ou erro vão para o rascunho (m.rasc).
+function medGravaCampo(el){
+  var m=S.med;
+  if(!m||m.descarta||!el||!el.dataset||!el.dataset.item||!el.closest||!el.closest('#ficha-med')||!S.canWrite||!db)return;
+  var c=m.comodoId?medComodo(m.comodoId):null;
+  if(!c)return;
+  var item=el.dataset.item,campo=el.dataset.campo,medida=el.dataset.tipo==='medida',k=item+'.'+campo;
+  var txt=el.value==null?'':String(el.value),ini=el.dataset.ini,rev=Number(el.dataset.rev)||0;
+  var atual=c[item]&&typeof c[item]==='object'?c[item]:null;
+  // sem ini (o campo não passou pelo foco) não dá para saber se a pessoa mudou: então grava
+  var mudou=ini===undefined||(medida?medChave(txt)!==medChave(ini):txt.trim()!==String(ini).trim());
+  if(!mudou){delete m.rasc[k];medCampoAtualiza(el,true);medFaixaSelo();return}
+  var val=null,falha='';
+  if(medida){var p=medLe(txt);if(p.erro)falha=p.erro;else if(p.v!==undefined)val=p.v}
+  else if(txt.trim())val=txt.trim();
+  if(falha){m.rasc[k]={texto:txt,ini:ini,rev:rev,msg:falha,nome:el.dataset.nome||k};medCampoAtualiza(el);medFaixaSelo();return}
+  var t=el.dataset.t||(atual&&atual.t),todos=MED_CAMPOS_ITEM[t]||[campo],upd={t:t,revVista:rev};
+  if(el.dataset.rot)upd.rot=el.dataset.rot;
+  upd[campo]=val;
+  var vazio=todos.every(function(f){return f===campo?val===null:medValorVazio(atual?atual[f]:undefined)});
+  delete m.rasc[k];
+  if(vazio){
+    if(!atual){el.dataset.ini='';medCampoAtualiza(el,true);medFaixaSelo();return}
+    upd.apagado=true;
+  }else if(atual&&atual.apagado===true){
+    // medir de novo um item apagado: manda null nos outros campos do tipo, senão os antigos voltam
+    todos.forEach(function(f){if(f!==campo)upd[f]=null});
+  }
+  if(t==='parede'&&el.dataset.rot&&m.extra.indexOf(el.dataset.rot)<0)m.extra.push(el.dataset.rot);
+  var ant=ini;
+  el.dataset.ini=val===null?'':String(val);
+  var obj={};obj[item]=upd;
+  var cid=m.comodoId,pr;
+  try{pr=Promise.resolve(db.collection('medicoes').doc(cid).update(obj))}catch(e){pr=Promise.reject(e)}
+  pr.then(function(){if(S.med===m){medCampoAtualiza(el);medFaixaSelo()}},function(e){
+    if(S.med!==m)return;
+    var msg=erro(e)||'Não foi possível salvar. Tente de novo.';
+    m.rasc[k]={texto:txt,ini:ant,rev:rev,msg:msg,nome:el.dataset.nome||k};
+    if(ant!==undefined)el.dataset.ini=ant;
+    toast(msg);
+    medCampoAtualiza(el);
+    m.sujo=true;setTimeout(function(){medEstrutura(false)},0);medFaixaSelo();
+  });
+}
+document.addEventListener('pointerdown',function(e){if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med'))medToque=true});
+function medSolta(){setTimeout(function(){medToque=false;medEstrutura(false)},350)}
+document.addEventListener('pointerup',function(){if(medToque)medSolta()});
+document.addEventListener('pointercancel',function(){if(medToque)medSolta()});
+// o valor que o campo mostra quando recebe o foco (ou o do rascunho) é o ini da comparação
+document.addEventListener('focusin',function(e){
+  var el=e.target;
+  if(!S.med||!el||!el.dataset||!el.dataset.item||!el.closest||!el.closest('#ficha-med'))return;
+  var r=S.med.rasc[el.dataset.item+'.'+el.dataset.campo];
+  el.dataset.ini=r&&r.ini!==undefined?r.ini:el.value;
+});
+document.addEventListener('focusout',function(e){
+  var el=e.target;
+  if(!S.med||!el||!el.closest||!el.closest('#ficha-med'))return;
+  if(el.dataset&&el.dataset.item)medGravaCampo(el);
+  setTimeout(function(){medEstrutura(false)},0);
+});
+document.addEventListener('input',function(e){
+  var el=e.target;
+  if(!S.med||!el||!el.dataset||!el.dataset.item||el.dataset.tipo!=='medida')return;
+  var cartao=el.closest('.med-campo');
+  if(cartao)medSetTxt(cartao,'.med-leitura',medLeitura(el.value));
+});
+// Enter: valor certo vai para o próximo campo de medida (o focusout grava); no último e em texto, tira o foco; valor inválido fica no campo. Na anotação (textarea), Enter pula linha.
+document.addEventListener('keydown',function(e){
+  if(e.key!=='Enter'||!S.med)return;
+  var el=e.target;
+  if(!el||el.tagName!=='INPUT'||!el.dataset||!el.dataset.item||!el.closest||!el.closest('#ficha-med'))return;
+  e.preventDefault();
+  if(el.dataset.tipo==='medida'&&medLe(el.value).erro){medGravaCampo(el);return}
+  if(el.dataset.tipo!=='medida'){el.blur();return}
+  var lista=Array.prototype.slice.call(document.querySelectorAll('#ficha-med input[data-tipo="medida"][data-item]:not([readonly])'));
+  var prox=lista[lista.indexOf(el)+1];
+  if(prox)prox.focus();else el.blur();
+});
+// sair do navegador ou da aba: grava o que estiver em foco
+document.addEventListener('visibilitychange',function(){if(document.hidden)medGravaAberto()});
+window.addEventListener('pagehide',medGravaAberto);
+
 /* ---------- inicialização ---------- */
 function sub(nome){
   db.collection(nome).onSnapshot(function(snap){
     S[nome]=snap.docs.map(function(d){var o=Object.assign({},d.data());o.id=d.id;return o});
     // cópia guardada no aparelho (metadata.incompleto) não é a lista do servidor: enquanto não chega, a tela não fala dela.
     // Enquanto este aparelho nunca recebeu a lista completa do servidor (primeira abertura, ou cópia antiga sem a coleção), a caixa e o selo não falam da aprovação. Sem conexão, com cópia completa, valem os dados da última vez que o aparelho conversou com o servidor.
-    S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos')avisosRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
+    S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos')avisosRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);if(nome==='medicoes'||nome==='projetos'||nome==='clientes')medRele();if(!(nome==='medicoes'&&S.med))render();
   },function(err){S.err=err&&err.code||'erro';S.lida[nome]=false;S.ready[nome]=true;render()});
 }
 function avisosServidor(){
@@ -6572,11 +7114,12 @@ async function init(){
   setTimeout(novidadesSistema,800);
   if(!db){S.ready={clientes:true,projetos:true,ocorrencias:true};render();return}
   sub('clientes');sub('projetos');sub('ocorrencias');subCfg();
-  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');sub('custosPrevistos');sub('aceitesCliente');avisosServidor()}
+  if(!window.KL_CAMPO){sub('materiais');sub('notas');sub('notasFiscais');sub('contasPagar');sub('compromissos');sub('contatosWhatsapp');sub('conversas');sub('solicitacoes');sub('aprovacoes');sub('axiordosProjetos');sub('custosPrevistos');sub('aceitesCliente');sub('medicoes');avisosServidor()}
   // a nuvem é descoberta depois (/api/ping): a aba WhatsApp e o que depende dela aparecem quando chega a resposta
   window.addEventListener('kl-nuvem',function(){renderControls();render()});
   window.addEventListener('kl-conexao',custoConexao);
   window.addEventListener('kl-conexao',aceiteConexao);
+  window.addEventListener('kl-conexao',medRele);
   render();
 }
 init();
