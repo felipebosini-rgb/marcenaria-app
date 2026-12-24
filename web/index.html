@@ -1115,7 +1115,11 @@ function toast(msg,sticky){
   if(!sticky)tt=setTimeout(function(){t.hidden=true},3800);
 }
 // toque num toast fixo o fecha (correções 4, A2)
-document.addEventListener('click',function(e){var t=e.target;if(t&&t.id==='toast'&&t.classList.contains('toast-fixo')){clearTimeout(tt);t.hidden=true;t.classList.remove('toast-fixo')}});
+// o clique que termina uma seleção de texto não fecha o toast fixo (correções 5, A3); o que o fecha dá o aviso do servidor por visto (correções 5, A2)
+document.addEventListener('click',function(e){var t=e.target;if(t&&t.id==='toast'&&t.classList.contains('toast-fixo')){
+  var s=window.getSelection&&window.getSelection();if(s&&!s.isCollapsed&&t.contains(s.anchorNode))return;
+  if(S.avTxt&&t.textContent.indexOf(S.avTxt)>=0)S.avVisto=S.avTxt;
+  clearTimeout(tt);t.hidden=true;t.classList.remove('toast-fixo')}});
 function erro(e){
   var c=e&&e.code;
   if(c==='quota_exceeded')return 'O limite de armazenamento foi atingido.';
@@ -7374,6 +7378,8 @@ function medGravaCampo(el){
   upd[campo]=val;
   var vazio=t!=='foto'&&todos.every(function(f){return f===campo?val===null:medValorVazio(atual?atual[f]:undefined)});
   delete m.rasc[k];
+  // cópia parcial (sessão vencida, a lista não chegou): o que não sai fica guardado e avisado, sem gravar item novo (correções 5, A1)
+  if(!atual&&medSemCopia()&&(vazio||t==='foto')){var fr=medFraseNaoGravado(el.dataset.nome||'Medida',txt.trim());toast(fr+' Entre de novo e digite outra vez.',true);medGuardaPerdido(fr);el.dataset.ini=txt;return}
   if(vazio){
     if(!atual){el.dataset.ini='';medCampoAtualiza(el,true);medFaixaSelo();return}
     upd.apagado=true;
@@ -7461,10 +7467,14 @@ function sub(nome){
 function avisosServidor(){
   if(!window.KlNet||!window.KlNet.api)return;
   window.KlNet.api('GET','/api/avisos').then(function(r){
+    // resposta que não é 200 não mexe em nada: o aviso que está na tela fica (correções 5, A2)
+    if(!r||r.status!==200)return;
     var L=(r&&r.status===200&&r.json&&r.json.avisos)||[];
     var aviso=L.length?'Atenção: '+L.map(function(a){return a.texto}).join(' '):'';
-    // a lista é a mesma da vez anterior: o toast já mostra; nada se junta de novo (correções 4, A1)
-    if(aviso===S.avTxt)return;
+    // cala só se o aviso ainda está na tela ou se a pessoa o fechou com um toque (correções 5, A2)
+    var tela=$('#toast');
+    if(aviso===S.avTxt&&(!aviso||S.avVisto===aviso||(tela&&!tela.hidden&&tela.textContent.indexOf(aviso)>=0)))return;
+    if(aviso!==S.avTxt)S.avVisto='';
     var antigo=S.avTxt||'';S.avTxt=aviso;
     // a lista mudou: tira do toast visível o aviso antigo antes de juntar o novo
     var el=$('#toast');

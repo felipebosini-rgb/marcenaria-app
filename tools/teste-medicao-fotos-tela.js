@@ -95,6 +95,7 @@ function pedidoFoto(porta, cookie, buf) {
 // repassador: "cortado" derruba a conexão; "segurar" prende cada POST /api/foto até soltaPresas; ctl guarda o que passou
 function repassador(portaServ, ctl) {
   return http.createServer((q, s) => {
+    if (q.method === 'POST' && q.url.indexOf('/api/foto') === 0) ctl.fotoPosts++; // todo envio de foto, com ou sem resposta (b4)
     if (ctl.cortado) { q.socket.destroy(); return; }
     const partes = [];
     q.on('data', (d) => partes.push(d));
@@ -129,9 +130,11 @@ async function lerDoc(porta, cookie, id) {
   const r = await pedido(porta, 'GET', '/api/all', undefined, { cookie });
   return ((r.j && r.j.cols && r.j.cols.medicoes) || {})[id] || null;
 }
+// devolve o documento só se a condição chegou ao servidor; se não chegou, diz o último que foi lido e devolve null
 async function esperaDoc(porta, cookie, id, teste, ms) {
   let d = null;
-  await espera(async () => { d = await lerDoc(porta, cookie, id); return !!d && teste(d); }, ms || 8000);
+  const chegou = await espera(async () => { d = await lerDoc(porta, cookie, id); return !!d && teste(d); }, ms || 8000);
+  if (!chegou) { console.log('   condição não chegou ao servidor: ' + JSON.stringify(d ?? null).slice(0, 400)); return null; }
   return d;
 }
 const doc = (id, teste, ms) => esperaDoc(M.PSERV, M.cookie, id, teste, ms || 10000);
@@ -311,7 +314,7 @@ async function T2() {
 async function T3() {
   const a = await aparelho(USUARIO), p = a.page;
   const id = await criaComodo(p, 'Remove Fila');
-  const base = contaRota(M.ctl, 'POST /api/foto 200');
+  const base = M.ctl.fotoPosts;
   M.ctl.cortado = true; await a.ctx.setOffline(true);
   await escolheFotos(p, [fotoArq('fila.png')]);
   await espera(async () => (await nImgs(p)) === 1, 15000);
@@ -325,8 +328,8 @@ async function T3() {
   await sleep(1000);
   const d = id ? await lerDoc(M.PSERV, M.cookie, id) : null;
   ok('T3 remover na fila: a foto sai da tela, nenhum POST /api/foto e nenhum item no servidor',
-    sumiu && filaZero && tudo && contaRota(M.ctl, 'POST /api/foto 200') - base === 0 && !!d && fotosDoc(d).length === 0,
-    'sumiu=' + sumiu + ' filaZero=' + filaZero + ' tudo=' + tudo + ' posts=' + (contaRota(M.ctl, 'POST /api/foto 200') - base));
+    sumiu && filaZero && tudo && M.ctl.fotoPosts - base === 0 && !!d && fotosDoc(d).length === 0,
+    'sumiu=' + sumiu + ' filaZero=' + filaZero + ' tudo=' + tudo + ' posts=' + (M.ctl.fotoPosts - base));
   // com a foto em envio: o envio fica preso no repassador; remover; soltar; o arquivo tem de sair do servidor
   M.ctl.idsFoto = [];
   M.ctl.segurar = true;
@@ -369,13 +372,13 @@ async function T5() {
   await segura(p);
   await escolheFotos(p, [fotoArq('segura.png')]);
   const presa = await espera(async () => (await presas(p)) === 1, 15000);
-  const base = contaRota(M.ctl, 'POST /api/foto 200');
+  const base = M.ctl.fotoPosts;
   const r = await pedido(M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: id, data: { excluido: true } }, { cookie: M.cookie, 'x-op': 'op-t5-' + Date.now() });
   const avisou = await temTexto(p, 'Este cômodo foi excluído por outra pessoa.', 20000);
   await solta(p);
   const msg = await espera(() => p.evaluate(() => /O cômodo foi excluído; a foto não foi guardada\./.test((document.getElementById('toast') || {}).textContent || '')), 15000);
   await sleep(1500); // janela para um POST tardio aparecer no repassador
-  const posts = contaRota(M.ctl, 'POST /api/foto 200') - base;
+  const posts = M.ctl.fotoPosts - base;
   ok('T5 cômodo excluído com a foto segura: nenhum POST /api/foto e o aviso certo',
     r.s === 200 && presa && avisou && msg && posts === 0, 'op=' + r.s + ' presa=' + presa + ' avisou=' + avisou + ' msg=' + msg + ' posts=' + posts);
 }
@@ -419,7 +422,7 @@ async function T6() {
   await p.route('**/api/avisos', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ avisos: [{ texto: 'Aviso de teste do servidor.' }] }) }));
   await p.evaluate(() => sessionStorage.setItem('kl_med_perdido', 'Medida de teste perdida.'));
   await p.reload({ waitUntil: 'load' }); await aguardaTabs(p);
-  const dois = (await temTexto(p, 'Aviso de teste do servidor.', 15000)) && (await temTexto(p, 'Medida de teste perdida.', 15000));
+  const dois = await espera(() => p.evaluate(() => { const t = document.getElementById('toast'); const x = t && !t.hidden ? t.textContent : ''; return x.indexOf('Aviso de teste do servidor.') >= 0 && x.indexOf('Medida de teste perdida.') >= 0; }), 15000);
   await p.unroute('**/api/avisos');
   ok('T6d aviso do servidor e medida perdida aparecem juntos', dois);
 
@@ -478,12 +481,13 @@ async function T8() {
   await q.locator('#ficha-med input[data-campo="legenda"]').nth(0).fill('Parede do colega');
   await q.locator('#ficha-med input[data-campo="legenda"]').nth(0).press('Enter');
   const chegou1 = await doc(id, (d) => d[f1] && d[f1].legenda === 'Parede do colega', 15000);
+  const colegaNaTela = await espera(() => p.evaluate(() => { const i = document.querySelectorAll('#ficha-med input[data-campo="legenda"]')[0]; return !!i && i.value === 'Parede do colega'; }), 15000);
   await p.locator('#ficha-med select[data-foto-item]').nth(0).selectOption('Porta');
   const d1 = await doc(id, (d) => d[f1] && d[f1].legenda === 'Porta', 15000);
   // "antes" é uma lista de linhas {campo, valor, rev}: a legenda do colega está lá como linha de campo 'legenda' (B5)
   const antes1 = d1 && d1[f1] && Array.isArray(d1[f1].antes) ? d1[f1].antes : [];
   ok('T8 legenda do colega chega; a escolha depois do foco grava "Porta" e "antes" tem a legenda do colega',
-    !!chegou1 && !!d1 && antes1.some((l) => l.campo === 'legenda' && l.valor === 'Parede do colega'), d1 ? JSON.stringify(d1[f1]) : 'sem cômodo');
+    !!chegou1 && colegaNaTela && !!d1 && antes1.some((l) => l.campo === 'legenda' && l.valor === 'Parede do colega'), d1 ? JSON.stringify(d1[f1]) : 'sem cômodo');
   await p.locator('#ficha-med select[data-foto-item]').nth(1).focus();
   await p.locator('#ficha-med select[data-foto-item]').nth(1).evaluate((s) => s.blur());
   await q.locator('#ficha-med input[data-campo="legenda"]').nth(1).fill('Janela');
@@ -745,12 +749,14 @@ async function T17() {
       ok('T17 blobUrl que lança uma vez não apaga arquivo', false, 'blobUrl não é global na demonstração: o teste não consegue trocá-la');
     } else {
       // só lança depois que a gravação da foto resolveu: é o trecho em que o A4 protege o arquivo (B10)
-      await page.evaluate(() => { var bu = window.blobUrl, jaFalhou = false; window.__gravou = false; window.blobUrl = function () { if (window.__gravou && !jaFalhou) { jaFalhou = true; throw new Error('blobUrl de teste, depois da gravação'); } return bu.apply(this, arguments); }; });
+      await page.evaluate(() => { var bu = window.blobUrl, jaFalhou = false; window.__gravou = false; window.blobUrl = function () { if (window.__gravou && !jaFalhou) { jaFalhou = true; window.__naRemessa = /medFotoRemessa/.test(new Error().stack || ''); throw new Error('blobUrl de teste, depois da gravação'); } return bu.apply(this, arguments); }; });
       await page.click('#ficha-med [data-action="med-foto-add"]');
+      await sleep(500); // o toque segura o redesenho por 350 ms (b2)
       await page.setInputFiles('#med-add', [fotoArq('blob.png')]);
       await sleep(3000);
       const dels3 = await page.evaluate(() => window.__dels);
-      ok('T17 blobUrl que lança uma vez não apaga arquivo', dels3 === 0, 'apagados=' + dels3);
+      const naRemessa = await page.evaluate(() => window.__naRemessa);
+      ok('T17 blobUrl que lança uma vez não apaga arquivo', naRemessa === true && dels3 === 0, 'naRemessa=' + naRemessa + ' apagados=' + dels3);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -822,7 +828,7 @@ async function sobeNuvem() {
   }
   const usu = await pedido(PSERV, 'POST', '/api/usuarios', { usuario: ESCRITORIO, senha: SENHA, nome: 'Escritório Fotos', perfil: 'escritorio' }, { cookie: M.cookie });
   if (cli.s !== 200 || pros.some((p) => p.s !== 200) || usu.s !== 200) throw new Error('não criou os dados de teste: ' + cli.s + ' ' + pros.map((p) => p.s).join(',') + ' ' + usu.s);
-  M.ctl = { cortado: false, segurar: false, presas: [], ops: [], rotas: [], idsFoto: [] };
+  M.ctl = { cortado: false, segurar: false, presas: [], ops: [], rotas: [], idsFoto: [], fotoPosts: 0 };
   const proxy = repassador(PSERV, M.ctl);
   await new Promise((ok2) => proxy.listen(PPROXY, '127.0.0.1', ok2));
   M.procs.push({ kill: () => proxy.close() });

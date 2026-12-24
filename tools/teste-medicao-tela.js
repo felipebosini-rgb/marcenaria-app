@@ -203,9 +203,11 @@ async function lerDoc(porta, cookie, id) {
   const r = await pedido(porta, 'GET', '/api/all', undefined, { cookie });
   return ((r.j && r.j.cols && r.j.cols.medicoes) || {})[id] || null;
 }
+// devolve o documento só se a condição chegou ao servidor; se não chegou, diz o último que foi lido e devolve null
 async function esperaDoc(porta, cookie, id, teste, ms) {
   let doc = null;
-  await espera(async () => { doc = await lerDoc(porta, cookie, id); return !!doc && teste(doc); }, ms || 8000);
+  const chegou = await espera(async () => { doc = await lerDoc(porta, cookie, id); return !!doc && teste(doc); }, ms || 8000);
+  if (!chegou) { console.log('   condição não chegou ao servidor: ' + JSON.stringify(doc ?? null).slice(0, 400)); return null; }
   return doc;
 }
 const leitura = (page, id) => page.evaluate((i) => { const c = document.getElementById(i); const cartao = c && c.closest('.med-campo'); const l = cartao && cartao.querySelector('.med-leitura'); return l ? l.textContent : null; }, id);
@@ -223,14 +225,14 @@ async function fechaFicha(page) {
   await page.waitForFunction(() => document.querySelectorAll('#ficha-med .med-ov').length === 0, null, { timeout: 8000 });
 }
 // cria um cômodo pela janela (quatro paredes, acabado) e devolve o id que o servidor recebeu
-async function criaComodo(page, ctl, nome, pid) {
+async function criaComodo(page, ctl, nome, pid, forma) {
   await abreFichaNuvem(page, pid);
   await page.click('[data-action="med-novo"]');
   await page.waitForSelector('#modal form[data-form="med-comodo"]', { timeout: 8000 });
   await page.fill('#med-nome', nome);
   await page.check('input[name="ac_paredes"][value="acabadas"]');
   await page.check('input[name="ac_piso"][value="acabado"]');
-  await page.check('input[name="forma"][value="quatro"]');
+  await page.check('input[name="forma"][value="' + (forma || 'quatro') + '"]');
   await page.click('#modal button[type=submit]');
   await page.waitForFunction((n) => { const h = document.querySelector('#ficha-med .med-titulo h2'); return !!h && h.textContent.trim() === n; }, nome, { timeout: 15000 });
   const ok2 = await espera(() => medOps(ctl).some((o) => o.op === 'set' && o.data && o.data.nome === nome), 8000);
@@ -385,11 +387,28 @@ async function nuvemCasos() {
   reg('5. medir de novo manda null em compBaixo, compAlto e obs', !!pa5b && !!pa5b.i_parede_a && pa5b.i_parede_a.compBaixo === null && pa5b.i_parede_a.compAlto === null && pa5b.i_parede_a.obs === null && pa5b.i_parede_a.comp === 2000, JSON.stringify(pa5b));
   await fechaFicha(A);
 
-  // correções 4, A8 (caso 5, outra forma): o pedido manda compBaixo null para um cômodo que o servidor nunca teve com esse campo; o servidor aceita e não guarda valor
-  const id5c = await criaComodo(A, ctl, 'Corredor Nulo', PROJETO2);
-  const pedido5c = await pedido(PSERV, 'POST', '/api/op', { op: 'set', coll: 'medicoes', id: id5c, data: { i_parede_a: { t: 'parede', rot: 'A', comp: 2000, compBaixo: null, compAlto: null, obs: null } } }, { cookie, 'x-op': 'op-med-5c' });
-  const doc5c = id5c ? await doc(id5c, (d) => d.i_parede_a && d.i_parede_a.comp === 2000) : null;
-  reg('correções 4 (A8, caso 5). pedido com compBaixo null: 200, e o servidor não guarda valor no "junto ao piso"', pedido5c.s === 200 && !!doc5c && doc5c.i_parede_a && doc5c.i_parede_a.compBaixo == null, pedido5c.s + ' ' + JSON.stringify(doc5c && doc5c.i_parede_a));
+  // correções 5, a4 (caso 5 "outra forma" pela tela, na nuvem): + Parede, comp 2000, junto ao piso 1800, Remover em dois toques, + Parede e medir 2000.
+  // O pedido que sai da tela tem de levar compBaixo null, e o servidor fica com comp 2000, sem apagado e sem junto ao piso.
+  const id5c = await criaComodo(A, ctl, 'Corredor Nulo', PROJETO2, 'outra');
+  await A.click('[data-action="med-parede-mais"]');
+  await A.fill('#' + campo('A'), '2000'); await A.press('#' + campo('A'), 'Enter');
+  await doc(id5c, (d) => d.i_parede_a && d.i_parede_a.comp === 2000);
+  await A.click('#ficha-med [data-action="med-mais"][data-chave="i_parede_a"]');
+  await A.fill('#med-i_parede_a-compBaixo', '1800'); await A.press('#med-i_parede_a-compBaixo', 'Enter');
+  const baixo5c = await doc(id5c, (d) => d.i_parede_a && d.i_parede_a.compBaixo === 1800);
+  reg('correções 5 (a4). "junto ao piso" 1800 chega ao servidor antes de remover', !!baixo5c, JSON.stringify(baixo5c && baixo5c.i_parede_a));
+  const rem5c = '#ficha-med [data-action="med-remover"][data-rot="A"]';
+  await A.click(rem5c); await A.click(rem5c);
+  const apagou5c = await doc(id5c, (d) => d.i_parede_a && d.i_parede_a.apagado === true);
+  reg('correções 5 (a4). Remover em dois toques grava apagado no servidor', !!apagou5c, JSON.stringify(apagou5c && apagou5c.i_parede_a));
+  await A.click('[data-action="med-parede-mais"]');
+  const n5c = quantos();
+  await A.fill('#' + campo('A'), '2000'); await A.press('#' + campo('A'), 'Enter');
+  await esperaOps(ctl, n5c + 1);
+  const pa5c = (medOps(ctl)[n5c] || {}).data;
+  reg('correções 5 (a4). o pedido que sai da tela manda compBaixo null ao medir de novo', !!pa5c && !!pa5c.i_parede_a && pa5c.i_parede_a.compBaixo === null, JSON.stringify(pa5c && pa5c.i_parede_a));
+  const doc5c = await doc(id5c, (d) => d.i_parede_a && d.i_parede_a.comp === 2000 && d.i_parede_a.apagado !== true && d.i_parede_a.compBaixo == null);
+  reg('correções 5 (a4). servidor com comp 2000, sem apagado e sem "junto ao piso"', !!doc5c, JSON.stringify(doc5c && doc5c.i_parede_a));
   await fechaFicha(A);
 
   // caso 7: duas pessoas; B digita na parede C enquanto A grava a parede A
@@ -1247,6 +1266,95 @@ async function casosD2(browser, pagina) {
   });
 }
 
+// ---------- correções 5 (5a): a1 a a3 e a5 na demonstração ----------
+async function casosCorrecoes5(browser, pagina) {
+  // a1: cópia parcial (a lista não chegou e o cômodo não tem projeto): esvaziar a Parede A não gravada fica guardado para o login
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Copia Parcial', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '2000');
+    await page.press('#med-i_parede_a-comp', 'Tab');
+    await sleep(400);
+    await page.evaluate(() => {
+      sessionStorage.removeItem('kl_med_perdido');
+      const e = __estado(), c = e.medicoes.find((x) => x.id === e.med.comodoId);
+      delete c.projetoId; delete c.i_parede_a;
+      e.lida.medicoes = false;
+    });
+    await page.fill('#med-i_parede_a-comp', '');
+    await page.press('#med-i_parede_a-comp', 'Tab');
+    await sleep(400);
+    const guardado = await page.evaluate(() => sessionStorage.getItem('kl_med_perdido') || '');
+    ok('correções 5 (a1). esvaziar a Parede A com cópia parcial: a limpeza não gravada fica guardada para o login', guardado.indexOf('a limpeza do campo não foi gravada.') >= 0, JSON.stringify(guardado));
+    ok('correções 5 (a1). sem erro de JavaScript (cópia parcial)', erros.length === 0, erros.join(' | '));
+  });
+
+  // a2: o aviso do servidor volta a Início depois que outro toast o trocou; fechado com um toque, não volta
+  {
+    const { ctx, page, erros } = await abreContexto(browser, pagina, 390, 844);
+    try {
+      await page.evaluate(() => {
+        const original = KlNet.api;
+        window.__avisos2 = [{ texto: 'Aviso do servidor do teste a2.' }];
+        KlNet.api = function (m, p) { if (p === '/api/avisos') return Promise.resolve({ status: 200, json: { avisos: window.__avisos2 } }); return original.apply(this, arguments); };
+      });
+      const volta = async () => { await page.click('#tab-projetos'); await sleep(300); await page.click('#tab-inicio'); await sleep(500); };
+      const naTela = () => page.evaluate(() => { const t = document.getElementById('toast'); return !!t && !t.hidden && t.textContent.indexOf('Aviso do servidor do teste a2.') >= 0; });
+      await volta();
+      ok('correções 5 (a2). o aviso do servidor aparece na primeira ida a Início', await naTela());
+      await page.evaluate(() => __toast('Outro toast troca o aviso.'));
+      ok('correções 5 (a2). outro toast trocou o aviso (ele saiu da tela)', !(await naTela()));
+      await volta();
+      ok('correções 5 (a2). voltar a Início traz o aviso de novo', await naTela());
+      await page.click('#toast');
+      ok('correções 5 (a2). um toque fecha o aviso fixo', await page.evaluate(() => document.getElementById('toast').hidden === true));
+      await volta();
+      ok('correções 5 (a2). fechado com um toque, voltar a Início não traz o aviso', !(await naTela()));
+      ok('correções 5 (a2). sem erro de JavaScript (aviso do servidor)', erros.length === 0, erros.join(' | '));
+    } catch (e) { falhas++; console.log('FALHOU execução do bloco: ' + String(e.message).slice(0, 300)); } finally { await ctx.close(); }
+  }
+
+  // a3: a pessoa seleciona o texto do toast fixo e solta: o clique que termina a seleção não fecha o toast
+  // celular com toque não arrasta o mouse: a seleção é feita por programa (todo o texto do toast) e o clique vem em seguida
+  {
+    const { ctx, page, erros } = await abreContexto(browser, pagina, 390, 844);
+    try {
+      await page.evaluate(() => __toast('Texto do toast fixo para selecionar com o dedo.', true));
+      const r1 = await page.evaluate(() => {
+        const t = document.getElementById('toast');
+        const r = document.createRange(); r.selectNodeContents(t);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        const sel = String(getSelection());
+        t.click();
+        return { sel: sel, visivel: !t.hidden };
+      });
+      ok('correções 5 (a3). a seleção de texto aconteceu no toast', r1.sel.length > 0, JSON.stringify(r1.sel));
+      ok('correções 5 (a3). o clique com a seleção feita não fecha o toast fixo', r1.visivel);
+      const fechou = await page.evaluate(() => { getSelection().removeAllRanges(); document.getElementById('toast').click(); return document.getElementById('toast').hidden === true; });
+      ok('correções 5 (a3). sem seleção, um toque fecha o toast fixo', fechou);
+      ok('correções 5 (a3). sem erro de JavaScript (seleção no toast)', erros.length === 0, erros.join(' | '));
+    } catch (e) { falhas++; console.log('FALHOU execução do bloco: ' + String(e.message).slice(0, 300)); } finally { await ctx.close(); }
+  }
+
+  // a5 (A3 da rodada 4): duas remessas de fotos, a primeira com o cômodo excluído; o toast final junta os dois textos e é fixo
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Duas Remessas', 'quatro');
+    // as duas remessas entram na fila no mesmo instante (o segundo change antes de a primeira terminar)
+    await page.evaluate(() => {
+      const e = __estado(), c = e.medicoes.find((x) => x.id === e.med.comodoId);
+      c.excluido = true;
+      e.medFotoAlvo = { projetoId: e.med.projetoId, comodoId: e.med.comodoId };
+      const inp = document.getElementById('med-add');
+      const envia = () => { const dt = new DataTransfer(); dt.items.add(new File(['x'], 'foto.png', { type: 'image/png' })); inp.files = dt.files; inp.dispatchEvent(new Event('change')); };
+      envia(); envia();
+    });
+    const final = await espera(() => page.evaluate(() => { const t = document.getElementById('toast'); return !!t && !t.hidden && /O cômodo foi excluído; a foto não foi guardada\./.test(t.textContent); }), 8000);
+    const txt = await page.evaluate(() => document.getElementById('toast').textContent);
+    ok('correções 5 (a5). duas remessas com o cômodo excluído: o toast final tem o texto da primeira e o da segunda', final && txt.indexOf('Duas Remessas: O cômodo foi excluído; a foto não foi guardada.') >= 0 && (txt.match(/O cômodo foi excluído; a foto não foi guardada\./g) || []).length === 2, txt);
+    ok('correções 5 (a5). o toast final é fixo', await page.evaluate(() => document.getElementById('toast').classList.contains('toast-fixo')));
+    ok('correções 5 (a5). sem erro de JavaScript (duas remessas)', erros.length === 0, erros.join(' | '));
+  });
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-medicao-'));
   const pagina = preparaPagina(tmp);
@@ -1259,6 +1367,7 @@ async function casosD2(browser, pagina) {
     await casosCorrecoes(demo, pagina);
     await casosCorrecoes4(demo, pagina);
     await casosD2(demo, pagina);
+    await casosCorrecoes5(demo, pagina);
     await capturas(demo, pagina);
   } catch (e) {
     falhas++;
