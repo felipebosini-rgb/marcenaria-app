@@ -1,0 +1,781 @@
+'use strict';
+/*
+ * Ficha de medição de um cômodo (servidor/medicao.js): regras de gravação, contas e avisos, sem disco, rede,
+ * relógio nem sorteio (data, autor, aparelho e tolerância entram por parâmetro).
+ *   gravar               monta o que uma gravação muda (criar, editar item, apagar, excluir, conflito entre celulares).
+ *                        Não grava nada: quem grava é o server.js, por `aplicar`.
+ *   contasDaMedicao      paredes, pé-direito, esquadro (duas diagonais), trechos e avisos. Entre os marcadores fica o
+ *                        trecho copiável: a tela leva uma cópia, então ele não usa nada de fora.
+ *   conferir, desfazer   o selo "conferida" e a volta para "não conferida".
+ *   conflitosDaMedicao, seloDaMedicao, fotosDaMedicao   leitura para a tela e o relatório.
+ * Conflito é por campo: cada campo guarda em `origem` quem gravou o valor atual dele, e em `antes` os valores que
+ * outro celular sobrescreveu. Medidas em milímetros inteiros. Uso dos testes: node tools/teste-medicao.js
+ */
+
+// Limites de recusa do servidor (a tela para antes, em LIMITES; o servidor só recusa acima do dobro).
+const RECUSA = { itens: 400, fotos: 80, total: 1000, comodos: 40 };
+
+// campos de texto que, mudando sozinhos, não contam como medida (não voltam a ficha para não conferida)
+const TEXTO_NAO_MEDIDA = ['obs', 'onde', 'desc'];
+// campos sem origem (quem gravou) e sem conflito entre celulares
+const SEM_ORIGEM = ['t', 'rot', 'de', 'ate'];
+const MAX_ANTES_CAMPO = 5;
+const MAX_RESSALVAS = 500;
+
+const CAMPOS_DOC = ['projetoId', 'nome', 'ordem', 'paredes', 'forma', 'acabamento', 'excluido', 'excluidoEm',
+  'excluidoPor', 'chegouDepois', 'criadoEm', 'criadoPor', 'estado', 'conferencia', 'historico', 'v'];
+const CAMPOS_ITEM = {
+  parede: ['rot', 'comp', 'compBaixo', 'compAlto', 'obs'],
+  diagonal: ['de', 'ate', 'comp'],
+  altura: ['comp', 'onde'],
+  vao: ['tipo', 'parede', 'abre', 'dist', 'largura', 'altura', 'peitoril', 'resto', 'guarnicao'],
+  ponto: ['tipo', 'parede', 'obs', 'dist', 'altura'],
+  obstaculo: ['desc', 'parede', 'dist', 'largura', 'alturaPiso', 'altura', 'sai'],
+  foto: ['foto', 'legenda', 'parede'],
+  nota: ['texto'],
+};
+const ZERO_OK = new Set(['dist', 'peitoril', 'resto', 'guarnicao', 'alturaPiso']);
+const TEXTOS = { legenda: 200, onde: 200, obs: 200, desc: 200, texto: 1000 };
+const ENUM_TIPO = {
+  vao: ['porta', 'janela', 'vao'],
+  ponto: ['agua_fria', 'agua_quente', 'esgoto', 'tomada', 'interruptor', 'gas', 'ar_condicionado', 'luz', 'outro'],
+};
+const ABRE = ['esquerda', 'direita', 'correr', 'outro'];
+const RE_ITEM = /^i_[a-z0-9]{8}$/;
+const RE_PAREDE = /^i_parede_([a-h])$/;
+const RE_DIAG = /^i_diagonal_([1-8])_([1-8])$/;
+const RE_FOTO = /^[a-f0-9]{16}\.(jpg|png|webp|gif)$/;
+const RE_APARELHO = /^[a-z0-9]{8,32}$/;
+const REMOVER = Symbol('remover');
+
+class ErroMedicao extends Error {
+  constructor(status, codigo, mensagem, extra) {
+    super(mensagem);
+    this.name = 'ErroMedicao';
+    this.status = status;
+    this.codigo = codigo;
+    this.extra = extra || {};
+  }
+}
+const recusa = (codigo, mensagem, extra) => new ErroMedicao(422, codigo, mensagem, extra);
+
+// ---------------- auxiliares ----------------
+const ehItem = (k) => k.startsWith('i_');
+const ausente = (v) => v === undefined || v === null;
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const cortar = (s, max) => Array.from(s).slice(0, max).join('');
+const clona = (x) => JSON.parse(JSON.stringify(x));
+function igual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => Object.hasOwn(b, k) && igual(a[k], b[k]));
+}
+function definidos(obj) {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
+}
+function medidoEmValido(v) {
+  if (typeof v !== 'string' || Array.from(v).length > 40) return null;
+  const ms = Date.parse(v);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+function nomeDoComodo(v) {
+  if (typeof v !== 'string') throw recusa('nome', 'O nome do cômodo precisa ser texto.');
+  return cortar(v.trim(), 60) || 'Cômodo';
+}
+function nomeCombina(nome, tipo) {
+  if (tipo === 'parede') return RE_PAREDE.test(nome);
+  if (tipo === 'diagonal') {
+    const m = RE_DIAG.exec(nome);
+    return !!m && Number(m[1]) < Number(m[2]);
+  }
+  return RE_ITEM.test(nome);
+}
+function historicoDe(doc) {
+  return Array.isArray(doc.historico) ? doc.historico : [];
+}
+function motivoDe(lista) {
+  return cortar([...new Set(lista)].join(', '), 200);
+}
+function copiaDoc(atual) {
+  const out = {};
+  for (const k of Object.keys(atual)) {
+    if (atual[k] === undefined) continue;
+    if (CAMPOS_DOC.includes(k) || ehItem(k)) out[k] = clona(atual[k]);
+  }
+  return out;
+}
+// conteúdo de um item: tipo, apagado e campos do tipo (sem rev, em, por, medidoEm, origem e antes)
+function conteudoDe(item) {
+  const out = {};
+  const campos = ['t', 'apagado', ...CAMPOS_ITEM[item.t]];
+  for (const k of campos) if (Object.hasOwn(item, k)) out[k] = item[k];
+  return out;
+}
+// item que o módulo entende: objeto com tipo conhecido. O resto é tratado como se não existisse.
+function ehItemValido(x) {
+  return isObj(x) && TIPOS.includes(x.t);
+}
+function contagem(doc) {
+  let total = 0, ativos = 0, fotos = 0;
+  for (const k of Object.keys(doc)) {
+    if (!ehItem(k) || !ehItemValido(doc[k])) continue;
+    total++;
+    if (doc[k].apagado) continue;
+    ativos++;
+    if (doc[k].t === 'foto') fotos++;
+  }
+  return { total, ativos, fotos };
+}
+// revisão de um item (ou de uma linha de antes): o que não é inteiro não nulo vale 0
+function revDe(x) {
+  return x && Number.isInteger(x.rev) && x.rev >= 0 ? x.rev : 0;
+}
+// quem gravou o valor atual do campo. Sem origem gravada (dado importado), vale o próprio item, de outro aparelho.
+function origemDoCampo(item, campo) {
+  const o = isObj(item.origem) && Object.hasOwn(item.origem, campo) ? item.origem[campo] : null;
+  if (isObj(o)) {
+    return { rev: revDe(o), aparelho: typeof o.aparelho === 'string' ? o.aparelho : '', em: o.em, por: o.por, medidoEm: o.medidoEm };
+  }
+  return { rev: revDe(item), aparelho: '', em: item.em, por: item.por, medidoEm: item.medidoEm };
+}
+// a gravação chega de outro celular (ou sem celular) e o campo mudou depois da revisão que ela viu
+function atrasadoNoCampo(item, campo, revVista, aparelho) {
+  const o = origemDoCampo(item, campo);
+  return o.rev > revVista && (aparelho === '' || o.aparelho !== aparelho);
+}
+// o item tem medida que quem grava não viu: algum campo de conteúdo mudou por outro celular depois da revisão vista,
+// ou alguma linha de antes (que não é apagado) é mais nova que ela
+function itemNaoVisto(item, revVista, aparelho) {
+  const campos = Object.keys(conteudoDe(item)).filter((k) => !SEM_ORIGEM.includes(k) && k !== 'apagado');
+  if (campos.some((k) => atrasadoNoCampo(item, k, revVista, aparelho))) return true;
+  return antesDoItem(item).some((l) => l.campo !== 'apagado' && revDe(l) > revVista);
+}
+function escrita(rev, aparelho, agora, por, medidoEm) {
+  return definidos({ rev, aparelho, em: agora, por, medidoEm: medidoEm || undefined });
+}
+function linhaDe(campo, valor, rev, o) {
+  return definidos({ campo, valor, rev, em: o.em, por: o.por, medidoEm: o.medidoEm || undefined });
+}
+function temConteudo(d, tipo) {
+  return CAMPOS_ITEM[tipo].some((c) => c !== 'rot' && c !== 'de' && c !== 'ate' && c !== 'tipo' && !ausente(d[c]));
+}
+// no máximo 5 linhas por campo; as que ficam são as últimas, na ordem em que entraram
+function limitaPorCampo(lista) {
+  const n = new Map();
+  const out = [];
+  for (let i = lista.length - 1; i >= 0; i--) {
+    const campo = lista[i].campo;
+    const q = (n.get(campo) || 0) + 1;
+    n.set(campo, q);
+    if (q <= MAX_ANTES_CAMPO) out.unshift(lista[i]);
+  }
+  return out;
+}
+function recebidasRessalvas(lista) {
+  if (ausente(lista)) return [];
+  if (!Array.isArray(lista)) throw recusa('ressalva', 'As ressalvas vieram em formato errado.');
+  if (lista.length > MAX_RESSALVAS) throw recusa('ressalva', 'Ressalvas demais: no máximo 500 por pedido.');
+  return lista.map((r) => {
+    if (!isObj(r) || typeof r.conta !== 'string' || typeof r.texto !== 'string') {
+      throw recusa('ressalva', 'Uma ressalva veio em formato errado.');
+    }
+    return { conta: r.conta.trim(), texto: cortar(r.texto.trim(), 500) };
+  });
+}
+
+// ---------------- valor de cada campo do item ----------------
+// devolve o valor a gravar, REMOVER (campo some) ou recusa (422) dizendo o campo, nunca o conteúdo
+function valorDoCampo(tipo, campo, v, nome) {
+  if (campo === 'apagado') {
+    if (v === true) return true;
+    if (v === false || v === null) return REMOVER;
+    throw recusa('apagado', 'O campo apagado aceita só true, false ou nulo.');
+  }
+  if (campo === 'foto') {
+    if (typeof v !== 'string' || !RE_FOTO.test(v)) throw recusa('foto', 'Foto com nome inválido.');
+    return v;
+  }
+  if (campo === 'rot') {
+    const letra = RE_PAREDE.exec(nome)[1].toUpperCase();
+    if (v === null || v === letra) return letra;
+    throw recusa('item_nome', 'A letra da parede não bate com o nome do item.');
+  }
+  if (MEDIDAS.has(campo)) {
+    if (v === null) return REMOVER;
+    const zero = ZERO_OK.has(campo) || (tipo === 'ponto' && campo === 'altura');
+    if (!Number.isInteger(v) || v < (zero ? 0 : 1) || v > 100000) {
+      throw recusa('medida', `Medida "${campo}" precisa ser um número inteiro de 1 a 100000${zero ? ' (ou 0)' : ''}.`);
+    }
+    return v;
+  }
+  if (Object.hasOwn(TEXTOS, campo)) {
+    if (v === null) return REMOVER;
+    if (typeof v !== 'string') throw recusa('texto', `O campo "${campo}" precisa ser texto.`);
+    const t = cortar(v.trim(), TEXTOS[campo]);
+    return t === '' ? REMOVER : t;
+  }
+  if (campo === 'tipo') {
+    if (!Object.hasOwn(ENUM_TIPO, tipo) || !ENUM_TIPO[tipo].includes(v)) throw recusa('tipo', 'Tipo em formato errado.');
+    return v;
+  }
+  if (campo === 'abre') {
+    if (v === null || v === '') return REMOVER;
+    if (!ABRE.includes(v)) throw recusa('abre', 'O campo abre veio em formato errado.');
+    return v;
+  }
+  if (campo === 'parede') {
+    if (v === null || v === '') return REMOVER;
+    if (typeof v !== 'string' || !/^[A-H]$/.test(v)) throw recusa('parede', 'A parede precisa ser uma letra de A a H.');
+    return v;
+  }
+  throw recusa('campo', 'Campo desconhecido.');
+}
+
+// ---------------- trecho copiável: as contas ----------------
+/*@@MEDICAO-INICIO@@*/
+const LIMITES = { itens: 200, fotos: 40, comodos: 20 };
+// listas do módulo inteiro (ficam aqui porque o trecho copiável precisa delas)
+const TIPOS = ['parede', 'diagonal', 'altura', 'vao', 'ponto', 'obstaculo', 'foto', 'nota'];
+const MEDIDA_TIPOS = new Set(['parede', 'diagonal', 'altura', 'vao', 'ponto', 'obstaculo']);
+const MEDIDAS = new Set(['comp', 'compBaixo', 'compAlto', 'dist', 'largura', 'altura', 'peitoril', 'resto',
+  'guarnicao', 'alturaPiso', 'sai']);
+function arred1(v) { return Math.round(v * 10) / 10; }
+function itensVivos(doc) {
+  const out = {};
+  for (const k of Object.keys(doc)) {
+    const it = doc[k];
+    if (k.startsWith('i_') && it && typeof it === 'object' && !Array.isArray(it) && TIPOS.includes(it.t) && !it.apagado) {
+      out[k] = it;
+    }
+  }
+  return out;
+}
+// linhas de antes que o módulo entende (com campo em texto)
+function antesDoItem(it) {
+  if (!it || !Array.isArray(it.antes)) return [];
+  return it.antes.filter((l) => l && typeof l === 'object' && !Array.isArray(l) && typeof l.campo === 'string');
+}
+// valor atual de um campo do item (null se está limpo)
+function valorDoItem(it, campo) {
+  const v = Object.prototype.hasOwnProperty.call(it, campo) ? it[campo] : null;
+  return v === undefined ? null : v;
+}
+// linhas de antes que ainda diferem do valor atual do campo. Linha igual ao atual não é conflito (fica guardada).
+function antesQueConflitam(it) {
+  return antesDoItem(it).filter((l) => l.valor !== valorDoItem(it, l.campo));
+}
+function rotuloItem(nome, it) {
+  const t = it.t;
+  if (t === 'parede') return 'Parede ' + nome.slice(-1).toUpperCase();
+  if (t === 'diagonal') return 'Diagonal ' + nome.slice(-3).replace('_', '-');
+  if (t === 'altura') return 'Altura';
+  if (t === 'vao') return 'Vão';
+  if (t === 'ponto') return 'Ponto';
+  if (t === 'obstaculo') return 'Obstáculo';
+  if (t === 'foto') return 'Foto';
+  if (t === 'nota') return 'Nota';
+  return 'Item';
+}
+// comprimento × |cos(ângulo)|: quanto a parede se afasta do esquadro no canto
+function desvioNoCanto(graus, comprimento) {
+  return comprimento * Math.abs(Math.cos(graus * Math.PI / 180));
+}
+// ângulo (radianos) entre os lados a e b, sendo `oposto` o lado do outro lado do triângulo
+function anguloEntre(a, b, oposto) {
+  const x = (a * a + b * b - oposto * oposto) / (2 * a * b);
+  return Math.acos(Math.max(-1, Math.min(1, x)));
+}
+function trianguloPossivel(a, b, c) {
+  return a + b > c && a + c > b && b + c > a;
+}
+// com a diagonal 1-3: dois triângulos (A,B,d13) e (C,D,d13). Devolve os cantos (rad) e a d24 esperada
+function cantosPorD13(A, B, C, D, d13) {
+  if (!trianguloPossivel(A, B, d13) || !trianguloPossivel(C, D, d13)) return null;
+  const t1_1 = anguloEntre(A, d13, B), t1_2 = anguloEntre(A, B, d13), t1_3 = anguloEntre(B, d13, A);
+  const t2_1 = anguloEntre(D, d13, C), t2_3 = anguloEntre(C, d13, D), t2_4 = anguloEntre(C, D, d13);
+  const c1 = t1_1 + t2_1, c2 = t1_2, c3 = t1_3 + t2_3, c4 = t2_4;
+  const d24 = Math.sqrt(Math.max(0, A * A + D * D - 2 * A * D * Math.cos(c1)));
+  return { c: [c1, c2, c3, c4], d24 };
+}
+// com a diagonal 2-4: dois triângulos (A,D,d24) e (B,C,d24). Devolve os cantos (rad) e a d13 esperada
+function cantosPorD24(A, B, C, D, d24) {
+  if (!trianguloPossivel(A, D, d24) || !trianguloPossivel(B, C, d24)) return null;
+  const t1_1 = anguloEntre(A, D, d24), t1_2 = anguloEntre(A, d24, D), t1_4 = anguloEntre(D, d24, A);
+  const t2_2 = anguloEntre(B, d24, C), t2_3 = anguloEntre(B, C, d24), t2_4 = anguloEntre(C, d24, B);
+  const c1 = t1_1, c2 = t1_2 + t2_2, c3 = t2_3, c4 = t1_4 + t2_4;
+  const d13 = Math.sqrt(Math.max(0, A * A + B * B - 2 * A * B * Math.cos(c2)));
+  return { c: [c1, c2, c3, c4], d13 };
+}
+function contasDaMedicao(doc, tolerancia) {
+  const tol = Number.isInteger(tolerancia) && tolerancia >= 1 && tolerancia <= 30 ? tolerancia : 5;
+  const vivos = itensVivos(doc);
+  const chaves = Object.keys(vivos);
+  const avisos = [];
+  const aviso = (conta, exigeRessalva, texto) => avisos.push({ conta, exigeRessalva, texto });
+
+  const paredes = [];
+  const comp = {};
+  for (const L of 'ABCDEFGH') {
+    const it = vivos['i_parede_' + L.toLowerCase()];
+    if (!it) continue;
+    if (typeof it.comp === 'number') comp[L] = it.comp;
+    const medidas = [it.comp, it.compBaixo, it.compAlto].filter((v) => typeof v === 'number');
+    if (!medidas.length) continue;
+    paredes.push({
+      rot: L,
+      comp: typeof it.comp === 'number' ? it.comp : null,
+      vaoMinimo: Math.min(...medidas),
+      diferenca: Math.max(...medidas) - Math.min(...medidas),
+    });
+  }
+  const alturas = chaves.filter((k) => vivos[k].t === 'altura' && typeof vivos[k].comp === 'number')
+    .map((k) => vivos[k].comp);
+  const alturaMinima = alturas.length ? Math.min(...alturas) : null;
+
+  let esquadro = null;
+  const d13 = vivos.i_diagonal_1_3 && typeof vivos.i_diagonal_1_3.comp === 'number' ? vivos.i_diagonal_1_3.comp : null;
+  const d24 = vivos.i_diagonal_2_4 && typeof vivos.i_diagonal_2_4.comp === 'number' ? vivos.i_diagonal_2_4.comp : null;
+  if (doc.forma === 'quatro' && doc.paredes === 'ficha' && ['A', 'B', 'C', 'D'].every((L) => comp[L] !== undefined)) {
+    const { A, B, C, D } = comp;
+    if (d13 === null && d24 === null) {
+      aviso('esquadro', false, 'Esquadro não medido.');
+    } else {
+      const base = d13 !== null ? cantosPorD13(A, B, C, D, d13) : cantosPorD24(A, B, C, D, d24);
+      if (!base) {
+        aviso('diagonal', true, 'As diagonais não formam triângulos possíveis com as paredes. Confira as medidas.');
+      } else {
+        const medido = d13 !== null && d24 !== null;
+        const cantos = base.c.map((r) => r * 180 / Math.PI);
+        const letras = ['D', 'B', 'B', 'D'];
+        const desvios = [0, 1, 2, 3].map((i) => ({
+          canto: i + 1,
+          parede: letras[i],
+          comprimento: comp[letras[i]],
+          mm: desvioNoCanto(cantos[i], comp[letras[i]]),
+        }));
+        esquadro = {
+          diagonais: { d13: d13 !== null ? d13 : base.d13, d24: d24 !== null ? d24 : base.d24 },
+          diferenca: medido ? Math.abs(d13 - d24) : null,
+          calculada: medido ? null : (d13 !== null ? 'd24' : 'd13'),
+          cantos,
+          desvios,
+          prova: null,
+        };
+        if (medido) {
+          esquadro.prova = { esperada: base.d24, medida: d24, diferenca: arred1(Math.abs(base.d24 - d24)) };
+          if (esquadro.prova.diferenca > tol) {
+            aviso('diagonal', true, `Pelas paredes e pela diagonal 1-3, a diagonal 2-4 deveria medir ${Math.round(base.d24)} e foi anotada ${d24}. Confira as medidas.`);
+          }
+        } else {
+          aviso('esquadro', false, 'Só uma diagonal medida: sem prova das medidas.');
+        }
+        // um aviso só: o maior desvio de canto passou da tolerância, ou as duas diagonais se afastam mais que ela
+        const maior = desvios.reduce((m, x) => (x.mm > m.mm ? x : m));
+        const difAcima = medido && arred1(Math.abs(d13 - d24)) > tol;
+        if (arred1(maior.mm) > tol || difAcima) {
+          let texto = `Cômodo fora de esquadro: o maior desvio é de ${Math.round(maior.mm)} mm, no canto ${maior.canto} (parede ${maior.parede}).`;
+          if (medido) texto += ` As diagonais medem ${d13} e ${d24}: diferença de ${Math.abs(d13 - d24)} mm.`;
+          aviso('fora_esquadro', false, texto);
+        }
+      }
+    }
+  }
+
+  if (doc.paredes === 'ficha') {
+    for (const k of chaves) {
+      const it = vivos[k];
+      if (it.t !== 'vao' || typeof it.parede !== 'string') continue;
+      const L = it.parede;
+      const parede = vivos['i_parede_' + L.toLowerCase()];
+      if (!parede || typeof parede.comp !== 'number' || typeof it.dist !== 'number' || typeof it.largura !== 'number') continue;
+      const temResto = typeof it.resto === 'number';
+      const soma = temResto ? it.dist + it.largura + it.resto : it.dist + it.largura;
+      const nao = temResto ? Math.abs(soma - parede.comp) > tol : soma > parede.comp + tol;
+      if (nao) aviso('trechos:' + k, true, `A soma dos trechos da parede ${L} dá ${soma} e a parede mede ${parede.comp}. Confira.`);
+    }
+  }
+
+  const ac = doc.acabamento || {};
+  if (ac.paredes !== 'acabadas') aviso('paredes_acabadas', true, 'As paredes não estão acabadas: a medida serve para orçar, não para cortar.');
+  if (ac.piso !== 'acabado') aviso('piso_acabado', false, 'O piso não está acabado: confira a altura depois do acabamento.');
+
+  for (const k of chaves) {
+    const it = vivos[k];
+    const linhas = antesQueConflitam(it);
+    if (!linhas.length) continue;
+    const medida = MEDIDA_TIPOS.has(it.t)
+      && linhas.some((l) => MEDIDAS.has(l.campo) || l.campo === 'parede' || l.campo === 'tipo' || l.campo === 'apagado');
+    aviso('conflito:' + k, medida, `${rotuloItem(k, it)} tem valores diferentes de dois celulares. Escolha qual vale.`);
+  }
+
+  const fotos = chaves.filter((k) => vivos[k].t === 'foto').length;
+  if (chaves.length > LIMITES.itens || fotos > LIMITES.fotos) {
+    aviso('limite', false, 'A ficha passou do ponto em que a tela para (200 itens ou 40 fotos). Divida o cômodo.');
+  }
+  return { paredes, alturaMinima, esquadro, avisos };
+}
+/*@@MEDICAO-FIM@@*/
+
+// ---------------- gravação de um item ----------------
+// devolve { nome, item, regrava, medida, rotulo }; recusa (422) se o item vier errado. Não mexe em atualItem nem em raw.
+function processaItem(nome, raw, atualItem, ctx) {
+  if (!isObj(raw)) throw recusa('item', 'Um item veio em formato errado.');
+  if (atualItem && raw.t !== undefined && raw.t !== atualItem.t) throw recusa('item_tipo', 'O tipo de um item não muda depois de criado.');
+  const tipo = atualItem ? atualItem.t : raw.t;
+  if (!TIPOS.includes(tipo)) throw recusa('item_tipo', 'Tipo de item desconhecido.');
+  if (!nomeCombina(nome, tipo)) throw recusa('item_nome', 'O nome do item não combina com o tipo.');
+
+  const revAtual = atualItem ? revDe(atualItem) : 0;
+  const revVista = Number.isInteger(raw.revVista) && raw.revVista >= 0 && raw.revVista <= revAtual ? raw.revVista : 0;
+  const aparelho = typeof raw.aparelho === 'string' && RE_APARELHO.test(raw.aparelho) ? raw.aparelho : '';
+  const medidoEm = medidoEmValido(raw.medidoEm);
+  const resolvido = Array.isArray(raw.resolvido) ? raw.resolvido.filter((x) => typeof x === 'string') : [];
+  const { agora, por } = ctx;
+  const d = { ...raw };
+  // tipo ausente ou null ao criar: vão vira 'vao', ponto vira 'outro'
+  if ((tipo === 'vao' || tipo === 'ponto') && !atualItem && ausente(d.tipo)) d.tipo = tipo === 'vao' ? 'vao' : 'outro';
+
+  // diagonal: os números de de/ate vêm em qualquer ordem, mas têm de ser os do nome
+  const pares = tipo === 'diagonal' ? RE_DIAG.exec(nome).slice(1).map(Number) : null;
+  if (pares) {
+    const valores = ['de', 'ate'].filter((k) => !ausente(d[k])).map((k) => d[k]);
+    if (!atualItem && valores.length < 2) throw recusa('diagonal', 'A diagonal precisa dos dois números.');
+    if (valores.some((v) => !pares.includes(v)) || (valores.length === 2 && valores[0] === valores[1])) {
+      throw recusa('item_nome', 'Os números da diagonal não batem com o nome do item.');
+    }
+  }
+
+  // o que cada campo da gravação muda em relação ao que já estava
+  const conteudoAtual = atualItem ? conteudoDe(atualItem) : { t: tipo };
+  const mudancas = [];
+  for (const campo of [...CAMPOS_ITEM[tipo], 'apagado']) {
+    if (!Object.hasOwn(d, campo)) continue;
+    if (pares && (campo === 'de' || campo === 'ate')) continue;
+    if (campo === 'tipo' && d.tipo === null) continue; // null: mantém o atual
+    const v = valorDoCampo(tipo, campo, d[campo], nome);
+    if (campo === 'foto' && atualItem && v !== atualItem.foto) throw recusa('foto', 'A foto não muda de nome depois de criada.');
+    if (tipo === 'foto' && campo === 'apagado' && atualItem && atualItem.apagado === true && v === REMOVER) continue;
+    const novoTem = v !== REMOVER;
+    const tinha = Object.hasOwn(conteudoAtual, campo);
+    if (tinha === novoTem && (!novoTem || conteudoAtual[campo] === v)) continue;
+    mudancas.push({ campo, antigoTem: tinha, antigo: conteudoAtual[campo], novoTem, novo: v });
+  }
+
+  // medida nova em item apagado (que não é foto) volta: o apagado sai do item
+  if (atualItem && tipo !== 'foto' && atualItem.apagado === true && !Object.hasOwn(d, 'apagado') && temConteudo(d, tipo)) {
+    mudancas.push({ campo: 'apagado', antigoTem: true, antigo: true, novoTem: false });
+  }
+  // apagar atrasado: se o item tem medida que a pessoa não viu, ele continua vivo e o apagar vai para antes.
+  // Uma linha só: se já há apagado mais novo que a revisão vista, não se põe outro.
+  let linhaApagado = false;
+  const iAp = mudancas.findIndex((m) => m.campo === 'apagado' && m.novoTem);
+  if (atualItem && iAp >= 0 && atualItem.apagado !== true && itemNaoVisto(atualItem, revVista, aparelho)) {
+    mudancas.splice(iAp, 1);
+    const jaTem = antesDoItem(atualItem).some((l) => l.campo === 'apagado' && revDe(l) > revVista);
+    linhaApagado = !jaTem;
+  }
+
+  // o item como ficará
+  const conteudo = { ...conteudoAtual };
+  for (const m of mudancas) {
+    if (m.novoTem) conteudo[m.campo] = m.novo;
+    else delete conteudo[m.campo];
+  }
+  if (tipo === 'parede') conteudo.rot = RE_PAREDE.exec(nome)[1].toUpperCase();
+  if (pares) {
+    conteudo.de = pares[0];
+    conteudo.ate = pares[1];
+  }
+  if (tipo === 'foto') {
+    if (typeof conteudo.foto !== 'string') throw recusa('foto', 'A foto é obrigatória.');
+    if (!atualItem && conteudo.apagado !== true && !(typeof ctx.fotoExiste === 'function' && ctx.fotoExiste(conteudo.foto))) {
+      throw recusa('foto', 'A foto ainda não chegou ao servidor.');
+    }
+  }
+
+  // origem de cada campo e linhas de antes (conflito por campo)
+  const newRev = revAtual + 1;
+  const origem = {};
+  if (atualItem && isObj(atualItem.origem)) {
+    for (const campo of [...CAMPOS_ITEM[tipo], 'apagado']) {
+      if (Object.hasOwn(atualItem.origem, campo) && isObj(atualItem.origem[campo])) origem[campo] = clona(atualItem.origem[campo]);
+    }
+  }
+  // dado importado sem origem em algum campo: o campo que já estava recebe a origem que o item antigo dá (rev, em, por,
+  // medidoEm). Sem isso, a próxima gravação leria a rev nova do item como se fosse a do campo e acusaria conflito à toa.
+  if (atualItem) {
+    for (const campo of Object.keys(conteudoAtual)) {
+      if (SEM_ORIGEM.includes(campo) || Object.hasOwn(origem, campo)) continue;
+      origem[campo] = definidos(origemDoCampo(atualItem, campo));
+    }
+  }
+  const novasLinhas = [];
+  for (const m of mudancas) {
+    if (SEM_ORIGEM.includes(m.campo)) continue;
+    if (m.antigoTem && atrasadoNoCampo(atualItem, m.campo, revVista, aparelho)) {
+      novasLinhas.push(linhaDe(m.campo, m.antigo, newRev, origemDoCampo(atualItem, m.campo)));
+    }
+    if (m.novoTem) origem[m.campo] = escrita(newRev, aparelho, agora, por, medidoEm);
+    else delete origem[m.campo];
+  }
+  if (linhaApagado) novasLinhas.push(linhaDe('apagado', true, newRev, { em: agora, por, medidoEm }));
+
+  // resolvido: lista de campos; tira de antes as linhas desses campos que a tela já viu
+  const antesAtuais = atualItem ? antesDoItem(atualItem).map(clona) : [];
+  const antes = antesAtuais.filter((l) => !(resolvido.includes(l.campo) && revDe(l) <= revVista));
+  const limpou = antes.length !== antesAtuais.length;
+  const antesNovo = limitaPorCampo([...antes, ...novasLinhas]);
+
+  const regrava = !atualItem || mudancas.length > 0 || novasLinhas.length > 0 || limpou;
+  if (!regrava) return { nome, item: atualItem, regrava: false, medida: false, rotulo: rotuloItem(nome, atualItem) };
+
+  const medida = MEDIDA_TIPOS.has(tipo) && (!atualItem || linhaApagado || mudancas.some((m) => !TEXTO_NAO_MEDIDA.includes(m.campo)));
+  const item = { ...conteudo, rev: newRev, em: agora, por };
+  const medidoFinal = mudancas.length > 0 || !atualItem ? medidoEm : atualItem.medidoEm;
+  if (medidoFinal) item.medidoEm = medidoFinal;
+  if (Object.keys(origem).length) item.origem = origem;
+  if (antesNovo.length) item.antes = antesNovo;
+  return { nome, item, regrava: true, medida, rotulo: rotuloItem(nome, conteudo) };
+}
+
+// ---------------- gravar ----------------
+// Quem exclui o cômodo diz, em `vistos`, a revisão que viu de cada item (e em `aparelho`, o seu). Ausente, inválido ou
+// maior que a revisão do item vale 0. Se algum item vivo não foi visto, o cômodo chega excluído com chegouDepois.
+function algumItemNaoVisto(atual, dados) {
+  const vistos = isObj(dados.vistos) ? dados.vistos : {};
+  const aparelho = typeof dados.aparelho === 'string' && RE_APARELHO.test(dados.aparelho) ? dados.aparelho : '';
+  return Object.keys(itensVivos(atual)).some((k) => {
+    const it = atual[k];
+    const v = Object.hasOwn(vistos, k) ? vistos[k] : undefined;
+    const revVista = Number.isInteger(v) && v >= 0 && v <= revDe(it) ? v : 0;
+    return itemNaoVisto(it, revVista, aparelho);
+  });
+}
+// Não altera `atual` nem `dados`. Devolve { op, data, doc, mudou }. Erro: ErroMedicao.
+function gravar(atual, op, dados, ctx) {
+  const c = ctx || {};
+  if (op === 'delete') throw new ErroMedicao(403, 'medicao_apagar', 'A medição não se apaga: exclua o cômodo.');
+  if (op !== 'set' && op !== 'update') throw recusa('operacao', 'Operação desconhecida.');
+  if (op === 'update' && !atual) throw new ErroMedicao(404, 'nao_encontrado', 'Cômodo não encontrado.');
+  if (!isObj(dados)) throw recusa('dados', 'Os dados vieram em formato errado.');
+  const criando = !atual;
+  const agora = c.agora;
+  const por = c.por;
+  const doc = criando ? {} : copiaDoc(atual);
+  const medidas = [];
+
+  if (criando) {
+    if (!c.projetoExiste || typeof dados.projetoId !== 'string') throw recusa('projeto', 'O projeto não existe.');
+    if ((c.comodosNoProjeto || 0) >= RECUSA.comodos) throw new ErroMedicao(422, 'limite', 'O projeto já tem cômodos demais.');
+    Object.assign(doc, {
+      projetoId: dados.projetoId, criadoEm: agora, criadoPor: por, estado: 'nao_conferida', conferencia: null,
+      historico: [], nome: 'Cômodo', ordem: 0, paredes: 'ficha', forma: 'quatro',
+      acabamento: { paredes: 'falta', piso: 'falta' },
+    });
+  }
+
+  // campos do cômodo
+  if (!ausente(dados.nome)) doc.nome = nomeDoComodo(dados.nome);
+  if (Number.isInteger(dados.ordem) && dados.ordem >= 0 && dados.ordem <= 1000) doc.ordem = dados.ordem;
+  if (!ausente(dados.paredes)) {
+    if (!['ficha', 'croqui'].includes(dados.paredes)) throw recusa('paredes', 'Paredes: ficha ou croqui.');
+    doc.paredes = dados.paredes;
+  }
+  if (!ausente(dados.forma)) {
+    if (!['quatro', 'outra'].includes(dados.forma)) throw recusa('forma', 'Forma: quatro ou outra.');
+    doc.forma = dados.forma;
+  }
+  if (!ausente(dados.acabamento)) {
+    const a = dados.acabamento;
+    if (!isObj(a)) throw recusa('acabamento', 'O acabamento veio em formato errado.');
+    if (!ausente(a.paredes) && !['acabadas', 'falta'].includes(a.paredes)) throw recusa('acabamento', 'Acabamento das paredes: acabadas ou falta.');
+    if (!ausente(a.piso) && !['acabado', 'falta'].includes(a.piso)) throw recusa('acabamento', 'Acabamento do piso: acabado ou falta.');
+    const base = doc.acabamento || {};
+    doc.acabamento = {
+      paredes: ausente(a.paredes) ? (base.paredes || 'falta') : a.paredes,
+      piso: ausente(a.piso) ? (base.piso || 'falta') : a.piso,
+    };
+  }
+  if (!criando) {
+    if (doc.forma !== atual.forma) medidas.push('Forma');
+    if (doc.paredes !== atual.paredes) medidas.push('Paredes');
+    if (!igual(doc.acabamento, atual.acabamento)) medidas.push('Acabamento');
+  }
+
+  // cômodo excluído
+  const ex = dados.excluido;
+  if (ex === true) {
+    if (doc.excluido !== true) {
+      const chegou = !!atual && algumItemNaoVisto(atual, dados);
+      Object.assign(doc, { excluido: true, excluidoEm: agora, excluidoPor: por, chegouDepois: chegou });
+    }
+  } else if (ex === false || ex === null) {
+    if (doc.excluido === true) {
+      Object.assign(doc, { excluido: false, excluidoEm: '', excluidoPor: '', chegouDepois: false });
+    }
+  } else if (ex !== undefined) {
+    throw recusa('excluido', 'Excluído: true, false ou ausente.');
+  }
+
+  // itens
+  let itemMudou = false;
+  for (const k of Object.keys(dados)) {
+    if (!ehItem(k)) continue;
+    const atualItem = atual && ehItemValido(atual[k]) ? atual[k] : undefined;
+    const r = processaItem(k, dados[k], atualItem, { agora, por, fotoExiste: c.fotoExiste });
+    if (!r.regrava) continue;
+    doc[k] = r.item;
+    itemMudou = true;
+    if (r.medida) medidas.push(r.rotulo);
+  }
+
+  // limites: só recusa quando entra item novo (o total cresce) e a ficha passa do dobro
+  const antesCont = atual ? contagem(atual) : { total: 0, ativos: 0, fotos: 0 };
+  const depoisCont = contagem(doc);
+  const entrouItem = depoisCont.total > antesCont.total;
+  if (entrouItem && depoisCont.ativos > antesCont.ativos && depoisCont.ativos > RECUSA.itens) {
+    throw recusa('limite', 'A ficha passa de 400 itens. Divida o cômodo.');
+  }
+  if (entrouItem && depoisCont.fotos > antesCont.fotos && depoisCont.fotos > RECUSA.fotos) {
+    throw recusa('limite', 'A ficha passa de 80 fotos. Divida o cômodo.');
+  }
+  if (entrouItem && depoisCont.total > RECUSA.total) {
+    throw recusa('limite', 'A ficha passa de 1000 itens contando os apagados.');
+  }
+
+  // medida mudou numa ficha conferida: volta para não conferida, com a linha no histórico
+  if (!criando && atual.estado === 'conferida' && medidas.length) {
+    doc.estado = 'nao_conferida';
+    doc.conferencia = null;
+    doc.historico = [...historicoDe(doc), { em: agora, por, o: 'voltou', motivo: motivoDe(medidas) }].slice(-20);
+  }
+  // cômodo que já estava excluído e recebe medida: chegou depois. (Na gravação que exclui, vale a regra de vistos.)
+  if (atual && atual.excluido === true && doc.excluido === true && itemMudou) doc.chegouDepois = true;
+
+  const data = {};
+  for (const k of Object.keys(doc)) {
+    if (k === 'v') continue;
+    if (criando || !Object.hasOwn(atual, k) || !igual(doc[k], atual[k])) data[k] = doc[k];
+  }
+  return { op: criando ? 'set' : 'update', data, doc, mudou: Object.keys(data).length > 0 };
+}
+
+// ---------------- conferência e desfazer ----------------
+function conferir(doc, pedido, ctx) {
+  if (!isObj(doc) || doc.excluido === true) throw new ErroMedicao(404, 'nao_encontrado', 'Cômodo não encontrado.');
+  const p = isObj(pedido) ? pedido : {};
+  const c = ctx || {};
+  if (p.versao !== doc.v) throw new ErroMedicao(409, 'versao', 'A ficha mudou. Confira de novo.');
+
+  const vivos = itensVivos(doc);
+  const compDe = (L) => {
+    const x = vivos['i_parede_' + L.toLowerCase()];
+    return x && typeof x.comp === 'number' ? x.comp : null;
+  };
+  const faltas = [];
+  const temAltura = Object.keys(vivos).some((k) => vivos[k].t === 'altura' && typeof vivos[k].comp === 'number');
+  if (!temAltura) faltas.push('pelo menos uma altura');
+  if (doc.paredes === 'ficha') {
+    if (doc.forma === 'quatro') {
+      const falta = 'ABCD'.split('').filter((L) => compDe(L) === null);
+      if (falta.length) faltas.push('as paredes ' + falta.join(', '));
+    } else if (!'ABCDEFGH'.split('').some((L) => compDe(L) !== null)) {
+      faltas.push('pelo menos uma parede');
+    }
+  }
+  if (faltas.length) throw new ErroMedicao(422, 'incompleta', 'Falta medir: ' + faltas.join('; ') + '.', { faltas });
+
+  const { avisos } = contasDaMedicao(doc, c.tolerancia);
+  const exigidos = avisos.filter((a) => a.exigeRessalva);
+  const recebidas = recebidasRessalvas(p.ressalvas);
+  // para cada conta que exige, guarda só a primeira ressalva válida (10 letras ou mais)
+  const contas = [...new Set(exigidos.map((a) => a.conta))];
+  const ressalvas = [];
+  const faltam = [];
+  for (const conta of contas) {
+    const r = recebidas.find((x) => x.conta === conta && Array.from(x.texto).length >= 10);
+    if (r) ressalvas.push({ conta: r.conta, texto: r.texto });
+    else faltam.push(conta);
+  }
+  if (faltam.length) {
+    throw new ErroMedicao(422, 'ressalva', 'Falta a ressalva escrita de: ' + faltam.join(', ') + '. Escreva pelo menos 10 letras.', { contas: faltam });
+  }
+  const esq = avisos.find((a) => a.conta === 'esquadro');
+  if (esq) ressalvas.push({ conta: 'esquadro', texto: esq.texto });
+
+  const conferencia = { em: c.agora, por: c.por, ressalvas };
+  const historico = [...historicoDe(doc), { em: c.agora, por: c.por, o: 'conferiu', motivo: '' }].slice(-20);
+  return {
+    op: 'update',
+    data: { estado: 'conferida', conferencia, historico },
+    doc: { ...doc, estado: 'conferida', conferencia, historico },
+  };
+}
+
+function desfazer(doc, pedido, ctx) {
+  if (!isObj(doc) || doc.excluido === true) throw new ErroMedicao(404, 'nao_encontrado', 'Cômodo não encontrado.');
+  if (doc.estado !== 'conferida') throw new ErroMedicao(409, 'nao_conferida', 'A ficha não está conferida.');
+  const bruto = isObj(pedido) ? pedido.motivo : undefined;
+  if (typeof bruto !== 'string' || !cortar(bruto.trim(), 200)) throw recusa('motivo', 'Diga o motivo para desfazer a conferência.');
+  const motivo = cortar(bruto.trim(), 200);
+  const c = ctx || {};
+  const historico = [...historicoDe(doc), { em: c.agora, por: c.por, o: 'desfez', motivo }].slice(-20);
+  return {
+    op: 'update',
+    data: { estado: 'nao_conferida', conferencia: null, historico },
+    doc: { ...doc, estado: 'nao_conferida', conferencia: null, historico },
+  };
+}
+
+// ---------------- leituras ----------------
+// uma entrada por item e campo que tem linhas em antes que ainda conflitam (inclusive item apagado)
+function conflitosDaMedicao(doc) {
+  const out = [];
+  for (const k of Object.keys(doc)) {
+    if (!ehItem(k) || !ehItemValido(doc[k])) continue;
+    const it = doc[k];
+    const linhas = antesQueConflitam(it);
+    const campos = [...new Set(linhas.map((l) => l.campo))];
+    for (const campo of campos) {
+      const ls = linhas.filter((l) => l.campo === campo);
+      const o = origemDoCampo(it, campo);
+      const ult = ls[ls.length - 1];
+      const medidoAtual = typeof o.medidoEm === 'string' ? o.medidoEm : null;
+      const medidoUlt = typeof ult.medidoEm === 'string' ? ult.medidoEm : null;
+      const maisAntigo = !!(medidoAtual && medidoUlt && Date.parse(medidoAtual) < Date.parse(medidoUlt));
+      out.push({
+        item: k,
+        campo,
+        atual: {
+          valor: Object.hasOwn(it, campo) && !ausente(it[campo]) ? it[campo] : null,
+          em: o.em ?? null,
+          por: o.por ?? null,
+          medidoEm: medidoAtual,
+        },
+        antes: clona(ls),
+        maisAntigo,
+      });
+    }
+  }
+  return out;
+}
+
+function seloDaMedicao(doc) {
+  if (!doc || doc.estado !== 'conferida') return 'nao_conferida';
+  const r = doc.conferencia && Array.isArray(doc.conferencia.ressalvas) ? doc.conferencia.ressalvas : [];
+  return r.length ? 'conferida_ressalva' : 'conferida';
+}
+
+function fotosDaMedicao(doc, incluirApagadas) {
+  return Object.keys(doc)
+    .filter((k) => ehItem(k) && ehItemValido(doc[k]) && doc[k].t === 'foto' && (incluirApagadas || !doc[k].apagado))
+    .map((k) => doc[k].foto);
+}
+
+module.exports = {
+  ErroMedicao, LIMITES, gravar, conferir, desfazer, contasDaMedicao, desvioNoCanto,
+  conflitosDaMedicao, seloDaMedicao, fotosDaMedicao,
+};
