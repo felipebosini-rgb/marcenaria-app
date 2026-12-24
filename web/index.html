@@ -122,7 +122,7 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 .banner.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
 .banner.ok{background:var(--fin-bg);color:var(--fin);border-color:transparent}
 .banner .sp{flex:1}
-#avisos-produzir{display:block}#avisos-produzir p{margin:6px 0 0}
+#avisos-produzir{display:block;overflow-wrap:anywhere}#avisos-produzir p{margin:6px 0 0}
 
 /* barra de controles */
 .bar{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
@@ -1280,7 +1280,7 @@ function avisosAntesDeProduzir(p){
     else if(custoDifere(p.custo,prev))txt='O custo mudou depois do último previsto fechado. A lista de compras ainda usa o previsto antigo.';
     if(txt)out.push({id:'custo',txt:txt,acao:'aviso-custo',rotulo:'Abrir o Custo'});
   }
-  return out.concat(aceiteAvisos(p));
+  return out.concat(aceiteAvisos(p),medAvisos(p));
 }
 function avisosProduzirHTML(p){
   var a=avisosAntesDeProduzir(p);if(!a.length)return '';
@@ -1288,6 +1288,46 @@ function avisosProduzirHTML(p){
   return '<div id="avisos-produzir" class="banner'+(alerta?' warn':' ok')+'" role="status"><p><b>Antes de iniciar a produção</b></p>'+
     a.map(function(x){return '<p data-aviso="'+esc(x.id)+'">'+(x.ok?'✓ ':'')+esc(x.txt)+(x.acao?' <button type="button" class="btn sm" data-action="'+esc(x.acao)+'" data-id="'+esc(p.id)+'">'+esc(x.rotulo)+'</button>':'')+'</p>'}).join('')+
     (alerta?'<p class="small">Você pode continuar mesmo assim.</p>':'')+'</div>';
+}
+// Medição na caixa "Antes de iniciar a produção" (M6): só avisa, nunca bloqueia. Conta pela situação de cada cômodo
+// (medSelo, que já conta medida ainda na fila). Lista de medições não lida: não diz nada (não é "não há").
+// peças da ressalva escrita (M6, rodada C): "<cômodo>: <texto>"; texto aparado, até 120 caracteres com … no fim se cortou, ponto final se faltar. No máximo 3; sobrando, "E mais N."
+function medPecasRessalva(lista){
+  var pecas=[];
+  lista.forEach(function(c){
+    var nome=String(c.nome||'').trim()||'Cômodo';
+    ((c.conferencia&&c.conferencia.ressalvas)||[]).forEach(function(r){
+      var t=String(r&&r.texto!=null?r.texto:'').trim();
+      if(!t)return;
+      var L=Array.from(t);if(L.length>120)t=L.slice(0,119).join('').replace(/\s+$/,'')+'…';
+      else if(!/[.!?…]$/.test(t))t+='.';
+      pecas.push(nome+': '+t);
+    });
+  });
+  return pecas.slice(0,3).join(' ')+(pecas.length>3?' E mais '+(pecas.length-3)+'.':'');
+}
+function medAvisos(p){
+  if(!p||!p.id||window.KL_CAMPO||!S.lida.medicoes)return [];
+  var vivos=medComodosVivos(p.id);if(!vivos.length)return [];
+  var n=vivos.length,nao=vivos.filter(function(c){return medSelo(c).txt==='Não conferida'}).length,
+      comR=medOrdena(vivos.filter(function(c){return medSelo(c).txt==='Conferida com ressalva'})),com=comR.length,txt;
+  var pec=com?medPecasRessalva(comR):'',ress='com ressalva em '+(com===1?'1 cômodo':com+' cômodos')+'.'+(pec?' '+pec:'');
+  if(nao)txt=(n===1?'A medição do cômodo ainda não foi conferida.':nao+' de '+n+' cômodos '+(nao===1?'ainda não teve':'ainda não tiveram')+' a medição conferida.')+(com?' Com'+ress.slice(3):'');
+  else if(com)txt='Medição conferida, '+ress;
+  else return [{id:'medicao',txt:'Medição conferida.',ok:true}];
+  return [{id:'medicao',txt:txt,ok:false,acao:'aviso-medicao',rotulo:'Abrir a medição'}];
+}
+// o pedido de aprovação mostra o aviso da medição (M6): só a linha que não está ok, sem botão; não desliga Fechar o pedido
+function aceiteMedicaoHTML(p){
+  var l=medAvisos(p).filter(function(x){return !x.ok})[0];
+  return l?'<div class="banner warn">'+esc(l.txt)+'</div>':'';
+}
+// o pedido aberto mostra o aviso da medição ao vivo (M6, rodada C): troca o miolo da div só se mudou (el._av guarda o último)
+function aceiteMedicaoRele(){
+  var el=$('#aceite-medicao');if(!AJ||!el)return;
+  var h=aceiteMedicaoHTML(projById(AJ.pid));
+  if(el._av===h)return;
+  el._av=h;el.innerHTML=h;
 }
 // o projeto como o formulário tem agora: o valor é o que está digitado, lido como subProjeto lê (campo vazio ou inválido vira null).
 // Formulário sem campo de valor (janela Orçamento aprovado): vale o valor gravado.
@@ -1647,6 +1687,7 @@ async function act(a,el,e){
     case 'custo':if(temPerm('proj.custo'))modalCusto(id);break;
     case 'aviso-custo':if(klAlteracaoPendente()&&!window.confirm('As alterações desta janela ainda não foram salvas e serão perdidas. Abrir o Custo?'))break;if(temPerm('proj.custo'))modalCusto(id);break;
     case 'aviso-aceite':if(klAlteracaoPendente()&&!window.confirm('As alterações desta janela ainda não foram salvas e serão perdidas. Abrir os arquivos do projeto?'))break;modalArquivos(id);break;
+    case 'aviso-medicao':if(klAlteracaoPendente()&&!window.confirm('As alterações desta janela ainda não foram salvas e serão perdidas. Abrir a medição?'))break;closeModal();medAbre(id);break;
     case 'lista-compras':listaAbre(id,el.dataset.de==='custo');break;
     case 'lista-copiar':listaCopia();break;
     case 'lista-atualizar':listaAtualiza();break;
@@ -3414,6 +3455,12 @@ function compProjOpts(clienteId,sel){
   return opt('','Sem projeto',!sel)+L.map(function(p){return opt(p.id,p.nome+(clienteId?'':' · '+nomeCliente(p.clienteId)),p.id===sel)}).join('');
 }
 function compEndCliente(id){var c=id?S.clientes.find(function(x){return x.id===id}):null;return c?enderecoCompleto(c):''}
+// botão "Abrir a medição" no compromisso ligado a um projeto (M6): fica fora do fieldset, para quem só lê também
+function compBotaoMedicao(c){
+  if(!c||c.cancelado||!c.projetoId||window.KL_CAMPO||!projById(c.projetoId))return '';
+  if(!S.canWrite&&!medComodosVivos(c.projetoId).length)return '';
+  return '<p><button type="button" class="btn" data-action="aviso-medicao" data-id="'+esc(c.projetoId)+'">Abrir a medição</button></p>';
+}
 function modalCompromisso(id,dataIni){
   var c=id?compById(id):null;
   if(id&&!c){toast('Este compromisso foi excluído.');return}
@@ -3436,6 +3483,7 @@ function modalCompromisso(id,dataIni){
     fld('f-ke','Endereço','<input id="f-ke" name="endereco" type="text" maxlength="300" value="'+esc(v.endereco||'')+'" data-auto="'+esc(c?'':compEndCliente(v.clienteId))+'">','Ao escolher o cliente, vem o endereço dele.')+
     fld('f-ko','Observação','<textarea id="f-ko" name="obs" rows="3" maxlength="2000">'+esc(v.obs||'')+'</textarea>')+
     '</fieldset>'+
+    compBotaoMedicao(c)+
     (ro?'<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="close-modal">Fechar</button></div>':
       actions(c?'<button type="button" class="btn danger" data-action="del" data-kind="compromisso" data-id="'+esc(c.id)+'">Excluir compromisso</button>':'',c?'Salvar':'Criar compromisso'))+'</form>');
 }
@@ -5634,6 +5682,7 @@ function aceiteMontarHTML(J){
     h+='<label class="pl aceite-pl"><input type="checkbox" id="aceite-sem-desenho"'+(J.semDesenho?' checked':'')+'><span class="pl-t">Fechar sem desenho. O sistema não vai avisar se o desenho mudar.</span></label>';
   }
   h+='<div id="aceite-alertas">'+aceiteAlertas(J,p,vers)+'</div>';
+  h+='<div id="aceite-medicao">'+aceiteMedicaoHTML(p)+'</div>';
   h+='<h3>Valor</h3><label class="pl aceite-pl"><input type="checkbox" id="aceite-valor"'+(vOk&&J.valor?' checked':'')+(vOk?'':' disabled')+'><span class="pl-t">Mostrar o valor ao cliente'+(vOk?' ('+esc(money(p.valor))+')':'')+'</span></label>'+(vOk?'':'<p class="small muted">O projeto não tem valor maior que zero.</p>');
   h+='<h3>Para</h3><p>'+aceitePara(p)+'</p>';
   h+=fld('aceite-obs','Observação para o cliente (opcional)','<textarea id="aceite-obs" maxlength="300" rows="3">'+esc(J.obs)+'</textarea>');
@@ -5713,6 +5762,7 @@ function aceiteConfirmaHTML(J){
   h+='<h3>Para</h3><p class="small">'+aceitePara(p)+'</p>'+aceitePessoasTxt(J);
   if(J.obs)h+='<p class="small">'+esc('Observação: '+J.obs)+'</p>';
   if(u&&u.estado==='aberto'&&!aceiteEnvioPendente(J))h+='<p class="small">'+esc('O pedido nº '+u.n+', que está aberto, será cancelado.')+'</p>';
+  h+='<div id="aceite-medicao">'+aceiteMedicaoHTML(p)+'</div>';
   h+='<div id="aceite-erro">'+aceiteErroHTML(J)+'</div>';
   h+='<div class="actions"><span class="sp"></span><button type="button" class="btn" data-action="aceite-voltar"'+(J.enviando?' disabled':'')+'>Voltar</button><button type="button" class="btn primary" id="aceite-confirmar" data-action="aceite-confirmar"'+(J.enviando||!aceiteOnline()?' disabled':'')+'>'+(J.enviando?'Enviando…':'Confirmar')+'</button></div>';
   return h+'</div>';
@@ -8877,7 +8927,7 @@ function sub(nome){
     S[nome]=snap.docs.map(function(d){var o=Object.assign({},d.data());o.id=d.id;return o});
     // cópia guardada no aparelho (metadata.incompleto) não é a lista do servidor: enquanto não chega, a tela não fala dela.
     // Enquanto este aparelho nunca recebeu a lista completa do servidor (primeira abertura, ou cópia antiga sem a coleção), a caixa e o selo não falam da aprovação. Sem conexão, com cópia completa, valem os dados da última vez que o aparelho conversou com o servidor.
-    S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos')avisosRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);if(nome==='medicoes'&&S.lida.medicoes)medAvisaPerdido();if(nome==='medicoes'||nome==='projetos'||nome==='clientes')medRele();if(!(nome==='medicoes'&&S.med))render();
+    S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos'||nome==='medicoes')avisosRedesenha();if(nome==='medicoes')aceiteMedicaoRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);if(nome==='medicoes'&&S.lida.medicoes)medAvisaPerdido();if(nome==='medicoes'||nome==='projetos'||nome==='clientes')medRele();if(!(nome==='medicoes'&&S.med))render();
   },function(err){S.err=err&&err.code||'erro';S.lida[nome]=false;S.ready[nome]=true;render()});
 }
 function avisosToast(){

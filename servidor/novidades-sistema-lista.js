@@ -77,4 +77,6 @@ module.exports = [
     texto: 'A medição agora guarda portas, janelas, tomadas, pontos de água, vigas e as diagonais do cômodo. Ela faz as contas na hora e avisa se uma medida não fecha com as outras, ainda na casa do cliente.' },
   { id: 30, data: '2026-12-24', para: 'escritorio', titulo: 'Medição conferida e ficha para o projetista',
     texto: 'Na medição, marque o cômodo como conferido, com o seu nome. Se dois celulares anotaram valores diferentes, escolha qual vale. O projetista abre a ficha completa e imprime com as fotos. Dá para excluir, restaurar e apagar cômodo. Apagar de vez é só do administrador.' },
+  { id: 31, data: '2026-12-24', para: 'escritorio', titulo: 'Aviso de medição não conferida',
+    texto: 'Ao iniciar a produção ou pedir a aprovação do cliente, a tela avisa se algum cômodo ainda não teve a medição conferida ou tem ressalva. Nada é bloqueado. Na agenda, o compromisso ligado a um projeto ganhou o botão Abrir a medição.' },
 ];
