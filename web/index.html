@@ -120,6 +120,7 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 /* banners */
 .banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;margin-bottom:12px;border:1px solid var(--line);background:var(--surface);border-radius:4px;font-size:14px}
 .banner.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.banner.ok{background:var(--fin-bg);color:var(--fin);border-color:transparent}
 .banner .sp{flex:1}
 #avisos-produzir{display:block}#avisos-produzir p{margin:6px 0 0}
 
@@ -703,7 +704,7 @@ function segDoProjeto(p){if(p&&SEGMENTOS[p.segmento])return p.segmento;var l=seg
 // "a marcenaria", "a estofaria" ou "a empresa" (com os dois), para os textos da tela
 function oNegocio(){return doisSegs()?'a empresa':temSeg('estofaria')?'a estofaria':'a marcenaria'}
 
-var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],custosPrevistos:[],ready:{clientes:false,projetos:false,ocorrencias:false},
+var S={clientes:[],projetos:[],ocorrencias:[],compromissos:[],custosPrevistos:[],ready:{clientes:false,projetos:false,ocorrencias:false},lida:{},
   tab:'inicio',filtro:'todos',busca:'',buscaP:'',clienteId:null,verTodosFin:false,canWrite:true,assets:null,
   dbOk:true,err:null,fotoTarget:null,busy:false,booting:true,cfg:null,cfgDoc:false,semana:0,mes:0,diaSel:'',agView:'mes',downloads:null,wa:null,pgValor:0};
 var db=null, D=null;
@@ -851,6 +852,8 @@ function pcard(p){
     '<div><button class="link" data-action="abrir-cliente" data-id="'+esc(p.clienteId)+'">'+esc(nomeCliente(p.clienteId))+'</button></div>'+
     '<div class="muted small">'+esc(p.material||'Material não informado')+'</div>'+
     '<div class="kv"><span>Valor</span><b>'+money(p.valor)+'</b></div>'+payHTML(p);
+  var sel=aceiteSeloDoCartao(p);
+  if(sel&&['orcamento','producao','instalacao'].indexOf(p.status)>=0)h+='<div><span class="badge'+(sel.cor?' '+sel.cor:'')+'" data-aceite-selo>'+esc(sel.txt)+'</span></div>';
   if(p.status==='orcamento')h+='<div class="kv"><span>Orçamento de</span><b>'+fmtDate(p.criadoEm)+'</b></div>';
   if(p.fechouEm)h+='<div class="kv"><span>Comprou em</span><b>'+fmtDate(p.fechouEm)+'</b></div>';
   if(p.status==='producao'||p.status==='instalacao')h+='<div class="kv"><span>Entrega prevista</span><b>'+fmtDate(p.previsao)+'</b></div>'+(atrasado?'<div>'+badge('bad','Atrasado')+'</div>':'')+schedHTML(p);
@@ -1169,8 +1172,8 @@ function projSegTroca(sg){
   var tx=SEG_TXT[sg]||SEG_TXT.marcenaria,lb=document.querySelector('label[for="f-mat"]'),m=$('#f-mat'),dl=$('#l-mat'),n=$('#f-pnome');
   if(lb)lb.textContent=tx.material;if(m)m.placeholder=tx.matEx;if(dl)dl.innerHTML=matOpcoes(sg);if(n)n.placeholder=tx.projEx;
 }
-// Avisos antes de iniciar a produção (tirar o projeto de orçamento). Nunca bloqueia. Outra frente acrescenta as suas
-// linhas dentro de avisosAntesDeProduzir, no mesmo formato {id, txt, acao, rotulo}; a acao vai para act().
+// Avisos antes de iniciar a produção (tirar o projeto de orçamento). Nunca bloqueia. Cada linha é {id, txt, ok, acao, rotulo}:
+// a acao (opcional) vai para act(); ok:true é o que está certo e sai com ✓. Custo e aprovação do cliente somam as suas linhas.
 function avisosAntesDeProduzir(p){
   var out=[];
   if(p&&p.id&&!window.KL_CAMPO&&S.canWrite&&temPerm('proj.custo')){
@@ -1179,19 +1182,43 @@ function avisosAntesDeProduzir(p){
     else if(custoDifere(p.custo,prev))txt='O custo mudou depois do último previsto fechado. A lista de compras ainda usa o previsto antigo.';
     if(txt)out.push({id:'custo',txt:txt,acao:'aviso-custo',rotulo:'Abrir o Custo'});
   }
-  return out;
+  return out.concat(aceiteAvisos(p));
 }
 function avisosProduzirHTML(p){
   var a=avisosAntesDeProduzir(p);if(!a.length)return '';
-  return '<div id="avisos-produzir" class="banner warn" role="status"><p><b>Antes de iniciar a produção</b></p>'+
-    a.map(function(x){return '<p>'+esc(x.txt)+' <button type="button" class="btn sm" data-action="'+esc(x.acao)+'" data-id="'+esc(p.id)+'">'+esc(x.rotulo)+'</button></p>'}).join('')+
-    '<p class="small">Você pode continuar mesmo assim.</p></div>';
+  var alerta=a.some(function(x){return !x.ok});
+  return '<div id="avisos-produzir" class="banner'+(alerta?' warn':' ok')+'" role="status"><p><b>Antes de iniciar a produção</b></p>'+
+    a.map(function(x){return '<p data-aviso="'+esc(x.id)+'">'+(x.ok?'✓ ':'')+esc(x.txt)+(x.acao?' <button type="button" class="btn sm" data-action="'+esc(x.acao)+'" data-id="'+esc(p.id)+'">'+esc(x.rotulo)+'</button>':'')+'</p>'}).join('')+
+    (alerta?'<p class="small">Você pode continuar mesmo assim.</p>':'')+'</div>';
+}
+// o projeto como o formulário tem agora: o valor é o que está digitado, lido como subProjeto lê (campo vazio ou inválido vira null).
+// Formulário sem campo de valor (janela Orçamento aprovado): vale o valor gravado.
+function avisosDoFormulario(f){
+  var pg=f&&f.dataset?projById(f.dataset.id):null;if(!pg)return null;
+  var fd=formObj(f);
+  return fd.has('valor')?Object.assign({},pg,{valor:num(fd.get('valor'))}):pg;
+}
+// caixa "Antes de iniciar a produção" do formulário do projeto (#w-avisos). Uma função só: o change de f-st e avisosRedesenha chamam esta.
+// Aparece com o projeto gravado em orçamento e a etapa escolhida fora de orçamento. Só troca o HTML se mudou (el._av guarda o último montado, porque o navegador reescreve entidades).
+function avisosCaixaRedesenha(wa,f,st){
+  var pg=f&&f.dataset?projById(f.dataset.id):null;
+  var h=pg&&pg.status==='orcamento'&&st!=='orcamento'?avisosProduzirHTML(avisosDoFormulario(f)):'';
+  if(wa._av===h)return;
+  wa._av=h;wa.innerHTML=h;wa.hidden=!h;
+}
+// dado novo de aprovação (ou de projetos e custos) com a caixa na tela: redesenha só a caixa, o formulário não é tocado.
+// Na caixa, ela volta mesmo que tenha ficado escondida e vazia. Não troca se o HTML é igual ao que já está na tela (não perde foco nem o que a pessoa digitou).
+// Vale para o formulário do projeto e para a janela Orçamento aprovado (ambos têm o #w-avisos).
+function avisosRedesenha(){
+  var wa=$('#w-avisos');if(!wa)return;
+  var f=wa.closest('form'),sel=f?f.querySelector('#f-st'):null;avisosCaixaRedesenha(wa,f,sel?sel.value:'');
 }
 function modalAprovar(id){
   var p=projById(id);if(!p)return;
   openModal('<form data-form="aprovar" data-id="'+esc(id)+'"><h2>Orçamento aprovado</h2><p class="lead">'+esc(p.nome)+' · '+esc(nomeCliente(p.clienteId))+'. O projeto passa para produção e a data da compra fica registrada.</p>'+
     '<div class="two">'+fld('f-fech','Data da compra','<input id="f-fech" name="fechouEm" type="date" required value="'+todayISO()+'">')+
-    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(p.previsao||'')+'">')+'</div>'+avisosProduzirHTML(p)+actions('','Iniciar produção')+'</form>');
+    fld('f-prev','Entrega prevista','<input id="f-prev" name="previsao" type="date" value="'+esc(p.previsao||'')+'">')+'</div>'+'<div id="w-avisos" hidden></div>'+actions('','Iniciar produção')+'</form>');
+  avisosRedesenha();
 }
 function modalConcluir(id){
   var p=projById(id);if(!p)return;
@@ -1488,6 +1515,7 @@ async function act(a,el,e){
     case 'ligar-item':modalLigar(el.dataset.ch,Number(el.dataset.n));break;
     case 'custo':if(temPerm('proj.custo'))modalCusto(id);break;
     case 'aviso-custo':if(klAlteracaoPendente()&&!window.confirm('As alterações desta janela ainda não foram salvas e serão perdidas. Abrir o Custo?'))break;if(temPerm('proj.custo'))modalCusto(id);break;
+    case 'aviso-aceite':if(klAlteracaoPendente()&&!window.confirm('As alterações desta janela ainda não foram salvas e serão perdidas. Abrir os arquivos do projeto?'))break;modalArquivos(id);break;
     case 'lista-compras':listaAbre(id,el.dataset.de==='custo');break;
     case 'lista-copiar':listaCopia();break;
     case 'lista-atualizar':listaAtualiza();break;
@@ -1649,10 +1677,11 @@ document.addEventListener('change',function(e){
     var fe=$('#f-fech'),en=$('#f-ent');
     if(t.value!=='orcamento'&&fe&&!fe.value)fe.value=todayISO();
     if(t.value==='finalizado'&&en&&!en.value)en.value=todayISO();
-    // aviso ao sair de orçamento: só para projeto já gravado em orçamento (o que está salvo, não o que está na janela)
-    var wa=$('#w-avisos'),pg=projById(t.form?t.form.dataset.id:''),hb=pg&&pg.status==='orcamento'&&t.value!=='orcamento'?avisosProduzirHTML(pg):'';
-    if(wa){wa.innerHTML=hb;wa.hidden=!hb}
+    // aviso ao sair de orçamento: a mesma função do redesenho (avisosCaixaRedesenha), com a etapa que acabou de ser escolhida
+    var wa=$('#w-avisos');if(wa)avisosCaixaRedesenha(wa,t.form,t.value);
   }
+  // valor digitado no formulário do projeto: a caixa (se está na tela) mostra o que será gravado
+  if(t.id==='f-val'){avisosRedesenha();return}
   if(t.id==='f-fotos'){
     var pv=$('#prev');pv.innerHTML='';
     Array.prototype.slice.call(t.files).forEach(function(f){var im=document.createElement('img');im.alt='Pré-visualização';im.src=URL.createObjectURL(f);pv.appendChild(im)});
@@ -1661,6 +1690,8 @@ document.addEventListener('change',function(e){
 document.addEventListener('input',function(e){
   if(e.target.id==='f-wamsg'){waLink();return}
   if(e.target.id==='lg-fator'){ligarPrev();return}
+  // valor digitado: a caixa acompanha a digitação, para o Salvar não sair do lugar no meio do clique
+  if(e.target.id==='f-val'){avisosRedesenha();return}
   if(e.target.closest&&e.target.closest('.pg-row')){pgSum();return}
   if(e.target.id!=='q')return;
   if(S.tab==='clientes')S.busca=e.target.value;else if(S.tab==='materiais')S.buscaM=e.target.value;else if(S.tab==='inicio')S.buscaI=e.target.value;else S.buscaP=e.target.value;
@@ -4992,7 +5023,7 @@ function axMiolo(p){
   var outras=vers.filter(function(v){return v!==atual&&par.indexOf(v)<0}).reverse();
   var base=atual?doc.atual:'';
   var enviar=S.canWrite?'<label class="btn primary">'+(atual?'Enviar versão nova':'Enviar projeto do Axiordos')+'<input type="file" id="ax-in" hidden accept=".axarq" data-p="'+esc(p.id)+'" data-base="'+esc(base)+'"></label>':'';
-  var h='<h3>Projeto do Axiordos</h3>';
+  var h='<h3>Projeto do Axiordos</h3>';h+=aceiteBannerDesenho(p,doc);
   if(!atual)return h+'<div class="sec-empty">Nenhum projeto do Axiordos guardado.</div>'+(enviar?'<div class="actions">'+enviar+'</div>':'');
   if(par.length)h+='<div class="banner warn">'+(par.length===1?'Duas versões ao mesmo tempo. Alguém enviou outra versão enquanto esta era editada.':'Há '+(par.length+1)+' versões ao mesmo tempo. Alguém enviou outras versões enquanto esta era editada.')+' Baixe, confira e escolha qual vale. As outras continuam guardadas.</div>';
   h+=axLinha(p,atual,doc,'Versão atual',axBotoes(p,atual,doc,par.length>0,par));
@@ -5090,6 +5121,110 @@ function axUsar(el){
   },function(){if(el.isConnected)el.disabled=false;toast('Sem conexão com o servidor. Tente de novo quando a internet voltar.',true)});
 }
 /* ----- aprovação do cliente (contrato 1b; servidor: servidor/aceite.js, rotas /api/aceite) ----- */
+/*@@ACEITE-INICIO@@ funções puras da aprovação: sem DOM. tools/teste-aceite-avisos.js roda este trecho fora do navegador (usa pad) */
+var ACEITE_BRL=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+// o pedido que vale: o de maior número que não está cancelado nem anulado (L já vem do maior para o menor)
+function aceiteVale(L){for(var i=0;i<L.length;i++){var e=L[i].estado;if(e==='aberto'||e==='aprovado'||e==='mudanca')return L[i]}return null}
+function aceiteRespondeuEm(d){return (d&&d.resposta||{}).respondeuEm}
+function aceiteDM(iso){if(!iso)return '-';var d=new Date(iso);return isNaN(d.getTime())?'-':pad(d.getDate())+'/'+pad(d.getMonth()+1)}
+function aceiteDMHM(iso){if(!iso)return '-';var d=new Date(iso);return isNaN(d.getTime())?'-':pad(d.getDate())+'/'+pad(d.getMonth()+1)+' às '+pad(d.getHours())+':'+pad(d.getMinutes())}
+function aceiteDiaISO(iso){if(!iso)return '';var d=new Date(iso);return isNaN(d.getTime())?'':d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function aceiteTempo(iso){return iso?new Date(iso).getTime():NaN}
+function aceiteNum(d){return d&&d.n!=null?String(d.n):'-'}
+function aceiteNumero(v){return typeof v==='number'&&isFinite(v)}
+function aceiteReais(v){return ACEITE_BRL.format(v).replace(/\u00a0/g,' ')}
+// situação da aprovação para os avisos da produção, o selo do cartão e o banner do Axiordos.
+// lista: pedidos do projeto; projeto: o projeto (valor); ax: documento do Axiordos ou null.
+// devolve {selo, linhas:[{id, txt, ok}], desenhoOutro}. ids: 'aceite', 'aceite-valor', 'aceite-paralelas'.
+function aceiteSituacao(lista,projeto,ax){
+  var p=projeto&&typeof projeto==='object'?projeto:{},doc=ax&&typeof ax==='object'?ax:null;
+  var L=(Array.isArray(lista)?lista:[]).filter(function(d){return d&&typeof d==='object'}).sort(function(a,b){return (Number(b.n)||0)-(Number(a.n)||0)});
+  var vers=doc&&Array.isArray(doc.versoes)?doc.versoes.filter(function(x){return x&&typeof x==='object'}):[];
+  var atualId=doc&&doc.atual?doc.atual:'',atual=atualId?(vers.find(function(x){return x.id===atualId})||null):null;
+  var v=aceiteVale(L),apr=L.filter(function(d){return d.estado==='aprovado'}),linhas=[],selo=null,desenhoOutro=false,valorOutro=false;
+  var ultAprov=apr.length?' O último aprovado é o nº '+aceiteNum(apr[0])+'.':'';
+  if(!v)linhas.push({id:'aceite',txt:'Não há aprovação do cliente registrada.',ok:false});
+  else if(v.estado==='aberto'){
+    linhas.push({id:'aceite',txt:'O pedido nº '+aceiteNum(v)+' ainda não foi respondido.'+ultAprov,ok:false});
+    selo={cor:'warn',txt:'Aguardando cliente'};
+  }
+  else if(v.estado==='mudanca'){
+    linhas.push({id:'aceite',txt:'O cliente pediu mudança no pedido nº '+aceiteNum(v)+'.'+(apr.length?ultAprov:' Não há pedido aprovado.'),ok:false});
+    selo={cor:'warn',txt:'Cliente pediu mudança'};
+  }
+  else {
+    var des=v.desenho&&typeof v.desenho==='object'?v.desenho:null,ap='Aprovado pelo cliente em '+aceiteDM(aceiteRespondeuEm(v))+', pedido nº '+aceiteNum(v);
+    var mesmo=!!des&&!!((des.versao&&atualId&&des.versao===atualId)||(atual&&((des.idGravacao&&des.idGravacao===atual.idGravacao)||(des.sha256&&des.sha256===atual.sha256))));
+    if(!des)linhas.push({id:'aceite',txt:ap+', sem desenho do Axiordos. O sistema não consegue conferir a versão.',ok:false});
+    else if(mesmo)linhas.push({id:'aceite',txt:ap+'. O desenho é o mesmo.',ok:true});
+    else if(!atual){
+      desenhoOutro=true;
+      linhas.push({id:'aceite',txt:'O desenho aprovado não é mais o atual do projeto. Confira qual vai para a produção.',ok:false});
+    }
+    else {
+      // datas = enviadoEm; no mesmo dia, as duas saem com a hora. Ordem: outro projeto do Axiordos (idProjeto das duas versões, não vazios) vale antes.
+      // Datas ausentes, inválidas ou empatadas não dão ordem: saem na frase genérica. Só com as duas válidas e diferentes: "mais antigo"; "salvo de novo" se a atual foi enviada depois da resposta do cliente; senão, "mais novo".
+      desenhoOutro=true;
+      var dAp=des.enviadoEm,dAt=atual.enviadoEm,mesmoDia=aceiteDiaISO(dAp)!==''&&aceiteDiaISO(dAp)===aceiteDiaISO(dAt);
+      var f=mesmoDia?aceiteDMHM:aceiteDM,A=f(dAp),B=f(dAt),verAp=des.versao?vers.find(function(x){return x.id===des.versao})||null:null;
+      var idAp=verAp&&verAp.idProjeto?String(verAp.idProjeto):'',idAt=atual.idProjeto?String(atual.idProjeto):'',txtDes;
+      var tAp=aceiteTempo(dAp),tAt=aceiteTempo(dAt);
+      if(idAp&&idAt&&idAp!==idAt)txtDes='O desenho atual é outro projeto do Axiordos (aprovado: o de '+A+'; atual: o de '+B+'). Confira qual vai para a produção.';
+      else if(!aceiteNumero(tAp)||!aceiteNumero(tAt)||tAt===tAp)txtDes='O desenho atual é diferente do aprovado. Confira qual vai para a produção.';
+      else if(tAt<tAp)txtDes='O desenho que vale hoje é mais antigo que o aprovado (aprovado: o de '+A+'; atual: o de '+B+'). Confira qual vai para a produção.';
+      else if(tAt>aceiteTempo(aceiteRespondeuEm(v)))txtDes='O desenho foi salvo de novo depois da aprovação (aprovado: o de '+A+'; atual: o de '+B+'). Confira se algo que o cliente viu mudou.';
+      else txtDes='O desenho atual é mais novo que o aprovado (aprovado: o de '+A+'; atual: o de '+B+'). Confira se algo que o cliente viu mudou.';
+      linhas.push({id:'aceite',txt:txtDes,ok:false});
+    }
+    if(aceiteNumero(v.valor)&&aceiteNumero(p.valor)&&Math.round(v.valor*100)!==Math.round(p.valor*100)){
+      valorOutro=true;
+      linhas.push({id:'aceite-valor',txt:'O cliente aprovou '+aceiteReais(v.valor)+' e o projeto está em '+aceiteReais(p.valor)+'.',ok:false});
+    }
+    selo=desenhoOutro||valorOutro?{cor:'warn',txt:'Aprovado pelo cliente: conferir'}:{cor:'ok',txt:'Aprovado pelo cliente'};
+  }
+  var par=vers.filter(function(x){return x.paralela===true&&(!atualId||x.id!==atualId)}),total=par.length+(atual?1:0);
+  if(par.length&&total>=2)linhas.push({id:'aceite-paralelas',txt:total===2?'Há duas versões do desenho esperando escolha.':'Há '+total+' versões do desenho esperando escolha.',ok:false});
+  return {selo:selo,linhas:linhas,desenhoOutro:desenhoOutro};
+}
+/*@@ACEITE-FIM@@*/
+// as duas listas (aprovações e Axiordos) foram lidas com sucesso: sem isso, a lista vazia não pode virar "Não há aprovação"
+// (na falha de leitura, sub() marca o ready e a lista fica sem array; com a cópia guardada e sem a resposta do servidor, S.lida fica falso)
+// Enquanto este aparelho nunca recebeu a lista completa do servidor (primeira abertura, ou cópia antiga sem a coleção), a caixa e o selo não falam da aprovação. Sem conexão, com cópia completa, valem os dados da última vez que o aparelho conversou com o servidor.
+function aceiteLeu(){return !!S.ready&&!!S.ready.aceitesCliente&&!!S.ready.axiordosProjetos&&!!S.lida&&!!S.lida.aceitesCliente&&!!S.lida.axiordosProjetos&&Array.isArray(S.aceitesCliente)&&Array.isArray(S.axiordosProjetos)}
+// caixa "Antes de iniciar a produção": linhas da aprovação (sem a lista carregada, não sai nada)
+function aceiteAvisos(p){
+  if(!p||!p.id||window.KL_CAMPO||!aceiteLeu())return [];
+  var sit=aceiteSituacao(aceiteDoProjeto(p.id),p,axDoc(p.id)),botao=false;
+  return sit.linhas.map(function(l){
+    var x={id:l.id,txt:l.txt,ok:l.ok};
+    if(!l.ok&&!botao){x.acao='aviso-aceite';x.rotulo='Abrir Arquivos';botao=true}
+    return x;
+  });
+}
+// banner do quadro do Axiordos: o pedido que vale está aprovado com outro desenho (a mesma frase da tabela)
+function aceiteBannerDesenho(p,doc){
+  if(!p||!p.id||window.KL_CAMPO||!aceiteLeu())return '';
+  var sit=aceiteSituacao(aceiteDoProjeto(p.id),p,doc);
+  var l=sit.desenhoOutro?sit.linhas.filter(function(x){return x.id==='aceite'})[0]:null;
+  return l?'<div class="banner warn" data-aceite-desenho>'+esc(l.txt)+'</div>':'';
+}
+// mapa por projeto, refeito só quando a lista de pedidos ou dos documentos do Axiordos muda (não varre a coleção a cada cartão)
+var ACEITE_MAPA={lista:undefined,ax:undefined,mapa:null};
+function aceiteMapa(){
+  var L=S.aceitesCliente,X=S.axiordosProjetos;
+  if(ACEITE_MAPA.mapa&&ACEITE_MAPA.lista===L&&ACEITE_MAPA.ax===X)return ACEITE_MAPA.mapa;
+  var mapa={pedidos:{},docs:{}};
+  (Array.isArray(L)?L:[]).forEach(function(d){if(d&&typeof d==='object'&&d.projetoId)(mapa.pedidos[d.projetoId]=mapa.pedidos[d.projetoId]||[]).push(d)});
+  (Array.isArray(X)?X:[]).forEach(function(d){if(d&&typeof d==='object'&&d.id&&!mapa.docs[d.id])mapa.docs[d.id]=d});
+  ACEITE_MAPA={lista:L,ax:X,mapa:mapa};
+  return mapa;
+}
+// selo do cartão do projeto (orçamento, produção, instalação); sem a lista carregada, não sai selo
+function aceiteSeloDoCartao(p){
+  if(!p||!p.id||window.KL_CAMPO||!aceiteLeu())return null;
+  var m=aceiteMapa();
+  return aceiteSituacao(m.pedidos[p.id]||[],p,m.docs[p.id]||null).selo;
+}
 var AJ=null; // janela "Pedir aprovação" aberta, ou null
 var ACEITE_ARQ_TIPOS=/^(pdf|jpg|jpeg|png|webp)$/;
 var ACEITE_VINCULO={cliente:'cliente',conjuge:'cônjuge',arquiteto:'arquiteto',outro:'outro'};
@@ -5104,14 +5239,8 @@ function aceiteOnline(){return !!(window.KlNet&&window.KlNet.online&&window.KlNe
 function aceiteLista(){return Array.isArray(S.aceitesCliente)?S.aceitesCliente:[]}
 // pedidos do projeto, do maior número para o menor
 function aceiteDoProjeto(pid){return aceiteLista().filter(function(d){return d&&d.projetoId===pid}).sort(function(a,b){return b.n-a.n})}
-// o pedido que vale: o de maior número que não está cancelado nem anulado
-function aceiteVale(L){for(var i=0;i<L.length;i++){var e=L[i].estado;if(e==='aberto'||e==='aprovado'||e==='mudanca')return L[i]}return null}
 // o último pedido não cancelado (o anulado conta): é o que o servidor confere ao fechar e o único que aceita a resposta certa
 function aceiteUltimo(L){for(var i=0;i<L.length;i++)if(L[i].estado!=='cancelado')return L[i];return null}
-function aceiteRespondeuEm(d){return (d&&d.resposta||{}).respondeuEm}
-function aceiteDM(iso){var d=new Date(iso);return isNaN(d.getTime())?'-':pad(d.getDate())+'/'+pad(d.getMonth()+1)}
-function aceiteDMHM(iso){var d=new Date(iso);return isNaN(d.getTime())?'-':pad(d.getDate())+'/'+pad(d.getMonth()+1)+' às '+pad(d.getHours())+':'+pad(d.getMinutes())}
-function aceiteDiaISO(iso){var d=new Date(iso);return isNaN(d.getTime())?'':d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
 function aceiteVersoes(pid){var ax=axDoc(pid);return ax&&Array.isArray(ax.versoes)?ax.versoes.filter(function(v){return v&&typeof v==='object'}):[]}
 function aceiteElegiveis(p){return (p.arquivos||[]).filter(function(a){return a&&ACEITE_ARQ_TIPOS.test(a.tipo)})}
 function aceiteValorOk(p){return typeof p.valor==='number'&&isFinite(p.valor)&&p.valor>0}
@@ -6203,8 +6332,10 @@ function novEntendi(el){
 function sub(nome){
   db.collection(nome).onSnapshot(function(snap){
     S[nome]=snap.docs.map(function(d){var o=Object.assign({},d.data());o.id=d.id;return o});
-    S.ready[nome]=true;if(nome==='axiordosProjetos')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
-  },function(err){S.err=err&&err.code||'erro';S.ready[nome]=true;render()});
+    // cópia guardada no aparelho (metadata.incompleto) não é a lista do servidor: enquanto não chega, a tela não fala dela.
+    // Enquanto este aparelho nunca recebeu a lista completa do servidor (primeira abertura, ou cópia antiga sem a coleção), a caixa e o selo não falam da aprovação. Sem conexão, com cópia completa, valem os dados da última vez que o aparelho conversou com o servidor.
+    S.lida[nome]=!(snap.metadata&&snap.metadata.incompleto);S.ready[nome]=true;if(nome==='axiordosProjetos'||nome==='aceitesCliente')axRedesenha();if(nome==='aceitesCliente'){aceiteRedesenha();avRele()}if(nome==='aceitesCliente'||nome==='axiordosProjetos'||nome==='projetos'||nome==='custosPrevistos')avisosRedesenha();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteJanelaRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteFormRele();if(nome==='aceitesCliente'||nome==='projetos'||nome==='axiordosProjetos')aceiteDadoNovo();if(nome==='custosPrevistos')custoAtualizaFaixa();if(nome==='projetos'||nome==='custosPrevistos')setTimeout(custoSincronizou,0);render();
+  },function(err){S.err=err&&err.code||'erro';S.lida[nome]=false;S.ready[nome]=true;render()});
 }
 function avisosServidor(){
   if(!window.KlNet||!window.KlNet.api)return;

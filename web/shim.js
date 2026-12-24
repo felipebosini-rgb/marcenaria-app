@@ -11,7 +11,7 @@
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente', 'medicoes'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0 };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, incompleto: true, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0 };
   var subs = [];
 
   // ---------- armazenamento no aparelho (IndexedDB) ----------
@@ -149,14 +149,14 @@
       if (cols && cols.indexOf(s.c) < 0) return;
       try {
         if (s.id) s.cb(mkDoc(s.c, s.id));
-        else s.cb({ docs: docsDe(s.c), metadata: { fromCache: !st.online, hasPendingWrites: st.queue.length > 0 } });
+        else s.cb({ docs: docsDe(s.c), metadata: { fromCache: !st.online, hasPendingWrites: st.queue.length > 0, incompleto: st.incompleto } });
       } catch (e) { console.error(e); }
     });
   }
   function sub(c, id, cb) {
     var o = { c: c, id: id, cb: cb };
     subs.push(o);
-    if (st.pronto) setTimeout(function () { if (subs.indexOf(o) >= 0) { try { o.id ? cb(mkDoc(c, id)) : cb({ docs: docsDe(c), metadata: {} }); } catch (e) { console.error(e); } } }, 0);
+    if (st.pronto) setTimeout(function () { if (subs.indexOf(o) >= 0) { try { o.id ? cb(mkDoc(c, id)) : cb({ docs: docsDe(c), metadata: { incompleto: st.incompleto } }); } catch (e) { console.error(e); } } }, 0);
     return function () { var i = subs.indexOf(o); if (i >= 0) subs.splice(i, 1); };
   }
   function temPendente(c, id) { return st.queue.some(function (q) { return q.coll === c && q.id === id; }); }
@@ -671,7 +671,7 @@
       st.auth = true; st.online = false; st.login = !APP && !window.KL_CAMPO && !!(r.json && r.json.erro === 'login');
       // na nuvem, sem sessão a tela não mostra a cópia guardada neste navegador (se não há nada esperando envio, apaga)
       if (st.login && !st.queue.length && COLS.some(function (c) { return Object.keys(st.cache[c]).length; })) {
-        COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false;
+        COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false; st.incompleto = true;
         if (!st.semDisco) idbDel('kv', 'estado'); notificar(); // sem leitura do disco nesta abertura, o que está guardado não se apaga
       }
       if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); }
@@ -702,7 +702,8 @@
     st.seq = j.seq;
     if (mudou) { salvar(); }
     st.online = true;
-    if (tocadas.length) notificar(tocadas);
+    var era = st.incompleto; st.incompleto = false;
+    if (era) notificar(); else if (tocadas.length) notificar(tocadas);
     try { await buscarRever(); } catch (e) { } // a falha de rede só adia (a chave continua em rever)
   }
   // ---------- versão do programa no servidor (§13.7) ----------
@@ -995,6 +996,8 @@
       // cache de antes da atualização (falta alguma coleção nova): pede a lista de novo, senão o servidor não manda o que falta
       var faltaColecao = COLS.some(function (c) { return !e.cache[c]; });
       st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = faltaColecao ? 0 : (e.seq || 0); st.recorte = e.recorte || ''; st.temCache = true;
+      // a cópia guardada só conta como completa se tem todas as coleções e já foi confirmada pelo servidor (seq > 0)
+      st.incompleto = faltaColecao || !(e.seq > 0);
       // estado antigo sem número de aparelho: grava só agora, com a cópia e a fila já carregadas (antes gravava um estado vazio)
       if (!apValido) salvar(true);
       for (var i = 0; i < st.queue.length; i++) {
