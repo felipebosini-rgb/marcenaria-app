@@ -29,11 +29,17 @@ function trocaPermissao(html, somenteLeitura) {
   if (html.indexOf(antes) < 0) throw new Error('trecho de permissão não achado na demonstração');
   return html.replace(antes, 'user: { can: function () { return Promise.resolve(false); } }');
 }
+// ganchos só da cópia de teste (não da tela): o estado (S) e o redesenho da ficha, que a página não expõe
+function ganchos(html) {
+  const de = 'var S={';
+  if (html.split(de).length !== 2) throw new Error('trecho do estado não achado na demonstração');
+  return html.replace(de, 'window.__estado=function(){return S};window.__medRele=function(){return medRele()};' + de);
+}
 function preparaPagina(tmp, somenteLeitura) {
   const demo = path.join(tmp, 'demo.html');
   execFileSync(process.execPath, [path.join(RAIZ, 'tools/demo.js'), demo], { stdio: 'ignore' });
   const pagina = path.join(tmp, 'medicao.html');
-  fs.writeFileSync(pagina, '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body>' + trocaPermissao(fs.readFileSync(demo, 'utf8'), somenteLeitura) + '</body></html>');
+  fs.writeFileSync(pagina, '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body>' + ganchos(trocaPermissao(fs.readFileSync(demo, 'utf8'), somenteLeitura)) + '</body></html>');
   return pagina;
 }
 
@@ -71,7 +77,7 @@ async function preencheJanela(page, nome, dblclick) {
 }
 
 // quanto a página passa da largura da tela (0 ou menos: sem rolagem para o lado)
-const folgaLateral = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const folgaLateral = (page) => page.evaluate(() => { const p = document.querySelector('#ficha-med .panel'); return p ? p.scrollWidth - p.clientWidth : 1; });
 
 async function caso1(browser, pagina) {
   const { ctx, page, erros } = await abreContexto(browser, pagina, 390, 844);
@@ -115,6 +121,7 @@ async function caso10(browser, pagina) {
     await page.click('[data-action="med-novo"]');
     await page.waitForSelector('#modal form[data-form="med-comodo"]', { timeout: 5000 });
     await preencheJanela(page, '<b>Teste</b>', false);
+    await page.click('#ficha-med [data-action="med-mais"]');
     const negrito = await page.locator('#ficha-med b').count();
     const titulo = (await page.textContent('#ficha-med .med-titulo h2')).trim();
     ok('10. nome com <b> aparece como texto, sem negrito', negrito === 0 && titulo === '<b>Teste</b>', titulo + ' / negrito: ' + negrito);
@@ -353,6 +360,12 @@ async function nuvemCasos() {
   const id5 = await criaComodo(A, ctl, 'Corredor Cinco');
   await A.fill('#' + campo('A'), '3520'); await A.press('#' + campo('A'), 'Enter');
   await esperaOps(ctl, quantos() + 1);
+  await A.click('#ficha-med [data-chave="i_parede_a"]');
+  await A.fill('#med-i_parede_a-compBaixo', '1800'); await A.press('#med-i_parede_a-compBaixo', 'Enter');
+  const baixo5 = await doc(id5, (d) => d.i_parede_a && d.i_parede_a.compBaixo === 1800);
+  reg('5. "junto ao piso" de 1800 gravado antes de apagar a parede', !!baixo5, JSON.stringify(baixo5 && baixo5.i_parede_a));
+  await A.fill('#med-i_parede_a-compBaixo', ''); await A.press('#med-i_parede_a-compBaixo', 'Enter');
+  await doc(id5, (d) => d.i_parede_a && d.i_parede_a.compBaixo == null);
   await A.fill('#' + campo('A'), ''); const n5 = quantos(); await A.press('#' + campo('A'), 'Enter');
   await esperaOps(ctl, n5 + 1);
   const corpo5 = medOps(ctl)[n5] || {};
@@ -362,6 +375,9 @@ async function nuvemCasos() {
   reg('5. no servidor a parede A fica apagada, sem comp', !!d5 && d5.i_parede_a.comp == null, JSON.stringify(d5 && d5.i_parede_a));
   await A.fill('#' + campo('A'), '2000'); const n5b = quantos(); await A.press('#' + campo('A'), 'Enter');
   await esperaOps(ctl, n5b + 1);
+  await sleep(400);
+  const voltou5 = await A.inputValue('#med-i_parede_a-compBaixo');
+  reg('5. o "junto ao piso" de 1800 não volta na tela ao medir de novo', voltou5 === '', 'campo=' + voltou5);
   const pa5b = (medOps(ctl)[n5b] || {}).data;
   reg('5. medir de novo manda null em compBaixo, compAlto e obs', !!pa5b && !!pa5b.i_parede_a && pa5b.i_parede_a.compBaixo === null && pa5b.i_parede_a.compAlto === null && pa5b.i_parede_a.obs === null && pa5b.i_parede_a.comp === 2000, JSON.stringify(pa5b));
   await fechaFicha(A);
@@ -372,7 +388,7 @@ async function nuvemCasos() {
   await A.fill('#' + campo('A'), '3520');
   await B.fill('#' + campo('C'), '2000');
   await A.press('#' + campo('A'), 'Enter');
-  await sleep(1500);
+  await espera(() => B.evaluate(() => document.getElementById('med-i_parede_a-comp').value === '3520'), 8000);
   const focoB = await B.evaluate(() => document.activeElement && document.activeElement.id);
   const valB = await B.inputValue('#' + campo('C'));
   reg('7. B mantém o foco e o texto na parede C enquanto A grava a A', focoB === campo('C') && valB === '2000', focoB + ' / ' + valB);
@@ -387,7 +403,7 @@ async function nuvemCasos() {
   await abreComodo(B, 'Conflito Oito');
   await A.click('#' + campo('B'));
   await B.fill('#' + campo('B'), '2700'); await B.press('#' + campo('B'), 'Enter');
-  await sleep(1500);
+  await doc(id8, (d) => d.i_parede_b && d.i_parede_b.comp === 2700);
   await A.fill('#' + campo('B'), '2650'); await A.press('#' + campo('B'), 'Enter');
   const d8 = id8 ? await doc(id8, (d) => d.i_parede_b && d.i_parede_b.comp === 2650 && Array.isArray(d.i_parede_b.antes) && d.i_parede_b.antes.some((l) => l.valor === 2700)) : null;
   reg('8. no servidor, antes guarda o valor 2700 que B gravou', !!d8, JSON.stringify(d8 && d8.i_parede_b));
@@ -430,7 +446,7 @@ async function nuvemCasos() {
   await A.click('#' + campo('D'));
   await abreComodo(B, 'Antes Quatorze');
   await B.fill('#' + campo('D'), '2000'); await B.press('#' + campo('D'), 'Enter');
-  await sleep(1500);
+  await doc(id14, (d) => d.i_parede_d && d.i_parede_d.comp === 2000);
   await A.fill('#' + campo('D'), '2100'); await A.press('#' + campo('D'), 'Enter');
   const d14 = id14 ? await doc(id14, (d) => d.i_parede_d && d.i_parede_d.comp === 2100 && Array.isArray(d.i_parede_d.antes) && d.i_parede_d.antes.some((l) => l.valor === 2000)) : null;
   reg('14. parede nunca medida: antes guarda o 2000 de B', !!d14, JSON.stringify(d14 && d14.i_parede_d));
@@ -479,7 +495,9 @@ async function nuvemCasos() {
   await A.fill('#ficha-med input[data-t="altura"][data-campo="comp"]', '2727');
   await A.press('#ficha-med input[data-t="altura"][data-campo="comp"]', 'Enter');
   const guardouOff = await espera(() => A.evaluate(() => /guardados neste aparelho/.test((document.getElementById('med-faixa') || {}).textContent || '')), 8000);
-  reg('6. sem rede, a faixa conta os itens guardados neste aparelho', guardouOff, await A.evaluate(() => (document.getElementById('med-faixa') || {}).textContent));
+  const bateN6 = await espera(() => A.evaluate(() => { const n = KlNet.naFila(), tx = (document.getElementById('med-faixa') || {}).textContent || ''; return n > 0 && tx.indexOf(n + (n === 1 ? ' item guardado' : ' itens guardados')) === 0; }), 8000);
+  const nFila6 = await A.evaluate(() => KlNet.naFila());
+  reg('6. sem rede, a faixa conta os itens guardados neste aparelho, e o número é o da fila', guardouOff && bateN6, 'fila=' + nFila6 + ' faixa=' + await A.evaluate(() => (document.getElementById('med-faixa') || {}).textContent));
   const guardou6 = await espera(async () => JSON.stringify(await kvLer(A)).indexOf('2727') >= 0, 10000);
   reg('6. a fila sem rede está guardada no aparelho antes do recarregar', guardou6);
   await A.reload({ waitUntil: 'load' });
@@ -869,6 +887,147 @@ async function capturas(browser, pagina) {
   }
 }
 
+// ---------- correções da revisão do M3a (achados 1 a 7, 9, 12 e 13), cada bloco na demonstração; o número é o do achado ----------
+async function bloco(browser, pagina, fn) {
+  const { ctx, page, erros } = await abreContexto(browser, pagina, 390, 844);
+  try { await abreFicha(page); await fn(page, erros); } catch (e) { falhas++; console.log('FALHOU execução do bloco: ' + String(e.message).slice(0, 300)); } finally { await ctx.close(); }
+}
+async function casosCorrecoes(browser, pagina) {
+  // achado 1: item removido não mostra a medida velha; redigitar o mesmo número grava de novo
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Remove Readd', 'outra');
+    await page.click('[data-action="med-parede-mais"]');
+    await page.fill('#med-i_parede_a-comp', '2000'); await page.press('#med-i_parede_a-comp', 'Enter');
+    await page.click('[data-action="med-parede-mais"]');
+    await page.fill('#med-i_parede_b-comp', '2100'); await page.press('#med-i_parede_b-comp', 'Enter');
+    await sleep(400);
+    const remove = '[data-action="med-remover"][data-rot="B"]';
+    await page.click(remove); await page.click(remove);
+    ok('M3a-rev 1. remover a parede B tira a linha da tela', await espera(() => page.evaluate(() => document.getElementById('med-i_parede_b-comp') === null), 4000));
+    await page.click('[data-action="med-parede-mais"]');
+    const vazio = await page.inputValue('#med-i_parede_b-comp');
+    ok('M3a-rev 1. a parede B acrescentada de novo não mostra a medida velha', vazio === '', 'campo=' + vazio);
+    await page.fill('#med-i_parede_b-comp', '2100'); await page.press('#med-i_parede_b-comp', 'Enter');
+    const gravou = await espera(() => page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); const b = c && c.i_parede_b; return !!b && b.comp === 2100 && b.apagado !== true; }), 4000);
+    ok('M3a-rev 1. redigitar o mesmo número grava: a parede B volta viva na cópia', gravou);
+    ok('M3a-rev 1. sem erro de JavaScript (remover e readicionar)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 2: Esc com texto inválido não descarta sem aviso; o primeiro Esc só avisa
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Esc Virgula', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '3,52');
+    await page.press('#med-i_parede_a-comp', 'Escape');
+    await sleep(400);
+    const aberta = await page.locator('#ficha-med .med-ov').count();
+    const faixa = await page.evaluate(() => ((document.getElementById('med-faixa') || {}).textContent || '').trim());
+    ok('M3a-rev 2. Esc com "3,52" não fecha a ficha e diz o que falta', aberta === 1 && faixa.indexOf('Falta salvar: Parede A') === 0, aberta + ' / ' + faixa);
+    await page.press('#med-i_parede_a-comp', 'Escape');
+    await sleep(400);
+    ok('M3a-rev 2. o segundo Esc fecha a ficha e descarta o texto inválido', (await page.locator('#ficha-med .med-ov').count()) === 0);
+    ok('M3a-rev 2. sem erro de JavaScript (Esc)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 3: sessão vencida com campo em foco: o texto não some calado
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Sessao Vencida', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '1500');
+    await page.evaluate(() => { __estado().lida.medicoes = false; __estado().medicoes = []; __medRele(); });
+    const faixa = await page.evaluate(() => ((document.getElementById('med-faixa') || {}).textContent || '').trim());
+    ok('M3a-rev 3. sem sessão, a faixa pede para entrar de novo', faixa === 'Entre de novo para continuar. O que digitar agora não será gravado.', faixa);
+    await page.fill('#med-i_parede_a-comp', '1600');
+    await page.press('#med-i_parede_a-comp', 'Tab');
+    const aviso = await espera(() => page.evaluate(() => { const t = document.getElementById('toast'); return !!t && !t.hidden && /não foi gravado\. Entre de novo/.test(t.textContent); }), 4000);
+    ok('M3a-rev 3. medida digitada sem sessão: a tela avisa que não foi gravada', aviso);
+    ok('M3a-rev 3. o texto digitado continua no campo', (await page.evaluate(() => (document.getElementById('med-i_parede_a-comp') || {}).value)) === '1600');
+    ok('M3a-rev 3. sem erro de JavaScript (sessão vencida)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 4: cômodo excluído por outra pessoa com campo em foco: volta à lista, sem formulário morto
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Excluido Campo', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '2222');
+    await page.evaluate(() => { const id = __estado().med.comodoId; __estado().medicoes = __estado().medicoes.map((c) => (c.id === id ? Object.assign({}, c, { excluido: true }) : c)); __medRele(); });
+    await sleep(400);
+    const lista = await page.evaluate(() => !document.querySelector('#ficha-med .med-titulo h2') && (!!document.querySelector('#ficha-med .med-lista') || !!document.querySelector('#ficha-med .med-vazio')));
+    ok('M3a-rev 4. cômodo excluído com campo em foco: volta à lista, sem formulário morto', lista);
+    ok('M3a-rev 4. avisa que o cômodo foi excluído por outra pessoa', await page.evaluate(() => /foi excluído por outra pessoa/.test(document.getElementById('toast').textContent)));
+    ok('M3a-rev 4. sem erro de JavaScript (cômodo excluído)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 5: anotação escrita pelo colega aparece com a ficha aberta
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Anotacao Colega', 'quatro');
+    await page.click('#ficha-med [data-action="med-nota-mais"]');
+    await page.keyboard.type('minha nota');
+    const nid = await page.evaluate(() => document.activeElement.dataset.item);
+    await page.locator('#ficha-med textarea[data-t="nota"]').first().blur();
+    await sleep(500);
+    await page.evaluate((i) => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); c[i] = Object.assign({}, c[i], { texto: 'texto do colega' }); __medRele(); }, nid);
+    const valor = await page.evaluate((i) => document.querySelector('#ficha-med textarea[data-item="' + i + '"]').value, nid);
+    ok('M3a-rev 5. anotação do colega aparece com a ficha aberta', valor === 'texto do colega', valor);
+    ok('M3a-rev 5. sem erro de JavaScript (anotação do colega)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 6: a rolagem se mantém quando chega uma linha nova do colega
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Rolagem', 'quatro');
+    const antes = await page.evaluate(() => { const p = document.querySelector('#ficha-med .panel'); const alto = p.scrollHeight > p.clientHeight; p.scrollTop = 150; return { alto: alto, pos: p.scrollTop }; });
+    await page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); c.i_colega01 = { t: 'altura', comp: 2500, onde: 'do colega' }; __medRele(); });
+    await sleep(700);
+    const depois = await page.evaluate(() => { const p = document.querySelector('#ficha-med .panel'); return { pos: p ? p.scrollTop : -1, linha: document.querySelectorAll('#ficha-med input[data-item="i_colega01"][data-campo="comp"]').length }; });
+    ok('M3a-rev 6. rolagem mantida quando chega uma linha nova do colega', antes.alto && depois.linha === 1 && depois.pos === antes.pos, JSON.stringify({ antes: antes, depois: depois }));
+    ok('M3a-rev 6. sem erro de JavaScript (rolagem)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 7: medida do colega em "junto ao piso" abre a parede e aparece
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Colega Parede', 'quatro');
+    await page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); c.i_parede_c = { t: 'parede', rot: 'C', comp: 2000, compBaixo: 1500 }; __medRele(); });
+    const abriu = await espera(() => page.evaluate(() => !!document.getElementById('med-i_parede_c-compBaixo')), 4000);
+    const v = abriu ? await page.inputValue('#med-i_parede_c-compBaixo') : null;
+    ok('M3a-rev 7. medida do colega em "junto ao piso" abre a parede C e aparece', abriu && v === '1500', abriu + ' ' + v);
+    ok('M3a-rev 7. sem erro de JavaScript (medida do colega)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 9: rascunho em "mais medidas" segue visível mesmo depois de "Menos medidas"
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Rascunho Oculto', 'quatro');
+    await page.click('#ficha-med [data-chave="i_parede_a"]');
+    await page.fill('#med-i_parede_a-compBaixo', '3,52'); await page.press('#med-i_parede_a-compBaixo', 'Enter');
+    await page.click('#ficha-med [data-chave="i_parede_a"]');
+    await sleep(300);
+    const campo9 = await page.locator('#med-i_parede_a-compBaixo').count();
+    const txt9 = campo9 ? await page.inputValue('#med-i_parede_a-compBaixo') : null;
+    ok('M3a-rev 9. rascunho em "junto ao piso" segue visível com "Menos medidas"', campo9 === 1 && txt9 === '3,52', campo9 + ' / ' + txt9);
+    ok('M3a-rev 9. sem erro de JavaScript (rascunho oculto)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 12: "Fechar" logo depois de "‹ Cômodos" não confirma a saída armada pelo outro botão
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Armado', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '3,52');
+    await page.click('#ficha-med [data-action="med-voltar"]');
+    await page.click('#ficha-med [data-action="med-fechar"]');
+    await sleep(400);
+    ok('M3a-rev 12. "Fechar" logo depois de "‹ Cômodos" não confirma a saída', (await page.locator('#ficha-med .med-ov').count()) === 1);
+    ok('M3a-rev 12. sem erro de JavaScript (ação armada)', erros.length === 0, erros.join(' | '));
+  });
+
+  // achado 13: "Está certo" de 352 não vale para 300 que chegou depois
+  await bloco(browser, pagina, async (page, erros) => {
+    await criaComodoDemo(page, 'Certo Valor', 'quatro');
+    await page.fill('#med-i_parede_a-comp', '352'); await page.press('#med-i_parede_a-comp', 'Enter');
+    await espera(() => page.evaluate(() => !!document.querySelector('#ficha-med .med-aviso')), 5000);
+    await page.evaluate(() => { const c = __estado().medicoes.find((x) => x.id === __estado().med.comodoId); c.i_parede_a.comp = 300; });
+    await page.click('#ficha-med [data-action="med-certo"]');
+    await page.evaluate(() => __medRele());
+    const aviso300 = await espera(() => page.evaluate(() => { const a = document.querySelector('#ficha-med .med-aviso'); return !!a && a.textContent.indexOf('300 mm são 30 cm') >= 0; }), 4000);
+    ok('M3a-rev 13. "Está certo" de 352 não vale para o 300 que chegou depois', aviso300);
+    ok('M3a-rev 13. sem erro de JavaScript ("Está certo")', erros.length === 0, erros.join(' | '));
+  });
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-medicao-'));
   const pagina = preparaPagina(tmp);
@@ -878,6 +1037,7 @@ async function capturas(browser, pagina) {
     await caso10(demo, pagina);
     await casosExtras(demo, pagina, tmp);
     await casosFotosDemo(demo, pagina);
+    await casosCorrecoes(demo, pagina);
     await capturas(demo, pagina);
   } catch (e) {
     falhas++;
