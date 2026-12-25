@@ -112,7 +112,7 @@ function idbFalso() {
   return idb;
 }
 // o servidor de mentira: ping, changes (com ou sem login), sessão (o que o teste mandar), sair, login, op
-async function responde(m, caminho) {
+async function responde(m, caminho, opc) {
   if (!m.rede.on) throw new Error('sem rede');
   const so = caminho.split('?')[0];
   if (so === '/api/ping') {
@@ -125,17 +125,27 @@ async function responde(m, caminho) {
   // primeiro registro (ou maior que o seq) responde a lista inteira, since=-1 inclusive; antes de m.mudancas.seq manda as
   // operações; a partir dele, nenhuma
   if (so === '/api/changes' && m.mudancas) {
+    if (caminho === '/api/changes?since=-1' && m.inteiraAtraso) await esp(m.inteiraAtraso);
+    if (caminho === '/api/changes?since=-1' && m.inteiraFalha) return { status: 503, json: null };
     const desde = Number((/since=(-?\d+)/.exec(caminho) || [0, 0])[1]), mu = m.mudancas, primeiro = mu.primeiro || 1, rec = mu.recorte || 'r1';
     if (desde < primeiro - 1 || desde > mu.seq) return { status: 200, json: { seq: mu.seq, full: true, cols: mu.cols || {}, recorte: rec, versao: m.versao } };
     return { status: 200, json: { seq: mu.seq, full: false, recorte: rec, ops: desde < mu.seq ? mu.ops : [] } };
   }
   if (so === '/api/changes') return (m.login401 || !m.logado) ? { status: 401, json: { erro: 'login' } } : { status: 200, json: { seq: 1, full: true, cols: m.cols || {}, recorte: 'r1', versao: m.versao } };
+  if (so === '/api/all' && m.allAtraso) await esp(m.allAtraso);
+  if (so === '/api/all' && m.allFalha) return { status: 503, json: null };
   if (so === '/api/all') return m.mudancas ? { status: 200, json: { seq: m.mudancas.seq, cols: m.mudancas.cols || {}, recorte: m.mudancas.recorte || 'r1' } } : { status: 200, json: { seq: 1, cols: m.cols || {}, recorte: 'r1', versao: m.versao } };
   if (so === '/api/info' && m.infoStatus) return { status: m.infoStatus, json: { erro: 'sem permissão' } };
   if (so === '/api/sessao') return m.sessao();
-  if (so === '/api/sair') { if (m.sairFalha) return { status: 503, json: null }; m.logado = false; return { status: 200, json: { ok: true } }; }
+  if (so === '/api/sair') { if (m.sairFalha) return { status: 503, json: null }; if (m.sair401) return { status: 401, json: { erro: 'login' } }; m.logado = false; return { status: 200, json: { ok: true } }; }
   if (so === '/api/login') return m.loginOk ? { status: 200, json: { ok: true } } : { status: 401, json: { mensagem: 'Usuário ou senha errados.' } };
-  if (so === '/api/op') { if (m.opAtraso) await esp(m.opAtraso); if (m.opStatus) return { status: m.opStatus, json: { mensagem: 'sem permissão' } }; return m.opFalha ? { status: 503, json: null } : { status: 200, json: { ok: true, seq: 1 } }; }
+  if (so === '/api/op') {
+    if (m.opAtraso) await esp(m.opAtraso);
+    const corpoOp = opc && typeof opc.body === 'string' ? JSON.parse(opc.body) : {}; // a coleção da alteração: opRecusaColl recusa (403), opFalhaColl falha (503)
+    if (m.opFalhaColl && corpoOp.coll === m.opFalhaColl) return { status: 503, json: null };
+    if (m.opStatus || (m.opRecusaColl && corpoOp.coll === m.opRecusaColl)) return { status: m.opStatus || 403, json: m.opSemMensagem ? { erro: 'campo_nao_permitido' } : { mensagem: 'sem permissão' } };
+    return m.opFalha ? { status: 503, json: null } : { status: 200, json: { ok: true, seq: 1 } };
+  }
   return { status: 404, json: { erro: 'nao existe' } };
 }
 // o: { protocolo, host, campo, app, nuvem (resposta do ping), pingFalha, redeLigada, login401, loginOk, logado, versao, opFalha, cols, estado, sessao: () => resposta, kvTela }
@@ -151,7 +161,7 @@ function mundoShim(o) {
   m.idb.atrasoTela = o.atrasoTela || 0; // conclusão de kv/tela adiada (correções 5, ponto 2)
   m.idb.aoTerminarTela = () => { const f = fundoDeEntrar(m); m.janelaNaGravacao = f ? !f.removido : null; };
   m.opAtraso = o.opAtraso || 0; m.sairFalha = !!o.sairFalha; m.chave401 = !!o.chave401; m.infoStatus = o.infoStatus || 0;
-  m.mudancas = o.mudancas; m.opStatus = o.opStatus || 0; // correções 6: alterações do servidor com since, e status de /api/op
+  m.mudancas = o.mudancas; m.opStatus = o.opStatus || 0; m.sair401 = !!o.sair401; m.opRecusaColl = o.opRecusaColl || ''; m.opFalhaColl = o.opFalhaColl || ''; m.inteiraFalha = !!o.inteiraFalha; m.inteiraAtraso = o.inteiraAtraso || 0; m.allFalha = !!o.allFalha; m.allAtraso = o.allAtraso || 0; m.opSemMensagem = !!o.opSemMensagem; // correções 6: alterações do servidor com since, e status de /api/op
   if (o.kvTela !== undefined) m.idb.stores.kv.set('tela', JSON.parse(JSON.stringify(o.kvTela)));
   if (o.estado !== undefined) m.idb.stores.kv.set('estado', JSON.parse(JSON.stringify(o.estado)));
   const loc = { protocol: o.protocolo || 'https:', hostname: o.host || DOM, search: o.campo ? '?campo' : '', reload() {
@@ -169,7 +179,7 @@ function mundoShim(o) {
     document: { body: elFalso(), head: elFalso(), hidden: false, addEventListener() { }, createElement: elFalso, getElementsByTagName: () => [elFalso()] },
     matchMedia: () => ({ matches: false }), confirm: () => true, sessionStorage: ssFalso(o.ss),
     klPermsMudaram: () => { m.permsMudaram++; },
-    fetch: async (caminho, opc) => { m.chamadas.push(opc.method + ' ' + caminho); const r = await responde(m, caminho); return { status: r.status, json: async () => { if (r.json === undefined) throw new Error('sem corpo'); return r.json; } }; },
+    fetch: async (caminho, opc) => { m.chamadas.push(opc.method + ' ' + caminho); const r = await responde(m, caminho, opc); return { status: r.status, json: async () => { if (r.json === undefined) throw new Error('sem corpo'); return r.json; } }; },
     dispatchEvent: (ev) => { m.eventos = (m.eventos || []).concat([ev.type]); },
     addEventListener: (tipo, f) => { m.ouvintes[tipo] = f; },
   };
@@ -704,6 +714,141 @@ async function testaCorrecoes7() {
   }
 }
 
+// ---------- acertos 1 da fila (S1, 24/12/2026): sair com marca, botão Sair, recusas e releitura, entrar com formulário aberto ----------
+const kvDe = (m, k) => m.idb.stores.kv.get(k) || {};
+const avisosCom = (m, re) => m.ctx.document.body.filhos.filter((f) => re.test(String(f.textContent || '')));
+const pediuLeitura = (m, desde) => m.chamadas.filter((c) => c === 'GET /api/changes?since=' + desde).length;
+// o que a tela mostra de um registro: o vigia recebe cada mudança (undefined até a primeira)
+async function vigia(m, caminho) { const db = await m.ctx.claude.use('db'); const v = { dado: undefined }; db.doc(caminho).onSnapshot((s) => { v.dado = s.exists ? s.data() : null; }); return v; }
+async function testaAcertos1() {
+  const guardada = { perms: ['proj.ver', 'fin.ver'], admin: false };
+  const tela = { nuvem: true, sessao: guardada };
+  const comAna = () => ({ clientes: { c1: { nome: 'Ana' } } });
+  // a) marca de sair: outra aba gravou a marca por fora; a sessão que a pessoa mandou encerrar não volta por cima dela
+  let m = await sobe(mundoShim({ nuvem: true, kvTela: tela }));
+  m.idb.stores.kv.set('tela', { nuvem: true, sessao: null, sairPendente: true });
+  await apiSessao(m); // /api/sessao 200: a aba guardaria a sessão, mas a marca do disco vale
+  await esp(100);
+  confere('acertos 1 (a): /api/sessao 200 não apaga a marca de sair gravada por outra aba', kvDe(m, 'tela').sairPendente === true && !kvDe(m, 'tela').sessao, JSON.stringify(kvDe(m, 'tela')));
+  m.chamadas.length = 0; m.ctx.KlNet.agora(); await esp(300);
+  confere('acertos 1 (a): na volta seguinte o primeiro pedido é POST /api/sair e a marca sai do disco', m.chamadas[0] === 'POST /api/sair' && kvDe(m, 'tela').sairPendente !== true, JSON.stringify(m.chamadas.slice(0, 3)));
+  m = await sobe(mundoShim({ nuvem: true, sair401: true, kvTela: { nuvem: true, sessao: null, sairPendente: true } }));
+  m.ctx.KlNet.agora(); await esp(300);
+  confere('acertos 1 (a): 401 no sair também apaga a marca', m.chamadas.indexOf('POST /api/sair') >= 0 && kvDe(m, 'tela').sairPendente !== true, JSON.stringify(kvDe(m, 'tela')));
+  m = await sobe(mundoShim({ nuvem: true, logado: false, login401: true, loginOk: true, kvTela: tela }));
+  await esp(400);
+  m.idb.stores.kv.set('tela', { nuvem: true, sessao: null, sairPendente: true }); // a marca chega por fora, com a janela de entrar aberta
+  const entrou = await enviaLogin(m);
+  await esp(150);
+  confere('acertos 1 (a): login com 200 apaga a marca de sair', entrou && kvDe(m, 'tela').sairPendente !== true && m.recargas === 1, JSON.stringify(kvDe(m, 'tela')) + ' recargas ' + m.recargas);
+  // b) botão Sair sem sessão guardada
+  m = await sobe(mundoShim({ nuvem: true, infoStatus: 403, kvTela: { nuvem: true, sessao: null } }));
+  let cx = await abreConexao(m);
+  confere('acertos 1 (b): online, /api/info 403 e sem sessão guardada: tem o botão Sair', !!cx && cx.innerHTML.indexOf('id="kl-sair"') >= 0, cx ? cx.innerHTML.slice(0, 160) : 'sem janela');
+  m = await sobe(mundoShim({ nuvem: true, redeLigada: false, infoStatus: 403, kvTela: { nuvem: true, sessao: null } }));
+  cx = await abreConexao(m);
+  confere('acertos 1 (b): sem rede e sem sessão guardada: sem o botão Sair', !!cx && cx.innerHTML.indexOf('id="kl-sair"') < 0, cx ? cx.innerHTML.slice(0, 160) : 'sem janela');
+  // c) recusa: a tela volta ao que está no servidor
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, kvTela: tela }));
+  let db = await m.ctx.claude.use('db');
+  let c1 = await vigia(m, 'clientes/c1'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'Bia' }); await esp(800);
+  confere('acertos 1 (c): update recusado: a tela volta a Ana', !!c1.dado && c1.dado.nome === 'Ana', JSON.stringify(c1.dado));
+  confere('acertos 1 (c): update recusado: um item em não aceitos e um aviso', (kvDe(m, 'estado').recusados || []).length === 1 && avisosCom(m, /Não gravado: sem permissão\./).length === 1, JSON.stringify(kvDe(m, 'estado').recusados || []).slice(0, 160));
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, opAtraso: 300, mudancas: { seq: 1, ops: [], recorte: 'r1', cols: comAna() }, kvTela: tela })); // por alterações: só a lista inteira (since=-1) traz o que o colega mudou
+  db = await m.ctx.claude.use('db'); c1 = await vigia(m, 'clientes/c1'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'Bia' }); await esp(100);
+  m.mudancas.cols = { clientes: { c1: { nome: 'Caio' } } }; // o colega mudou o registro enquanto a gravação esperava
+  await esp(700);
+  confere('acertos 1 (c): com o colega mudando para Caio enquanto esperava, a tela mostra Caio', !!c1.dado && c1.dado.nome === 'Caio', JSON.stringify(c1.dado));
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); const c9 = await vigia(m, 'clientes/c9'); await esp(50);
+  db.doc('clientes/c9').set({ nome: 'Dora' }); await esp(800);
+  confere('acertos 1 (c): set de registro novo recusado some da tela', c9.dado === null, JSON.stringify(c9.dado));
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); c1 = await vigia(m, 'clientes/c1'); await esp(50);
+  db.doc('clientes/c1').delete(); await esp(800);
+  confere('acertos 1 (c): delete recusado: o registro volta', !!c1.dado && c1.dado.nome === 'Ana', JSON.stringify(c1.dado));
+  // d) recusa com a leitura falhando: volta sozinha; fechada e aberta no meio, a releitura vem do disco
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, opAtraso: 300, cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); c1 = await vigia(m, 'clientes/c1'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'Bia' }); await esp(100);
+  m.rede.on = false; // a recusa chega, mas a leitura depois dela falha
+  await esp(600);
+  const discoD = JSON.parse(JSON.stringify(kvDe(m, 'estado')));
+  confere('acertos 1 (d): com a leitura falhando, o disco guarda relerTudo e o seq continua 1', discoD.relerTudo === true && discoD.seq === 1, JSON.stringify({ relerTudo: discoD.relerTudo, seq: discoD.seq }));
+  const m2 = await sobe(mundoShim({ nuvem: true, cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, estado: discoD, kvTela: JSON.parse(JSON.stringify(kvDe(m, 'tela'))) }));
+  const c1b = await vigia(m2, 'clientes/c1'); await esp(200);
+  confere('acertos 1 (d): fechada e aberta no meio, a releitura inteira vem do disco e a tela mostra Ana', pediuLeitura(m2, -1) >= 1 && !!c1b.dado && c1b.dado.nome === 'Ana', JSON.stringify(c1b.dado) + ' leituras ' + pediuLeitura(m2, -1));
+  m.rede.on = true; m.chamadas.length = 0; m.ouvintes.online(); await esp(500);
+  confere('acertos 1 (d): com a rede de volta, a tela volta sozinha a Ana com uma leitura inteira', !!c1.dado && c1.dado.nome === 'Ana' && pediuLeitura(m, -1) === 1, JSON.stringify(c1.dado) + ' leituras ' + pediuLeitura(m, -1));
+  confere('acertos 1 (d): o seq do disco nunca fica -1 nem 0 por causa da releitura', kvDe(m, 'estado').seq === 1 && kvDe(m2, 'estado').seq === 1, JSON.stringify([kvDe(m, 'estado').seq, kvDe(m2, 'estado').seq]));
+  // e) três recusas numa volta: um aviso só, com a contagem
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, cols: { clientes: { c1: { nome: 'Ana' }, c2: { nome: 'Ana' }, c3: { nome: 'Ana' } } }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'X' }); db.doc('clientes/c2').update({ nome: 'X' }); db.doc('clientes/c3').update({ nome: 'X' });
+  await esp(800);
+  confere('acertos 1 (e): três recusas numa volta dão um aviso só, com 3 alterações', avisosCom(m, /3 alterações não foram aceitas/).length === 1 && avisosCom(m, /Não gravado: /).length === 0, avisosCom(m, /aceitas|Não gravado/).map((f) => f.textContent).join(' | '));
+  // f) outro item da fila responde 500: nenhuma leitura inteira enquanto ele espera; quando vira 200, lê uma vez
+  m = await sobe(mundoShim({ nuvem: true, opRecusaColl: 'clientes', opFalhaColl: 'notas', cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'Bia' }); db.doc('notas/n1').set({ descricao: 'Teste' }); await esp(300);
+  m.chamadas.length = 0;
+  for (let i = 0; i < 4; i++) { m.ctx.KlNet.agora(); await esp(150); }
+  confere('acertos 1 (f): com outro item dando 500, nenhuma leitura inteira (since=-1) em 4 voltas', pediuLeitura(m, -1) === 0 && m.ctx.KlNet.naFila() === 1, 'leituras ' + pediuLeitura(m, -1) + ' fila ' + m.ctx.KlNet.naFila());
+  m.opFalhaColl = '';
+  for (let i = 0; i < 3; i++) { m.ctx.KlNet.agora(); await esp(150); }
+  confere('acertos 1 (f): quando o 500 vira 200, lê a lista inteira uma vez e a fila esvazia', pediuLeitura(m, -1) === 1 && m.ctx.KlNet.naFila() === 0, 'leituras ' + pediuLeitura(m, -1) + ' fila ' + m.ctx.KlNet.naFila());
+  // g) entrar com formulário aberto: a linha que avisa só aparece com formulário sujo
+  m = mundoShim({ nuvem: true, logado: false, login401: true, kvTela: tela });
+  m.ctx.klAlteracaoPendente = () => true;
+  await sobe(m); await esp(500);
+  confere('acertos 1 (g): janela de entrar com formulário sujo tem a linha kl-perde', !!caixaDeEntrar(m) && caixaDeEntrar(m).innerHTML.indexOf('id="kl-perde"') >= 0, caixaDeEntrar(m) ? 'sem a linha' : 'sem janela');
+  m = mundoShim({ nuvem: true, logado: false, login401: true, kvTela: tela });
+  m.ctx.klAlteracaoPendente = () => false;
+  await sobe(m); await esp(500);
+  confere('acertos 1 (g): janela de entrar sem formulário sujo não tem a linha', !!caixaDeEntrar(m) && caixaDeEntrar(m).innerHTML.indexOf('kl-perde') < 0, caixaDeEntrar(m) ? 'com a linha' : 'sem janela');
+  // h) leitura inteira que falha: a comum responde na mesma volta; a inteira espera a escada e volta sozinha
+  const comCompro = () => ({ compromissos: { k1: { titulo: 'Reunião' } } });
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, inteiraFalha: true, cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, kvTela: tela }));
+  m.ctx.KL_REVER_ESPERA = [1000];
+  db = await m.ctx.claude.use('db'); c1 = await vigia(m, 'clientes/c1'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'Bia' }); await esp(500);
+  const tentou = pediuLeitura(m, -1);
+  confere('acertos 1 (h): a leitura inteira falhou e a tela segue conectada, porque a comum respondeu na mesma volta', tentou >= 1 && pediuLeitura(m, 1) >= 1 && m.ctx.KlNet.online() === true, JSON.stringify(m.chamadas));
+  m.chamadas.length = 0; m.ctx.KlNet.agora(); await esp(100);
+  confere('acertos 1 (h): leitura inteira que falha: a espera vale (nenhuma inteira logo depois) e a comum segue', tentou >= 1 && pediuLeitura(m, -1) === 0 && pediuLeitura(m, 1) >= 1, 'inteiras ' + tentou + ' chamadas ' + JSON.stringify(m.chamadas));
+  m.inteiraFalha = false; await esp(1000); m.chamadas.length = 0; m.ctx.KlNet.agora(); await esp(400);
+  confere('acertos 1 (h): depois da espera a leitura inteira volta sozinha, a tela mostra Ana e a marca sai', pediuLeitura(m, -1) === 1 && !!c1.dado && c1.dado.nome === 'Ana' && kvDe(m, 'estado').relerTudo !== true, 'inteiras ' + pediuLeitura(m, -1) + ' ' + JSON.stringify(c1.dado));
+  // i) compromisso recusado com /api/all certo: um aviso, sem marca e sem leitura inteira
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, cols: comCompro(), mudancas: { seq: 1, ops: [], cols: comCompro() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); await esp(50);
+  db.doc('compromissos/k1').update({ titulo: 'Outra' }); await esp(800);
+  confere('acertos 1 (i): compromisso recusado com /api/all certo: um aviso, sem marca e sem leitura inteira', avisosCom(m, /Não gravado: sem permissão/).length === 1 && pediuLeitura(m, -1) === 0 && kvDe(m, 'estado').relerTudo !== true, avisosCom(m, /Não gravado/).length + ' avisos, inteiras ' + pediuLeitura(m, -1));
+  // j) compromisso recusado com /api/all falhando: a marca vai ao disco antes da resposta dele; um aviso só; no fim, o do servidor
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, allFalha: true, allAtraso: 400, cols: comCompro(), mudancas: { seq: 1, ops: [], cols: comCompro() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); const k1 = await vigia(m, 'compromissos/k1'); await esp(50);
+  db.doc('compromissos/k1').update({ titulo: 'Outra' }); await esp(200);
+  confere('acertos 1 (j): /api/all ainda não respondeu e a marca já está no disco', kvDe(m, 'estado').relerTudo === true, JSON.stringify(kvDe(m, 'estado').relerTudo));
+  await esp(700); m.ctx.KlNet.agora(); await esp(300);
+  confere('acertos 1 (j): /api/all falhou: um aviso só e a tela mostra o do servidor (Reunião)', avisosCom(m, /Não gravado: sem permissão/).length === 1 && !!k1.dado && k1.dado.titulo === 'Reunião', avisosCom(m, /Não gravado/).length + ' avisos, ' + JSON.stringify(k1.dado));
+  // k) recusa só com erro (sem mensagem): aviso com a frase padrão, sem o código
+  m = await sobe(mundoShim({ nuvem: true, opStatus: 403, opSemMensagem: true, cols: comAna(), mudancas: { seq: 1, ops: [], cols: comAna() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'Bia' }); await esp(800);
+  confere('acertos 1 (k): recusa só com erro: aviso com a frase padrão, sem o código', avisosCom(m, /Não gravado: o servidor não aceitou a alteração\. A tela voltou ao que está no servidor\./).length === 1 && avisosCom(m, /campo_nao_permitido/).length === 0, avisosCom(m, /Não gravado/).map((f) => f.textContent).join(' | '));
+  // l) gravação nova durante a leitura inteira: o valor novo fica na tela; a marca sai só quando a fila esvazia
+  const semN1 = () => ({ clientes: { c1: { nome: 'Ana' } }, notas: {} });
+  m = await sobe(mundoShim({ nuvem: true, opRecusaColl: 'clientes', opFalhaColl: 'notas', inteiraAtraso: 400, cols: comAna(), mudancas: { seq: 1, ops: [], cols: semN1() }, kvTela: tela }));
+  db = await m.ctx.claude.use('db'); c1 = await vigia(m, 'clientes/c1'); const n1 = await vigia(m, 'notas/n1'); await esp(50);
+  db.doc('clientes/c1').update({ nome: 'Bia' }); await esp(150);
+  db.doc('notas/n1').set({ descricao: 'Nova' }); await esp(900);
+  confere('acertos 1 (l): gravação feita durante a leitura inteira: o valor novo fica na tela e Ana volta', pediuLeitura(m, -1) >= 1 && !!n1.dado && n1.dado.descricao === 'Nova' && !!c1.dado && c1.dado.nome === 'Ana', JSON.stringify([n1.dado, c1.dado]));
+  confere('acertos 1 (l): com a gravação nova ainda na fila, a marca continua no disco', m.ctx.KlNet.naFila() === 1 && kvDe(m, 'estado').relerTudo === true, JSON.stringify([m.ctx.KlNet.naFila(), kvDe(m, 'estado').relerTudo]));
+  m.opFalhaColl = ''; m.mudancas.cols.notas.n1 = { descricao: 'Nova' }; m.ctx.KlNet.agora(); await esp(1300);
+  confere('acertos 1 (l): a marca sai quando a fila esvazia e a leitura inteira passa', kvDe(m, 'estado').relerTudo !== true && (kvDe(m, 'estado').queue || []).length === 0 && !!n1.dado && n1.dado.descricao === 'Nova', JSON.stringify([kvDe(m, 'estado').relerTudo, (kvDe(m, 'estado').queue || []).length]));
+}
+
 (async () => {
   // ---------- arquivos ----------
   const man = JSON.parse(fs.readFileSync(path.join(WEB, 'manifest.webmanifest'), 'utf8'));
@@ -741,6 +886,7 @@ async function testaCorrecoes7() {
   await testaCorrecoes5();
   await testaCorrecoes6();
   await testaCorrecoes7();
+  await testaAcertos1();
 
   // ---------- servidor de verdade (nuvem) ----------
   const dados = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-pwa-'));
