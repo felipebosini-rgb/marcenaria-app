@@ -11,7 +11,7 @@
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente', 'medicoes'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, incompleto: true, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0 };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, incompleto: true, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0, relerTudo: false, recusasReler: 0, recusaMotivo: '', relerFalhas: 0, relerAte: 0 };
   var subs = [];
   // o que a tela normal lembra da nuvem (kv/tela, fora do estado()): nuvem e as permissões da última sessão
   var telaMem = { nuvem: false, sessao: null, sairPendente: false, versao: '' }; // versao: a última versão vista na nuvem, a que vai ao disco (ponto 6)
@@ -44,6 +44,23 @@
       try { var t = idb.transaction(store, 'readwrite'); t.objectStore(store).put(v, k); t.oncomplete = function () { ok(true); }; t.onerror = function () { ok(false); }; t.onabort = function () { ok(false); }; } catch (e) { ok(false); }
     });
   }
+  // lê o registro e grava o novo valor na mesma transação, para outra aba não gravar no meio. fn(atual) devolve o novo valor; undefined não grava.
+  // true só quando o banco confirmou; false em erro, abort, sem banco ou fn que lança (a transação é desfeita)
+  function idbMuda(store, k, fn) {
+    return new Promise(function (ok) {
+      if (!idb) return ok(false);
+      try {
+        var t = idb.transaction(store, 'readwrite'), loja = t.objectStore(store);
+        t.oncomplete = function () { ok(true); }; t.onerror = function () { ok(false); }; t.onabort = function () { ok(false); };
+        var q = loja.get(k);
+        q.onerror = function () { ok(false); };
+        q.onsuccess = function () {
+          try { var novo = fn(q.result); if (novo !== undefined) loja.put(novo, k); }
+          catch (e) { try { t.abort(); } catch (e2) { } ok(false); }
+        };
+      } catch (e) { ok(false); }
+    });
+  }
   function idbDel(store, k) {
     return new Promise(function (ok) {
       if (!idb) return ok();
@@ -57,7 +74,7 @@
     });
   }
   var tmrSalva = null;
-  function estado() { return { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq, recorte: st.recorte || '', aparelho: st.aparelho, rever: st.rever }; }
+  function estado() { var e = { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq, recorte: st.recorte || '', aparelho: st.aparelho, rever: st.rever }; if (st.relerTudo) e.relerTudo = true; return e; } // relerTudo só vai ao disco quando é verdadeiro (ponto 3)
   // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
   // grava o estado já. Quando ele grava, tira do aparelho as fotos que trocaTmp deixou (o estado com o nome do servidor está guardado)
   function gravaEstado() {
@@ -589,6 +606,16 @@
       setTimeout(function () { d.remove(); }, ms || 8000);
     } catch (e) { }
   }
+  // ponto 3: recusa de set, update ou delete. A releitura inteira acontece com a fila vazia; o aviso guarda a contagem e o motivo da última
+  function contaRecusa(motivo) { st.recusasReler++; st.recusaMotivo = motivo ? String(motivo) : ''; }
+  // um aviso só por volta, depois da releitura (ponto 3)
+  function avisaRecusas() {
+    var n = st.recusasReler, motivo = st.recusaMotivo;
+    st.recusasReler = 0; st.recusaMotivo = '';
+    if (n !== 1) { avisoTela(n + ' alterações não foram aceitas pelo servidor. A tela voltou ao que está gravado; veja em Conexão.', 10000); return; }
+    var frase = motivo ? (motivo.slice(-1) === '.' ? motivo : motivo + '.') : 'o servidor não aceitou a alteração.';
+    avisoTela('Não gravado: ' + frase + ' A tela voltou ao que está no servidor.', 10000);
+  }
   async function recusar(q, r) {
     var mot = (r.json && (r.json.mensagem || r.json.erro)) || '';
     var item = { em: new Date().toISOString(), status: r.status, motivo: mot, op: q.op, coll: q.coll, id: q.id, data: clone(q.data) };
@@ -633,10 +660,18 @@
       st.recusados.push(item);
       if (st.recusados.length > 100) st.recusados.splice(0, st.recusados.length - 100);
     }
+    // ponto 3: set, update ou delete recusado faz a tela reler tudo (medicoes usa rever; o 409 e o compromisso decidem abaixo).
+    // A marca vai antes do primeiro salvar: se a aba fecha agora, a releitura fica para a próxima abertura (rodada B, ponto 2)
+    var reler = q.coll !== 'medicoes' && (q.op === 'set' || q.op === 'update' || q.op === 'delete');
+    var jaMarcado = st.relerTudo;
+    // o aviso único conta só as recusas que ainda não avisaram: não o 409 versao, nem compromisso (já avisam; gcal é gravação automática)
+    var conta = q.coll !== 'compromissos';
+    if (reler) st.relerTudo = true;
     await salvar(true);
     if (r.status === 409 && r.json && r.json.erro === 'versao') {
+      conta = false;
       // a tela passa a mostrar o que está no servidor (se nada mais deste registro espera envio)
-      if (q.coll && st.cache[q.coll] && !temPendente(q.coll, q.id)) { if (r.json.atual == null) delete st.cache[q.coll][q.id]; else st.cache[q.coll][q.id] = r.json.atual; await salvar(true); notificar([q.coll]); }
+      if (q.coll && st.cache[q.coll] && !temPendente(q.coll, q.id)) { if (r.json.atual == null) delete st.cache[q.coll][q.id]; else st.cache[q.coll][q.id] = r.json.atual; reler = false; if (!jaMarcado) st.relerTudo = false; await salvar(true); notificar([q.coll]); }
       avisoTela('Não gravado: ' + (r.json.mensagem || 'este registro mudou enquanto você editava.') + ' A tela foi atualizada com o que está no servidor.', 10000);
     } else if (q.coll === 'compromissos' && !(q.op === 'update' && q.data && Object.keys(q.data).length === 1 && 'gcal' in q.data)) {
       // compromisso recusado (sem permissão ou inválido): avisa e pede tudo de novo ao servidor (a tela volta ao que está lá)
@@ -645,10 +680,12 @@
         try {
           var ra = await net('GET', '/api/all');
           var srv = ra.status === 200 && ra.json && ra.json.cols ? ra.json.cols.compromissos : null;
-          if (srv) { if (srv[q.id]) st.cache.compromissos[q.id] = srv[q.id]; else delete st.cache.compromissos[q.id]; await salvar(true); notificar(['compromissos']); }
+          if (srv) { if (srv[q.id]) st.cache.compromissos[q.id] = srv[q.id]; else delete st.cache.compromissos[q.id]; reler = false; if (!jaMarcado) st.relerTudo = false; await salvar(true); notificar(['compromissos']); }
         } catch (e) { }
       }
     }
+    // só a recusa que não avisou entra no aviso único da volta; o motivo é só a mensagem do servidor
+    if (reler && conta) contaRecusa((r.json && r.json.mensagem) || '');
   }
   async function enviarFila() {
     while (st.queue.length) {
@@ -703,8 +740,8 @@
     if (o.doc == null) delete st.cache[o.coll][o.id]; else st.cache[o.coll][o.id] = o.doc;
     if (o.coll === 'medicoes') delete st.rever[PRE_REVER + o.id];
   }
-  async function buscar() {
-    var r = await net('GET', '/api/changes?since=' + st.seq);
+  async function buscar(desde) {
+    var r = await net('GET', '/api/changes?since=' + (desde != null ? desde : st.seq), undefined, undefined, desde != null ? 60000 : undefined);
     if (r.status === 401) {
       // na nuvem a tela do escritório entra com usuário e senha; no computador, com a chave
       // o marceneiro pelo link (?campo) entra com a chave de 12 números, nunca com usuário e senha
@@ -743,6 +780,8 @@
         tocadas.push(c);
       });
     } else (j.ops || []).forEach(function (o) { aplicarOp(o); if (tocadas.indexOf(o.coll) < 0) tocadas.push(o.coll); });
+    // ponto 3: a lista inteira com a fila vazia é a releitura pedida: a tela já voltou ao servidor, e o aviso das recusas sai uma vez
+    if (j.full && !st.queue.length && st.relerTudo) { st.relerTudo = false; st.relerFalhas = 0; st.relerAte = 0; if (st.recusasReler) avisaRecusas(); }
     var mudou = st.seq !== j.seq || j.full;
     st.seq = j.seq;
     if (mudou) { salvar(); }
@@ -831,6 +870,12 @@
       }
       var ok = await enviarFila();
       await buscar();
+      // ponto 3: com a fila vazia e a releitura pedida, lê também a lista inteira (since=-1). Só depois da comum: sem rede, nem tenta.
+      // se só a inteira falha (lista pesada em rede lenta), espera (mesma escada de buscarRever) e a tela segue conectada
+      if (st.relerTudo && !st.queue.length && !st.auth && Date.now() >= st.relerAte) {
+        try { await buscar(-1); }
+        catch (e) { var esperasR = window.KL_REVER_ESPERA || ESPERA_REVER; st.relerFalhas++; st.relerAte = Date.now() + esperasR[Math.min(st.relerFalhas, esperasR.length) - 1]; }
+      }
       if (!ok && st.online) { /* fila segue na próxima volta */ }
     } catch (e) { st.online = false; }
     finally {
@@ -905,13 +950,24 @@
   }
   // kv/tela: nuvem (resposta do ping) e sessao (json de /api/sessao). Só na tela normal; fora do estado()
   function telaNormal() { return !APP && !window.KL_CAMPO; }
-  function gravaTela() {
+  // limpaMarca só vai true no login com 200 e no fim do sair pendente (200 ou 401). Sem ele, a marca de sair que outra aba gravou não se apaga (ponto 1)
+  function gravaTela(limpaMarca) {
     if (st.saindo) return Promise.resolve(); // saindo da sessão: não grava mais nada neste navegador
     if (!telaMem.nuvem) return idbDel('kv', 'tela'); // sem nuvem, não há registro
-    var reg = { nuvem: true, sessao: telaMem.sessao };
-    if (telaMem.sairPendente) reg.sairPendente = true;
-    if (telaMem.versao) reg.versao = telaMem.versao; // a última versão vista na nuvem (pontos 1 e 6)
-    return idbPut('kv', 'tela', reg);
+    return idbMuda('kv', 'tela', function (lido) {
+      // o disco tem a marca de sair (outra aba) e esta aba não: a aba passa a valer a marca, sem a sessão; o próximo tick repete o sair
+      if (isObjT(lido) && lido.sairPendente === true && limpaMarca !== true && !telaMem.sairPendente) {
+        telaMem.sairPendente = true; telaMem.sessao = null;
+        var marca = { nuvem: true, sessao: null, sairPendente: true };
+        if (telaMem.versao) marca.versao = telaMem.versao;
+        return marca;
+      }
+      if (limpaMarca === true) telaMem.sairPendente = false; // login com 200 e sair confirmado tiram a marca desta aba também
+      var reg = { nuvem: true, sessao: telaMem.sessao };
+      if (telaMem.sairPendente) reg.sairPendente = true;
+      if (telaMem.versao) reg.versao = telaMem.versao; // a última versão vista na nuvem (pontos 1 e 6)
+      return reg;
+    });
   }
   // o registro que sair deixa na nuvem: sem sessão; com a marca, quando o sair ainda não chegou ao servidor
   function regTela(sairPend) {
@@ -926,7 +982,7 @@
     return telaNormal() ? gravaTela() : Promise.resolve();
   }
   function sessaoGuardar(j) { telaMem.sessao = clone(j); return telaNormal() ? gravaTela() : Promise.resolve(); }
-  function sessaoApagar() { telaMem.sessao = null; return telaNormal() ? gravaTela() : Promise.resolve(); }
+  function sessaoApagar(limpaMarca) { telaMem.sessao = null; return telaNormal() ? gravaTela(limpaMarca) : Promise.resolve(); }
   // a versão vista na nuvem vai para kv/tela (ponto 1): só na tela normal e na nuvem
   function guardaVersaoTela() { if (telaNormal() && telaMem.nuvem) gravaTela(); }
   // ping da partida e o que volta com a conexão (ponto 6): só muda kv/tela com 200 e nuvem booleano; senão, repete na volta
@@ -966,7 +1022,7 @@
     try { r = await net('POST', '/api/sair', '{}', 'application/json', 10000); } catch (e) { r = null; }
     if (!r || (r.status !== 200 && r.status !== 401)) return false;
     telaMem.sairPendente = false;
-    await gravaTela();
+    await gravaTela(true);
     return true;
   }
   // leitura de kv/tela na partida: erro segue sem (como antes)
@@ -1071,6 +1127,7 @@
         '<input id="kl-s" name="password" type="password" style="' + inp + ';padding-right:52px" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>' +
         '<button type="button" id="kl-ver" aria-controls="kl-s" aria-label="Mostrar senha" aria-pressed="false" style="position:absolute;top:0;right:0;bottom:0;width:48px;display:flex;align-items:center;justify-content:center;padding:0;border:0;background:none;color:var(--ink-2,#666);cursor:pointer;border-radius:8px;-webkit-tap-highlight-color:transparent">' + olhoSvg(false) + '</button></div></div>' +
         '<div id="kl-msg" role="alert" style="font-size:14px;min-height:20px;color:#c0392b"></div>' +
+        (formularioSujo() ? '<p id="kl-perde" style="margin:0;font-size:14px;color:var(--ink-2,#666)">Há algo aberto nesta tela que ainda não foi salvo. Ao entrar, a tela recarrega e isso se perde. Anote antes.</p>' : '') +
         '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="submit" id="kl-ok" style="' + btp + '">Entrar</button></div></form>';
       document.body.appendChild(fundo);
       var f = caixa.querySelector('#kl-login'), m = caixa.querySelector('#kl-msg');
@@ -1095,7 +1152,7 @@
         try {
           var r = await net('POST', '/api/login', JSON.stringify({ usuario: caixa.querySelector('#kl-u').value.trim(), senha: caixa.querySelector('#kl-s').value }), 'application/json', 20000);
           // a sessão guardada pode ser de outra pessoa. A janela só fecha depois de apagada (correções 5, ponto 2): a página velha não fica clicável
-          if (r.status === 200) { st.auth = false; st.login = false; telaMem.sairPendente = false; try { await sessaoApagar(); } catch (e) { } fechar(); location.reload(); return; }
+          if (r.status === 200) { st.auth = false; st.login = false; telaMem.sairPendente = false; try { await sessaoApagar(true); } catch (e) { } fechar(); location.reload(); return; }
           m.textContent = (r.json && r.json.mensagem) || 'Não foi possível entrar. Tente de novo.';
         } catch (e) { m.textContent = 'Sem conexão com o servidor. Confira a internet e tente de novo.'; }
         b.disabled = false;
@@ -1118,7 +1175,7 @@
       // nuvem sem conexão (ponto 7): aviso, pendentes e, se alguém está dentro, o botão de sair (sem campo de chave)
       // com kl_chave guardada, a tela segue para a janela da chave (correções 5, ponto 1)
       if (!info && window.KL_NUVEM && telaNormal() && !chavePc()) {
-        var dentro = !!telaMem.sessao && !telaMem.sairPendente;
+        var dentro = (!!telaMem.sessao || (st.online && !st.auth)) && !telaMem.sairPendente; // ponto 2: quem está dentro sem a sessão guardada também sai
         caixa.innerHTML = '<h2 style="margin:0;font-size:18px">Conexão</h2>' +
           '<div style="font-size:13px;color:var(--ink-2,#666)">' + (st.online ? 'Conectado ao servidor.' : 'Sem conexão com o servidor.') + (st.queue.length ? ' ' + st.queue.length + ' item(ns) aguardando envio.' : '') + '</div>' +
           recusadosHtml() +
@@ -1190,6 +1247,7 @@
     var apValido = !!e && RE_APARELHO_TELA.test(String(e.aparelho || ''));
     st.aparelho = apValido ? e.aparelho : (st.aparelho || sorteiaAparelho());
     st.rever = e && isObjT(e.rever) ? e.rever : {};
+    st.relerTudo = !!e && e.relerTudo === true; // ponto 3: a releitura que ficou por fazer (fechada no meio) continua
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
       // cache de antes da atualização (falta alguma coleção nova): pede a lista de novo, senão o servidor não manda o que falta
