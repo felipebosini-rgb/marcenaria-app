@@ -104,13 +104,21 @@ const cacheMedicoes = (page) => page.evaluate(() => new Promise((ok) => {
 }));
 // quantos itens há na fila do aparelho (kv/estado, a mesma gravação que a tela faz); -1 se não deu para ler
 const filaNoDisco = (page) => page.evaluate(() => new Promise((ok) => {
+  // (S2) a fila de cada aba fica em fila:<aba>; a sobra de versão antiga fica em estado.queue: soma as duas
   try {
     const r = indexedDB.open('klistocch', 1);
     r.onerror = () => ok(-1);
     r.onsuccess = () => {
-      const db = r.result, q = db.transaction('kv').objectStore('kv').get('estado');
-      q.onsuccess = () => { const e = q.result; const n = e && Array.isArray(e.queue) ? e.queue.length : 0; db.close(); ok(n); };
-      q.onerror = () => { db.close(); ok(-1); };
+      const db = r.result, cur = db.transaction('kv').objectStore('kv').openCursor();
+      let n = 0;
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) { db.close(); return ok(n); }
+        const v = c.value || {};
+        if (String(c.key).indexOf('fila:') === 0 || c.key === 'estado') n += Array.isArray(v.queue) ? v.queue.length : 0;
+        c.continue();
+      };
+      cur.onerror = () => { db.close(); ok(-1); };
     };
   } catch (e) { ok(-1); }
 }));
