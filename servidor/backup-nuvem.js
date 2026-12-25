@@ -17,6 +17,14 @@
  * Retenção: 30 diários e o primeiro de cada mês nos últimos 12 meses. Os arquivos (fotos etc.) não saem pela retenção.
  * Prova: a cada backup o banco é baixado de volta, aberto e conferido (sha256 e leitura das coleções); uma vez por
  * semana 5 arquivos sorteados também são baixados e conferidos. Restaurar: servidor/restaurar.js (sempre numa pasta nova).
+ * Trocar o destino: a lista do próprio destino manda quando traz `conferido: 1` (os índices gravados por este código
+ * levam) e a prova de arquivos dele tem até 7 dias. Índice sem `conferido`, prova vencida, ou entrada que não bate com
+ * a local é conferida no destino (tamanho ou existência); o que o destino não tem sai da lista e é enviado de novo.
+ * Depois da troca, a passada (a cada 10 minutos, e um minuto depois de ligar) confere o último diário no destino: se ele não
+ * está lá, o backup roda na mesma passada, sem esperar o dia seguinte. Destino fora do ar: a conferência recomeça na
+ * passada seguinte, sem a espera de 1 hora (que vale só para backup que falhou). A prova de arquivos (5 sorteados)
+ * roda a cada 7 dias, e de novo quando algo sai da lista, o destino não tem índice ou a prova não está em dia (também
+ * depois de uma prova que falhou). Depois de encerrar(), a passada não consulta nem faz backup.
  *
  * Variáveis: KLISTOCCH_BACKUP_DESTINO (pasta | s3 | nenhum), KLISTOCCH_BACKUP_DIR (padrão /backups),
  * KLISTOCCH_S3_ENDPOINT (R2: https://<conta>.r2.cloudflarestorage.com), KLISTOCCH_S3_BALDE, KLISTOCCH_S3_REGIAO (R2: auto),
@@ -83,6 +91,18 @@ async function abrirArquivo(arqEntrada, arqSaida, chave) {
 const naoExiste = (e) => !!e && (e.code === 'ENOENT' || e.status === 404);
 
 // ---------- destinos ----------
+// até 3 tentativas para erro de rede (sem status) ou 5xx, com esperas de 0,5 s e 1,5 s; 403 e outros 4xx sobem na hora
+async function comRepeticao(fn) {
+  const esperas = [500, 1500];
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) {
+      const repetivel = !e || e.status === undefined || e.status >= 500;
+      if (i >= esperas.length || !repetivel) throw e;
+      await new Promise((ok) => setTimeout(ok, esperas[i]));
+    }
+  }
+}
 function destinoPasta(raiz) {
   raiz = path.resolve(raiz);
   const local = (chave) => path.join(raiz, ...s3.chaveOk(chave).split('/'));
@@ -97,6 +117,8 @@ function destinoPasta(raiz) {
     },
     async baixar(chave) { return fs.promises.readFile(local(chave)); },
     async baixarArquivo(chave, arq) { await fs.promises.copyFile(local(chave), arq); },
+    // tamanho do que está no destino, ou null se não existe; outro erro sobe (nunca vira "não existe")
+    async tamanho(chave) { try { return (await fs.promises.stat(local(chave))).size; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } },
     async apagar(chave) { await fs.promises.rm(local(chave), { force: true }); },
   };
 }
@@ -107,6 +129,15 @@ function destinoS3(c) {
     async gravar(chave, corpo, tamanho) { await cli.pedir('PUT', chave, { corpo, tamanho, tipo: 'application/octet-stream' }); },
     async baixar(chave) { return (await cli.pedir('GET', chave)).corpo; },
     async baixarArquivo(chave, arq) { await cli.pedir('GET', chave, { paraArquivo: arq }); },
+    // tamanho pelo cabeçalho do HEAD; 404 = não existe; 403 e outro erro sobem (nunca vira "não existe"). Rede e 5xx
+    // repetem (comRepeticao: o pedir em si não repete). 200 sem content-length numérico é erro.
+    async tamanho(chave) {
+      const r = await comRepeticao(() => cli.pedir('HEAD', chave));
+      if (r.status === 404) return null;
+      const cl = r.cabecalhos['content-length'];
+      if (!/^\d+$/.test(String(cl || ''))) throw new Error('S3 HEAD sem tamanho (content-length)');
+      return Number(cl);
+    },
     async apagar(chave) { await cli.pedir('DELETE', chave); },
   };
 }
@@ -132,6 +163,12 @@ function criar(ctx) {
   try { indice = Object.assign(indice, lerJson(IND)); } catch (e) { /* começa vazio */ }
   try { enviados = lerJson(MAN); } catch (e) { enviados = {}; }
   let estado = { rodando: false, ultimo: indice.diarios.length ? indice.diarios[indice.diarios.length - 1] : null, erro: '', tentativa: '' };
+  // conferência do último diário no destino atual (ver passada): ultimoConferido = já conferido desde o último backup
+  // bem-sucedido ou ao ligar; faltaNoDestino = o diário local não está no destino, então o próximo backup roda já
+  let ultimoConferido = false, faltaNoDestino = false, conferindo = false, msgConferencia = '', ultimaFalha = 0;
+  // desconfiado: a última prova de arquivos falhou (a lista do destino não vale sem conferir até um backup passar);
+  // encerrado: depois de encerrar() a passada não consulta nem faz backup
+  let desconfiado = false, encerrado = false;
   const cifra = ctx.cifrar && ctx.chave;
   const fecha = (b) => (cifra ? cifrarBuffer(b, ctx.chave) : b);
   const abre = (b) => (b.subarray(0, 4).equals(MAGIC) ? abrirBuffer(b, ctx.chave) : b);
@@ -146,16 +183,63 @@ function criar(ctx) {
       throw new Error(m + '; nada foi gravado por cima');
     }
   }
+  // Conferência com o destino. Trocar de pasta ou de balde, ou um destino gravado por versão antiga, não pode fazer a
+  // lista local ser aceita sem conferir: a entrada do destino tem preferência (ver escolher).
+  const soma = (c) => Object.values(c || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+  let temHistorico = false; // algum diário (local ou do destino) com dados: a trava de banco vazio continua valendo
+  // roda fn sobre os itens, até 8 ao mesmo tempo; para no primeiro erro
+  async function emLotes(itens, fn) {
+    let i = 0, erro = null;
+    const trabalho = async () => { while (i < itens.length && !erro) { const x = itens[i++]; try { await fn(x); } catch (e) { erro = erro || e; } } };
+    await Promise.all(Array.from({ length: Math.min(8, itens.length) }, trabalho));
+    if (erro) throw erro;
+  }
+  const arquivoNoDestino = async (k, e) => { const t = await ctx.destino.tamanho(k); return t !== null && (t === e.t || t === e.t + 32); };
+  const diarioNoDestino = async (d) => (await ctx.destino.tamanho(inst + '/diario/' + d.id + '/db.json.gz')) !== null;
+  // L: a entrada local; D: a do destino. D conferida vale como está, sem consulta, mesmo que a local seja diferente:
+  // tamanho igual não prova conteúdo igual (A → B → A). Senão vale D se o destino a tem; senão L, se o destino a tem;
+  // senão ela sai da lista e o arquivo ou diário é enviado de novo (o único custo é reenviar após envio interrompido)
+  async function escolher(L, D, conferida, existe) {
+    if (D && conferida) return D;
+    if (D && (await existe(D))) return D;
+    if (L && (await existe(L))) return L;
+    return null;
+  }
   async function sincronizar() {
     const ri = await lerRemoto('indice.json');
-    if (ri && Array.isArray(ri.diarios)) {
-      const porId = new Map(indice.diarios.map((d) => [d.id, d]));
-      for (const d of ri.diarios) if (d && d.id && !porId.has(d.id)) porId.set(d.id, d);
-      indice.diarios = [...porId.values()].sort((a, b) => a.id.localeCompare(b.id));
-      if (ri.provaArquivos && (!indice.provaArquivos || String(ri.provaArquivos.em) > String(indice.provaArquivos.em))) indice.provaArquivos = ri.provaArquivos;
-    }
     const ra = await lerRemoto('arquivos-indice.json');
-    if (ra && ra.arquivos) for (const [k, v] of Object.entries(ra.arquivos)) if (!enviados[k]) enviados[k] = v;
+    const diariosRemotos = ri && Array.isArray(ri.diarios) ? ri.diarios.filter((d) => d && d.id) : [];
+    if ([...indice.diarios, ...diariosRemotos].some((d) => soma(d.contagem) > 0)) temHistorico = true;
+    // as listas novas ficam em variáveis; só no fim trocam enviados, diários e a prova
+    const diarios = new Map(), arquivos = new Map();
+    const locais = new Map(indice.diarios.map((d) => [d.id, d]));
+    const remotos = new Map(diariosRemotos.map((d) => [d.id, d]));
+    // a lista do destino só vale sem conferir se a prova de arquivos dele tem até 7 dias: uma cópia incompleta, ou um
+    // objeto apagado nela, traz o `conferido` junto, e a conferência semanal conserta
+    const provaEmDia = !desconfiado && !!(ri && ri.provaArquivos && Date.now() - Date.parse(ri.provaArquivos.em) <= 7 * DIA);
+    const confDiarios = !!(ri && ri.conferido === 1 && provaEmDia);
+    await emLotes([...new Set([...locais.keys(), ...remotos.keys()])], async (id) => {
+      const v = await escolher(locais.get(id), remotos.get(id), confDiarios, diarioNoDestino);
+      if (v) diarios.set(id, v);
+    });
+    const remotoArq = new Map(Object.entries(ra && ra.arquivos ? ra.arquivos : {}));
+    const confArq = !!(ra && ra.conferido === 1 && provaEmDia);
+    let saiu = false;
+    await emLotes([...new Set([...Object.keys(enviados), ...remotoArq.keys()])], async (k) => {
+      const v = await escolher(enviados[k], remotoArq.get(k), confArq, (e) => arquivoNoDestino(k, e));
+      if (v) arquivos.set(k, v); else saiu = true;
+    });
+    let prova = indice.provaArquivos;
+    if (ri && Array.isArray(ri.diarios) && ri.provaArquivos && (!prova || String(ri.provaArquivos.em) > String(prova.em))) prova = ri.provaArquivos;
+    // algo saiu da lista, o destino não tem índice (destino novo) ou a prova do destino não está em dia: a prova roda
+    // neste backup. Esta leitura é a única que decide: rodar não relê a data. A prova de um destino antigo não vale no novo
+    if (saiu || ri === null || !provaEmDia) prova = null;
+    enviados = Object.fromEntries(arquivos);
+    indice.diarios = [...diarios.values()].sort((a, b) => a.id.localeCompare(b.id));
+    indice.provaArquivos = prova;
+    // o último diário que este processo tinha como feito saiu da lista (o destino não o tem): o resumo deixa de mostrá-lo
+    // e o próximo backup roda já, sem esperar o dia seguinte
+    if (estado.ultimo && !indice.diarios.some((d) => d.id === estado.ultimo.id)) { estado.ultimo = null; faltaNoDestino = true; }
   }
   const shaLocal = async (arq) => { const h = crypto.createHash('sha256'); await new Promise((ok, falha) => pipeline(fs.createReadStream(arq), new Writable({ write(p, _e, cb) { h.update(p); cb(); } }), (e) => (e ? falha(e) : ok()))); return h.digest('hex'); };
 
@@ -172,27 +256,36 @@ function criar(ctx) {
   }
   // fotos, arquivos do projeto, XML das NF-e e certificados ainda não enviados (ou que mudaram)
   async function enviarArquivos() {
-    let n = 0;
+    let n = 0, caiu = false, erro;
     const pastas = [['fotos', path.join(ctx.dados, 'fotos')], ['arquivos', path.join(ctx.dados, 'arquivos')], ['nfe', path.join(ctx.dados, 'arquivos', 'nfe')], ['certificados', path.join(ctx.dados, 'certificados')], ['whatsapp', path.join(ctx.dados, 'whatsapp')]];
-    for (const [rot, dir] of pastas) {
-      let nomes = [];
-      try { nomes = await fs.promises.readdir(dir); } catch (e) { continue; }
-      for (const nome of nomes) {
-        if (!/^[A-Za-z0-9_.-]{1,120}$/.test(nome) || /\.(parcial|tmp)$/.test(nome)) continue;
-        const arq = path.join(dir, nome);
-        let st; try { st = await fs.promises.stat(arq); } catch (e) { continue; }
-        if (!st.isFile()) continue;
-        const k = inst + '/arquivos/' + rot + '/' + nome;
-        const ja = enviados[k];
-        if (ja && ja.t === st.size && ja.m === Math.floor(st.mtimeMs)) continue;
-        // mesmo tamanho, outra data (arquivo restaurado ou copiado): se o conteúdo é o mesmo, não reenvia
-        if (ja && ja.t === st.size && ja.h && (await shaLocal(arq)) === ja.h) { enviados[k] = Object.assign({}, ja, { m: Math.floor(st.mtimeMs) }); continue; }
-        await enviarArquivo(rot, nome, arq, st);
-        if (++n % 20 === 0) gravarArquivoSeguro(MAN, JSON.stringify(enviados));
+    try {
+      for (const [rot, dir] of pastas) {
+        let nomes = [];
+        try { nomes = await fs.promises.readdir(dir); } catch (e) { continue; }
+        for (const nome of nomes) {
+          if (!/^[A-Za-z0-9_.-]{1,120}$/.test(nome) || /\.(parcial|tmp)$/.test(nome)) continue;
+          const arq = path.join(dir, nome);
+          let st; try { st = await fs.promises.stat(arq); } catch (e) { continue; }
+          if (!st.isFile()) continue;
+          const k = inst + '/arquivos/' + rot + '/' + nome;
+          const ja = enviados[k];
+          if (ja && ja.t === st.size && ja.m === Math.floor(st.mtimeMs)) continue;
+          // mesmo tamanho, outra data (arquivo restaurado ou copiado): se o conteúdo é o mesmo, não reenvia
+          if (ja && ja.t === st.size && ja.h && (await shaLocal(arq)) === ja.h) { enviados[k] = Object.assign({}, ja, { m: Math.floor(st.mtimeMs) }); continue; }
+          await enviarArquivo(rot, nome, arq, st);
+          if (++n % 20 === 0) gravarArquivoSeguro(MAN, JSON.stringify(enviados));
+        }
       }
+    } catch (e) { caiu = true; erro = e; }
+    // o que já foi para o destino fica registrado mesmo se o envio cair no meio: a próxima tentativa não reenvia
+    try { gravarArquivoSeguro(MAN, JSON.stringify(enviados)); }
+    catch (e2) {
+      // envio e gravação da lista falharam: sobe o primeiro erro (o do envio); o segundo vai para o log
+      if (!caiu) throw e2;
+      console.error('Backup da nuvem: também não consegui gravar a lista de enviados:', String(e2 && e2.message || e2));
     }
-    gravarArquivoSeguro(MAN, JSON.stringify(enviados));
-    await ctx.destino.gravar(inst + '/arquivos-indice.json', fecha(Buffer.from(JSON.stringify({ arquivos: enviados }))));
+    if (caiu) throw erro;
+    await ctx.destino.gravar(inst + '/arquivos-indice.json', fecha(Buffer.from(JSON.stringify({ conferido: 1, arquivos: enviados }))));
     return n;
   }
 
@@ -226,7 +319,7 @@ function criar(ctx) {
 
   async function rodar(motivo) {
     if (!ctx.destino) throw new Error('Backup desligado (KLISTOCCH_BACKUP_DESTINO=nenhum).');
-    if (estado.rodando) return estado;
+    if (estado.rodando) return resumo(); // o backup em andamento: a resposta traz o destino e rodando: true
     estado.rodando = true; estado.tentativa = new Date().toISOString();
     try {
       ctx.gravarSincrono();
@@ -237,10 +330,9 @@ function criar(ctx) {
       const db = fs.readFileSync(path.join(ctx.dados, 'db.json'));
       const shaDb = crypto.createHash('sha256').update(db).digest('hex');
       // banco vazio quando o último backup tinha dados (volume errado, pasta perdida): não vira "o mais recente"
-      const soma = (c) => Object.values(c || {}).reduce((a, n) => a + (Number(n) || 0), 0);
       const atual = JSON.parse(db.toString('utf8'));
       const totalAgora = Object.values(atual.cols || {}).reduce((a, c) => a + Object.keys(c || {}).length, 0);
-      if (!totalAgora && indice.diarios.some((d) => soma(d.contagem) > 0) && !ctx.permitirVazio) {
+      if (!totalAgora && (temHistorico || indice.diarios.some((d) => soma(d.contagem) > 0)) && !ctx.permitirVazio) {
         throw new Error('o banco está vazio e o backup anterior tem dados: o backup ficou suspenso para não esconder os anteriores. Restaure (servidor/restaurar.js) ou, se o banco vazio for de propósito, defina KLISTOCCH_BACKUP_PERMITIR_VAZIO=1');
       }
       await ctx.destino.gravar(base + 'db.json.gz', fecha(zlib.gzipSync(db)));
@@ -257,8 +349,12 @@ function criar(ctx) {
       const contagem = {};
       for (const c of Object.keys(lido.cols)) contagem[c] = Object.keys(lido.cols[c] || {}).length;
       // prova semanal de arquivos sorteados
+      // a prova roda quando sincronizar a tirou (ver lá); aqui não se relê a data
       let provaArq = indice.provaArquivos;
-      if (!provaArq || Date.now() - Date.parse(provaArq.em) > 7 * DIA) provaArq = indice.provaArquivos = Object.assign({ em: agora.toISOString() }, await provarArquivos());
+      if (!provaArq) {
+        try { provaArq = indice.provaArquivos = Object.assign({ em: agora.toISOString() }, await provarArquivos()); }
+        catch (e) { desconfiado = true; throw e; }
+      }
       const reg = { id, em: agora.toISOString(), motivo: motivo || 'diario', sha256: shaDb, tamanho: db.length, contagem, arquivosNovos: novos, cifrado: !!cifra, provado: true };
       indice.diarios.push(reg);
       // retenção
@@ -268,8 +364,11 @@ function criar(ctx) {
       }
       indice.diarios = indice.diarios.filter((d) => manter.has(d.id));
       gravarArquivoSeguro(IND, JSON.stringify(indice, null, 1));
-      await ctx.destino.gravar(inst + '/indice.json', fecha(Buffer.from(JSON.stringify(indice))));
+      await ctx.destino.gravar(inst + '/indice.json', fecha(Buffer.from(JSON.stringify(Object.assign({}, indice, { conferido: 1 })))));
       estado = { rodando: false, ultimo: reg, erro: '', tentativa: estado.tentativa, provaArquivos: provaArq };
+      faltaNoDestino = false;
+      ultimoConferido = true;
+      desconfiado = false;
     } catch (e) {
       estado.rodando = false;
       estado.erro = String(e && e.message || e).slice(0, 400);
@@ -278,18 +377,46 @@ function criar(ctx) {
     return resumo();
   }
 
-  // confere a cada 10 minutos: passou da hora do backup e o de hoje (Brasília) ainda não foi feito → faz
-  let ultimaFalha = 0;
-  function talvez() {
-    if (!ctx.destino || estado.rodando) return;
+  // Conferência do último diário local no destino atual (ao ligar e a cada troca de destino). Não rejeita: o erro
+  // vira estado.erro e a próxima passada tenta de novo, sem a espera de 1 hora.
+  async function conferirUltimo() {
+    const u = indice.diarios[indice.diarios.length - 1];
+    const antes = estado.ultimo;
+    conferindo = true;
+    try {
+      let existe;
+      try { existe = await diarioNoDestino(u); }
+      catch (e) {
+        // destino fora do ar (403, rede): não conclui nada
+        if (estado.rodando || estado.ultimo !== antes) return;
+        msgConferencia = ('não consegui conferir o destino do backup (' + String(e && e.message || e) + ')').slice(0, 400);
+        estado.erro = msgConferencia;
+        return;
+      }
+      // um backup começou ou terminou durante a consulta: ele é que manda no estado
+      if (estado.rodando || estado.ultimo !== antes) return;
+      ultimoConferido = true;
+      if (estado.erro && estado.erro === msgConferencia) estado.erro = '';
+      // não existe no destino: o resumo não mostra o backup do destino antigo; indice.diarios fica (a trava depende dele)
+      if (!existe) { faltaNoDestino = true; estado.ultimo = null; }
+    } finally { conferindo = false; }
+  }
+  // passada: a cada 10 minutos, e um minuto depois de ligar (e nos testes, `passada`). Passou da hora do backup e o de hoje
+  // (Brasília) ainda não foi feito → faz; sem o último diário no destino, faz já, sem olhar a hora.
+  async function talvez() {
+    if (!ctx.destino || estado.rodando || conferindo || encerrado) return;
+    if (!ultimoConferido && indice.diarios.length) await conferirUltimo();
+    if (estado.rodando || encerrado) return; // depois da consulta: encerrar() pode ter sido chamado nela
     const b = brasilia();
     const hoje = indice.diarios.some((d) => brasilia(new Date(d.em)).dia === b.dia && d.motivo === 'diario');
-    if (hoje || b.hora < (ctx.hora == null ? 3 : ctx.hora)) return;
+    if (!faltaNoDestino && (hoje || b.hora < (ctx.hora == null ? 3 : ctx.hora))) return;
     if (estado.erro && Date.now() - ultimaFalha < 3600 * 1000) return; // depois de uma falha, tenta de novo em 1 hora
-    rodar('diario').then(() => { if (estado.erro) ultimaFalha = Date.now(); });
+    await rodar('diario');
+    if (estado.erro) ultimaFalha = Date.now();
   }
-  const tmr = setInterval(talvez, 10 * 60 * 1000); tmr.unref();
-  const tmr0 = setTimeout(talvez, 60 * 1000); tmr0.unref();
+  const passadaSegura = () => { talvez().catch((e) => console.error('Backup da nuvem (passada):', String(e && e.message || e))); };
+  const tmr = setInterval(passadaSegura, 10 * 60 * 1000); tmr.unref();
+  const tmr0 = setTimeout(passadaSegura, 60 * 1000); tmr0.unref();
 
   function resumo() {
     const u = estado.ultimo;
@@ -301,7 +428,8 @@ function criar(ctx) {
       provaArquivos: indice.provaArquivos, arquivos: Object.keys(enviados).length,
     };
   }
-  return { rodar, resumo, encerrar() { clearInterval(tmr); clearTimeout(tmr0); } };
+  // passada: a mesma da agenda (usada nos testes)
+  return { rodar, resumo, passada: talvez, encerrar() { encerrado = true; clearInterval(tmr); clearTimeout(tmr0); } };
 }
 
 module.exports = { criar, destinoDoAmbiente, destinoPasta, destinoS3, cifrarBuffer, abrirBuffer, fluxoCifrado, abrirArquivo, naoExiste, brasilia, MAGIC };
