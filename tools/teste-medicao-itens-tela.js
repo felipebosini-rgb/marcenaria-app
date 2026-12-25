@@ -723,6 +723,25 @@ async function zeroComEnter() {
 }
 
 // estado do aparelho no banco local (o mesmo leitor de teste-medicao-tela.js, copiado): a fila tem de estar guardada antes de recarregar
+const filaNoDisco = (page) => page.evaluate(() => new Promise((ok) => {
+  // (S2) a fila de cada aba fica em fila:<aba>; a sobra de versão antiga fica em estado.queue: soma as duas
+  try {
+    const r = indexedDB.open('klistocch', 1);
+    r.onerror = () => ok(-1);
+    r.onsuccess = () => {
+      const db = r.result, cur = db.transaction('kv').objectStore('kv').openCursor();
+      let n = 0;
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) { db.close(); return ok(n); }
+        const v = c.value || {};
+        if (String(c.key).indexOf('fila:') === 0 || c.key === 'estado') n += Array.isArray(v.queue) ? v.queue.length : 0;
+        c.continue();
+      };
+      cur.onerror = () => { db.close(); ok(-1); };
+    };
+  } catch (e) { ok(-1); }
+}));
 async function kvLer(page) {
   const s = await page.evaluate(() => new Promise((res) => {
     let semBanco = false;
@@ -765,9 +784,9 @@ async function I6() {
   const naFila = await espera(() => p.evaluate(() => !!window.KlNet && KlNet.naFila() >= 9), 15000);
   ok('I6 sem rede: as nove gravações ficam na fila deste aparelho', naFila, await p.evaluate(() => (window.KlNet && KlNet.naFila()) || 0));
   // KlNet.naFila() conta na memória: antes de recarregar, a fila tem de estar guardada no banco local (ajuste M4b, I6)
-  const guardouFila = await espera(async () => { const s = await kvLer(p); return !!s.estado && Array.isArray(s.estado.queue) && s.estado.queue.length >= 9; }, 15000);
+  const guardouFila = await espera(async () => { return (await filaNoDisco(p)) >= 9; }, 15000);
   const kvs = await kvLer(p);
-  ok('I6 sem rede: as nove operações estão guardadas no banco local antes de recarregar', guardouFila, JSON.stringify({ chaves: kvs.estado ? Object.keys(kvs.estado) : null, fila: kvs.estado && kvs.estado.queue ? kvs.estado.queue.length : null, naFila: await p.evaluate(() => KlNet.naFila()) }));
+  ok('I6 sem rede: as nove operações estão guardadas no banco local antes de recarregar', guardouFila, JSON.stringify({ chaves: kvs.estado ? Object.keys(kvs.estado) : null, fila: await filaNoDisco(p), naFila: await p.evaluate(() => KlNet.naFila()) }));
   await p.reload({ waitUntil: 'load' }); await aguardaTabs(p);
   await abreComodo(p, 'Sem Rede Tudo');
   await esperaCampo(p, sel(ponto, 'dist'));

@@ -81,4 +81,6 @@ module.exports = [
     texto: 'Ao iniciar a produção ou pedir a aprovação do cliente, a tela avisa se algum cômodo ainda não teve a medição conferida ou tem ressalva. Nada é bloqueado. Na agenda, o compromisso ligado a um projeto ganhou o botão Abrir a medição.' },
   { id: 32, data: '2026-12-25', para: 'escritorio', titulo: 'Alteração não aceita volta na tela',
     texto: 'Quando o sistema não aceita uma alteração, a tela agora avisa e volta a mostrar o que está gravado. Antes, o valor recusado continuava aparecendo como se estivesse salvo.' },
+  { id: 33, data: '2026-12-25', para: 'todos', titulo: 'Duas abas abertas sem perder nada',
+    texto: 'Sem internet, dá para usar o sistema em mais de uma aba no mesmo aparelho. O que você fez em uma não apaga o que ficou guardado na outra, e o que uma aba fechada deixou sobe pela que ficou aberta.' },
 ];

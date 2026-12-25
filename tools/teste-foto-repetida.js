@@ -193,25 +193,41 @@ async function testesServidor() {
 // (salvar); a loja fotos guarda o blob como está
 function idbMemoria() {
   const stores = { kv: new Map(), fotos: new Map() };
-  const depois = (fn) => setTimeout(fn, 0);
   const copia = (n, v) => (n === 'kv' && v !== undefined ? JSON.parse(JSON.stringify(v)) : v);
+  const idb = { fila: [], ativa: null };
+  // (S2) uma transação de cada vez, como o idbFalso do teste-campo-pwa
+  function proxima() { if (idb.ativa || !idb.fila.length) return; const t = idb.fila.shift(); idb.ativa = t; t.roda(); }
   const banco = {
     createObjectStore(n) { if (!stores[n]) stores[n] = new Map(); },
     transaction(n) {
       const m = stores[n];
-      const t = { oncomplete: null, onerror: null, onabort: null };
+      const t = { oncomplete: null, onerror: null, onabort: null, pedidos: [], diario: [], terminou: false, abortar: false };
+      const registra = (k) => t.diario.push({ k, has: m.has(k), val: m.get(k) });
+      const fecha = () => { if (idb.ativa === t) { idb.ativa = null; proxima(); } };
+      const desfaz = () => { if (t.terminou) return; t.terminou = true; for (let i = t.diario.length - 1; i >= 0; i--) { const d = t.diario[i]; if (d.has) m.set(d.k, d.val); else m.delete(d.k); } fecha(); if (t.onabort) t.onabort(); };
+      const pede = (f) => { const r = {}; t.pedidos.push(() => f(r)); return r; };
       t.objectStore = () => ({
-        get(k) { const r = {}; depois(() => { r.result = copia(n, m.get(k)); if (r.onsuccess) r.onsuccess(); }); return r; },
-        put(v, k) { m.set(k, copia(n, v)); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
-        delete(k) { m.delete(k); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
-        clear() { m.clear(); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
+        get(k) { return pede((r) => {  r.result = copia(n, m.get(k)); if (r.onsuccess) r.onsuccess(); }); },
+        getAllKeys() { return pede((r) => { r.result = [...m.keys()]; if (r.onsuccess) r.onsuccess(); }); },
+        put(v, k) { return pede(() => {  registra(k); m.set(k, copia(n, v)); }); },
+        delete(k) { return pede(() => { registra(k); m.delete(k); }); },
+        clear() { return pede(() => { for (const k of [...m.keys()]) registra(k); m.clear(); }); },
       });
+      t.abort = () => { t.abortar = true; };
+      const passo = () => setTimeout(() => {
+        if (t.terminou) return;
+        if (t.abortar) return desfaz();
+        if (t.pedidos.length) { t.pedidos.shift()(); return passo(); }
+        t.terminou = true; fecha(); if (t.oncomplete) t.oncomplete();
+      }, 0);
+      t.roda = passo;
+      idb.fila.push(t); proxima();
       return t;
     },
   };
   return {
     stores,
-    open() { const r = {}; depois(() => { r.result = banco; if (r.onupgradeneeded) r.onupgradeneeded(); if (r.onsuccess) r.onsuccess(); }); return r; },
+    open() { const r = {}; setTimeout(() => { r.result = banco; if (r.onupgradeneeded) r.onupgradeneeded(); if (r.onsuccess) r.onsuccess(); }, 0); return r; },
   };
 }
 class LeitorMinimo {
@@ -245,8 +261,10 @@ async function testesAparelho() {
   const log = [];
   let emVoo = 0; // pedidos ao servidor ainda sem resposta (o aparelho só termina a rodada quando zera)
   const blob = (texto) => Object.assign(Buffer.from(texto), { type: 'image/jpeg' });
-  const chaveNaFila = (idb) => { const e = idb.stores.kv.get('estado'); return e && e.queue && e.queue[0] ? e.queue[0].chave : undefined; };
-  const filaVazia = (idb) => { const e = idb.stores.kv.get('estado'); return !!e && e.queue.length === 0; };
+  // (S2) a fila de cada aba vai em fila:<aba>: o ajudante junta as filas do disco e a sobra do estado
+  const filasDisco = (idb) => { const todas = []; for (const [k, v] of idb.stores.kv) { if (k.indexOf('fila:') === 0) todas.push(...((v && v.queue) || [])); } const e = idb.stores.kv.get('estado'); if (e && Array.isArray(e.queue)) todas.push(...e.queue); return todas; };
+  const chaveNaFila = (idb) => { const q = filasDisco(idb); return q[0] ? q[0].chave : undefined; };
+  const filaVazia = (idb) => !!idb.stores.kv.get('estado') && filasDisco(idb).length === 0;
   // espera com condição: a condição verdadeira e nada no ar; no máximo 5 s (depois disso, a checagem é que decide)
   async function esperaAte(cond) {
     const fim = Date.now() + 5000;
@@ -293,7 +311,7 @@ async function testesAparelho() {
         'online ' + online + ' tentativas ' + fotos.length + ' arquivos ' + nomes.length);
       confere('projeto fica com o id definitivo da foto (sem tmp-) e a fila e a foto guardada no aparelho esvaziam',
         !!pr && nomes.length === 1 && pr.fotos.indexOf(nomes[0]) >= 0 && JSON.stringify(pr).indexOf('tmp-') < 0 &&
-        !!ficou && ficou.queue.length === 0 && idb.stores.fotos.size === 0, JSON.stringify(pr) + ' fila ' + (ficou && ficou.queue.length));
+        !!ficou && filasDisco(idb).length === 0 && idb.stores.fotos.size === 0, JSON.stringify(pr) + ' fila ' + filasDisco(idb).length);
     }
 
     // B) duas tentativas da fila que falham com 503 mandam a mesma chave, e a terceira grava uma vez

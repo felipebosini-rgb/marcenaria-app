@@ -11,7 +11,7 @@
   var COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'notas', 'notasFiscais', 'contasPagar', 'compromissos', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente', 'medicoes'];
   window.KL_CAMPO = APP || /[?&]campo\b/.test(location.search);
 
-  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, incompleto: true, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0, relerTudo: false, recusasReler: 0, recusaMotivo: '', relerFalhas: 0, relerAte: 0 };
+  var st = { cache: { clientes: {}, projetos: {}, ocorrencias: {}, config: {}, materiais: {}, notas: {}, notasFiscais: {}, contasPagar: {}, compromissos: {}, contatosWhatsapp: {}, conversas: {}, solicitacoes: {}, aprovacoes: {}, axiordosProjetos: {}, custosPrevistos: {}, aceitesCliente: {}, medicoes: {} }, queue: [], recusados: [], seq: 0, online: false, auth: false, pronto: false, tmp: {}, temCache: false, incompleto: true, aparelho: '', rever: {}, trocadas: {}, semFoto: {}, avisouEspaco: false, semDisco: false, apagarFotos: [], falhasLeitura: {}, bancoCaiu: false, reverFalhas: 0, reverAte: 0, relerTudo: false, recusasReler: 0, recusaMotivo: '', relerFalhas: 0, relerAte: 0, aba: '', modo: '', geracao: 0, vistas: {}, filaNoDisco: false, adotaAte: 0, canal: undefined, perguntando: null, saindo: false, vivoAte: 0, adocaoFalhas: 0, adocaoSegura: false, chavesDadas: {}, fechando: false };
   var subs = [];
   // o que a tela normal lembra da nuvem (kv/tela, fora do estado()): nuvem e as permissões da última sessão
   var telaMem = { nuvem: false, sessao: null, sairPendente: false, versao: '' }; // versao: a última versão vista na nuvem, a que vai ao disco (ponto 6)
@@ -74,13 +74,62 @@
     });
   }
   var tmrSalva = null;
-  function estado() { var e = { cache: st.cache, queue: st.queue, recusados: st.recusados, seq: st.seq, recorte: st.recorte || '', aparelho: st.aparelho, rever: st.rever }; if (st.relerTudo) e.relerTudo = true; return e; } // relerTudo só vai ao disco quando é verdadeiro (ponto 3)
-  // agora=true: grava já (fila mudou: foto tirada, serviço concluído). Fechar o app logo depois não perde nada.
-  // grava o estado já. Quando ele grava, tira do aparelho as fotos que trocaTmp deixou (o estado com o nome do servidor está guardado)
+  // estado: só a cópia (o que está no servidor). A fila de cada aba vai em fila:<aba> (S2, seção 1)
+  function estado() { return { cache: st.cache, seq: st.seq, recorte: st.recorte || '', aparelho: st.aparelho }; }
+  function filaVazia() { return !st.queue.length && !st.recusados.length && !Object.keys(st.rever).length && !st.relerTudo; }
+  // a fila desta aba; docs traz a cópia local de cada registro que a fila mexe (null = apagado), para a pendência aparecer ao reabrir
+  function valorFila() {
+    var docs = {};
+    st.queue.forEach(function (q) {
+      if (q.chave) st.vistas[q.chave] = true;
+      if (!q.coll) return;
+      var chaveDoc = q.coll + '/' + q.id;
+      if (Object.prototype.hasOwnProperty.call(docs, chaveDoc)) return; // já copiado: não clona de novo
+      var v = st.cache[q.coll] ? st.cache[q.coll][q.id] : undefined;
+      docs[chaveDoc] = v === undefined ? null : clone(v);
+    });
+    // vivo: hora desta gravação; sem trava e sem canal, outra aba só adota a fila que não foi regravada há 120 s ou mais (S2, acerto 2; S2G, item 5). Aba fechando grava 0 (rodada E, item 3)
+    return { modo: st.modo, geracao: st.geracao, queue: st.queue, recusados: st.recusados, rever: st.rever, relerTudo: st.relerTudo === true, docs: docs, vivo: st.fechando ? 0 : Date.now() };
+  }
+  // grava a fila desta aba e a cópia em duas transações criadas uma logo depois da outra (S2, seção 2)
+  // true só quando as duas confirmaram; false em erro, sem banco, ou quando outra aba saiu (a página recarrega)
   function gravaEstado() {
-    // copia a lista antes de gravar: a foto que entrar em apagarFotos durante a gravação não é apagada aqui
-    var sai = st.apagarFotos.slice();
-    return idbPut('kv', 'estado', estado()).then(function (ok) {
+    var sai = st.apagarFotos.slice(); // copia a lista antes: a foto que entrar durante a gravação não é apagada aqui
+    return new Promise(function (resolver) {
+      if (!idb) return resolver(false);
+      var chaveFila = 'fila:' + st.aba, vazia = filaVazia(), okFila = false, okEst = false, n1 = false, n2 = false, feito = false;
+      function ultima() { if (n1 && n2 && !feito) { feito = true; resolver(okFila && okEst); } }
+      try {
+        // T1: só a minha fila; a fila vai sozinha e primeiro
+        var t1 = idb.transaction('kv', 'readwrite');
+        if (vazia) t1.objectStore('kv').delete(chaveFila); else t1.objectStore('kv').put(valorFila(), chaveFila);
+        t1.oncomplete = function () { if (!n1) { n1 = true; okFila = true; st.filaNoDisco = !vazia; ultima(); } };
+        t1.onerror = t1.onabort = function () { if (!n1) { n1 = true; ultima(); } };
+        if (t1.commit) { try { t1.commit(); } catch (e) { } }
+        // T2: geração e cópia; criada logo depois da T1, roda depois dela
+        var t2 = idb.transaction('kv', 'readwrite'), loja = t2.objectStore('kv');
+        var gG = loja.get('geracao'), gE = loja.get('estado'), lidos = 0, saindoAqui = false;
+        t2.oncomplete = function () { if (saindoAqui) { try { location.reload(); } catch (e) { } } else okEst = true; if (!n2) { n2 = true; ultima(); } };
+        t2.onerror = t2.onabort = function () { if (!n2) { n2 = true; ultima(); } };
+        var decide = function () {
+          var dg = gG.result, dis = typeof dg === 'number' ? dg : 0;
+          if (dis > st.geracao) { saindoAqui = true; st.saindo = true; loja.delete(chaveFila); return; }
+          if (typeof dg !== 'number' || dis < st.geracao) loja.put(st.geracao, 'geracao');
+          var e = estado(), atual = gE.result;
+          if (isObjT(atual)) {
+            // sobra de versão antiga (queue, recusados, rever, relerTudo): leva junto, para esta gravação não apagar o que não foi enviado
+            if (Array.isArray(atual.queue) && atual.queue.length) e.queue = atual.queue;
+            if (Array.isArray(atual.recusados) && atual.recusados.length) e.recusados = atual.recusados;
+            if (isObjT(atual.rever) && Object.keys(atual.rever).length) e.rever = atual.rever;
+            if (atual.relerTudo === true) e.relerTudo = true;
+            if (typeof atual.aparelho === 'string' && RE_APARELHO_TELA.test(atual.aparelho)) e.aparelho = atual.aparelho;
+          }
+          loja.put(e, 'estado');
+        };
+        gG.onsuccess = function () { if (++lidos === 2) decide(); };
+        gE.onsuccess = function () { if (++lidos === 2) decide(); };
+      } catch (e) { resolver(false); }
+    }).then(function (ok) {
       if (ok) sai.forEach(function (t) { var i = st.apagarFotos.indexOf(t); if (i >= 0) st.apagarFotos.splice(i, 1); idbDel('fotos', t); });
       return ok;
     });
@@ -90,7 +139,7 @@
     if (st.saindo) return Promise.resolve(); // saindo da sessão (nuvem): não grava mais nada neste navegador
     if (st.semDisco) return Promise.resolve(false); // o estado não foi lido nesta abertura: não grava por cima dele
     if (agora) return gravaEstado();
-    tmrSalva = setTimeout(function () { idbPut('kv', 'estado', estado()); }, 250);
+    tmrSalva = setTimeout(function () { gravaEstado(); }, 250);
     return Promise.resolve();
   }
 
@@ -110,12 +159,13 @@
     recusadasDesde: function (colecao, id, iso) { if (st.esconde) return 0; return st.recusados.filter(function (r) { return r.coll === colecao && r.id === id && r.em >= iso; }).length; },
     // sair (nuvem): encerra a sessão e apaga a cópia dos dados guardada neste navegador
     sair: async function () {
-      if (st.queue.length && !window.confirm(st.queue.length + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
+      var pendSair = await contaPendencias();
+      if (pendSair > 0 && !window.confirm(pendSair + ' alteração(ões) ainda não chegaram ao servidor e serão perdidas. Sair mesmo assim?')) return;
       if (st.semDisco && !window.confirm('Pode haver alterações guardadas neste aparelho que ainda não chegaram ao servidor. Sair apaga tudo. Sair mesmo assim?')) return;
       st.saindo = true; clearTimeout(tmrSalva);
       var saiu = false;
       try { var rs = await net('POST', '/api/sair', '{}', 'application/json', 10000); saiu = !!rs && rs.status === 200; } catch (e) { }
-      try { await idbDel('kv', 'estado'); await idbLimpar('fotos'); } catch (e) { }
+      try { await idbSair(); await idbLimpar('fotos'); } catch (e) { }
       // a ressalva de texto da janela de conferir não sobrevive a sair
       try { sessionStorage.removeItem('kl_med_ress'); } catch (e) { }
       // na tela normal, sem 200 do servidor a sessão pode continuar valendo: a marca faz a tela repetir o sair antes de buscar dados (contrato M2b, ponto 2)
@@ -382,7 +432,7 @@
       if (v === undefined) delete doc[c]; else doc[c] = clone(d[c]);
     });
     Object.keys(copiaItens).forEach(function (k) { doc[k] = copiaItens[k]; });
-    st.queue.push({ op: op, coll: 'medicoes', id: id, data: dados2, chave: novaChave() });
+    st.queue.push({ op: op, coll: 'medicoes', id: id, data: dados2, chave: novaChave(), em: new Date().toISOString() });
     st.cache.medicoes[id] = doc;
     var gravado = salvar(true).then(function (ok) { if (ok === false) avisoEspaco(); return ok; });
     notificar(['medicoes']); pill(); setTimeout(function () { tick(true); }, 50);
@@ -433,6 +483,7 @@
   function tirar(q) {
     var i = st.queue.indexOf(q);
     if (i < 0) return false;
+    if (q.chave) st.vistas[q.chave] = true;
     st.queue.splice(i, 1);
     return true;
   }
@@ -478,7 +529,7 @@
     if (op === 'delete') delete st.cache[c][id];
     else if (op === 'set') st.cache[c][id] = clone(mesclarFotos({}, data));
     else st.cache[c][id] = Object.assign({}, st.cache[c][id] || {}, clone(mesclarFotos(st.cache[c][id], data)));
-    st.queue.push({ op: op, coll: c, id: id, data: op === 'delete' ? null : clone(data), chave: novaChave() });
+    st.queue.push({ op: op, coll: c, id: id, data: op === 'delete' ? null : clone(data), chave: novaChave(), em: new Date().toISOString() });
     var gravado = salvar(true); notificar([c]); pill(); setTimeout(function () { tick(true); }, 50);
     return gravado;
   }
@@ -500,6 +551,7 @@
   // aviso de espaço: uma vez por abertura da tela. Sem banco nenhum, o aviso é outro. Sem leitura do disco nesta abertura,
   // o que se faz agora não fica guardado: o aviso manda fechar e abrir a tela de novo
   function avisoEspaco() {
+    if (st.saindo) return;
     if (st.avisouEspaco) return;
     st.avisouEspaco = true;
     if (st.semDisco) { avisoTela('O que você fizer agora não fica guardado neste aparelho. Feche e abra a tela de novo.', 10000); return; }
@@ -552,7 +604,7 @@
         throw new Error('Não consegui guardar a foto neste aparelho. Libere espaço e tente de novo.');
       }
       st.tmp[tmp] = URL.createObjectURL(blob);
-      st.queue.push({ op: 'foto', tmp: tmp, chave: chave });
+      st.queue.push({ op: 'foto', tmp: tmp, chave: chave, em: new Date().toISOString() });
       var gravouFoto = await salvar(true); pill();
       if (primeiro && gravouFoto === false) avisoEspaco(); // a foto foi para a fila sem o estado gravado
       if (primeiro) setTimeout(function () { tick(true); }, 50); // sobe logo, sem a tela esperar
@@ -569,7 +621,7 @@
         if (st.tmp[id]) { try { URL.revokeObjectURL(st.tmp[id]); } catch (e) { } delete st.tmp[id]; }
         await idbDel('fotos', id); salvar(); pill(); return;
       }
-      st.queue.push({ op: 'fotodel', id: id }); salvar(true); setTimeout(function () { tick(true); }, 50);
+      st.queue.push({ op: 'fotodel', id: id, chave: novaChave(), em: new Date().toISOString() }); salvar(true); setTimeout(function () { tick(true); }, 50);
     }
   };
   window.arquivoUrl = function (id, nome, baixar) {
@@ -647,7 +699,7 @@
         if (st.queue.some(function (o) { return isObjT(o.data) && JSON.stringify(o.data).indexOf(f) >= 0; })) return;
         if (RE_FOTO_SERVIDOR.test(f)) {
           // foto com nome do servidor que só estas gravações citavam: vai para a lixeira (o servidor recusa se ainda estiver em uso)
-          if (!st.queue.some(function (o) { return o.op === 'fotodel' && o.id === f; })) st.queue.push({ op: 'fotodel', id: f });
+          if (!st.queue.some(function (o) { return o.op === 'fotodel' && o.id === f; })) st.queue.push({ op: 'fotodel', id: f, chave: novaChave(), em: new Date().toISOString() });
         } else if (semComodo && f.indexOf('tmp-') === 0) {
           // tmp- que só estas gravações citavam: sai da fila e continua guardada no aparelho
           for (var j = st.queue.length - 1; j >= 0; j--) { if (st.queue[j].op === 'foto' && st.queue[j].tmp === f) st.queue.splice(j, 1); }
@@ -688,6 +740,7 @@
     if (reler && conta) contaRecusa((r.json && r.json.mensagem) || '');
   }
   async function enviarFila() {
+    if (st.saindo) return false;
     while (st.queue.length) {
       var q = st.queue[0], r;
       try {
@@ -715,7 +768,7 @@
           // item antigo sem chave ganha uma e guarda antes do envio; toda tentativa manda a mesma
           if (!q.chave) { q.chave = novaChave(); await salvar(true); }
           r = await net('POST', APP ? '/api/foto?xop=' + q.chave : '/api/foto', reg.blob, reg.type, 40000, { 'x-op': q.chave });
-          if (r.status === 200 && r.json && r.json.id) { if (!tirar(q)) st.queue.push({ op: 'fotodel', id: r.json.id }); await trocaTmp(q.tmp, r.json.id); continue; }
+          if (r.status === 200 && r.json && r.json.id) { if (!tirar(q)) st.queue.push({ op: 'fotodel', id: r.json.id, chave: novaChave(), em: new Date().toISOString() }); await trocaTmp(q.tmp, r.json.id); continue; }
         } else if (q.op === 'fotodel') {
           r = await net('DELETE', '/api/foto/' + encodeURIComponent(q.id));
           if (!esperarETentar(r.status)) { tirar(q); await salvar(true); continue; }
@@ -749,7 +802,7 @@
       // na nuvem, sem sessão a tela não mostra a cópia guardada neste navegador (se não há nada esperando envio, apaga)
       if (st.login && !st.queue.length && COLS.some(function (c) { return Object.keys(st.cache[c]).length; })) {
         COLS.forEach(function (c) { st.cache[c] = {}; }); st.seq = 0; st.temCache = false; st.incompleto = true;
-        if (!st.semDisco) idbDel('kv', 'estado'); notificar(); // sem leitura do disco nesta abertura, o que está guardado não se apaga
+        if (!st.semDisco) apagaEstadoSemFila(); notificar(); // sem leitura do disco nesta abertura, o que está guardado não se apaga
       }
       if (st.login) sessaoApagar(); // a sessão guardada era de quem saiu; o aparelho continua sendo da nuvem
       if (!pediuChave) { pediuChave = true; setTimeout(conexao, 300); }
@@ -854,11 +907,327 @@
   window.KlNet.regraRecarga = regraRecarga;
   window.KlNet.atualizarAgora = function () { if (st.recarregar && !st.queue.length) recarregarAgora(); };
 
+  // ---------- uma fila por aba (S2) ----------
+  function temLocks() { return !APP && typeof navigator !== 'undefined' && !!navigator.locks && typeof navigator.locks.request === 'function'; } // app Android: janela única, sem trava (S2, acerto 6)
+  function esperaMs(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  function lerSeguro(store, k) { return idbGet(store, k).catch(function () { return undefined; }); }
+  // trava da aba: presa enquanto a aba vive (o navegador a solta quando a aba fecha)
+  // em no máximo 2 s: se estourar, segue como se a trava tivesse vindo (acerto 9)
+  function travaAba() {
+    return new Promise(function (ok) {
+      if (!temLocks()) return ok();
+      var feita = false;
+      function fim() { if (!feita) { feita = true; clearTimeout(prazo); ok(); } }
+      var prazo = setTimeout(fim, 2000);
+      try { navigator.locks.request('kl-aba:' + st.aba, function () { fim(); return new Promise(function () { }); }).catch(fim); }
+      catch (e) { fim(); }
+    });
+  }
+  // pede a trava sem esperar: true se veio (e segura até a aba fechar). Em no máximo 2 s: se estourar, devolve false e solta a trava se ela vier depois (acerto 9)
+  function travaSem(nome) {
+    return new Promise(function (ok) {
+      var feita = false;
+      function fim(v) { if (!feita) { feita = true; clearTimeout(prazo); ok(v); } }
+      var prazo = setTimeout(function () { fim(false); }, 2000);
+      try { navigator.locks.request(nome, { ifAvailable: true }, function (lock) { if (!lock || feita) { fim(false); return undefined; } fim(true); return new Promise(function () { }); }).catch(function () { fim(false); }); }
+      catch (e) { fim(false); }
+    });
+  }
+  // aparelho da aba: o do estado, se a trava dele vier (3 tentativas, 150 ms); senão sorteia outro, só em memória.
+  // sem locks, pergunta às outras abas: um aparelho que outra aba viva usa não é tomado
+  async function escolheAparelho(cand) {
+    if (temLocks()) {
+      if (cand) for (var n = 0; n < 3; n++) { if (await travaSem('kl-ap:' + cand)) return cand; await esperaMs(150); }
+    } else if (cand) {
+      var vivos = await perguntaVivas();
+      if (!Object.keys(vivos).some(function (a) { return vivos[a] === cand; })) return cand;
+    }
+    var novo = sorteiaAparelho();
+    if (temLocks()) await travaSem('kl-ap:' + novo);
+    return novo;
+  }
+  // sem navigator.locks: canal entre abas. Cada aba viva responde 'quem' com o seu id e aparelho; quem não responde em 400 ms está morta
+  function canalAbas() {
+    if (st.canal !== undefined) return st.canal;
+    st.canal = null;
+    if (APP || typeof BroadcastChannel !== 'function') return null;
+    try {
+      var c = new BroadcastChannel('klistocch-abas');
+      c.onmessage = function (ev) {
+        var m = ev && ev.data;
+        if (!m || typeof m !== 'object' || !st.aba) return;
+        if (m.t === 'quem') c.postMessage({ t: 'vivo', aba: st.aba, aparelho: st.aparelho });
+        else if (m.t === 'vivo' && st.perguntando && typeof m.aba === 'string') st.perguntando[m.aba] = String(m.aparelho || '');
+      };
+      st.canal = c;
+    } catch (e) { st.canal = null; }
+    return st.canal;
+  }
+  // só o relógio diz se a outra aba vive: sem trava e sem canal (fora do app). Com canal, quem não respondeu está morto (rodada E, item 1)
+  function soRelogio() { return !APP && !temLocks() && !canalAbas(); }
+  function perguntaVivas() {
+    var c = canalAbas();
+    if (!c) return Promise.resolve({}); // sem canal: todas tidas como mortas
+    return new Promise(function (ok) {
+      var resp = {};
+      st.perguntando = resp;
+      try { c.postMessage({ t: 'quem', de: st.aba }); } catch (e) { }
+      setTimeout(function () { if (st.perguntando === resp) st.perguntando = null; ok(resp); }, 400);
+    });
+  }
+  function idbChaves() {
+    return new Promise(function (ok) {
+      if (!idb) return ok([]);
+      try { var q = idb.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = function () { ok(q.result || []); }; q.onerror = function () { ok(null); }; }
+      catch (e) { ok(null); }
+    });
+  }
+  // o Sair conta: a fila desta aba (pela memória), as das outras abas no disco e a sobra do estado
+  async function contaPendencias() {
+    var n = st.queue.length;
+    var chaves = await idbChaves();
+    if (chaves) for (var i = 0; i < chaves.length; i++) {
+      var k = chaves[i];
+      if (typeof k !== 'string' || k.indexOf('fila:') !== 0 || k === 'fila:' + st.aba) continue;
+      var v = await lerSeguro('kv', k);
+      if (isObjT(v) && Array.isArray(v.queue)) n += v.queue.length;
+    }
+    var est = await lerSeguro('kv', 'estado');
+    if (isObjT(est) && Array.isArray(est.queue)) n += est.queue.length;
+    return n;
+  }
+  // Sair (seção 5): uma transação: geracao + 1, apaga o estado e todas as fila:*
+  function idbSair() {
+    return new Promise(function (ok) {
+      if (!idb) return ok();
+      try {
+        var t = idb.transaction('kv', 'readwrite'), loja = t.objectStore('kv');
+        var g = loja.get('geracao');
+        g.onsuccess = function () {
+          loja.put((typeof g.result === 'number' ? g.result : 0) + 1, 'geracao');
+          loja.delete('estado');
+          var c = loja.getAllKeys();
+          c.onsuccess = function () { (c.result || []).forEach(function (k) { if (typeof k === 'string' && k.indexOf('fila:') === 0) loja.delete(k); }); };
+        };
+        t.oncomplete = function () { ok(); }; t.onerror = function () { ok(); }; t.onabort = function () { ok(); };
+      } catch (e) { ok(); }
+    });
+  }
+  // 401 de login com a fila desta aba vazia: apaga o estado, mas não se ele tem queue com itens; nunca apaga fila:*
+  function apagaEstadoSemFila() {
+    return new Promise(function (ok) {
+      if (!idb) return ok();
+      try {
+        var t = idb.transaction('kv', 'readwrite'), loja = t.objectStore('kv');
+        var g = loja.get('estado');
+        g.onsuccess = function () { var v = g.result; if (!(isObjT(v) && Array.isArray(v.queue) && v.queue.length)) loja.delete('estado'); };
+        t.oncomplete = function () { ok(); }; t.onerror = function () { ok(); }; t.onabort = function () { ok(); };
+      } catch (e) { ok(); }
+    });
+  }
+  // último item da lista para o registro coll/id, ou null (S2, acerto 1: qual lado tem a pendência mais nova)
+  function ultimoDoRegistro(lista, coll, id) {
+    var r = null;
+    (Array.isArray(lista) ? lista : []).forEach(function (o) { if (isObjT(o) && o.coll === coll && o.id === id) r = o; });
+    return r;
+  }
+  // intercala duas listas por em: sai o de menor em; empate ou sem em: o adotado. Cada lista mantém a ordem interna
+  function intercala(adotadas, minhas) {
+    var out = [], i = 0, j = 0;
+    while (i < adotadas.length && j < minhas.length) {
+      var a = adotadas[i].em, m = minhas[j].em;
+      if (!a || !m || a <= m) out.push(adotadas[i++]); else out.push(minhas[j++]);
+    }
+    return out.concat(adotadas.slice(i), minhas.slice(j));
+  }
+  // junta à memória o que veio de outra fonte (fila de outra aba ou sobra do estado); devolve os itens que entraram (seção 4)
+  function juntar(fonte) {
+    var novos = [];
+    (Array.isArray(fonte.queue) ? fonte.queue : []).forEach(function (q, i) {
+      if (!isObjT(q)) return;
+      if (!q.chave) {
+        // item sem chave (S2G, item 2): mesma posição e mesmo conteúdo, mesma chave em toda tentativa; senão entra de novo na fila
+        var chaveDoItem = i + ':' + JSON.stringify(q);
+        if (!st.chavesDadas[chaveDoItem]) st.chavesDadas[chaveDoItem] = novaChave();
+        q.chave = st.chavesDadas[chaveDoItem];
+      }
+      if (st.vistas[q.chave]) return;
+      st.vistas[q.chave] = true;
+      novos.push(q);
+    });
+    // cômodo sem pendência minha: a medida adotada passa a levar o meu aparelho (corrige a própria sem conflito falso)
+    novos.forEach(function (q) {
+      if (q.coll !== 'medicoes' || !isObjT(q.data)) return;
+      if (st.queue.some(function (o) { return o.coll === 'medicoes' && o.id === q.id; })) return;
+      q.data.aparelho = st.aparelho;
+      Object.keys(q.data).forEach(function (k) { if (k.indexOf('i_') === 0 && isObjT(q.data[k]) && 'aparelho' in q.data[k]) q.data[k].aparelho = st.aparelho; });
+    });
+    var mine = st.queue.slice();
+    st.queue = intercala(novos, mine); // por em (acerto 1): adotadas e próprias intercaladas, cada lista na sua ordem
+    // docs: sempre que veio, medicoes pede revisão e outra coleção relê tudo; a cópia só entra se eu não tenho pendência do registro
+    if (isObjT(fonte.docs)) Object.keys(fonte.docs).forEach(function (chaveDoc) {
+      var i = chaveDoc.indexOf('/');
+      if (i < 0) return;
+      var c = chaveDoc.slice(0, i), id = chaveDoc.slice(i + 1);
+      // órfã que não sai do disco (S2G, rodada I, item 1): sem item próprio nem adotado deste registro, a cópia dela é velha e não entra
+      if (!ultimoDoRegistro(novos, c, id) && !ultimoDoRegistro(mine, c, id)) return;
+      if (c === 'medicoes') pedirRever(id); else st.relerTudo = true;
+      if (!st.cache[c]) return;
+      // pendência dos dois lados: fica a cópia do lado cujo último item do registro é o mais novo; empate ou sem em, a adotada
+      var minhaUltima = ultimoDoRegistro(mine, c, id), dela = ultimoDoRegistro(fonte.queue, c, id);
+      var minhaMaisNova = !!minhaUltima && (!dela || (!!minhaUltima.em && !!dela.em && minhaUltima.em > dela.em));
+      if (minhaMaisNova) return;
+      var v = fonte.docs[chaveDoc];
+      if (v === null) delete st.cache[c][id]; else st.cache[c][id] = clone(v);
+    });
+    (Array.isArray(fonte.recusados) ? fonte.recusados : []).forEach(function (r) {
+      if (!isObjT(r)) return;
+      if (st.recusados.some(function (x) { return x.em === r.em && x.coll === r.coll && x.id === r.id; })) return;
+      st.recusados.push(r);
+    });
+    if (st.recusados.length > 100) { st.recusados.sort(function (a, b) { return a.em < b.em ? -1 : a.em > b.em ? 1 : 0; }); st.recusados.splice(0, st.recusados.length - 100); } // ordena por em: ficam os mais novos (defeito 2)
+    if (isObjT(fonte.rever)) Object.keys(fonte.rever).forEach(function (k) { st.rever[k] = fonte.rever[k]; });
+    if (fonte.relerTudo === true) st.relerTudo = true;
+    return novos;
+  }
+  async function ligaFotos(novos) {
+    for (var i = 0; i < novos.length; i++) {
+      var q = novos[i];
+      if (q.op !== 'foto' || st.tmp[q.tmp]) continue;
+      var reg = await lerSeguro('fotos', q.tmp);
+      if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob);
+    }
+  }
+  // uma fonte: fase 1 só lê (a fila da outra aba e a geração) e junta na memória; fase 2 é uma transação que grava a minha fila,
+  // apaga a da outra e, se a fonte é a sobra do estado, limpa a sobra (só se a queue é a que foi lida)
+  async function adotaUma(id, sobra) {
+    var origem = sobra ? 'estado' : 'fila:' + id;
+    var orf, g;
+    try { orf = await idbGet('kv', origem); g = await idbGet('kv', 'geracao'); } catch (e) { return false; }
+    if (!isObjT(orf)) return false;
+    var dGer = typeof g === 'number' ? g : 0;
+    var apaga = !sobra && (typeof orf.geracao === 'number' ? orf.geracao : 0) < dGer; // alguém saiu depois: apaga sem adotar
+    var fonte = sobra ? { queue: orf.queue, recusados: orf.recusados, rever: orf.rever, relerTudo: orf.relerTudo } : orf;
+    var lq = JSON.stringify(orf.queue || []); // antes de juntar: juntar dá chave aos itens de orf.queue, e a sobra no disco não tem (defeito 1)
+    var novos = apaga ? [] : juntar(fonte);
+    var ok2 = await new Promise(function (ok) {
+      try {
+        var t = idb.transaction('kv', 'readwrite'), loja = t.objectStore('kv');
+        if (filaVazia()) loja.delete('fila:' + st.aba); else loja.put(valorFila(), 'fila:' + st.aba); // sem nada para guardar, não grava fila: vazia
+        if (!sobra) loja.delete(origem);
+        else {
+          var gE = loja.get('estado');
+          gE.onsuccess = function () {
+            var at = gE.result;
+            if (!isObjT(at) || JSON.stringify(at.queue || []) !== lq) return;
+            delete at.queue; delete at.recusados; delete at.rever; delete at.relerTudo;
+            loja.put(at, 'estado');
+          };
+        }
+        t.oncomplete = function () { ok(true); }; t.onerror = function () { ok(false); }; t.onabort = function () { ok(false); };
+      } catch (e) { ok(false); }
+    });
+    if (ok2) { st.filaNoDisco = !filaVazia(); st.adocaoFalhas = 0; }
+    else { // fase 2 que falhou (S2G, item 1): a 1ª falha seguida não envia nesta volta e adota na próxima; da 2ª em diante envia e a adoção fica para 30 s (acerto 8)
+      st.adocaoFalhas++;
+      if (st.adocaoFalhas === 1) { st.adocaoSegura = true; st.adotaAte = 0; }
+    }
+    await ligaFotos(novos);
+    if (ok2) { notificar(); pill(); }
+    return ok2;
+  }
+  // pede a trava sem esperar e roda fazer() com ela. Sem resposta em 2 s vale como "não veio" (null), e a trava que vier depois é solta sem adotar.
+  // Depois que o callback começou, não há prazo (S2G, item 3; imita travaSem)
+  function travaComPrazo(nome, fazer) {
+    return new Promise(function (ok) {
+      var feita = false, prazo = null;
+      function fim(v) { if (!feita) { feita = true; if (prazo !== null) clearTimeout(prazo); ok(v); } }
+      prazo = setTimeout(function () { fim(null); }, 2000);
+      try {
+        navigator.locks.request(nome, { ifAvailable: true }, function (lock) {
+          if (feita) return undefined; // estourou o prazo: não adota, e a trava é solta
+          if (!lock) { fim(null); return undefined; }
+          clearTimeout(prazo); // o callback começou: sem prazo
+          return fazer().then(fim, function () { fim(false); });
+        }).catch(function () { fim(null); });
+      } catch (e) { fim(null); }
+    });
+  }
+  // órfã: fila de outra aba do mesmo modo que não está viva. Com locks, a trava vem; sem locks, a aba não respondeu. 'viva' se não adota
+  // na partida, 3 tentativas; no tick, uma só (acerto 7). Sem espera depois da última.
+  async function adotarOrfa(id, vivas, partida) {
+    if (!temLocks()) return vivas[id] !== undefined ? 'viva' : adotaUma(id, false);
+    var tentativas = partida ? 3 : 1;
+    for (var n = 0; n < tentativas; n++) {
+      var r = await travaComPrazo('kl-aba:' + id, function () { return adotaUma(id, false); });
+      if (r !== null) return r;
+      if (n + 1 < tentativas) await esperaMs(150);
+    }
+    return 'viva';
+  }
+  // sobra do estado com locks: uma aba de cada vez (trava kl-sobra, sem esperar). null: a trava não veio (acerto 5)
+  function sobraComTrava() {
+    return travaComPrazo('kl-sobra', function () { return adotaUma(null, true); });
+  }
+  // adoção (S2, seção 4): órfãs de outras abas do mesmo modo e a sobra de versão antiga do estado. true se entrou algo
+  async function adotar(partida) {
+    if (!idb || st.semDisco) return false;
+    var chaves = await idbChaves();
+    if (!chaves) { st.adotaAte = 0; return false; } // leitura falhou: tenta na volta seguinte, não em 30 s (defeito 3)
+    var outras = chaves.filter(function (k) { return typeof k === 'string' && k.indexOf('fila:') === 0 && k !== 'fila:' + st.aba; });
+    var est = await lerSeguro('kv', 'estado');
+    var sobra = isObjT(est) && ((Array.isArray(est.queue) && est.queue.length > 0) || (Array.isArray(est.recusados) && est.recusados.length > 0) || (isObjT(est.rever) && Object.keys(est.rever).length > 0) || est.relerTudo === true);
+    if (!outras.length && !sobra) return false;
+    var vivas = temLocks() ? {} : await perguntaVivas();
+    var tem = false;
+    for (var i = 0; i < outras.length; i++) {
+      var id = outras[i].slice(5);
+      var v = await lerSeguro('kv', outras[i]);
+      if (!isObjT(v) || v.modo !== st.modo) continue;
+      // só sem trava e sem canal (soRelogio): fila regravada há menos de 120 s é de aba viva; sem o campo vivo, adota (acerto 2; rodada E, item 1)
+      var viva = soRelogio() && typeof v.vivo === 'number' && Math.abs(Date.now() - v.vivo) < 120000;
+      var r = viva ? 'viva' : await adotarOrfa(id, vivas, partida);
+      if (r === 'viva') { if (partida) st.relerTudo = true; continue; } // na partida, fila de aba viva: a cópia pode trazer valor dela ainda não aceito
+      if (r) tem = true;
+    }
+    if (sobra) {
+      if (temLocks()) { var pegou = await sobraComTrava(); if (pegou === null) st.adotaAte = 0; else if (pegou) tem = true; } // trava não veio: a próxima volta (acerto 5)
+      else if (await adotaUma(null, true)) tem = true;
+    }
+    return tem;
+  }
+  // ponto 6 do S2: a leitura inteira falhou com recusas por avisar: aviso já, com a contagem; zera
+  function avisaRecusasFalha() {
+    var n = st.recusasReler, motivo = st.recusaMotivo;
+    st.recusasReler = 0; st.recusaMotivo = '';
+    if (n === 1) {
+      var frase = motivo ? (motivo.slice(-1) === '.' ? motivo : motivo + '.') : 'o servidor não aceitou a alteração.';
+      avisoTela('Não gravado: ' + frase + ' A tela ainda mostra o valor antigo e se corrige quando a conexão melhorar.', 10000);
+      return;
+    }
+    avisoTela(n + ' alterações não foram aceitas pelo servidor. A tela ainda mostra os valores antigos e se corrige quando a conexão melhorar; veja em Conexão.', 10000);
+  }
+
   async function tick(forcar) {
     if (rodando) { outra = true; return; }
+    if (st.saindo) return; // saindo: a página vai recarregar; nada mais sai daqui
     rodando = true;
     try {
       if (APP && !cfgApp().addr) { st.online = false; return; }
+      // outra aba saiu (seção 5): a geração do disco passou da minha; esta recarrega e não grava mais nada
+      if (idb && !st.semDisco) {
+        var gDisco = await lerSeguro('kv', 'geracao');
+        if (typeof gDisco === 'number' && gDisco > st.geracao) { st.saindo = true; location.reload(); return; }
+      }
+      // sem locks (seção 3): a minha fila já gravada sumiu do disco, outra aba a adotou enquanto esta estava parada.
+      // Recarrega sem sair: esvazia a fila (o pagehide ainda guarda a medida em foco) e confere de novo depois da leitura (acerto 3)
+      if (idb && !st.semDisco && !temLocks() && !APP && st.filaNoDisco) {
+        var minhaFila = await idbGet('kv', 'fila:' + st.aba).catch(function () { return 'erro'; });
+        if (minhaFila === undefined && st.filaNoDisco) { st.queue = []; st.recusados = []; st.rever = {}; st.relerTudo = false; st.filaNoDisco = false; location.reload(); return; }
+      }
+      // só sem trava e sem canal (soRelogio): a fila com itens é regravada a cada 20 s, com o campo vivo (acerto 2). Vem depois da conferência acima:
+      // uma aba parada não regrava a fila que outra já adotou (rodada E, item 2)
+      if (idb && !st.semDisco && soRelogio() && st.filaNoDisco && Date.now() >= st.vivoAte) { st.vivoAte = Date.now() + 20000; await salvar(true); }
       // sair sem resposta (ponto 2): repete o sair antes da fila e da leitura; só 200 ou 401 libera
       if (telaMem.sairPendente && !(await sairPendenteTenta())) { st.online = false; return; }
       // sessão vencida com fila: a cópia aparece e a edição é aceita antes de a fila toda subir (correções 5, ponto 4)
@@ -868,13 +1237,16 @@
         // o buscar pulou os registros com pendência: depois da fila, a lista inteira (since=-1) traz o que foi pulado e tira o que este perfil não vê
         if (st.queue.length && !st.esconde) { st.seq = -1; salvar(); } // só se o buscar deu certo
       }
-      var ok = await enviarFila();
+      st.adocaoSegura = false; // só desta volta (S2G, item 1)
+      if (!document.hidden && Date.now() >= st.adotaAte) { st.adotaAte = Date.now() + 30000; try { await adotar(false); } catch (e) { } }
+      var ok = st.adocaoSegura ? false : await enviarFila(); // 1ª falha de adoção desta volta: não envia (acerto 8); da 2ª em diante envia (S2G, item 1)
       await buscar();
       // ponto 3: com a fila vazia e a releitura pedida, lê também a lista inteira (since=-1). Só depois da comum: sem rede, nem tenta.
       // se só a inteira falha (lista pesada em rede lenta), espera (mesma escada de buscarRever) e a tela segue conectada
       if (st.relerTudo && !st.queue.length && !st.auth && Date.now() >= st.relerAte) {
+        pill();
         try { await buscar(-1); }
-        catch (e) { var esperasR = window.KL_REVER_ESPERA || ESPERA_REVER; st.relerFalhas++; st.relerAte = Date.now() + esperasR[Math.min(st.relerFalhas, esperasR.length) - 1]; }
+        catch (e) { if (st.recusasReler) avisaRecusasFalha(); var esperasR = window.KL_REVER_ESPERA || ESPERA_REVER; st.relerFalhas++; st.relerAte = Date.now() + esperasR[Math.min(st.relerFalhas, esperasR.length) - 1]; }
       }
       if (!ok && st.online) { /* fila segue na próxima volta */ }
     } catch (e) { st.online = false; }
@@ -1217,11 +1589,11 @@
   var caps = { db: db, user: user, assets: assets, downloads: downloads };
   window.claude = { use: function (n) { return Promise.resolve(caps[n] || null); } };
 
-  // lê o estado guardado. Erro: tenta mais 3 vezes, 300 ms entre elas, reabrindo o banco. Sem banco, não é erro (devolve undefined)
-  async function lerEstado() {
+  // lê uma chave da loja kv. Erro: tenta mais 3 vezes, 300 ms entre elas, reabrindo o banco. Sem banco, não é erro (devolve undefined)
+  async function lerChave(chave) {
     for (var n = 0; n < 4; n++) {
       if (n > 0) { await new Promise(function (ok) { setTimeout(ok, 300); }); await abrirIdb(); }
-      try { return { ok: true, v: await idbGet('kv', 'estado') }; } catch (err) { /* tenta de novo */ }
+      try { return { ok: true, v: await idbGet('kv', chave) }; } catch (err) { /* tenta de novo */ }
     }
     return { ok: false };
   }
@@ -1229,9 +1601,14 @@
   (async function () {
     campoPwa();
     await abrirIdb();
-    var lido = await lerEstado();
-    if (!lido.ok) { st.semDisco = true; avisoTela('Não consegui ler o que está guardado neste aparelho. Feche e abra a tela de novo.', 10000); }
+    // a geração é lida antes do estado (S2, acerto 4); erro em qualquer das duas vale como sem disco, com um aviso só
+    var lidoG = await lerChave('geracao');
+    var lido = await lerChave('estado');
+    if (!lidoG.ok || !lido.ok) { st.semDisco = true; avisoTela('Não consegui ler o que está guardado neste aparelho. Feche e abra a tela de novo.', 10000); }
     var e = lido.ok ? lido.v : undefined;
+    st.aba = novoId(); st.modo = window.KL_CAMPO ? 'campo' : 'tela';
+    // geração do disco: ausente vale 0 (S2, seção 2)
+    if (lidoG.ok) st.geracao = typeof lidoG.v === 'number' ? lidoG.v : 0;
     // a tela normal lê kv/tela antes da primeira mostra: se a nuvem já foi vista, sabe que é nuvem e tem as permissões guardadas
     if (telaNormal()) {
       var kvTela = await lerTela();
@@ -1245,23 +1622,23 @@
     liberaTela();
     // número do aparelho (ficha de medição): sorteado uma vez e guardado; estado antigo sem ele sorteia e salva
     var apValido = !!e && RE_APARELHO_TELA.test(String(e.aparelho || ''));
-    st.aparelho = apValido ? e.aparelho : (st.aparelho || sorteiaAparelho());
-    st.rever = e && isObjT(e.rever) ? e.rever : {};
-    st.relerTudo = !!e && e.relerTudo === true; // ponto 3: a releitura que ficou por fazer (fechada no meio) continua
+    if (!temLocks()) canalAbas();
+    await travaAba(); // a trava da aba: as outras abas veem que esta está viva
+    st.aparelho = await escolheAparelho(apValido ? e.aparelho : '');
+    st.rever = {}; st.relerTudo = false; // a fila desta aba nasce vazia; o que era de antes é adotado abaixo
     if (e && e.cache) {
       COLS.forEach(function (c) { st.cache[c] = e.cache[c] || {}; });
       // cache de antes da atualização (falta alguma coleção nova): pede a lista de novo, senão o servidor não manda o que falta
       var faltaColecao = COLS.some(function (c) { return !e.cache[c]; });
-      st.queue = e.queue || []; st.recusados = e.recusados || []; st.seq = faltaColecao ? 0 : (e.seq || 0); st.recorte = e.recorte || ''; st.temCache = true;
+      st.seq = faltaColecao ? 0 : (e.seq || 0); st.recorte = e.recorte || ''; st.temCache = true;
       // a cópia guardada só conta como completa se tem todas as coleções e já foi confirmada pelo servidor (seq > 0)
       st.incompleto = faltaColecao || !(e.seq > 0);
       // estado antigo sem número de aparelho: grava só agora, com a cópia e a fila já carregadas (antes gravava um estado vazio)
       if (!apValido) salvar(true);
-      for (var i = 0; i < st.queue.length; i++) {
-        var q = st.queue[i];
-        if (q.op === 'foto') { var reg = await idbGet('fotos', q.tmp).catch(function () { return null; }); if (reg && reg.blob) st.tmp[q.tmp] = URL.createObjectURL(reg.blob); }
-      }
     }
+    // se o servidor não responder de primeira, libera a tela com o que há guardado
+    setTimeout(function () { if (!st.pronto) { st.pronto = true; notificar(); } }, 4000);
+    try { await adotar(true); } catch (eA) { } // adoção antes da primeira mostra (seção 4): só espera quando há outra fila ou sobra
     if (st.temCache) { st.pronto = true; notificar(); }
     // a tela precisa saber se o servidor está na nuvem (login, backup, textos)
     if (!APP) pingar();
@@ -1269,7 +1646,11 @@
     if (document.body) inicia(); else document.addEventListener('DOMContentLoaded', inicia);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(true); });
     window.addEventListener('online', function () { tick(true); });
-    // se o servidor não responder de primeira, libera a tela com o que há guardado
-    setTimeout(function () { if (!st.pronto) { st.pronto = true; notificar(); } }, 4000);
+    window.addEventListener('pageshow', function (ev) { if (ev && ev.persisted === true) { if (soRelogio()) st.saindo = true; location.reload(); } }); // S2G, item 4: saindo só sem trava e sem canal
+    // aba fechando (rodada E, item 3): sem trava e sem canal, grava a fila agora com vivo 0, para a outra aba adotar sem esperar 120 s
+    window.addEventListener('pagehide', function () {
+      st.fechando = true;
+      if (soRelogio() && idb && !st.semDisco && !st.saindo && !filaVazia()) salvar(true);
+    });
   })();
 })();

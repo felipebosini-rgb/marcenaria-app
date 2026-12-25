@@ -92,42 +92,47 @@ async function estavel(cond, ms) {
 
 // ---------- indexedDB em memória (falhas pedidas: put, leitura) ----------
 // idb.falha.put = 'todas' | nome da loja: as gravações dessa loja dão erro. idb.leitura[loja] = n: as próximas n leituras dão erro.
+// idb.quebrado = true: a conexão está quebrada e toda leitura do estado (kv/estado) dá erro até uma abertura dar certo (que põe false).
 function idbMemoria(reaproveita) {
   if (reaproveita) return reaproveita;
   const stores = { kv: new Map(), fotos: new Map() };
-  const depois = (fn) => setTimeout(fn, 0);
   const copia = (n, v) => (n === 'kv' && v !== undefined ? JSON.parse(JSON.stringify(v)) : v);
-  const idb = { stores, falha: { put: null }, leitura: {}, abrirFalha: 0 };
+  const idb = { stores, falha: { put: null }, leitura: {}, abrirFalha: 0, quebrado: false, fila: [], ativa: null };
+  // (S2) uma transação de cada vez, como o idbFalso do teste-campo-pwa
+  function proxima() { if (idb.ativa || !idb.fila.length) return; const t = idb.fila.shift(); idb.ativa = t; t.roda(); }
   const banco = {
     createObjectStore(n) { if (!stores[n]) stores[n] = new Map(); },
     transaction(n) {
       const m = stores[n];
-      const t = { oncomplete: null, onerror: null, onabort: null };
+      const t = { oncomplete: null, onerror: null, onabort: null, pedidos: [], diario: [], terminou: false, abortar: false };
+      const registra = (k) => t.diario.push({ k, has: m.has(k), val: m.get(k) });
+      const fecha = () => { if (idb.ativa === t) { idb.ativa = null; proxima(); } };
+      const desfaz = () => { if (t.terminou) return; t.terminou = true; for (let i = t.diario.length - 1; i >= 0; i--) { const d = t.diario[i]; if (d.has) m.set(d.k, d.val); else m.delete(d.k); } fecha(); if (t.onabort) t.onabort(); };
+      const pede = (f) => { const r = {}; t.pedidos.push(() => f(r)); return r; };
       t.objectStore = () => ({
-        get(k) {
-          const r = {};
-          depois(() => {
-            if (idb.leitura[n] > 0) { idb.leitura[n]--; if (r.onerror) r.onerror(); return; }
-            r.result = copia(n, m.get(k)); if (r.onsuccess) r.onsuccess();
-          });
-          return r;
-        },
-        put(v, k) {
-          const falha = idb.falha.put && (idb.falha.put === 'todas' || idb.falha.put === n);
-          if (falha) { depois(() => { if (t.onerror) t.onerror(); }); return {}; }
-          m.set(k, copia(n, v)); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {};
-        },
-        delete(k) { m.delete(k); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
-        clear() { m.clear(); depois(() => { if (t.oncomplete) t.oncomplete(); }); return {}; },
+        get(k) { return pede((r) => { if (idb.quebrado && n === 'kv' && k === 'estado') { if (r.onerror) r.onerror(); return; } if (idb.leitura[n] > 0 && (n !== 'kv' || k === 'estado')) { idb.leitura[n]--; if (r.onerror) r.onerror(); return; } r.result = copia(n, m.get(k)); if (r.onsuccess) r.onsuccess(); }); },
+        getAllKeys() { return pede((r) => { r.result = [...m.keys()]; if (r.onsuccess) r.onsuccess(); }); },
+        put(v, k) { return pede(() => { const falha = idb.falha.put && (idb.falha.put === 'todas' || idb.falha.put === n); if (falha) { if (t.onerror) t.onerror(); desfaz(); return; } registra(k); m.set(k, copia(n, v)); }); },
+        delete(k) { return pede(() => { registra(k); m.delete(k); }); },
+        clear() { return pede(() => { for (const k of [...m.keys()]) registra(k); m.clear(); }); },
       });
+      t.abort = () => { t.abortar = true; };
+      const passo = () => setTimeout(() => {
+        if (t.terminou) return;
+        if (t.abortar) return desfaz();
+        if (t.pedidos.length) { t.pedidos.shift()(); return passo(); }
+        t.terminou = true; fecha(); if (t.oncomplete) t.oncomplete();
+      }, 0);
+      t.roda = passo;
+      idb.fila.push(t); proxima();
       return t;
     },
   };
   // idb.abrirFalha = n: as próximas n aberturas do banco dão erro (o banco não abre)
   idb.open = () => {
     const r = {};
-    if (idb.abrirFalha > 0) { idb.abrirFalha--; depois(() => { if (r.onerror) r.onerror(); }); return r; }
-    depois(() => { r.result = banco; if (r.onupgradeneeded) r.onupgradeneeded(); if (r.onsuccess) r.onsuccess(); });
+    if (idb.abrirFalha > 0) { idb.abrirFalha--; setTimeout(() => { if (r.onerror) r.onerror(); }, 0); return r; }
+    setTimeout(() => { idb.quebrado = false; r.result = banco; if (r.onupgradeneeded) r.onupgradeneeded(); if (r.onsuccess) r.onsuccess(); }, 0);
     return r;
   };
   return idb;
@@ -147,7 +152,9 @@ function navegador(ida, idb, extra) {
     fetch: async (c, o) => { const r = await ida(o.method, c, o.body, o.headers || {}); return { status: r.s, json: async () => r.j }; },
   };
   Object.assign(ctx, extra || {});
-  ctx.window = ctx; ctx.addEventListener = () => { };
+  // ouvintes da janela: fecha() dispara o pagehide do aparelho (S2, rodada E, item 7)
+  const ouvintes = {};
+  ctx.window = ctx; ctx.addEventListener = (tipo, f) => { ouvintes[tipo] = f; }; ctx.ouvintes = ouvintes;
   vm.createContext(ctx);
   vm.runInContext(SHIM, ctx);
   return ctx;
@@ -185,6 +192,8 @@ function dispositivo(p, nome, reaproveita) {
   const w = navegador(ida, idb, { toast: (t) => avisos.push(t) });
   return { nome, p, r, w, idb, avisos, copia: {}, db: null, assets: null };
 }
+// fecha o aparelho como o navegador: dispara pagehide antes de a página morrer. Só então o aparelho novo abre com o mesmo armazenamento (S2, rodada E, item 7)
+async function fecha(d) { if (typeof d.w.ouvintes.pagehide !== 'function') throw new Error('o aparelho não registrou pagehide'); d.w.ouvintes.pagehide({}); await esp(200); }
 async function prepara(d) {
   await esp(60);
   d.w.KlNet.agora();
@@ -194,8 +203,14 @@ async function prepara(d) {
   d.db.collection('medicoes').onSnapshot((s) => { const c = {}; s.docs.forEach((x) => { if (x.exists) c[x.id] = x.data(); }); d.copia = c; });
   await sync(d);
 }
-const filaTam = (d) => { const e = d.idb.stores.kv.get('estado'); return e ? e.queue.length : -1; };
-const kvEstado = (d) => d.idb.stores.kv.get('estado') || {};
+// (S2) cada aba guarda a sua fila em fila:<aba>: o ajudante junta, como a tela vê, as filas do disco e a sobra do estado
+const kvEstado = (d) => {
+  const e = d.idb.stores.kv.get('estado') || {};
+  const filas = [...d.idb.stores.kv.entries()].filter(([k]) => k.indexOf('fila:') === 0).map(([, v]) => v || {});
+  const junta = (campo) => [].concat(...filas.map((f) => (Array.isArray(f[campo]) ? f[campo] : [])), Array.isArray(e[campo]) ? e[campo] : []);
+  return Object.assign({}, e, { queue: junta('queue'), recusados: junta('recusados'), rever: Object.assign({}, e.rever || {}, ...filas.map((f) => f.rever || {})), relerTudo: e.relerTudo === true || filas.some((f) => f.relerTudo === true) });
+};
+const filaTam = (d) => (d.idb.stores.kv.has('estado') ? kvEstado(d).queue.length : -1); // sem estado no disco: -1, para que 'fila 0' não passe por vazio
 const ultimaFila = (d) => { const q = kvEstado(d).queue || []; return q[q.length - 1]; };
 async function sync(d) {
   d.w.KlNet.agora();
@@ -722,6 +737,7 @@ async function caso13(p) {
   const antes = kvEstado(d);
   const chavesAntes = antes.queue.map((q) => q.chave);
   // fecha o aparelho e abre de novo com o mesmo armazenamento
+  await fecha(d);
   const e = dispositivo(p, 'a13b', d.idb);
   e.r.offline = true;
   await esp(300);
@@ -769,6 +785,7 @@ async function caso14b(p) {
   confere('caso 14b (correção 1): estado antigo com fila, não aceitos e cópia, sem rede: o disco mantém tudo e ganha o número do aparelho',
     (disco.queue || []).length === 1 && (disco.recusados || []).length === 1 && !!(disco.cache && disco.cache.medicoes && disco.cache.medicoes.sala000015) && RE_APARELHO.test(disco.aparelho || ''),
     JSON.stringify({ fila: (disco.queue || []).length, recusados: (disco.recusados || []).length, aparelho: disco.aparelho }));
+  await fecha(d);
   const e = dispositivo(p, 'b14b', idbA);
   await prepara(e);
   const srv = await srvDoc(p, 'sala000015');
@@ -792,9 +809,10 @@ async function caso16(p) {
   d.r.offline = true;
   await d.db.doc('medicoes/sala000016').update({ nome: 'Ateliê 2' });
   await esp(300);
-  confere('caso 16 (correção 9): com a leitura falha, o estado do disco continua intacto', iguais(kvEstado(d), est16), JSON.stringify(kvEstado(d)).slice(0, 300));
+  confere('caso 16 (correção 9): com a leitura falha, o estado do disco continua intacto', iguais(d.idb.stores.kv.get('estado'), est16), JSON.stringify(d.idb.stores.kv.get('estado')).slice(0, 300));
   // fim (T2, correção 9): a leitura volta; outro aparelho com o mesmo armazenamento leva a fila que ficou no disco
   idb16.leitura.kv = 0;
+  await fecha(d);
   const e16 = dispositivo(p, 'b16', idb16);
   await esp(1000); // a leitura do estado passa antes do primeiro envio
   await prepara(e16);
@@ -892,7 +910,7 @@ async function caso21(p, dados) {
   e.r.offline = true;
   const t2 = await e.assets.upload(blobDe('foto-21b'));
   await e.db.doc('medicoes/sala000021').update({ i_foto0002: { t: 'foto', foto: t2.id, legenda: 'Banco' } });
-  e.idb.leitura.fotos = 10; e.idb.leitura.kv = 1;
+  e.idb.leitura.fotos = 10; e.idb.quebrado = true;
   e.r.offline = false;
   for (let i = 0; i < 14; i++) { e.w.KlNet.agora(); await esp(120); }
   await sync(e);
@@ -905,7 +923,7 @@ async function caso21(p, dados) {
   f.r.offline = true;
   await f.assets.upload(blobDe('foto-21c'));
   await f.db.doc('projetos/pr1').update({ nome: 'Atrás do banco' });
-  f.idb.leitura.fotos = 10; f.idb.leitura.kv = 1; f.idb.abrirFalha = 3;
+  f.idb.leitura.fotos = 10; f.idb.quebrado = true; f.idb.abrirFalha = 3;
   const posts21c = f.r.posts;
   f.r.offline = false;
   let voltas21c = 0;
