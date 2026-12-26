@@ -418,6 +418,13 @@ Internet ─► Caddy (HTTPS; certificado só para endereço que o porteiro conf
    `bloqueioOrigem` (`painel`/`cobranca`: o pagamento não desfaz bloqueio do painel, regra do SGPC), `dominios`,
    `chave` (cifrada), `cota`, `modulos`, `assinatura`, `criadaEm`. Poucas empresas: arquivo basta; sem Postgres.
 
+**Situação (26/12/2026):** o porteiro e o cadastro das empresas existem em `nuvem/porteiro/` e estão testados
+(`tools/teste-porteiro-empresas.js`, `tools/teste-porteiro.js` e, com duas empresas de verdade, `tools/teste-porteiro-real.js`),
+mas ainda não ligam os processos das empresas nem entram no `docker-compose` (bloco 2b). Certificado curinga
+`*.marceneiro.app` pela Cloudflare, decidido em 26/12/2026; o `/tls-permitido` fica para quando houver domínio próprio.
+Limites: 60 erros em 1 h, somados entre as empresas, travam o endereço por 1 h; a chave do campo conta cada chave errada
+diferente uma vez por endereço. Ficam para o bloco 2b o limite de 512 MB recebidos ao mesmo tempo no total, a conferência do token pela empresa, e o registro de `uncaughtException`/`unhandledRejection` no programa que liga o porteiro.
+
 ### 8.4 Chaves e dados de cada empresa
 
 - **Chave própria por empresa**: 32 bytes aleatórios, guardados no registro cifrados pela chave mestra (AES-256-GCM, com o

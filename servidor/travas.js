@@ -8,7 +8,7 @@
  *    comum pendente grava já e cancela a comum. marcar(false) agenda uma gravação em 1 s (um timer só).
  *    A gravação agendada leva o estado do momento.
  *  - Na leitura sai a entrada malformada e a que já não vale. Relógio que andou para trás não deixa ninguém travado
- *    para sempre: o início vira "agora" e o fim fica no máximo 15 min à frente.
+ *    para sempre: o início vira "agora" e o fim fica no máximo a janela (janelaMs; sem ele, 15 min) à frente.
  *  - Nunca grava senha nem chave digitada: só endereço, nome de usuário e contadores.
  */
 const fs = require('fs');
@@ -26,6 +26,7 @@ function entradaOk(e) {
 
 function criar(arq, opcoes) {
   const avisar = (opcoes && opcoes.avisar) || ((t) => console.error('AVISO: ' + t));
+  const janela = opcoes && Number.isFinite(opcoes.janelaMs) && opcoes.janelaMs > 0 ? opcoes.janelaMs : JANELA_MS;
   const mapas = new Map(); // nome → Map(chave → { n, ini, ate })
   let tmr = null;
   // instante (performance.now, ms) em que terminou a última gravação urgente (marcar(true)); a comum não conta.
@@ -48,8 +49,8 @@ function criar(arq, opcoes) {
         if (!Array.isArray(par) || par.length !== 2) continue;
         const k = par[0], e = par[1];
         if (typeof k !== 'string' || k.length > MAX_CHAVE || !entradaOk(e)) continue;
-        const ini = Math.min(e.ini, agora), ate = Math.min(e.ate, agora + JANELA_MS);
-        if (ate <= agora && agora - ini > JANELA_MS) continue; // já não vale
+        const ini = Math.min(e.ini, agora), ate = Math.min(e.ate, agora + janela);
+        if (ate <= agora && agora - ini > janela) continue; // já não vale
         m.set(k, { n: e.n, ini, ate });
       }
       mapas.set(nome, m);
