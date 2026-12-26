@@ -5,11 +5,13 @@
  * Na nuvem ninguém é "este computador": quem usa o escritório entra com usuário e senha.
  *  - Senha guardada com scrypt (sal de 16 bytes, 32 bytes de saída), comparada em tempo constante. Usuário que não existe
  *    passa pela mesma conta (hash falso), para o tempo de resposta não revelar quem existe.
- *  - Sessão: 32 bytes aleatórios no cookie kl_sessao (HttpOnly, SameSite=Lax, Secure no https). No disco fica só o sha256.
+ *  - Sessão: 32 bytes aleatórios no cookie kl_sessao (HttpOnly, SameSite=Lax, Secure no https). No https o nome é
+ *    __Host-kl_sessao (sem Domain), e o kl_sessao antigo é apagado no login e no sair. No disco fica só o sha256.
  *    Vale 30 dias desde o último uso, no máximo 90 dias. Trocar a senha derruba as outras sessões do usuário.
  *  - Força bruta: 12 senhas erradas por minuto por endereço (IPv6 conta pela faixa /64); 10 erros em 15 minutos travam o
  *    usuário por 15 minutos. Os contadores nunca são zerados de uma vez: quando passam do limite, saem os mais antigos
- *    que não estão travados (encher a tabela com nomes inventados não destrava ninguém).
+ *    que não estão travados (encher a tabela com nomes inventados não destrava ninguém). Os contadores ficam em disco
+ *    (travas.js), então reiniciar o servidor não destrava ninguém.
  *  - O scrypt roda fora do laço do servidor (assíncrono), no máximo 2 de cada vez; fila longa responde "tente de novo".
  *  - Dois papéis (modelo do SGPC): 'admin' cuida das configurações (banco, certificado, nota fiscal, backup, usuários,
  *    importação) e 'escritorio' usa o sistema (clientes, projetos, notas, financeiro) sem mexer nas configurações.
@@ -37,6 +39,8 @@ const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const DIA = 24 * 3600 * 1000;
 const INATIVA = 30 * DIA, MAXIMA = 90 * DIA;
 const COOKIE = 'kl_sessao';
+// no https o cookie leva o prefixo __Host- (exige Secure, Path=/ e nada de Domain): outro subdomínio não planta sessão
+const COOKIE_SEGURO = '__Host-kl_sessao';
 
 // permissões (o servidor aplica: recorte de /api/all, /api/changes, /api/export e as rotas que gravam)
 const PERMISSOES = ['agenda.editar', 'fin.receber', 'fin.ver', 'fin.pagar', 'fin.estornar', 'fin.aprovar', 'fin.config', 'proj.custo', 'whatsapp.atender', 'whatsapp.aprovar', 'whatsapp.config'];
@@ -138,16 +142,27 @@ function senhaOk(s) {
 }
 
 // cookies do pedido → objeto
+// só espaço e tab são aparados: o trim() do JS tira também o espaço sem quebra (U+00A0), e um cookie de outro subdomínio
+// com esse caractere no nome passaria como o nosso
+const APARA = /^[ \t]+|[ \t]+$/g;
 function cookies(req) {
   const o = {};
   for (const parte of String(req.headers.cookie || '').split(';')) {
     const i = parte.indexOf('=');
-    if (i > 0) o[parte.slice(0, i).trim()] = parte.slice(i + 1).trim();
+    if (i > 0) o[parte.slice(0, i).replace(APARA, '')] = parte.slice(i + 1).replace(APARA, '');
   }
   return o;
 }
 function cabecalhoCookie(valor, seguro, maxAgeS) {
-  return COOKIE + '=' + valor + '; Path=/; HttpOnly; SameSite=Lax' + (seguro ? '; Secure' : '') + '; Max-Age=' + Math.max(0, Math.floor(maxAgeS));
+  return (seguro ? COOKIE_SEGURO : COOKIE) + '=' + valor + '; Path=/; HttpOnly; SameSite=Lax' + (seguro ? '; Secure' : '') + '; Max-Age=' + Math.max(0, Math.floor(maxAgeS));
+}
+// token da sessão: no https só o nome __Host-; no http só o kl_sessao. Nunca cai de um para o outro: aceitar o antigo
+// no https deixaria outro subdomínio plantar uma sessão. Consequência aceita: quem estava logado entra de novo uma vez.
+function tokenDe(req, seguro) { return cookies(req)[seguro ? COOKIE_SEGURO : COOKIE]; }
+// Set-Cookie da sessão. No https manda também a limpeza do kl_sessao antigo (de antes do __Host-), para não sobrar outra sessão
+function cabecalhosCookie(valor, seguro, maxAgeS) {
+  const novo = cabecalhoCookie(valor, seguro, maxAgeS);
+  return seguro ? [novo, COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=0'] : novo;
 }
 
 function criar(dir, opcoes) {
@@ -230,15 +245,22 @@ function criar(dir, opcoes) {
   const tmrLimpa = setInterval(limpar, 3600 * 1000); tmrLimpa.unref();
 
   // ---------- força bruta ----------
-  const porIp = new Map(), porUsuario = new Map();
+  // contadores em disco (travas.js) quando o servidor passa a trava; sem ela, só na memória (testes antigos)
+  const travas = opcoes.travas || null;
+  const porIp = travas ? travas.mapa('ip') : new Map(), porUsuario = travas ? travas.mapa('usuario') : new Map();
+  // nome que não existe: conta só na memória (o que foi digitado no campo de usuário, até uma senha, não vai para o disco)
+  const porDesconhecido = new Map();
   function contar(mapa, k, janela, limite, trava) {
     const agora = Date.now();
     let e = mapa.get(k);
+    const estavaTravado = !!(e && e.ate > agora);
     if (!e || (agora - e.ini > janela && !(e.ate > agora))) e = { n: 0, ini: agora, ate: 0 };
     e.n += 1;
     if (e.n >= limite) e.ate = Math.max(e.ate || 0, agora + trava);
     mapa.delete(k); mapa.set(k, e); // vai para o fim (mais novo)
     podar(mapa, agora);
+    // trava que acabou de ligar grava já; contagem comum grava daqui a pouco (travas.js). Nome inexistente não grava.
+    if (travas && mapa !== porDesconhecido) travas.marcar(!estavaTravado && e.ate > agora);
   }
   const travado = (mapa, k) => { const e = mapa.get(k); return !!(e && e.ate > Date.now()); };
 
@@ -247,13 +269,15 @@ function criar(dir, opcoes) {
     if (problema) throw new ErroAcesso('usuarios_danificados', problema, 503);
     const u = nomeUsuario(usuario);
     const kip = chaveIp(ip);
+    // nome que existe conta no disco (porUsuario); nome inexistente conta só na memória (porDesconhecido)
+    const reg = Object.prototype.hasOwnProperty.call(usuarios, u) ? usuarios[u] : undefined;
+    const mapaU = reg ? porUsuario : porDesconhecido;
     if (travado(porIp, kip)) throw new ErroAcesso('tentativas', 'Muitas tentativas deste endereço. Espere um minuto.', 429);
-    if (travado(porUsuario, u)) throw new ErroAcesso('tentativas', 'Muitas senhas erradas para este usuário. Espere 15 minutos.', 429);
-    const reg = usuarios[u];
+    if (travado(mapaU, u)) throw new ErroAcesso('tentativas', 'Muitas senhas erradas para este usuário. Espere 15 minutos.', 429);
     const ok = (await confere(String(senha || ''), reg ? reg.hash : HASH_FALSO)) && !!reg;
     // só os erros contam (um escritório inteiro entrando às 8h pelo mesmo endereço não é ataque)
-    if (!ok) { contar(porIp, kip, 60000, 12, 60000); contar(porUsuario, u, 15 * 60000, 10, 15 * 60000); throw new ErroAcesso('senha', 'Usuário ou senha incorretos.', 401); }
-    porUsuario.delete(u);
+    if (!ok) { contar(porIp, kip, 60000, 12, 60000); contar(mapaU, u, 15 * 60000, 10, 15 * 60000); throw new ErroAcesso('senha', 'Usuário ou senha incorretos.', 401); }
+    if (porUsuario.delete(u) && travas) travas.marcar(false); // acertou: a contagem deste usuário sai do disco também
     const token = crypto.randomBytes(32).toString('base64url');
     const agora = Date.now();
     sessoes[sha(token)] = { u, c: agora, v: agora, ip: String(ip || '').slice(0, 64), ag: String(agente || '').slice(0, 160) };
@@ -447,6 +471,8 @@ function criar(dir, opcoes) {
       reg.hash = hashSenha(m.senha); reg.senhaEm = new Date().toISOString();
       for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k];
       derrubou = true;
+      // redefinir a senha destrava o usuário (as senhas erradas de antes não valem mais para a nova)
+      if (porUsuario.delete(u) && travas) travas.marcar(false);
     }
     if (mudouPerfil) { for (const [k, s] of Object.entries(sessoes)) if (s.u === u) delete sessoes[k]; derrubou = true; }
     gravarUsuarios(); if (derrubou) gravarSessoes();
@@ -479,4 +505,4 @@ function criar(dir, opcoes) {
   };
 }
 
-module.exports = { criar, cookies, cabecalhoCookie, COOKIE, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar, PERMISSOES, NOME_PERMISSAO, GRUPO_PERMISSAO, PERFIS_PADRAO, perfisDe, AREAS, NOME_AREA };
+module.exports = { criar, cookies, cabecalhoCookie, cabecalhosCookie, tokenDe, COOKIE, COOKIE_SEGURO, ErroAcesso, hashSenha, confere, senhaOk, chaveIp, podar, PERMISSOES, NOME_PERMISSAO, GRUPO_PERMISSAO, PERFIS_PADRAO, perfisDe, AREAS, NOME_AREA };

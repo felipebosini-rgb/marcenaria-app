@@ -31,6 +31,7 @@ const axiordos = require('./axiordos');
 const custoPrevisto = require('./custo-previsto');
 const aceite = require('./aceite');
 const medicao = require('./medicao');
+const csp = require('./csp');
 const whatsappMod = require('./whatsapp');
 // módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
 const modulos = require('./modulos').criar(process.env);
@@ -141,9 +142,21 @@ function salvarConfig() {
   } catch (e) { console.error('Erro ao gravar a configuração:', e.message); return false; }
 }
 segredo.protegerTudo(cfg); // no Windows, cifra senhas que ainda estejam em texto
+// senhas da versão anterior (aes1) viram aes2, presas ao campo. Antes, cópia do config.json; sem cópia, não converte
+let convertidas = null; // número de senhas convertidas; a mensagem só sai depois de o config.json ficar gravado
+if (segredo.antigos(cfg).length) {
+  let copiou = false;
+  try { gravarArquivoSeguro(CFG_ARQ + '.antes-aes2', JSON.stringify(cfg, null, 2)); copiou = true; }
+  catch (e) { console.error('Não consegui guardar a cópia do config.json antes de converter as senhas. Elas seguem no formato antigo: ' + e.message); }
+  if (copiou) convertidas = segredo.converterAntigos(cfg);
+}
 // nota fiscal: instalação que já emitia ganha a tabela de impostos e a operação padrão (a nota de hoje sai igual)
 emissor.migrarFiscal(cfg);
-salvarConfig();
+const gravou = salvarConfig();
+if (convertidas !== null) {
+  if (gravou) console.log('Senhas convertidas para o formato novo: ' + convertidas + '. Cópia do config.json: config.json.antes-aes2.');
+  else console.error('Não consegui gravar o config.json com as senhas convertidas. Elas seguem no formato antigo no disco; tento de novo ao ligar o servidor.');
+}
 // configuração da cobrança com as senhas abertas (só em memória)
 const cfgCobranca = () => cobranca.configAsaas(segredo.aberto(cfg));
 
@@ -513,8 +526,10 @@ function origemOk(req) {
   if (o === 'null') return false;
   try { return new URL(o).host === String(req.headers.host || ''); } catch (e) { return false; }
 }
+// travas em disco (travas.json): reiniciar o servidor não destrava quem estava travado
+const travas = require('./travas').criar(path.join(DADOS, 'travas.json'), { avisar });
 // Limite de chaves erradas por endereço: 10 erros em 10 minutos bloqueiam por 10 minutos.
-const erros = new Map();
+const erros = travas.mapa('chave');
 function bloqueado(ip) {
   const e = erros.get(acessoMod.chaveIp(ip));
   return !!(e && e.ate && e.ate > Date.now());
@@ -522,16 +537,18 @@ function bloqueado(ip) {
 function anotaErro(ip) {
   const agora = Date.now(), k = acessoMod.chaveIp(ip);
   let e = erros.get(k);
+  const estavaTravado = !!(e && e.ate > agora);
   if (!e || (agora - e.ini > 10 * 60000 && !(e.ate > agora))) e = { n: 0, ini: agora, ate: 0 };
   e.n += 1;
   if (e.n >= 10) e.ate = Math.max(e.ate || 0, agora + 10 * 60000);
   erros.delete(k); erros.set(k, e);
   acessoMod.podar(erros, agora); // nunca zera tudo de uma vez
+  travas.marcar(!estavaTravado && e.ate > agora); // trava que acabou de ligar grava já (travas.js)
 }
 // 'admin' = escritório (computador e chave principal; na nuvem, usuário com sessão); 'campo' = celular da obra; null = sem acesso
 function autorizado(req, url) {
   if (NUVEM) {
-    const s = acesso.sessao(acessoMod.cookies(req)[acessoMod.COOKIE]);
+    const s = acesso.sessao(acessoMod.tokenDe(req, seguroHttps(req)));
     if (s) { req.usuario = s; return 'admin'; }
     const k = req.headers['x-chave'] || '';
     if (k && igual(soDigitos(k), soDigitos(cfg.chaveCampo))) return 'campo';
@@ -857,10 +874,10 @@ function salvarCobranca(m) {
   if (a.ambiente) cfg.asaas.ambiente = a.ambiente;
   if (s.ambiente) cfg.sicredi.ambiente = s.ambiente;
   for (const k of ['beneficiario', 'cooperativa', 'posto']) if (s[k] != null) cfg.sicredi[k] = dig(s[k]);
-  if (a.apiKey) cfg.asaas.apiKey = segredo.proteger(String(a.apiKey).trim());
-  if (a.webhookToken) cfg.asaas.webhookToken = segredo.proteger(String(a.webhookToken).trim());
-  if (s.apiKey) cfg.sicredi.apiKey = segredo.proteger(String(s.apiKey).trim());
-  if (s.codigoAcesso) cfg.sicredi.codigoAcesso = segredo.proteger(String(s.codigoAcesso).trim());
+  if (a.apiKey) cfg.asaas.apiKey = segredo.proteger(String(a.apiKey).trim(), 'asaas/apiKey');
+  if (a.webhookToken) cfg.asaas.webhookToken = segredo.proteger(String(a.webhookToken).trim(), 'asaas/webhookToken');
+  if (s.apiKey) cfg.sicredi.apiKey = segredo.proteger(String(s.apiKey).trim(), 'sicredi/apiKey');
+  if (s.codigoAcesso) cfg.sicredi.codigoAcesso = segredo.proteger(String(s.codigoAcesso).trim(), 'sicredi/codigoAcesso');
   salvarConfig();
   return '';
 }
@@ -890,7 +907,7 @@ const acesso = NUVEM ? acessoMod.criar(DADOS, { adminUsuario: process.env.KLISTO
   const antes = cfg.perfis;
   cfg.perfis = lista;
   if (!salvarConfig()) { cfg.perfis = antes; throw new acessoMod.ErroAcesso('gravacao', 'Não consegui gravar os perfis no disco do servidor. Nada foi alterado: tente de novo.', 503); }
-} }) : null;
+}, travas }) : null;
 if (NUVEM && !acesso.temUsuarios() && !acesso.problema()) console.error('\nNenhum usuário do escritório ainda. Defina KLISTOCCH_ADMIN_USUARIO e KLISTOCCH_ADMIN_SENHA (10 caracteres ou mais) no .env e ligue de novo.\n');
 const bkNuvem = NUVEM ? backupNuvem.criar({
   dados: DADOS, instancia: amb.INSTANCIA, destino: backupNuvem.destinoDoAmbiente(process.env), chave: segredo.chaveDe('backup'),
@@ -985,13 +1002,13 @@ const server = http.createServer(async (req, res) => {
         const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
         try {
           const r = await acesso.login(m.usuario, m.senha, ip, req.headers['user-agent']);
-          res.setHeader('Set-Cookie', acessoMod.cabecalhoCookie(r.token, seguroHttps(req), r.maxAgeS));
+          res.setHeader('Set-Cookie', acessoMod.cabecalhosCookie(r.token, seguroHttps(req), r.maxAgeS));
           return json(res, 200, { ok: true, usuario: r.usuario, nome: r.nome });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
       }
       if (NUVEM && p === '/api/sair' && req.method === 'POST') {
-        acesso.sair(acessoMod.cookies(req)[acessoMod.COOKIE]);
-        res.setHeader('Set-Cookie', acessoMod.cabecalhoCookie('', seguroHttps(req), 0));
+        acesso.sair(acessoMod.tokenDe(req, seguroHttps(req)));
+        res.setHeader('Set-Cookie', acessoMod.cabecalhosCookie('', seguroHttps(req), 0));
         return json(res, 200, { ok: true });
       }
       // credencial válida passa sempre: um celular esquecido com a chave antiga (mesmo IP do escritório na nuvem)
@@ -1023,7 +1040,7 @@ const server = http.createServer(async (req, res) => {
           if (p.startsWith('/api/perfis/') && req.method === 'DELETE') return json(res, 200, { perfis: acesso.excluirPerfil(decodeURIComponent(p.slice('/api/perfis/'.length)), req.usuario.usuario) });
           if (p === '/api/senha' && req.method === 'POST') {
             const m = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN)).toString('utf8') || '{}');
-            return json(res, 200, await acesso.trocarSenha(req.usuario.usuario, m.atual, m.nova, acessoMod.cookies(req)[acessoMod.COOKIE]));
+            return json(res, 200, await acesso.trocarSenha(req.usuario.usuario, m.atual, m.nova, acessoMod.tokenDe(req, seguroHttps(req))));
           }
           return json(res, 404, { erro: 'rota' });
         } catch (e) { if (e instanceof acessoMod.ErroAcesso) return json(res, e.status, { erro: e.codigo, mensagem: e.message }); throw e; }
@@ -1269,7 +1286,7 @@ const server = http.createServer(async (req, res) => {
         const m = JSON.parse((await lerCorpo(req, 16 * 1024 * 1024)).toString('utf8'));
         try {
           const c = certificado.guardar({ dados: DADOS, cfg, nome: m.nome, validade: m.validade, senha: m.senha, arquivo: Buffer.from(String(m.arquivoB64 || ''), 'base64'), fiscal });
-          cfg.certificados[c.id].senha = segredo.proteger(cfg.certificados[c.id].senha);
+          cfg.certificados[c.id].senha = segredo.proteger(cfg.certificados[c.id].senha, 'certificados/' + c.id + '/senha');
           salvarConfig();
           return json(res, 200, c);
         } catch (e) {
@@ -2088,6 +2105,14 @@ const server = http.createServer(async (req, res) => {
       const arq = path.normalize(path.join(WEB, rel));
       if (!arq.startsWith(WEB) || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Não encontrado'); }
       const cab = { 'Content-Type': TIPOS[path.extname(arq).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
+      // a tela (.html) sai com a política de conteúdo: sem ela, um texto malicioso na tela pode rodar script (csp.js).
+      // Se não der para montar a política, a tela não é enviada.
+      if (path.extname(arq).toLowerCase() === '.html') {
+        try { cab['Content-Security-Policy'] = csp.politicaDoArquivo(arq); } catch (e) {
+          console.error('Política de conteúdo da tela não montada: ' + (e && e.message ? e.message : e));
+          return json(res, 500, { erro: 'politica', mensagem: 'Não consegui montar a proteção da tela. A tela não foi enviada.' });
+        }
+      }
       // service worker do Klistocch Campo (marceneiro pelo link): vale para o site todo e é conferido a cada abertura
       if (rel === '/sw.js') cab['Service-Worker-Allowed'] = '/';
       // app do celular com o nome da empresa do cadastro
@@ -2178,6 +2203,7 @@ function sair(codigo) {
   const fim = () => {
     try { gravarSaida(); } catch (e) { console.error('Erro ao gravar ao sair:', e.message); }
     try { if (acesso) acesso.encerrar(); } catch (e) { /* segue */ }
+    try { travas.encerrar(); } catch (e) { /* segue */ }
     if (NUVEM) soltarTrava();
     process.exit(codigo || 0);
   };

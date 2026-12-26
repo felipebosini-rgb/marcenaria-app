@@ -83,4 +83,6 @@ module.exports = [
     texto: 'Quando o sistema não aceita uma alteração, a tela agora avisa e volta a mostrar o que está gravado. Antes, o valor recusado continuava aparecendo como se estivesse salvo.' },
   { id: 33, data: '2026-12-25', para: 'todos', titulo: 'Duas abas abertas sem perder nada',
     texto: 'Sem internet, dá para usar o sistema em mais de uma aba no mesmo aparelho. O que você fez em uma não apaga o que ficou guardado na outra, e o que uma aba fechada deixou sobe pela que ficou aberta.' },
+  { id: 34, data: '2026-12-26', para: 'escritorio', titulo: 'Entrada no sistema mais protegida',
+    texto: 'Reforçamos a proteção das senhas e da entrada no sistema. No sistema na nuvem, depois desta atualização, você entra com usuário e senha mais uma vez, e depois tudo segue como antes.' },
 ];

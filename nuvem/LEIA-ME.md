@@ -85,7 +85,7 @@ A NF-e emitida pelo provedor (Focus NFe, Nuvem Fiscal) não precisa disso.
 - **Ver se está no ar**: `docker compose ps` (o Klistocch aparece `healthy`) e `docker compose logs -f klistocch`.
 - **Backup**: todo dia às `KLISTOCCH_BACKUP_HORA` (padrão 3h). Configurações → Backup mostra o último, se foi conferido e se está atrasado; "Fazer backup agora" roda na hora. Guarda 30 diários e o primeiro de cada mês por 12 meses. Fotos, arquivos do projeto, XML das NF-e e certificados vão uma vez cada.
 - **Atualizar a versão**: `git pull && docker compose up -d --build` (é a única forma de atualizar: não há mais pacote nem instalador a baixar). O servidor fica fora do ar alguns segundos: o Caddy segura os pedidos por até 30 s, e os celulares guardam o que fizerem nesse meio-tempo e mandam depois. Os celulares pegam a tela nova na próxima abertura com internet.
-- **Voltar uma versão**: `git checkout <versão anterior> && docker compose up -d --build`. Os dados não mudam de formato entre versões (só ganham campos novos).
+- **Voltar uma versão**: `git checkout <versão anterior> && docker compose up -d --build`. Para voltar a uma versão de antes de 26/12/2026, faça antes a seção **Voltar para uma versão antiga**, mais abaixo.
 
 ## Restaurar um backup
 
@@ -118,6 +118,18 @@ e ligue: `docker compose up -d`. A pasta restaurada já conhece os backups do de
 
 **Proteções**: se o volume de dados sumir ou for montado errado (tem usuários mas não tem o banco), o servidor não liga e explica. Se ligar com o banco vazio e o último backup tiver dados, o backup diário fica suspenso (aparece em Configurações → Backup) para não virar "o mais recente". Para começar vazio de propósito: `KLISTOCCH_INICIAR_VAZIO=1` e `KLISTOCCH_BACKUP_PERMITIR_VAZIO=1` (uma vez).
 
+## Voltar para uma versão antiga
+
+As senhas guardadas (banco, certificado, provedor da NF-e) agora ficam presas ao campo onde foram gravadas. Uma versão antiga só abre o formato anterior, então, antes de subi-la:
+
+1. Pare o serviço: `docker compose stop klistocch`.
+2. Volte as senhas para o formato antigo: `docker compose run --rm --no-deps klistocch node servidor/segredo-voltar.js`. Ele guarda a cópia `config.json.antes-de-voltar` e não grava nada se alguma senha não conferir.
+3. Só então suba a versão antiga (o comando está em **Voltar uma versão**, acima).
+
+Sem o passo 2, as senhas do banco e da nota fiscal deixam de funcionar na versão antiga.
+
+Depois de conferir que o banco e a nota fiscal funcionam na versão nova, dá para apagar `config.json.antes-aes2` da pasta dos dados.
+
 ## Levar os dados do computador da marcenaria para a nuvem
 
 1. No computador, feche o Klistocch (bandeja → Encerrar) e copie da pasta dos dados (`C:\ProgramData\Klistocch\dados`) o `db.json` e as pastas `fotos`, `arquivos` e `certificados` para o servidor da nuvem (ex.: com o WinSCP).
@@ -128,7 +140,7 @@ e ligue: `docker compose up -d`. A pasta restaurada já conhece os backups do de
 
 - Só o Caddy fala com a internet; o Klistocch ouve na rede interna do Docker. O endereço de quem pede vem do `X-Real-IP` que o Caddy escreve (só com `KLISTOCCH_CONFIAR_PROXY=1`, ligado no compose); o `X-Forwarded-For` e o `X-Forwarded-Host` não são usados. O Caddy recebe só o domínio e o e-mail, não a chave mestra.
 - Só o endereço de `KLISTOCCH_DOMINIO` é aceito; pedidos de outros sites (Origin diferente) são recusados.
-- Senhas com scrypt (fora do laço do servidor); 12 tentativas por minuto por endereço (IPv6 pela faixa /64) e 10 senhas erradas travam o usuário por 15 minutos; 10 chaves erradas travam o endereço por 10 minutos, mas quem já entrou (ou o celular com a chave certa) continua entrando.
+- Senhas com scrypt (fora do laço do servidor); 12 tentativas por minuto por endereço (IPv6 pela faixa /64) e 10 senhas erradas travam o usuário por 15 minutos; 10 chaves erradas travam o endereço por 10 minutos, mas quem já entrou (ou o celular com a chave certa) continua entrando. As travas continuam valendo depois de reiniciar o servidor; redefinir a senha do usuário destrava ele.
 - O primeiro usuário vem só do `.env`. Arquivo de usuários danificado nunca vira "primeiro acesso": recupera da cópia ou o login fica fora até restaurar.
 - Dois servidores na mesma pasta de dados não ligam juntos (trava com batida a cada 10 s).
 - Pedido grande demais é recusado antes de ler (413); envio parado por 60 s cai (408).

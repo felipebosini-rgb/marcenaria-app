@@ -142,7 +142,7 @@ function s3Falso() {
   r = await pedido(P, 'POST', '/api/login', { usuario: 'felipe', senha: 'senha-forte-123' });
   const ck = cookieDe(r);
   const sc = String((r.h['set-cookie'] || [])[0] || '');
-  confere('login certo: cookie HttpOnly, SameSite=Lax e Secure (https pelo Caddy)', r.s === 200 && /HttpOnly/.test(sc) && /SameSite=Lax/.test(sc) && /Secure/.test(sc) && /^kl_sessao=[A-Za-z0-9_-]{43}$/.test(ck), sc);
+  confere('login certo: cookie HttpOnly, SameSite=Lax e Secure (https pelo Caddy)', r.s === 200 && /HttpOnly/.test(sc) && /SameSite=Lax/.test(sc) && /Secure/.test(sc) && /^__Host-kl_sessao=[A-Za-z0-9_-]{43}$/.test(ck), sc);
   const sess = JSON.parse(fs.readFileSync(path.join(dados, 'sessoes.json'), 'utf8'));
   confere('no disco fica só o sha256 da sessão', !JSON.stringify(sess).includes(ck.split('=')[1]) && Object.keys(sess.sessoes).every((k) => /^[0-9a-f]{64}$/.test(k)), JSON.stringify(sess).slice(0, 120));
   r = await pedido(P, 'GET', '/api/all', undefined, { cookie: ck });
@@ -176,7 +176,7 @@ function s3Falso() {
   // ---------- configurações sensíveis na nuvem ----------
   r = await pedido(P, 'POST', '/api/cobranca/config', { banco: 'asaas', asaas: { ambiente: 'sandbox', apiKey: 'chave-secreta-do-asaas', webhookToken: 'tok-123' } }, { cookie: ck });
   const cfgTxt = fs.readFileSync(path.join(dados, 'config.json'), 'utf8');
-  confere('banco configurado pelo escritório na nuvem; chave cifrada (aes1:) no config.json', r.s === 200 && !cfgTxt.includes('chave-secreta-do-asaas') && /"apiKey": "aes1:/.test(cfgTxt), r.t + cfgTxt.slice(0, 200));
+  confere('banco configurado pelo escritório na nuvem; chave cifrada (aes2:) no config.json', r.s === 200 && !cfgTxt.includes('chave-secreta-do-asaas') && /"apiKey": "aes2:/.test(cfgTxt), r.t + cfgTxt.slice(0, 200));
   r = await pedido(P, 'POST', '/api/arquivo/0123456789abcdef.skp/abrir', {}, { cookie: ck });
   confere('abrir no SketchUp não existe na nuvem (409 com explicação)', r.s === 409 && /baixe o arquivo/.test(r.j.mensagem), r.t);
   r = await pedido(P, 'POST', '/api/desligar', {}, { cookie: ck });
@@ -267,7 +267,7 @@ function s3Falso() {
   // um arquivo chegando aos poucos: o SIGTERM chega no meio e o envio termina antes de o servidor sair
   const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), crypto.randomBytes(4000)]);
   const lento = new Promise((ok) => {
-    const rq = http.request({ host: '127.0.0.1', port: P, method: 'POST', path: '/api/arquivo?nome=grande.pdf', headers: { host: DOM, cookie: ck, origin: 'https://' + DOM, 'content-type': 'application/pdf', 'content-length': pdf.length } }, (res) => {
+    const rq = http.request({ host: '127.0.0.1', port: P, method: 'POST', path: '/api/arquivo?nome=grande.pdf', headers: { host: DOM, cookie: ck, origin: 'https://' + DOM, 'x-forwarded-proto': 'https', 'content-type': 'application/pdf', 'content-length': pdf.length } }, (res) => {
       let t = ''; res.on('data', (d) => { t += d; }); res.on('end', () => ok({ s: res.statusCode, t }));
     });
     rq.on('error', (e) => ok({ s: 0, t: e.message }));

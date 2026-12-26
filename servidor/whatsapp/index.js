@@ -68,7 +68,7 @@ function criar(ctx) {
   // configuração com o token e o segredo abertos (só em memória)
   function conf() {
     const w = c();
-    return { numeroId: w.numeroId || '', token: ctx.segredo.abrir(w.token), segredoApp: ctx.segredo.abrir(w.segredoApp), base: ctx.teste && ctx.teste.base };
+    return { numeroId: w.numeroId || '', token: ctx.segredo.abrir(w.token, 'whatsapp/token'), segredoApp: ctx.segredo.abrir(w.segredoApp, 'whatsapp/segredoApp'), base: ctx.teste && ctx.teste.base };
   }
   const ligado = () => !!(c().ligado && c().numeroId && c().token && c().segredoApp);
   // DDI de Configurações › Mensagens do WhatsApp (documento config/geral do banco)
@@ -332,8 +332,8 @@ function criar(ctx) {
     }
     if (m.numeroId != null) { const n = dig(m.numeroId); if (n !== w.numeroId) { w.numeroExibido = ''; w.nomeVerificado = ''; w.conferidoEm = ''; } w.numeroId = n; }
     if (m.wabaId != null) w.wabaId = dig(m.wabaId);
-    if (m.token) w.token = ctx.segredo.proteger(String(m.token).trim());
-    if (m.segredoApp) w.segredoApp = ctx.segredo.proteger(String(m.segredoApp).trim());
+    if (m.token) w.token = ctx.segredo.proteger(String(m.token).trim(), 'whatsapp/token');
+    if (m.segredoApp) w.segredoApp = ctx.segredo.proteger(String(m.segredoApp).trim(), 'whatsapp/segredoApp');
     if (!w.tokenVerificacao) w.tokenVerificacao = crypto.randomBytes(18).toString('base64url');
     if (m.ligado != null) {
       if (m.ligado === true && !(w.numeroId && w.token && w.segredoApp)) return 'Para ligar, preencha a identificação do número, o token e o segredo do app.';

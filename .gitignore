@@ -4,7 +4,7 @@ local.properties
 app/build/
 app/src/main/assets/web/
 servidor/dados/
-servidor/config.json
+servidor/config.json*
 *.apk
 node_modules/
 web/fonts/

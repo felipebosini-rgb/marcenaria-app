@@ -228,7 +228,7 @@ function salvar(ctx, m, segredo, quem) {
     if (cnpj && !cnpjValido(ctx.fiscal, cnpj)) return 'CNPJ do responsável técnico inválido.';
     const ant = (ctx.cfg.fiscal && ctx.cfg.fiscal.responsavelTecnico) || {};
     novo.responsavelTecnico = { cnpj, contato: String(r.contato || '').trim().slice(0, 60), email: String(r.email || '').trim().slice(0, 60), fone: dig(r.fone).slice(0, 14),
-      csrtId: dig(r.csrtId).slice(0, 2), csrtCodigo: r.csrtCodigo ? segredo.proteger(String(r.csrtCodigo).trim()) : (ant.csrtCodigo || '') };
+      csrtId: dig(r.csrtId).slice(0, 2), csrtCodigo: r.csrtCodigo ? segredo.proteger(String(r.csrtCodigo).trim(), 'fiscal/responsavelTecnico/csrtCodigo') : (ant.csrtCodigo || '') };
   }
   // tabela de impostos e operações: começa da atual (ou da migrada) e recebe o que veio
   let ops = regras.operacoesLista(atual.operacoes), linhas = atual.linhas;
@@ -302,20 +302,20 @@ function salvar(ctx, m, segredo, quem) {
       for (const k of ['tokenHomologacao', 'tokenProducao']) {
         const v = limpa(a.focus[k]);
         if (v && !/^[A-Za-z0-9_-]{10,200}$/.test(v)) return 'O token da Focus NFe tem só letras e números (copie do painel da Focus).';
-        if (v) fo[k] = segredo.proteger(v);
+        if (v) fo[k] = segredo.proteger(v, 'fiscal/api/focus/' + k);
       }
       // segredo do aviso (webhook): o mesmo valor é cadastrado no gatilho da Focus; '-' apaga
       const w = limpa(a.focus.webhookSegredo);
       if (w === '-') delete fo.webhookSegredo;
       else if (w) {
         if (!/^[A-Za-z0-9_-]{32,200}$/.test(w)) return 'O segredo do aviso da Focus precisa de pelo menos 32 letras e números (use "Gerar segredo").';
-        fo.webhookSegredo = segredo.proteger(w);
+        fo.webhookSegredo = segredo.proteger(w, 'fiscal/api/focus/webhookSegredo');
       }
     }
     if (a.nuvemfiscal) {
       if (a.nuvemfiscal.clientId != null) nf.clientId = limpa(a.nuvemfiscal.clientId).slice(0, 200);
       const sec = limpa(a.nuvemfiscal.clientSecret);
-      if (sec) nf.clientSecret = segredo.proteger(sec.slice(0, 400));
+      if (sec) nf.clientSecret = segredo.proteger(sec.slice(0, 400), 'fiscal/api/nuvemfiscal/clientSecret');
     }
     novo.api = { focus: fo, nuvemfiscal: nf };
   }
@@ -558,7 +558,7 @@ function dadosNfe(ctx, r, numero, codigoNumerico, emissao) {
   };
   if (rt.cnpj && rt.contato && rt.email && rt.fone) {
     dados.responsavelTecnico = { cnpj: rt.cnpj, contato: rt.contato, email: rt.email, fone: rt.fone };
-    if (rt.csrtId && rt.csrtCodigo) dados.responsavelTecnico.csrt = { id: rt.csrtId, codigo: ctx.segredoAberto(rt.csrtCodigo) };
+    if (rt.csrtId && rt.csrtCodigo) dados.responsavelTecnico.csrt = { id: rt.csrtId, codigo: ctx.segredoAberto(rt.csrtCodigo, 'fiscal/responsavelTecnico/csrtCodigo') };
   }
   return dados;
 }
