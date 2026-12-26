@@ -419,6 +419,342 @@ function contasDaMedicao(doc, tolerancia) {
   }
   return { paredes, alturaMinima, esquadro, avisos };
 }
+
+// ---------------- a parede de frente: o desenho da parede vista de frente (contrato f1a) ----------------
+const SIGLA_ALTURA = 14;   // altura da caixa da sigla, em unidades do desenho
+const SIMBOLO_PONTO = 14;  // o símbolo do ponto é um quadrado deste lado
+const SIGLAS_PONTO = { agua_fria: 'AF', agua_quente: 'AQ', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
+const SIGLAS_VAO = { porta: 'P', janela: 'J', vao: 'V' };
+const CANTOS_DA_PAREDE = {
+  A: { esq: { canto: 1, parede: 'D' }, dir: { canto: 2, parede: 'B' } },
+  B: { esq: { canto: 2, parede: 'A' }, dir: { canto: 3, parede: 'C' } },
+  C: { esq: { canto: 3, parede: 'B' }, dir: { canto: 4, parede: 'D' } },
+  D: { esq: { canto: 4, parede: 'C' }, dir: { canto: 1, parede: 'A' } },
+};
+const ehNumero = (v) => typeof v === 'number' && Number.isFinite(v);
+const temChavePropria = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const ehPosicionavel = (it) => it.t === 'vao' || it.t === 'ponto' || it.t === 'obstaculo';
+const ordemDaFrente = (a, b) => (a.x - b.x) || (a.y - b.y) || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0));
+
+// sigla do item (AF, T, P, J, V, OB...); '?' para tipo que não conhece
+function siglaDoItem(it) {
+  if (!it || typeof it !== 'object') return '?';
+  if (it.t === 'obstaculo') return 'OB';
+  if (it.t === 'vao') {
+    if (it.tipo === undefined || it.tipo === null || it.tipo === '') return 'V';
+    return temChavePropria(SIGLAS_VAO, it.tipo) ? SIGLAS_VAO[it.tipo] : '?';
+  }
+  if (it.t === 'ponto') return temChavePropria(SIGLAS_PONTO, it.tipo) ? SIGLAS_PONTO[it.tipo] : '?';
+  return '?';
+}
+
+// letras de parede: as oferecidas mais as que os vãos, pontos e obstáculos vivos usam (A a H, sem repetir)
+function letrasDeFrente(doc, oferecidas) {
+  const letras = new Set();
+  const valida = (l) => typeof l === 'string' && /^[A-H]$/.test(l);
+  for (const l of Array.isArray(oferecidas) ? oferecidas : []) if (valida(l)) letras.add(l);
+  for (const it of Object.values(itensVivos(doc))) if (ehPosicionavel(it) && valida(it.parede)) letras.add(it.parede);
+  return [...letras].sort();
+}
+
+// os dois cantos de uma parede (só no quadrilátero, paredes A a D)
+function cantosDaParede(doc, letra) {
+  if (!doc || doc.forma !== 'quatro' || !temChavePropria(CANTOS_DA_PAREDE, letra)) return null;
+  const c = CANTOS_DA_PAREDE[letra];
+  return { esq: Object.assign({}, c.esq), dir: Object.assign({}, c.dir) };
+}
+
+// quanto sobra até o canto direito (mm); passa quando a distância é maior que a parede
+function doCantoDireito(dist, largura) {
+  if (!ehNumero(dist) || !ehNumero(largura)) return null;
+  if (dist > largura) return { mm: null, passa: true };
+  return { mm: largura - dist, passa: false };
+}
+
+// posição de um vão, ponto ou obstáculo na parede (mm); null quando não há medida para desenhar (semMedida)
+function posicaoDoItem(it, w, h) {
+  if (it.t === 'ponto') {
+    const temD = ehNumero(it.dist), temA = ehNumero(it.altura);
+    if (temD && temA) return { forma: 'ponto', x1: it.dist, x2: it.dist, y1: it.altura, y2: it.altura, falta: '', bordas: null };
+    if (temD) return { forma: 'linhaV', x1: it.dist, x2: it.dist, y1: 0, y2: h, falta: 'altura', bordas: null };
+    if (temA) return { forma: 'linhaH', x1: 0, x2: w, y1: it.altura, y2: it.altura, falta: 'distância', bordas: null };
+    return null;
+  }
+  if (!ehNumero(it.dist)) return null;
+  if (!ehNumero(it.largura)) return { forma: 'linhaV', x1: it.dist, x2: it.dist, y1: 0, y2: h, falta: 'largura', bordas: null };
+  const x1 = it.dist, x2 = it.dist + it.largura;
+  const cheia = { esq: true, dir: true, base: true, topo: true };
+  const semTopo = { esq: true, dir: true, base: true, topo: false };
+  const semNada = { esq: false, dir: false, base: false, topo: false };
+  if (it.t === 'vao' && it.tipo === 'porta') {
+    const base = ehNumero(it.peitoril) ? it.peitoril : 0;
+    if (ehNumero(it.altura)) return { forma: 'ret', x1, x2, y1: base, y2: base + it.altura, falta: '', bordas: cheia };
+    return { forma: 'ret', x1, x2, y1: base, y2: h, falta: 'altura', bordas: semTopo };
+  }
+  // janela, vão livre, vão sem tipo e obstáculo: o de baixo é o peitoril (ou a altura do piso, no obstáculo)
+  const ehObs = it.t === 'obstaculo';
+  const fundo = ehObs ? it.alturaPiso : it.peitoril;
+  if (!ehNumero(fundo)) return { forma: 'ret', x1, x2, y1: 0, y2: h, falta: ehObs ? 'altura do piso' : 'peitoril', bordas: semNada };
+  if (!ehNumero(it.altura)) return { forma: 'ret', x1, x2, y1: fundo, y2: h, falta: 'altura', bordas: semTopo };
+  return { forma: 'ret', x1, x2, y1: fundo, y2: fundo + it.altura, falta: '', bordas: cheia };
+}
+
+// a parede (mm): largura, altura, desenho da moldura e os itens com a sua forma; semMedida são os que não entram
+function paredeDeFrente(doc, letra) {
+  const vivos = itensVivos(doc);
+  const chaves = Object.keys(vivos);
+  const parede = vivos['i_parede_' + String(letra).toLowerCase()];
+  let largura = null;
+  if (doc.paredes !== 'croqui' && parede) {
+    if (ehNumero(parede.comp)) largura = parede.comp;
+    else if (ehNumero(parede.compBaixo)) largura = parede.compBaixo;
+    else if (ehNumero(parede.compAlto)) largura = parede.compAlto;
+  }
+  const alturas = chaves.filter((k) => vivos[k].t === 'altura' && ehNumero(vivos[k].comp)).map((k) => vivos[k].comp);
+  const altura = alturas.length ? Math.min(...alturas) : null;
+  const daParede = chaves.filter((k) => ehPosicionavel(vivos[k]) && vivos[k].parede === letra);
+  let maiorX = 0, maiorY = 0;
+  for (const k of daParede) {
+    const it = vivos[k];
+    if (ehNumero(it.dist)) {
+      maiorX = Math.max(maiorX, it.dist);
+      if (ehNumero(it.largura)) maiorX = Math.max(maiorX, it.dist + it.largura);
+    }
+    if (it.t === 'ponto' && ehNumero(it.altura)) maiorY = Math.max(maiorY, it.altura);
+    if (it.t === 'vao') maiorY = Math.max(maiorY, (ehNumero(it.peitoril) ? it.peitoril : 0) + (ehNumero(it.altura) ? it.altura : 0));
+    if (it.t === 'obstaculo') maiorY = Math.max(maiorY, (ehNumero(it.alturaPiso) ? it.alturaPiso : 0) + (ehNumero(it.altura) ? it.altura : 0));
+  }
+  const w = largura !== null ? largura : Math.max(3000, maiorX + 300);
+  const h = altura !== null ? altura : Math.max(2600, maiorY + 300);
+  const itens = [];
+  const semMedida = [];
+  for (const k of daParede) {
+    const it = vivos[k];
+    const p = posicaoDoItem(it, w, h);
+    if (!p) { semMedida.push(k); continue; }
+    const passa = (largura !== null && (p.x1 > w || p.x2 > w)) || (altura !== null && (p.y1 > h || p.y2 > h));
+    itens.push({
+      id: k, t: it.t, tipo: typeof it.tipo === 'string' ? it.tipo : '', forma: p.forma,
+      x1: Math.min(p.x1, w), x2: Math.min(p.x2, w), y1: Math.min(p.y1, h), y2: Math.min(p.y2, h),
+      falta: p.falta, passa, bordas: p.bordas,
+    });
+  }
+  return { letra, largura, altura, w, h, itens, semMedida };
+}
+
+// caixa centrada em (cx, cy)
+function caixaDe(cx, cy, w, h) { return { l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 }; }
+// duas caixas se tocam quando estão a menos de 1 uma da outra nos dois eixos
+function caixasSeTocam(p, q) {
+  return Math.max(p.l - q.r, q.l - p.r) < 1 && Math.max(p.t - q.b, q.t - p.b) < 1;
+}
+// a caixa cabe inteira entre x 2 e 358 e entre y 2 e (altura do desenho - 2)
+function caixaCabe(c, H) { return c.l >= 2 && c.r <= 358 && c.t >= 2 && c.b <= H - 2; }
+function caixaLivre(c, ocupado, H) { return caixaCabe(c, H) && !ocupado.some((o) => caixasSeTocam(c, o)); }
+// empurra o centro para a caixa de largura w caber entre 2 e 358
+function empurra(cx, w) { return Math.min(Math.max(cx, 2 + w / 2), 358 - w / 2); }
+// risco: da âncora até a borda da sigla mais perto (a de baixo se a sigla está acima)
+function riscoDaSigla(ax, ay, cx, cy) {
+  const borda = cy < ay ? cy + SIGLA_ALTURA / 2 : cy - SIGLA_ALTURA / 2;
+  return { x1: ax, y1: ay, x2: cx, y2: borda };
+}
+function alocaSigla(l, cx, cy, comRisco, ocupado) {
+  l.sigla.x = cx;
+  l.sigla.y = cy;
+  l.sigla.risco = comRisco ? riscoDaSigla(l.x, l.y, cx, cy) : null;
+  ocupado.push(caixaDe(cx, cy, l.sigla.w, SIGLA_ALTURA));
+}
+
+// uma sigla sozinha: a primeira posição livre na ordem do contrato
+function posicionaUm(l, ocupado, H) {
+  const sw = l.sigla.w;
+  const cx = empurra(l.x, sw);
+  const tentativas = [
+    [cx, l.y - 16, false], [cx, l.y + 16, false],
+    [l.x + 9 + sw / 2, l.y, false], [l.x - 9 - sw / 2, l.y, false],
+  ];
+  for (let j = 0; j < 60; j++) {
+    const cy = l.y - 31 - 15 * j;
+    if (!caixaCabe(caixaDe(cx, cy, sw, SIGLA_ALTURA), H)) break;
+    tentativas.push([cx, cy, true]);
+  }
+  for (let j = 0; j < 60; j++) {
+    const cy = l.y + 31 + 15 * j;
+    if (!caixaCabe(caixaDe(cx, cy, sw, SIGLA_ALTURA), H)) break;
+    tentativas.push([cx, cy, true]);
+  }
+  for (const [x, y, comRisco] of tentativas) {
+    if (caixaLivre(caixaDe(x, y, sw, SIGLA_ALTURA), ocupado, H)) { alocaSigla(l, x, y, comRisco, ocupado); return; }
+  }
+  // nenhuma livre: a de cima, empurrada para caber, sem risco
+  alocaSigla(l, cx, Math.max(9, Math.min(l.y - 16, H - 9)), false, ocupado);
+}
+
+// siglas de um grupo (âncoras a menos de 24 umas das outras): fileiras, acima ou abaixo do grupo
+function posicionaVarias(grupo, ocupado, H) {
+  const ws = grupo.map((l) => l.sigla.w);
+  const fileiras = [];
+  let atual = [], larg = 0;
+  grupo.forEach((l, i) => {
+    const nova = atual.length ? larg + 4 + ws[i] : ws[i];
+    if (atual.length && nova > 340) { fileiras.push(atual); atual = [i]; larg = ws[i]; }
+    else { atual.push(i); larg = nova; }
+  });
+  fileiras.push(atual);
+  const minY = Math.min(...grupo.map((l) => l.y));
+  const maxY = Math.max(...grupo.map((l) => l.y));
+  const mediaX = grupo.reduce((s, l) => s + l.x, 0) / grupo.length;
+  // centro de cada sigla quando a fileira r fica na altura ys[r]
+  const posicoes = (ys) => {
+    const out = [];
+    fileiras.forEach((idx, r) => {
+      const W = idx.reduce((s, i) => s + ws[i], 0) + 4 * (idx.length - 1);
+      let x = empurra(mediaX, W) - W / 2;
+      for (const i of idx) { out[i] = { cx: x + ws[i] / 2, cy: ys[r] }; x += ws[i] + 4; }
+    });
+    return out;
+  };
+  const acima = (k) => fileiras.map((_, r) => minY - 24 - 15 * k - 16 * r);
+  const abaixo = (k) => fileiras.map((_, r) => maxY + 24 + 15 * k + 16 * r);
+  const livres = (ys) => {
+    const pos = posicoes(ys);
+    return pos.every((p, i) => caixaLivre(caixaDe(p.cx, p.cy, ws[i], SIGLA_ALTURA), ocupado, H)) ? pos : null;
+  };
+  let escolhido = null;
+  for (let k = 0; !escolhido && k < 60; k++) {
+    const ys = acima(k);
+    if (Math.min(...ys) - SIGLA_ALTURA / 2 < 2) break;
+    escolhido = livres(ys);
+  }
+  for (let k = 0; !escolhido && k < 60; k++) {
+    const ys = abaixo(k);
+    if (Math.max(...ys) + SIGLA_ALTURA / 2 > H - 2) break;
+    escolhido = livres(ys);
+  }
+  if (!escolhido) escolhido = posicoes(acima(0).map((y) => Math.max(9, y)));
+  escolhido.forEach((p, i) => alocaSigla(grupo[i], p.cx, p.cy, true, ocupado));
+}
+
+// sigla de retângulo (vão ou obstáculo): no centro, sem risco; se não couber, em cima ou embaixo
+function posicionaRet(l, ocupado, H) {
+  const sw = l.sigla.w;
+  const cx = empurra(l.x + l.w / 2, sw);
+  const yc = l.y + l.h / 2;
+  const tentativas = [yc];
+  for (let j = 1; j < 60 && 15 * j <= l.h / 2; j++) tentativas.push(yc - 15 * j, yc + 15 * j);
+  tentativas.push(l.y - 9, l.y + l.h + 9);
+  for (const cy of tentativas) {
+    if (caixaLivre(caixaDe(cx, cy, sw, SIGLA_ALTURA), ocupado, H)) { alocaSigla(l, cx, cy, false, ocupado); return; }
+  }
+  alocaSigla(l, cx, yc, false, ocupado);
+}
+
+// o desenho da parede: posições em unidades do desenho (largura 360) e as siglas, sem uma por cima da outra
+function desenhoDaFrente(frente, siglas) {
+  const mapa = siglas || {};
+  const escala = Math.min(316 / frente.w, 240 / frente.h);
+  const mw = frente.w * escala, mh = frente.h * escala;
+  const mx = 28 + (316 - mw) / 2, my = 46;
+  const X = (mm) => mx + mm * escala;
+  const Y = (mm) => my + mh - mm * escala;
+  const H = my + mh + 26;
+  const linhas = frente.itens.map((it) => {
+    let x, y, w, h, x1, y1, x2, y2;
+    if (it.forma === 'ponto') {
+      x = X(it.x1); y = Y(it.y1); w = 0; h = 0;
+      x1 = x; y1 = y; x2 = x; y2 = y;
+    } else if (it.forma === 'ret') {
+      const esq = X(it.x1), dir = X(it.x2), topo = Y(it.y2), fundo = Y(it.y1);
+      w = Math.max(3, dir - esq); h = Math.max(3, fundo - topo);
+      x = esq; y = topo;
+      if (x + w > mx + mw) x = mx + mw - w;
+      if (y + h > my + mh) y = my + mh - h;
+      x1 = x; y1 = y; x2 = x + w; y2 = y + h;
+    } else {
+      x1 = X(it.x1); y1 = Y(it.y1); x2 = X(it.x2); y2 = Y(it.y2);
+      x = (x1 + x2) / 2; y = (y1 + y2) / 2; w = 0; h = 0;
+    }
+    const textoBase = temChavePropria(mapa, it.id) && typeof mapa[it.id] === 'string' ? mapa[it.id] : siglaDoItem(it);
+    let texto = textoBase;
+    if (it.passa) texto += ' passa da parede?';
+    else if (it.falta) texto += ' ' + it.falta + '?';
+    return {
+      id: it.id, t: it.t, tipo: it.tipo, forma: it.forma, falta: it.falta, passa: it.passa, bordas: it.bordas,
+      x, y, w, h, x1, y1, x2, y2,
+      sigla: { texto, x: 0, y: 0, w: texto.length * 6.4 + 6, h: SIGLA_ALTURA, risco: null },
+    };
+  });
+  // o ocupado começa com o símbolo de cada ponto
+  const ocupado = [];
+  for (const l of linhas) if (l.forma === 'ponto') ocupado.push(caixaDe(l.x, l.y, SIMBOLO_PONTO, SIMBOLO_PONTO));
+  // primeiro as siglas que não são retângulo, em grupos de âncoras a menos de 24
+  const porAncora = linhas.filter((l) => l.forma !== 'ret').sort(ordemDaFrente);
+  const visto = new Set();
+  for (const a of porAncora) {
+    if (visto.has(a.id)) continue;
+    visto.add(a.id);
+    const grupo = [a];
+    for (let i = 0; i < grupo.length; i++) {
+      for (const b of porAncora) {
+        if (!visto.has(b.id) && Math.hypot(grupo[i].x - b.x, grupo[i].y - b.y) < 24) { visto.add(b.id); grupo.push(b); }
+      }
+    }
+    grupo.sort(ordemDaFrente);
+    if (grupo.length === 1) posicionaUm(grupo[0], ocupado, H);
+    else posicionaVarias(grupo, ocupado, H);
+  }
+  // depois os retângulos, sem risco
+  for (const l of linhas) if (l.forma === 'ret') posicionaRet(l, ocupado, H);
+  const r = arred1;
+  return {
+    largura: 360,
+    altura: r(H),
+    escala,
+    moldura: { x: r(mx), y: r(my), w: r(mw), h: r(mh) },
+    itens: linhas.map((l) => {
+      const s = l.sigla;
+      return {
+        id: l.id, t: l.t, tipo: l.tipo, forma: l.forma, falta: l.falta, passa: l.passa,
+        bordas: l.bordas ? Object.assign({}, l.bordas) : null,
+        x: r(l.x), y: r(l.y), w: r(l.w), h: r(l.h),
+        x1: r(l.x1), y1: r(l.y1), x2: r(l.x2), y2: r(l.y2),
+        sigla: {
+          texto: s.texto, x: r(s.x), y: r(s.y), w: r(s.w), h: r(s.h),
+          risco: s.risco ? { x1: r(s.risco.x1), y1: r(s.risco.y1), x2: r(s.risco.x2), y2: r(s.risco.y2) } : null,
+        },
+      };
+    }),
+  };
+}
+
+// distância de um ponto do toque até o item do desenho
+function distanciaAoItem(it, x, y) {
+  if (it.forma === 'ret') {
+    const esq = Math.min(it.x1, it.x2), dir = Math.max(it.x1, it.x2);
+    const topo = Math.min(it.y1, it.y2), fundo = Math.max(it.y1, it.y2);
+    return Math.hypot(Math.max(esq - x, 0, x - dir), Math.max(topo - y, 0, y - fundo));
+  }
+  if (it.forma === 'ponto') return Math.hypot(x - it.x, y - it.y);
+  const dx = it.x2 - it.x1, dy = it.y2 - it.y1;
+  const comp2 = dx * dx + dy * dy;
+  const k = comp2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - it.x1) * dx + (y - it.y1) * dy) / comp2));
+  return Math.hypot(x - (it.x1 + k * dx), y - (it.y1 + k * dy));
+}
+
+// ids dos itens perto do toque: primeiro os tocados na sigla, depois os que não são retângulo, por último os retângulos
+function itensNoToque(desenho, x, y, raio) {
+  const achados = [];
+  for (const it of desenho.itens) {
+    const s = it.sigla;
+    const toca = x >= s.x - s.w / 2 && x <= s.x + s.w / 2 && y >= s.y - s.h / 2 && y <= s.y + s.h / 2;
+    const d = distanciaAoItem(it, x, y);
+    if (!toca && !(d <= raio)) continue;
+    const turma = toca ? 0 : (it.forma === 'ret' ? 2 : 1);
+    achados.push({ id: it.id, turma, d });
+  }
+  achados.sort((a, b) => (a.turma - b.turma) || (a.d - b.d) || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
+  return achados.map((a) => a.id);
+}
 /*@@MEDICAO-FIM@@*/
 
 // ---------------- gravação de um item ----------------
@@ -782,4 +1118,5 @@ function fotosDaMedicao(doc, incluirApagadas) {
 module.exports = {
   ErroMedicao, LIMITES, gravar, conferir, desfazer, contasDaMedicao, desvioNoCanto,
   conflitosDaMedicao, seloDaMedicao, fotosDaMedicao,
+  siglaDoItem, letrasDeFrente, cantosDaParede, doCantoDireito, paredeDeFrente, desenhoDaFrente, itensNoToque,
 };
