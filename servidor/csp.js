@@ -11,7 +11,7 @@ function hashes(html) {
   // o navegador troca \r\n e \r por \n ao ler a página: o hash tem de ser calculado do mesmo jeito
   const texto = String(html).replace(/\r\n?/g, '\n');
   const achados = [];
-  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  const re = /<script\b([^>]*)>([\s\S]*?)<\/script(?=[\s/>])[^>]*>/gi;
   let m;
   while ((m = re.exec(texto))) {
     if (/(^|\s)src\s*=/i.test(m[1])) continue; // com src é arquivo da mesma origem: 'self' já cobre

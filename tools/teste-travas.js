@@ -13,6 +13,7 @@ const assert = require('node:assert');
 const RAIZ = path.join(__dirname, '..');
 const PASTA = path.resolve(process.argv[2] || path.join(RAIZ, 'servidor'));
 const travas = require(path.join(PASTA, 'travas.js'));
+const { cookies } = require(path.join(PASTA, 'acesso.js'));
 const DOM = 'gestao.teste.com.br';
 const MESTRA = 'chave-mestra-de-teste-com-mais-de-32-caracteres';
 const SENHA_ADMIN = 'senha-forte-123';
@@ -379,4 +380,15 @@ test('cookie com espaço-sem-quebra (U+00A0) no nome não vale; espaço comum an
   r = await pedido(P, 'GET', '/api/all', undefined, { cookie: ' ' + ck });
   assert.strictEqual(r.s, 200, 'espaço comum: ' + r.s);
   await desliga(s);
+});
+
+test('cookies(): apara só espaço e tab, e em tempo linear', () => {
+  const r = cookies({ headers: { cookie: '\t a \t=\t 1 2 \t; b=2;\u00a0c=3; d=; =x; semigual' } });
+  assert.deepStrictEqual(r, { 'a': '1 2', 'b': '2', '\u00a0c': '3', 'd': '', '': 'x' });
+  const valor = 'x' + '\t'.repeat(200000) + 'y';
+  const ini = performance.now();
+  const longo = cookies({ headers: { cookie: 'a=' + valor } });
+  const gasto = performance.now() - ini;
+  assert.strictEqual(longo.a, valor);
+  assert.ok(gasto < 1000, 'cookies() levou ' + gasto.toFixed(0) + ' ms com 200 mil tabs');
 });

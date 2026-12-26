@@ -144,12 +144,18 @@ function senhaOk(s) {
 // cookies do pedido → objeto
 // só espaço e tab são aparados: o trim() do JS tira também o espaço sem quebra (U+00A0), e um cookie de outro subdomínio
 // com esse caractere no nome passaria como o nosso
-const APARA = /^[ \t]+|[ \t]+$/g;
+// sem regex de propósito: a regex com "[ \t]+$" fica quadrática num cookie cheio de tabs
+function apara(s) {
+  let a = 0, b = s.length;
+  while (a < b && (s[a] === ' ' || s[a] === '\t')) a++;
+  while (b > a && (s[b - 1] === ' ' || s[b - 1] === '\t')) b--;
+  return s.slice(a, b);
+}
 function cookies(req) {
   const o = {};
   for (const parte of String(req.headers.cookie || '').split(';')) {
     const i = parte.indexOf('=');
-    if (i > 0) o[parte.slice(0, i).replace(APARA, '')] = parte.slice(i + 1).replace(APARA, '');
+    if (i > 0) o[apara(parte.slice(0, i))] = apara(parte.slice(i + 1));
   }
   return o;
 }

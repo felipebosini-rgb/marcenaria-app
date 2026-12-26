@@ -44,6 +44,14 @@ test('hash: <script> com src não entra; sem repetidos', () => {
   assert.deepStrictEqual(csp.hashes(html), [sha('x();'), sha('y();')]);
 });
 
+test('fim do script como o navegador lê: </script com espaço, tab ou quebra antes do > fecha o script', () => {
+  assert.deepStrictEqual(csp.hashes('<script>a();</script\t\n bar><SCRIPT>b();</SCRIPT >'), [sha('a();'), sha('b();')]);
+});
+
+test('fim do script como o navegador lê: </script-x> dentro do script não fecha o script', () => {
+  assert.deepStrictEqual(csp.hashes('<script>var s = "</script-x>";</script>'), [sha('var s = "</script-x>";')]);
+});
+
 test('política: diretivas na ordem certa, sem unsafe-inline nem unsafe-eval em script-src', () => {
   const pol = csp.politica('<script>a();</script>');
   const nomes = pol.split('; ').map((d) => d.split(' ')[0]);
@@ -117,7 +125,7 @@ after(() => {
 test('servidor: / e /index.html trazem a política, com os hashes da tela de verdade', async () => {
   const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
   // conferência independente: os <script> sem atributos de web/index.html, por regex simples
-  const hashesDaTela = [...new Set([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => sha(m[1].replace(/\r\n?/g, '\n'))))];
+  const hashesDaTela = [...new Set([...html.matchAll(/<script>([\s\S]*?)<\/script[^>]*>/gi)].map((m) => sha(m[1].replace(/\r\n?/g, '\n'))))];
   assert.ok(hashesDaTela.length >= 1);
   for (const caminho of ['/', '/index.html']) {
     const r = await pegar(caminho);
