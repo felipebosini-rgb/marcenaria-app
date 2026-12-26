@@ -130,6 +130,16 @@ test('relógio andou para trás: início do futuro vira agora, e fim de 1 ano vi
   assert.ok(e.ate > agora() && e.ate <= agora() + 15 * 60000, 'fim: ' + (e.ate - agora()));
 });
 
+test('janelaMs: sem ele o fim volta limitado a 15 min; com janelaMs de 60 min volta igual ao gravado', () => {
+  const now = agora();
+  const conteudo = JSON.stringify({ v: 1, mapas: { ip: [['203.0.113.50', { n: 60, ini: now - 30 * 60000, ate: now + 50 * 60000 }]] } });
+  const padrao = travas.criar(arquivoCom(conteudo), { avisar: () => {} }).mapa('ip').get('203.0.113.50');
+  assert.ok(padrao.ate > agora() && padrao.ate <= agora() + 15 * 60000, 'sem janelaMs, fim: ' + (padrao.ate - agora()));
+  const sem = travas.criar(arquivoCom(conteudo), { avisar: () => {}, janelaMs: 60 * 60000 }).mapa('ip').get('203.0.113.50');
+  assert.strictEqual(sem.ini, now - 30 * 60000);
+  assert.strictEqual(sem.ate, now + 50 * 60000, 'com janelaMs de 60 min o fim deveria voltar igual ao gravado');
+});
+
 test('arquivo ilegível: começa vazio com aviso; arquivo ausente: vazio sem aviso', () => {
   const avisos = [];
   const ruim = arquivoCom('{estragado');
