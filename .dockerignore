@@ -8,7 +8,7 @@ build
 .gradle
 node_modules
 servidor/dados
-servidor/config.json
+servidor/config.json*
 servidor/fiscal/test
 servidor/fiscal/exemplos
 nuvem/.env

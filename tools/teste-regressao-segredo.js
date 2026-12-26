@@ -10,15 +10,15 @@ const path = require('path');
 const segredo = require(path.join(__dirname, '..', 'servidor', 'segredo.js'));
 const certificado = require(path.join(__dirname, '..', 'servidor', 'certificado.js'));
 
-test('proteger/abrir: cifra com prefixo aes1:, sem o texto original, e abre de volta (inclusive com acentos)', () => {
+test('proteger/abrir: cifra com prefixo aes2:, sem o texto original, e abre de volta (inclusive com acentos)', () => {
   assert.strictEqual(segredo.disponivel(), true);
-  const v = segredo.proteger('Senha-ção-123');
-  assert.ok(v.startsWith('aes1:')); assert.ok(!v.includes('Senha')); assert.strictEqual(segredo.protegido(v), true);
-  assert.strictEqual(segredo.abrir(v), 'Senha-ção-123');
-  assert.notStrictEqual(segredo.proteger('Senha-ção-123'), v); // IV novo a cada vez
-  assert.strictEqual(segredo.proteger(v), v); // já protegido: não cifra de novo
-  assert.strictEqual(segredo.proteger(''), ''); assert.strictEqual(segredo.proteger(null), '');
-  assert.strictEqual(segredo.abrir('texto puro'), 'texto puro'); assert.strictEqual(segredo.abrir(null), ''); assert.strictEqual(segredo.abrir(undefined), '');
+  const v = segredo.proteger('Senha-ção-123', 'asaas/apiKey');
+  assert.ok(v.startsWith('aes2:')); assert.ok(!v.includes('Senha')); assert.strictEqual(segredo.protegido(v), true);
+  assert.strictEqual(segredo.abrir(v, 'asaas/apiKey'), 'Senha-ção-123');
+  assert.notStrictEqual(segredo.proteger('Senha-ção-123', 'asaas/apiKey'), v); // IV novo a cada vez
+  assert.strictEqual(segredo.proteger(v, 'asaas/apiKey'), v); // já protegido: não cifra de novo
+  assert.strictEqual(segredo.proteger('', 'asaas/apiKey'), ''); assert.strictEqual(segredo.proteger(null, 'asaas/apiKey'), '');
+  assert.strictEqual(segredo.abrir('texto puro', 'asaas/apiKey'), 'texto puro'); assert.strictEqual(segredo.abrir(null, 'asaas/apiKey'), ''); assert.strictEqual(segredo.abrir(undefined, 'asaas/apiKey'), '');
   assert.strictEqual(segredo.protegido(123), false); assert.strictEqual(segredo.protegido('dpapi:abc'), true);
 });
 
@@ -37,9 +37,9 @@ test('abrir: valor aes1 adulterado devolve texto vazio (sem estourar) e avisa no
   const orig = console.error; let aviso = '';
   console.error = (m) => { aviso += m; };
   try {
-    const v = segredo.proteger('outra-senha-qualquer');
+    const v = 'aes1:' + segredo.cifrarAes('outra-senha-qualquer', segredo.chaveDe('segredos')); // aes1 da versão anterior, sem o campo
     const b = Buffer.from(v.slice(5), 'base64'); b[20] ^= 1;
-    assert.strictEqual(segredo.abrir('aes1:' + b.toString('base64')), '');
+    assert.strictEqual(segredo.abrir('aes1:' + b.toString('base64'), 'asaas/apiKey'), '');
     assert.match(aviso, /chave mestra mudou/);
   } finally { console.error = orig; }
 });
@@ -52,7 +52,7 @@ test('protegerTudo cifra todos os caminhos de segredo e só avisa mudança quand
   };
   assert.strictEqual(segredo.protegerTudo(cfg), true);
   for (const v of [cfg.asaas.apiKey, cfg.asaas.webhookToken, cfg.sicredi.apiKey, cfg.sicredi.codigoAcesso, cfg.certificados.a.senha, cfg.fiscal.responsavelTecnico.csrtCodigo,
-    cfg.fiscal.api.focus.tokenProducao, cfg.fiscal.api.focus.webhookSegredo, cfg.fiscal.api.nuvemfiscal.clientSecret, cfg.whatsapp.token, cfg.whatsapp.segredoApp]) assert.ok(v.startsWith('aes1:'), v);
+    cfg.fiscal.api.focus.tokenProducao, cfg.fiscal.api.focus.webhookSegredo, cfg.fiscal.api.nuvemfiscal.clientSecret, cfg.whatsapp.token, cfg.whatsapp.segredoApp]) assert.ok(v.startsWith('aes2:'), v);
   assert.strictEqual(cfg.asaas.ambiente, 'sandbox'); assert.strictEqual(cfg.sicredi.cooperativa, '0101'); assert.strictEqual(cfg.porta, 8080); // o que não é segredo fica
   assert.strictEqual(segredo.protegerTudo(cfg), false);
   const antes = JSON.stringify(cfg);

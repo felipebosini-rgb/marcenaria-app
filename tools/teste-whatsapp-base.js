@@ -149,7 +149,7 @@ async function testesServidor(metaSrv) {
   const tokVer = r.j && r.j.tokenVerificacao;
   confere('configuração completa liga e gera o token de verificação', r.s === 200 && r.j.ligado && r.j.pronto && r.j.temToken && r.j.temSegredo && /^[A-Za-z0-9_-]{20,}$/.test(tokVer || ''), r.t);
   const cfgDisco = fs.readFileSync(path.join(s.dados, 'config.json'), 'utf8');
-  confere('token e segredo ficam cifrados no config.json', !cfgDisco.includes(TOKEN) && !cfgDisco.includes(SEGREDO) && /"token": "aes1:/.test(cfgDisco) && /"segredoApp": "aes1:/.test(cfgDisco));
+  confere('token e segredo ficam cifrados no config.json', !cfgDisco.includes(TOKEN) && !cfgDisco.includes(SEGREDO) && /"token": "aes2:/.test(cfgDisco) && /"segredoApp": "aes2:/.test(cfgDisco));
   confere('a resposta nunca traz o token nem o segredo', !r.t.includes(TOKEN) && !r.t.includes(SEGREDO));
   r = await nv(s, 'POST', '/api/whatsapp/config', { numeroId: NUM_ID, token: '', segredoApp: '' }, adm);
   confere('salvar com token e segredo em branco mantém os guardados', r.s === 200 && r.j.temToken && r.j.temSegredo && r.j.tokenVerificacao === tokVer, r.t);

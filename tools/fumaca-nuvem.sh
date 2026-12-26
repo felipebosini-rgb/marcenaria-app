@@ -32,7 +32,7 @@ done
 echo "saúde: $st"; [ "$st" = healthy ] || { docker logs kl-ci; exit 1; }
 U=http://localhost:18080
 [ "$(curl -s -o /dev/null -w '%{http_code}' $U/api/all)" = 401 ] || { echo "sem login deveria ser 401"; exit 1; }
-CK=$(curl -s -D - -o /dev/null -H 'Origin: http://localhost:18080' -H 'Content-Type: application/json' -d '{"usuario":"ci-teste","senha":"senha-do-ci-123"}' $U/api/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(kl_sessao=[^;]*\).*/\1/p')
+CK=$(curl -s -D - -o /dev/null -H 'Origin: http://localhost:18080' -H 'Content-Type: application/json' -d '{"usuario":"ci-teste","senha":"senha-do-ci-123"}' $U/api/login | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(__Host-kl_sessao=[^;]*\).*/\1/p')
 [ -n "$CK" ] || { echo "login falhou"; docker logs kl-ci; exit 1; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $CK" $U/api/all)" = 200 ] || { echo "com login deveria ser 200"; exit 1; }
 # (resposta numa variável: com pipefail, "curl | grep -q" falha quando o grep fecha o cano antes do fim)
