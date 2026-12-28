@@ -9,6 +9,6 @@
 2645	servidor/server.js
 1389	servidor/server.js::server
 1148	web/demo-shim.js
-5041	web/index.html
+4640	web/index.html
 266	web/index.html::act
 1905	web/shim.js
