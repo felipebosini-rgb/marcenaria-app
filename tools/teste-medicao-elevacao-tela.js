@@ -1,6 +1,9 @@
 // Testes de tela das "Paredes de frente" da ficha de medição (contrato F1c, sobre o F1b). Apoio: tools/apoio-medicao-tela.js.
 // Portas: servidor 23460 a 23499, repassador 23500 a 23539. Precisa do Playwright: sem ele, diz NÃO EXECUTADO e sai com 0.
-// Uso: node tools/teste-medicao-elevacao-tela.js   (SO=E1,E2 roda só esses blocos; E12 repete E1, E2, E5 e E21 em 375 x 667)
+// Uso: node tools/teste-medicao-elevacao-tela.js   (SO=E1,E2 roda só esses blocos; E12 repete E1, E2, E5, E21 e E22 em 375 x 667)
+// Blocos E22 a E28 (F3a e F3c): E22 marcar ponto no lugar vazio; E23 cancelar; E24 lista curta; E25 sem internet; E26 limite de 200 itens;
+// E27 o servidor recusa o ponto novo (aviso, linha que fica na ficha); E28 320 px com a escolha e a lista abertas.
+// E29 sessão vencida com a escolha aberta: nada se grava, nenhum ponto no servidor, a tela pede para entrar de novo.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -82,14 +85,66 @@ const apagadoNaTela = (page, cid, id) => page.evaluate((i) => document.querySele
 const campoErro = (page, id) => page.evaluate((i) => { const c = document.getElementById('med-' + i + '-dist'); const cc = c && c.closest('.med-campo'); const e = cc && cc.querySelector('.med-erro'); return e ? e.textContent.trim() : ''; }, id);
 const focoEm = (page) => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
 const valorDe = (page, id) => page.evaluate((s) => { const e = document.getElementById(s); return e ? e.value : null; }, id);
-// toque no item do desenho, como o dedo faz (rola o desenho para a vista antes)
+// escolha aberta (lista curta ou escolha de tipo), o cartão de um item e a ordem dos itens da lista curta (F3a, D4)
+const escolhaAberta = (page) => page.evaluate(() => !!document.getElementById('med-frente-escolha'));
+const cartaoDoItem = (page, id) => page.evaluate((i) => !!document.querySelector('#med-frente-cartao [id^="med-' + i + '-"]'), id);
+const ordemLista = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#med-frente-escolha [data-action="med-frente-abre"]')).map((b) => b.dataset.item));
+// toque no desenho sem escolher: espera o que ele abriu (cartão ou lista) e diz a ordem da lista e o id do cartão
+async function tocaSemEscolher(page, x, y) {
+  await page.touchscreen.tap(x, y);
+  const abriu = await A.espera(async () => (await escolhaAberta(page)) || (await page.evaluate(() => !!document.getElementById('med-frente-cartao'))), ESPERA);
+  if (!abriu) return { abriu: false, lista: null, cartao: null };
+  const lista = (await escolhaAberta(page)) ? await ordemLista(page) : null;
+  const cartao = await page.evaluate(() => { const c = document.getElementById('med-frente-cartao'); const i = c ? c.querySelector('[id^="med-i_"]') : null; return i ? i.id : null; });
+  return { abriu: true, lista, cartao };
+}
+// toque no item do desenho, como o dedo faz (rola o desenho para a vista antes). Se o toque pegou mais de um item,
+// abre a lista curta e escolhe este item nela (F3a: o toque que pega dois ou mais abre a lista, não o primeiro)
 async function tocaItem(page, id) {
   await page.locator('#med-frente-svg').scrollIntoViewIfNeeded();
   const c = await centroItem(page, id);
   if (!c) return false;
   await page.touchscreen.tap(c.x, c.y);
+  const abriu = await A.espera(async () => (await escolhaAberta(page)) || (await cartaoDoItem(page, id)), ESPERA);
+  if (!abriu) throw new Error('o toque em ' + id + ' não abriu cartão nem lista');
+  if (await escolhaAberta(page)) {
+    const b = page.locator('#med-frente-escolha [data-action="med-frente-abre"][data-item="' + id + '"]');
+    if ((await b.count()) === 0) throw new Error('o toque em ' + id + ' abriu a lista, mas o item não está nela');
+    await A.sleep(450); // mesma espera do tocaBotao
+    await b.click({ timeout: 8000 });
+    await A.espera(() => cartaoDoItem(page, id), ESPERA);
+  }
   return true;
 }
+// lugar vazio: um ponto dentro da moldura a mais de 30 px (medido na tela) de qualquer item e sem item debaixo do dedo
+async function lugarVazio(page) {
+  await page.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+  return page.evaluate(() => {
+    const r = document.querySelector('#med-frente-svg rect.med-f-parede');
+    const svg = document.getElementById('med-frente-svg');
+    if (!r || !svg) return null;
+    const m = r.getBoundingClientRect();
+    // só o trecho da moldura que está na tela (elementFromPoint não acha o que está fora dela)
+    const b = { top: Math.max(m.top, 0), bottom: Math.min(m.bottom, window.innerHeight), left: Math.max(m.left, 0), right: Math.min(m.right, window.innerWidth) };
+    const itens = Array.from(svg.querySelectorAll('g[data-frente-item]')).map((g) => g.getBoundingClientRect());
+    for (let y = b.top + 4; y <= b.bottom - 4; y += 4) {
+      for (let x = b.left + 4; x <= b.right - 4; x += 4) {
+        if (itens.some((q) => x >= q.left - 30 && x <= q.right + 30 && y >= q.top - 30 && y <= q.bottom + 30)) continue;
+        const e = document.elementFromPoint(x, y);
+        if (!e || !svg.contains(e) || e.closest('[data-frente-item],[data-frente-sigla],.med-f-cota')) continue;
+        return { x: x, y: y };
+      }
+    }
+    return null;
+  });
+}
+// a marca cinza (só da tela): o centro dela, e se está na tela
+const marcaCentro = (page) => page.evaluate(() => { const g = document.querySelector('#med-frente-svg g.med-f-marca'); if (!g) return null; const b = g.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+const svgPos = (page) => page.evaluate(() => { const s = document.getElementById('med-frente-svg').getBoundingClientRect(); return { x: s.left, y: s.top }; });
+const marcaAberta = (page) => page.evaluate(() => !!document.querySelector('#med-frente-svg g.med-f-marca'));
+// o texto "do canto direito" de um ponto, e o id do cartão aberto (o campo de distância tem o id do item)
+const textoCanto = (page, id) => page.evaluate((i) => { const e = document.querySelector('.med-canto-dir[data-item="' + i + '"]'); return e ? e.textContent.trim() : null; }, id);
+const idDoCartaoNovo = (page) => page.evaluate(() => { const i = document.querySelector('#med-frente-cartao input[id$="-dist"]'); return i ? i.id.slice(4, -5) : null; });
 // Remover: dois toques no cartão deste item
 async function removeItem(page, id) {
   const b = page.locator('#ficha-med [data-action="med-remover"][data-item="' + id + '"]');
@@ -100,6 +155,13 @@ async function removeItem(page, id) {
 async function digita(page, sel, valor, tecla) {
   await page.fill(sel, valor);
   await page.press(sel, tecla || 'Enter');
+}
+
+// botão da escolha, do cartão e da lista (tipo, novo, abre, cancela, fechar): a tela ignora o toque nos 400 ms depois de a escolha ou o cartão abrir
+// (toque duplo). O teste espera 450 ms antes de tocar, para não contar como toque duplo.
+async function tocaBotao(page, sel) {
+  await A.sleep(450);
+  return page.tap(sel);
 }
 
 // ----- E1: lugar e siglas -----
@@ -292,15 +354,18 @@ const E5 = (tag, larg, alt) => async () => {
   const subiu = await A.espera(async () => { const c = await centroCirculo(p, 'i_agua0001'); return !!c && c.y < yAntes - 5; }, ESPERA);
   A.ok('E5' + tag + ' mudar a altura no cartão grava e move o círculo', !!gravou && subiu, JSON.stringify({ gravou: !!gravou, yAntes, subiu }));
   // "Fechar e voltar para a lista" devolve o cartão à lista
-  await p.tap('[data-action="med-frente-fechar"]');
+  await tocaBotao(p, '[data-action="med-frente-fechar"]');
   const fechou = await A.espera(async () => !(await cartaoAberto(p)), ESPERA);
   const naLista = await p.evaluate(() => ({ campo: document.querySelectorAll('#med-i_agua0001-dist').length, aviso: document.querySelectorAll('.med-no-desenho').length }));
   A.ok('E5' + tag + ' Fechar e voltar para a lista: o cartão volta à lista', fechou && naLista.campo === 1 && naLista.aviso === 0, JSON.stringify({ fechou, naLista }));
-  // tomada sobre a janela: abre a tomada, não a janela
-  await tocaItem(p, 'i_tomad001');
+  // tomada sobre a janela: a lista mostra a tomada antes da janela; escolher a tomada abre a tomada, não a janela
+  const cTomada = await centroItem(p, 'i_tomad001');
+  const rTomada = await tocaSemEscolher(p, cTomada.x, cTomada.y);
+  const ordemTomada = !!rTomada.lista && rTomada.lista.indexOf('i_tomad001') === 0 && rTomada.lista.indexOf('i_janel001') > 0;
+  if (rTomada.lista) { await A.sleep(450); await p.locator('#med-frente-escolha [data-action="med-frente-abre"][data-item="i_tomad001"]').click({ timeout: 8000 }); }
   const tomada = await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_tomad001-dist')), ESPERA);
   const janela = await p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_janel001-largura'));
-  A.ok('E5' + tag + ' tomada sobre a janela: abre a tomada, não a janela', tomada && !janela, JSON.stringify({ tomada, janela }));
+  A.ok('E5' + tag + ' tomada sobre a janela: a lista mostra a tomada antes da janela; escolher a tomada abre a tomada, não a janela', ordemTomada && tomada && !janela, JSON.stringify({ lista: rTomada.lista, tomada, janela }));
   semErro(ana, 'E5' + tag);
 };
 
@@ -377,12 +442,12 @@ const E8 = (tag, larg, alt) => async () => {
   await tocaItem(p, 'i_agua0001');
   await A.espera(() => cartaoAberto(p), ESPERA);
   await p.fill('#med-i_agua0001-dist', 'abc');
-  await p.tap('[data-action="med-frente-fechar"]');
+  await tocaBotao(p, '[data-action="med-frente-fechar"]');
   const fechou = await A.espera(async () => !(await cartaoAberto(p)), 5000);
   // evidência, sem mudar o critério: se o primeiro toque não fechou, um segundo mostra se o botão responde depois do erro
   let segundoToque = null;
   if (!fechou) {
-    await p.tap('[data-action="med-frente-fechar"]').catch(() => {});
+    await tocaBotao(p, '[data-action="med-frente-fechar"]').catch(() => {});
     segundoToque = await A.espera(async () => !(await cartaoAberto(p)), 5000);
   }
   const campo = await p.evaluate(() => {
@@ -552,12 +617,15 @@ const E13 = (tag, larg, alt) => async () => {
     return { x: x, y: y, dentroSigla: dentroSigla };
   });
   const preparo = !!alvo && !alvo.dentroSigla;
-  if (alvo) await p.touchscreen.tap(alvo.x, alvo.y);
+  const r = alvo ? await tocaSemEscolher(p, alvo.x, alvo.y) : { lista: null, cartao: null };
+  // porta e viga pegam no mesmo toque: a lista mostra a porta e depois a viga; escolhida a porta, abre a porta
+  const ordemOk = !!r.lista && JSON.stringify(r.lista) === JSON.stringify(['i_aporta01', 'i_viga0001']);
+  if (r.lista) { await A.sleep(450); await p.locator('#med-frente-escolha [data-action="med-frente-abre"][data-item="i_aporta01"]').click({ timeout: 8000 }); }
   const abriu = await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_aporta01-largura')), ESPERA);
   const deViga = await p.evaluate(() => !!document.querySelector('#med-frente-cartao [id^="med-i_viga0001-"]'));
-  A.ok('E13' + tag + ' a) toque no corpo da porta (1/4 da altura, fora da sigla) abre a porta, não a viga', preparo && abriu && !deViga, JSON.stringify({ alvo, abriu, deViga }));
+  A.ok('E13' + tag + ' a) toque no corpo da porta (1/4 da altura, fora da sigla) mostra a lista com porta e viga, nessa ordem, e a porta abre, não a viga', preparo && ordemOk && abriu && !deViga, JSON.stringify({ alvo, lista: r.lista, cartao: r.cartao, abriu, deViga }));
   // (b) cancela o cartão, põe 900 na largura da porta sem Enter e toca o ponto: abre o ponto e grava os 900
-  await p.tap('[data-action="med-frente-fechar"]');
+  await tocaBotao(p, '[data-action="med-frente-fechar"]');
   await A.espera(async () => !(await cartaoAberto(p)), ESPERA);
   await p.fill('#med-i_aporta01-largura', '900');
   const focoB = await focoEm(p);
@@ -607,9 +675,12 @@ const E13c = (tag, larg, alt) => async () => {
   const foco0 = await focoEm(p);
   const c = await centroCirculo(p, 'i_agua0001');
   const preparo = foco0 === 'med-i_altu0001-comp' && !!c;
-  if (c) await p.touchscreen.tap(c.x, c.y);
+  const r = c ? await tocaSemEscolher(p, c.x, c.y) : { lista: null, cartao: null };
+  // a janela de cima pode pegar no mesmo toque: se abriu a lista, o ponto tem de ser o primeiro; se abriu cartão, tem de ser o do ponto
+  const pontoPrimeiro = r.lista ? r.lista[0] === 'i_agua0001' : (r.cartao || '').indexOf('med-i_agua0001-') === 0;
+  if (r.lista) { await A.sleep(450); await p.locator('#med-frente-escolha [data-action="med-frente-abre"][data-item="i_agua0001"]').click({ timeout: 8000 }); }
   const abriu = await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_agua0001-dist')), ESPERA);
-  A.ok('E13' + tag + ' c) com "3,52" em foco acima do desenho, o toque no círculo abre o ponto', preparo && abriu, JSON.stringify({ foco0, c, abriu }));
+  A.ok('E13' + tag + ' c) com "3,52" em foco acima do desenho, o toque no círculo deixa o ponto primeiro (lista ou cartão) e abre o ponto', preparo && pontoPrimeiro && abriu, JSON.stringify({ foco0, c, lista: r.lista, cartao: r.cartao, abriu }));
   semErro(ana, 'E13' + tag + ' c');
 };
 
@@ -956,6 +1027,505 @@ const E20 = (tag, larg, alt) => async () => {
   semErro(ana, 'E20' + tag);
 };
 
+// ----- E22: marcar um ponto tocando num lugar vazio do desenho (F3a, D4 e D8) -----
+const TIPOS_ORDEM = ['agua_fria', 'agua_quente', 'registro_agua', 'esgoto', 'tomada', 'interruptor', 'gas', 'registro_gas', 'ar_condicionado', 'luz', 'outro']; // MED_TIPOS_PONTO em web/index.html
+const E22 = (tag, larg, alt) => async () => {
+  const nome = 'E22 Marcar' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base());
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const frase = await A.espera(async () => (await textoFrente(p)).indexOf('Toque no desenho para marcar um ponto.') >= 0, ESPERA);
+  A.ok('E22' + tag + ' cômodo sem itens: "Toque no desenho para marcar um ponto."', frase, (await textoFrente(p)).slice(0, 300));
+  // antes do caso atual: toque a 70% da largura e 30% da altura da moldura, com o ponto dentro da janela; a marca cai no lugar tocado (até 3 px, dentro do quadro); cancela
+  const marcaNoLugar70 = async (rotulo) => {
+    await p.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+    const q = await p.evaluate(() => { const r = document.querySelector('#med-frente-svg rect.med-f-parede').getBoundingClientRect(); const x = r.left + r.width * 0.7, y = r.top + r.height * 0.3; return { x: x, y: y, dentro: x >= 0 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight }; });
+    const antes = await svgPos(p);
+    await p.touchscreen.tap(q.x, q.y);
+    const ab = await A.espera(() => escolhaAberta(p), ESPERA);
+    const mc = await marcaCentro(p);
+    const depois = await svgPos(p);
+    const perto = !!mc && Math.abs((mc.x - depois.x) - (q.x - antes.x)) <= 3 && Math.abs((mc.y - depois.y) - (q.y - antes.y)) <= 3;
+    await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-cancela"]');
+    const fechou = await A.espera(async () => !(await escolhaAberta(p)), ESPERA);
+    A.ok('E22' + tag + ' ' + rotulo + ': toque a 70% x 30% do quadro, marca a até 3 px do toque; cancelar', ab && q.dentro && perto && fechou, JSON.stringify({ q, ab, mc, perto, fechou }));
+  };
+  await marcaNoLugar70('toque 70% x 30%');
+  // repete com "3,52" em foco acima do desenho, imitando o E13c (sem âncora de rolagem do Chrome)
+  await p.addStyleTag({ content: '*{overflow-anchor:none!important}' });
+  await p.fill('#med-i_altu0001-comp', '3,52');
+  await marcaNoLugar70('toque 70% x 30% com "3,52" em foco');
+  await p.fill('#med-i_altu0001-comp', '2600');
+  await p.press('#med-i_altu0001-comp', 'Enter');
+  const v = await lugarVazio(p);
+  if (!v) throw new Error('sem lugar vazio no desenho de cômodo sem itens');
+  const n0 = A.medOps(A.M.ctl).length;
+  const svgAntes = await svgPos(p);
+  await p.touchscreen.tap(v.x, v.y);
+  const abriu = await A.espera(() => escolhaAberta(p), ESPERA);
+  const tipos = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-escolha [data-action="med-frente-tipo"]')).map((b) => b.dataset.tipo));
+  const mc = await marcaCentro(p);
+  // a tela rola para o desenho ao abrir a escolha: a posição se compara dentro do quadro do desenho
+  const svgDepois = await svgPos(p);
+  const perto = !!mc && Math.abs((mc.x - svgDepois.x) - (v.x - svgAntes.x)) <= 3 && Math.abs((mc.y - svgDepois.y) - (v.y - svgAntes.y)) <= 3;
+  A.ok('E22' + tag + ' toque em lugar vazio: escolha com os 11 tipos na ordem de MED_TIPOS_PONTO, e a marca a até 3 px do toque', abriu && JSON.stringify(tipos) === JSON.stringify(TIPOS_ORDEM) && perto, JSON.stringify({ v, abriu, tipos, marca: mc }));
+  // Água fria: uma gravação só, com t, tipo e parede A, sem dist nem altura; o cartão abre
+  await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="agua_fria"]');
+  const cartao = await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao input[id$="-dist"]')), ESPERA);
+  await A.espera(() => A.medOps(A.M.ctl).length > n0, 8000);
+  await A.sleep(500);
+  const novas = A.medOps(A.M.ctl).slice(n0);
+  const nova = novas.length === 1 && novas[0].op === 'update' ? novas[0].data : null;
+  const id = nova ? Object.keys(nova)[0] : null;
+  const reg = id ? nova[id] : null;
+  const limpo = !!reg && reg.t === 'ponto' && reg.tipo === 'agua_fria' && reg.parede === 'A' && !('dist' in reg) && !('altura' in reg);
+  A.ok('E22' + tag + ' Água fria: uma gravação só, com t, tipo e parede A, sem dist nem altura; o cartão abre', !!id && cartao && limpo, JSON.stringify({ gravacoes: novas.length, nova, cartao }));
+  // o ponto novo está em "Sem medida" e a marca continua
+  const sem = await p.evaluate(() => { const e = document.querySelector('#med-frente .med-frente-sem'); return e ? e.textContent : ''; });
+  const marcaSegue = await marcaAberta(p);
+  A.ok('E22' + tag + ' o ponto novo está em "Sem medida:" e a marca continua', !!id && sem.indexOf('Sem medida:') >= 0 && sem.indexOf('Água fria') >= 0 && marcaSegue, JSON.stringify({ sem, marcaSegue }));
+  // fechar sem digitar: o servidor tem o ponto só com tipo e parede; a tira "Sem medida:" mostra o botão dele; tocar nele abre o cartão com dist habilitado
+  await tocaBotao(p, '[data-action="med-frente-fechar"]');
+  const soServidor = await A.doc(cid, (x) => !!x[id] && x[id].t === 'ponto' && x[id].tipo === 'agua_fria' && x[id].parede === 'A' && !('dist' in x[id]) && !('altura' in x[id]));
+  const botaoSem = await A.espera(() => p.evaluate((i) => !!document.querySelector('#med-frente .med-frente-sem [data-action="med-frente-abre"][data-item="' + i + '"]'), id), ESPERA);
+  await tocaBotao(p, '#med-frente .med-frente-sem [data-action="med-frente-abre"][data-item="' + id + '"]');
+  const cartaoSem = await A.espera(() => p.evaluate((i) => { const d = document.querySelector('#med-frente-cartao #med-' + i + '-dist'); return !!d && !d.readOnly; }, id), ESPERA);
+  A.ok('E22' + tag + ' fechar sem digitar: servidor com o ponto sem dist nem altura; "Sem medida:" tem o botão dele; tocar abre o cartão com dist habilitado', !!soServidor && botaoSem && cartaoSem, JSON.stringify({ soServidor: !!soServidor, botaoSem, cartaoSem }));
+  // 600 e 1100: o servidor tem os dois, o círculo vai a 600/3520 e o cartão diz "= 2920 mm do canto direito"
+  await digita(p, '#med-' + id + '-dist', '600');
+  await digita(p, '#med-' + id + '-altura', '1100');
+  const gravou = await A.doc(cid, (x) => !!x[id] && x[id].dist === 600 && x[id].altura === 1100);
+  const circ = await esperaCirculoX(p, id, 600, 3520);
+  const canto = await A.espera(async () => ((await textoCanto(p, id)) || '').indexOf('= 2920 mm do canto direito') >= 0, ESPERA);
+  const unico = await p.evaluate((i) => document.querySelectorAll('#med-' + i + '-dist').length, id);
+  A.ok('E22' + tag + ' 600 e 1100: servidor com 600 e 1100, círculo a 600/3520, "= 2920 mm do canto direito"; um só #med-<id>-dist', !!gravou && circ && canto && unico === 1, JSON.stringify({ gravou: !!gravou, circ, canto: await textoCanto(p, id), unico }));
+  // rascunho: com 600 gravado, 3,6 é recusado e o canto fica vazio (não a conta do 600)
+  await digita(p, '#med-' + id + '-dist', '3,6');
+  const cantoVazio = await A.espera(async () => (await textoCanto(p, id)) === '', ESPERA);
+  A.ok('E22' + tag + ' rascunho: 3,6 recusado com 600 gravado deixa o canto vazio', cantoVazio, JSON.stringify(await textoCanto(p, id)));
+  // 3600 passa da parede de 3520
+  await digita(p, '#med-' + id + '-dist', '3600');
+  const passa = await A.espera(async () => ((await textoCanto(p, id)) || '').indexOf('Passa da parede: confira.') >= 0, ESPERA);
+  A.ok('E22' + tag + ' 3600 na parede de 3520: "Passa da parede: confira."', passa, JSON.stringify(await textoCanto(p, id)));
+  // fechar: a marca some
+  await tocaBotao(p, '[data-action="med-frente-fechar"]');
+  const someMarca = await A.espera(async () => !(await marcaAberta(p)), ESPERA);
+  A.ok('E22' + tag + ' fechar o cartão: a marca some', someMarca, JSON.stringify({ someMarca }));
+  semErro(ana, 'E22' + tag);
+};
+
+// ----- E23: cancelar, toque duplo e trocar de aba com a escolha aberta (F3a, D4) -----
+const E23 = (tag, larg, alt) => async () => {
+  const nome = 'E23 Cancela' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base());
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const pontosNoServidor = async (tipo) => { const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid); return d ? Object.keys(d).filter((k) => d[k] && d[k].t === 'ponto' && (!tipo || d[k].tipo === tipo)).length : -1; };
+  // (a) cancelar: não grava nada e tira a escolha e a marca
+  let v = await lugarVazio(p);
+  if (!v) throw new Error('sem lugar vazio no desenho');
+  await p.touchscreen.tap(v.x, v.y);
+  await A.espera(() => escolhaAberta(p), ESPERA);
+  const n0 = A.medOps(A.M.ctl).length;
+  await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-cancela"]');
+  const sumiu = await A.espera(async () => !(await escolhaAberta(p)) && !(await marcaAberta(p)), ESPERA);
+  await A.sleep(800);
+  const gravCancel = A.medOps(A.M.ctl).length - n0;
+  const pontosCancel = await pontosNoServidor();
+  A.ok('E23' + tag + ' cancelar: nenhuma gravação, nenhum ponto, escolha e marca somem', sumiu && gravCancel === 0 && pontosCancel === 0, JSON.stringify({ sumiu, gravCancel, pontosCancel }));
+  // abre a escolha tocando num lugar vazio (de novo, a cada caso)
+  const abrirEscolha = async () => {
+    const q = await lugarVazio(p);
+    if (!q) throw new Error('sem lugar vazio no desenho');
+    await p.touchscreen.tap(q.x, q.y);
+    await A.espera(() => escolhaAberta(p), ESPERA);
+  };
+  // cancela só se a escolha estiver aberta (o caso pode ter fechado sozinho)
+  const cancelaSeAberta = async () => {
+    if (await escolhaAberta(p)) await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-cancela"]');
+    await A.espera(async () => !(await escolhaAberta(p)), ESPERA);
+  };
+  // (b1) toque duplo de verdade em parede vazia: o segundo toque cai num botão de tipo que a escolha acabou de mostrar.
+  // Mede o "Tomada" com a escolha aberta, cancela, e acha uma rolagem do painel em que um ponto dentro da moldura (6 px de folga, na janela) cai nesse botão.
+  // A janela é a mesma na medida e no toque. Sem rolagem que sirva com 714 px, tenta 900 px; se nem assim, o caso falha e não prova a tela.
+  let T = null, botaoAntes = null;
+  for (const alt of [714, 900]) {
+    if (alt !== 714) await p.setViewportSize({ width: 402, height: alt });
+    await abrirEscolha();
+    const tom = await p.evaluate(() => { const b = document.querySelector('#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="tomada"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await cancelaSeAberta();
+    if (!tom) continue;
+    const achou = await p.evaluate((q) => {
+      const s = document.getElementById('med-frente-svg'), pa = s && s.closest('.panel'), mol = document.querySelector('#med-frente-svg rect.med-f-parede');
+      if (!pa || !mol || !(q.x >= 0 && q.x <= window.innerWidth && q.y >= 0 && q.y <= window.innerHeight)) return false;
+      for (let y = 0; y <= pa.scrollHeight; y += 4) {
+        pa.scrollTop = y;
+        const r = mol.getBoundingClientRect();
+        if (!(q.x >= r.left + 6 && q.x <= r.right - 6 && q.y >= r.top + 6 && q.y <= r.bottom - 6)) continue;
+        const e = document.elementFromPoint(q.x, q.y);
+        if (e && s.contains(e) && !e.closest('[data-frente-item],[data-frente-sigla],.med-f-cota')) return true;
+      }
+      return false;
+    }, tom);
+    if (achou) { T = tom; botaoAntes = tom; break; }
+  }
+  if (!T) throw new Error('(b1) nenhuma rolagem põe um ponto dentro da moldura no botão "Tomada", nem com janela de 900 px: PARE e relate');
+  const n1 = A.medOps(A.M.ctl).length;
+  await p.touchscreen.tap(T.x, T.y);
+  // sob o dedo, logo depois do 1º toque (sem espera)
+  const diagSob = await p.evaluate((q) => { const e = document.elementFromPoint(q.x, q.y); const a = e ? e.closest('[data-action]') : null; const t = e ? e.closest('[data-action="med-frente-tipo"]') : null; return { tag: e ? e.tagName : null, classe: e ? String(e.getAttribute('class') || '') : null, acao: a ? a.getAttribute('data-action') : null, tipo: t ? t.dataset.tipo : null }; }, T);
+  const sob = diagSob.tipo;
+  if (sob === null) {
+    const depois = await p.evaluate(() => { const b = document.querySelector('#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="tomada"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    console.log('   E23 (b1) diagnóstico sob o dedo: ' + JSON.stringify({ diagSob, T, botaoAntes, botaoDepois: depois }));
+  }
+  await p.touchscreen.tap(T.x, T.y);
+  await A.sleep(1500);
+  const abertaB1 = await escolhaAberta(p);
+  const gravouB1 = A.medOps(A.M.ctl).length - n1;
+  A.ok('E23' + tag + ' (b1) parede vazia: entre os toques o dedo está num botão de tipo (' + sob + '); depois do segundo, nada é gravado em 1,5 s e a escolha continua aberta', sob !== null && abertaB1 && gravouB1 === 0, JSON.stringify({ T, diagSob, abertaB1, gravouB1 }));
+  // (b4) teclado no mesmo estado do b1 (toque duplo, escolha aberta), 1,2 s depois: foco em "Cancelar" pelo DOM e Enter fecham a escolha.
+  // Com o limite de 1 s no medFrenteCedo, o pointerdown do segundo toque não barra mais o Enter.
+  await A.sleep(1200);
+  const abertaB4 = await escolhaAberta(p);
+  await p.evaluate(() => { const b = document.querySelector('#med-frente-escolha [data-action="med-frente-cancela"]'); if (b) b.focus(); });
+  await p.keyboard.press('Enter');
+  const fechouB4 = await A.espera(async () => !(await escolhaAberta(p)), ESPERA);
+  A.ok('E23' + tag + ' (b4) toque duplo e, 1,2 s depois, teclado: foco em "Cancelar" e Enter fecham a escolha', abertaB4 && fechouB4, JSON.stringify({ abertaB4, fechouB4 }));
+  await cancelaSeAberta();
+  // (b2) dois toques seguidos em "Água fria", no mesmo lugar: uma gravação só, um ponto só, cartão aberto no fim
+  await abrirEscolha();
+  // o primeiro toque é de um dedo novo: vem depois dos 400 ms da abertura da escolha; os dois toques seguintes, sem espera
+  await A.sleep(450);
+  const agua = await p.evaluate(() => { const b = document.querySelector('#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="agua_fria"]'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  const n2 = A.medOps(A.M.ctl).length;
+  await p.touchscreen.tap(agua.x, agua.y);
+  await p.touchscreen.tap(agua.x, agua.y);
+  await A.espera(() => cartaoAberto(p), ESPERA);
+  await A.espera(() => A.medOps(A.M.ctl).length > n2, 8000);
+  await A.sleep(1500);
+  const duplo = A.medOps(A.M.ctl).slice(n2);
+  const aguaNoServidor = await pontosNoServidor('agua_fria');
+  const cartaoFim = await cartaoAberto(p);
+  A.ok('E23' + tag + ' (b2) dois toques em "Água fria": uma gravação só, um ponto só no servidor, cartão aberto no fim', duplo.length === 1 && aguaNoServidor === 1 && cartaoFim, JSON.stringify({ gravacoes: duplo.length, aguaNoServidor, cartaoFim }));
+  // (b3) teclado: com a escolha aberta, foco em "Cancelar" e Enter logo em seguida (sem espera): a escolha fecha
+  await abrirEscolha();
+  await p.evaluate(() => document.querySelector('#med-frente-escolha [data-action="med-frente-cancela"]').focus());
+  await p.keyboard.press('Enter');
+  const fechouB3 = await A.espera(async () => !(await escolhaAberta(p)), ESPERA);
+  A.ok('E23' + tag + ' (b3) teclado: Enter em "Cancelar" fecha a escolha logo depois de focar', fechouB3, JSON.stringify({ fechouB3 }));
+  // (c) trocar de aba com a escolha aberta: a escolha e a marca somem
+  v = await lugarVazio(p);
+  if (!v) throw new Error('sem lugar vazio no desenho (c)');
+  await p.touchscreen.tap(v.x, v.y);
+  await A.espera(() => escolhaAberta(p), ESPERA);
+  await vaiAba(p, 'B');
+  const somemAba = await A.espera(async () => !(await escolhaAberta(p)) && !(await marcaAberta(p)), ESPERA);
+  A.ok('E23' + tag + ' trocar de aba com a escolha aberta: a escolha e a marca somem', somemAba, JSON.stringify({ somemAba }));
+  semErro(ana, 'E23' + tag);
+};
+
+// ----- E24: lista curta quando o toque pega mais de um item (F3a, D4) -----
+const E24 = (tag, larg, alt) => async () => {
+  const nome = 'E24 Lista' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+    i_agua0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 700, altura: 1100 },
+    i_agua0003: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 800, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // toque no do meio (700): a lista com os três, "Marcar ponto novo" e "Cancelar"
+  await p.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+  const c = await centroCirculo(p, 'i_agua0002');
+  if (!c) throw new Error('ponto do meio não está no desenho');
+  const r = await tocaSemEscolher(p, c.x, c.y);
+  const titulos = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-escolha [data-action="med-frente-abre"]')).map((b) => ({ item: b.dataset.item, t: b.textContent.trim() })));
+  const tresOk = ['i_agua0001', 'i_agua0002', 'i_agua0003'].every((i) => titulos.some((t) => t.item === i && t.t.indexOf('Água fria') >= 0));
+  const botoes = await p.evaluate(() => ({ novo: !!document.querySelector('#med-frente-escolha [data-action="med-frente-novo"]'), cancela: !!document.querySelector('#med-frente-escolha [data-action="med-frente-cancela"]') }));
+  A.ok('E24' + tag + ' toque no do meio: lista com os três títulos, "Marcar ponto novo" e "Cancelar"', !!r.lista && tresOk && botoes.novo && botoes.cancela, JSON.stringify({ toque: { x: c.x, y: c.y }, abriu: r.abriu, lista: r.lista, cartao: r.cartao, titulos, botoes }));
+  // "Marcar ponto novo": escolha de tipo com a mesma marca; o ponto nasce na parede A
+  const m1 = await marcaCentro(p);
+  const n0 = A.medOps(A.M.ctl).length;
+  await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-novo"]');
+  const modoTipo = await A.espera(() => p.evaluate(() => document.querySelectorAll('#med-frente-escolha [data-action="med-frente-tipo"]').length === 11), ESPERA);
+  const m2 = await marcaCentro(p);
+  const mesma = !!m1 && !!m2 && Math.abs(m1.x - m2.x) <= 3 && Math.abs(m1.y - m2.y) <= 3;
+  await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="agua_fria"]');
+  await A.espera(() => A.medOps(A.M.ctl).length > n0, ESPERA);
+  const novas = A.medOps(A.M.ctl).slice(n0);
+  const nasceA = novas.some((o) => o.data && Object.keys(o.data).some((k) => o.data[k] && o.data[k].t === 'ponto' && o.data[k].tipo === 'agua_fria' && o.data[k].parede === 'A'));
+  A.ok('E24' + tag + ' "Marcar ponto novo": escolha de tipo com a mesma marca; o ponto nasce na parede A', modoTipo && mesma && nasceA, JSON.stringify({ modoTipo, m1, m2, nasceA }));
+  // com a lista aberta, o Beto apaga o de 600: o item some da lista (ou tocar nele não abre cartão vazio), sem erro de página
+  await p.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+  const c2 = await centroCirculo(p, 'i_agua0002');
+  if (!c2) throw new Error('ponto do meio sumiu do desenho');
+  const r2 = await tocaSemEscolher(p, c2.x, c2.y);
+  await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, apagado: true });
+  const removeu = await A.espera(() => apagadoNaTela(p, cid, 'i_agua0001'), ESPERA);
+  await A.sleep(800);
+  // a lista é lida antes do toque no botão apagado (o toque pode fechar a lista)
+  const listaApagado = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-escolha [data-action="med-frente-abre"]')).map((b) => b.dataset.item));
+  const botaoAinda = await p.evaluate(() => !!document.querySelector('#med-frente-escolha [data-action="med-frente-abre"][data-item="i_agua0001"]'));
+  if (botaoAinda) await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-abre"][data-item="i_agua0001"]').catch(() => {});
+  await A.sleep(800);
+  const depois = await p.evaluate(() => ({ lista: Array.from(document.querySelectorAll('#med-frente-escolha [data-action="med-frente-abre"]')).map((b) => b.dataset.item), cartao: !!document.querySelector('#med-frente-cartao [id^="med-i_agua0001-"]'), toast: (() => { const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent : null; })() }));
+  const listaOk = JSON.stringify(listaApagado.slice().sort()) === JSON.stringify(['i_agua0002', 'i_agua0003']);
+  A.ok('E24' + tag + ' Beto apaga o de 600 com a lista aberta: a lista fica com i_agua0002 e i_agua0003, e o toque nele não abre cartão vazio', !!r2.lista && removeu && listaOk && !depois.cartao && depois.lista.indexOf('i_agua0001') < 0, JSON.stringify({ lista0: r2.lista, removeu, listaApagado, botaoAinda, depois }));
+  semErro(ana, 'E24' + tag);
+};
+
+// ----- E29: sessão vencida com a escolha aberta (F3, revisão): nada se grava, nenhum ponto no servidor, a tela pede para entrar de novo -----
+// Sessão vencida aqui: a tela cobre o cômodo com a caixa de entrar e a faixa #med-faixa passa a dizer "Entre de novo". Testa-se um dos dois (o diagnóstico diz qual).
+const E29 = (tag, larg, alt) => async () => {
+  const nome = 'E29 Sessao' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base());
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const v = await lugarVazio(p);
+  if (!v) throw new Error('sem lugar vazio no desenho');
+  await p.touchscreen.tap(v.x, v.y);
+  await A.espera(() => escolhaAberta(p), ESPERA);
+  const n0 = A.medOps(A.M.ctl).length;
+  // vence a sessão como o V22 (conferir): cookies limpos e /api/sessao responde que a sessão acabou
+  await ana.ctx.clearCookies();
+  await p.evaluate(() => { if (window.KlNet && KlNet.api) KlNet.api('GET', '/api/sessao'); });
+  const ler = () => p.evaluate(() => {
+    const f = document.getElementById('med-faixa');
+    const pw = Array.from(document.querySelectorAll('input[type=password]')).filter((i) => i.offsetParent !== null).length;
+    const t = document.getElementById('toast');
+    return { faixa: f ? f.textContent : null, caixaVisivel: pw > 0, toast: t && !t.hidden ? t.textContent : null, escolha: !!document.getElementById('med-frente-escolha') };
+  });
+  const percebeu = await A.espera(async () => { const d = await ler(); return (!!d.faixa && d.faixa.indexOf('Entre de novo') >= 0) || d.caixaVisivel; }, 15000);
+  const diag = await ler();
+  console.log('   E29 diagnóstico: ' + JSON.stringify(diag));
+  const faixaOk = !!diag.faixa && diag.faixa.indexOf('Entre de novo') >= 0;
+  // aciona o botão do tipo pelo DOM: a caixa de entrar pode cobrir o botão
+  await p.evaluate(() => { const b = document.querySelector('#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="agua_fria"]'); if (b) b.click(); });
+  await A.sleep(1500);
+  const gravou = A.medOps(A.M.ctl).length - n0;
+  const pontos = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+  const nPontos = pontos ? Object.keys(pontos).filter((k) => pontos[k] && pontos[k].t === 'ponto').length : -1;
+  A.ok('E29' + tag + ' sessão vencida com a escolha aberta: a tela pede para entrar de novo (' + (faixaOk ? '#med-faixa' : 'caixa de entrar') + '), nenhuma gravação nova, nenhum ponto no servidor', percebeu && (faixaOk || diag.caixaVisivel) && gravou === 0 && nPontos === 0, JSON.stringify({ percebeu, faixaOk, caixaVisivel: diag.caixaVisivel, gravou, nPontos }));
+  semErro(ana, 'E29' + tag);
+};
+
+// ----- E25: sem internet, marcar e digitar; ao religar, o servidor recebe tudo em até 60 s (F3a) -----
+const E25 = (tag, larg, alt) => async () => {
+  const nome = 'E25 Sem internet' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base());
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  A.M.ctl.cortado = true;
+  try {
+    const v = await lugarVazio(p);
+    if (!v) throw new Error('sem lugar vazio no desenho');
+    await p.touchscreen.tap(v.x, v.y);
+    await A.espera(() => escolhaAberta(p), ESPERA);
+    await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="agua_fria"]');
+    await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao input[id$="-dist"]')), ESPERA);
+    const id = await idDoCartaoNovo(p);
+    await digita(p, '#med-' + id + '-dist', '600');
+    await digita(p, '#med-' + id + '-altura', '1100');
+    const desenhou = await esperaCirculoX(p, id, 600, 3520);
+    const antesDoReligar = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+    const servidorSem = !(antesDoReligar && antesDoReligar[id] && antesDoReligar[id].dist === 600);
+    A.ok('E25' + tag + ' sem internet: o desenho mostra o ponto em 600/3520 e o servidor ainda não tem o 600', !!id && desenhou && servidorSem, JSON.stringify({ id, desenhou, servidorSem }));
+    A.M.ctl.cortado = false;
+    const chegou = await A.doc(cid, (x) => !!x[id] && x[id].t === 'ponto' && x[id].tipo === 'agua_fria' && x[id].parede === 'A' && x[id].dist === 600 && x[id].altura === 1100, 60000);
+    A.ok('E25' + tag + ' religar: o servidor recebe tipo, parede A, 600 e 1100 em até 60 s', !!chegou, JSON.stringify(chegou && chegou[id] ? chegou[id] : null));
+  } finally {
+    A.M.ctl.cortado = false;
+  }
+  semErro(ana, 'E25' + tag);
+};
+
+// ----- E26: 200 itens (aviso, sem escolha) e demonstração só leitura (F3a) -----
+const E26 = (tag, larg, alt) => async () => {
+  const nome = 'E26 Limite' + tag;
+  const pid = A.projetoDaVez();
+  const comp = { A: 3520, B: 2610, C: 3520, D: 2600 };
+  const itens = base();
+  const pontos = 200 - Object.keys(itens).length; // mesmo montagem do E19: 200 itens
+  for (let k = 0; k < pontos; k++) {
+    const letra = 'ABCD'[k % 4];
+    itens['i_agua' + String(k).padStart(4, '0')] = { t: 'ponto', tipo: 'agua_fria', parede: letra, dist: 100 + ((k * 37) % (comp[letra] - 200)), altura: 1100 };
+  }
+  await A.semeiaComodo(nome, pid, {}, itens);
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const v = await lugarVazio(p);
+  if (!v) throw new Error('sem lugar vazio com 200 itens');
+  const n0 = A.medOps(A.M.ctl).length;
+  await p.touchscreen.tap(v.x, v.y);
+  const aviso = await A.espera(() => p.evaluate(() => { const t = document.getElementById('toast'); return !!t && !t.hidden && t.textContent.indexOf('Este cômodo chegou a 200 itens. Crie outro cômodo para continuar.') >= 0; }), ESPERA);
+  await A.sleep(400);
+  const escolha = await escolhaAberta(p);
+  const marca = await marcaAberta(p);
+  const gravou = A.medOps(A.M.ctl).length - n0;
+  A.ok('E26' + tag + ' 200 itens: toque em lugar vazio mostra o aviso e não abre escolha nem marca', aviso && !escolha && !marca && gravou === 0, JSON.stringify({ aviso, escolha, marca, gravou }));
+  semErro(ana, 'E26' + tag + ' com 200 itens');
+  // demonstração só leitura: semeia dois pontos juntos e um sem medida no primeiro cômodo (como o E10)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-f3b-'));
+  const pagina = A.preparaPagina(tmp, true);
+  const pd = await A.abreDemo(pagina);
+  const erros = [];
+  pd.on('pageerror', (e) => erros.push(e.message));
+  await abreFichaDemoQualquer(pd);
+  await fechaFichaDemo(pd);
+  const nomeDemo = await pd.evaluate(() => {
+    const S = window.__estado();
+    const c = (S.medicoes || []).find((x) => x && typeof x === 'object' && !x.excluido);
+    if (!c) return null;
+    if (!Object.keys(c).some((k) => c[k] && c[k].t === 'parede' && c[k].rot === 'A')) c.i_parede_a = { t: 'parede', rot: 'A', comp: 3000 };
+    c.i_dup0001 = { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 500, altura: 300 };
+    c.i_dup0002 = { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 510, altura: 300 };
+    c.i_sem0001 = { t: 'ponto', tipo: 'tomada', parede: 'A' };
+    return c.nome || '';
+  });
+  if (nomeDemo === null) throw new Error('demonstração sem cômodo para semear');
+  await abreFichaDemoQualquer(pd);
+  await pd.locator('#ficha-med .med-comodo', { hasText: nomeDemo }).first().tap({ timeout: ESPERA });
+  await pd.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const v2 = await lugarVazio(pd);
+  if (!v2) throw new Error('sem lugar vazio na demonstração');
+  await pd.touchscreen.tap(v2.x, v2.y);
+  await A.sleep(1000);
+  const nada = !(await escolhaAberta(pd)) && !(await marcaAberta(pd)) && !(await pd.evaluate(() => !!document.getElementById('med-frente-cartao')));
+  const cd = await centroCirculo(pd, 'i_dup0001');
+  if (!cd) throw new Error('i_dup0001 não está no desenho da demonstração');
+  const rd = await tocaSemEscolher(pd, cd.x, cd.y);
+  const listaSemNovo = !!rd.lista && rd.lista.length >= 2 && !(await pd.evaluate(() => !!document.querySelector('#med-frente-escolha [data-action="med-frente-novo"]')));
+  A.ok('E26' + tag + ' só leitura: toque em lugar vazio não faz nada; a lista curta de dois itens não tem "Marcar ponto novo"', nada && listaSemNovo, JSON.stringify({ nada, lista: rd.lista }));
+  await tocaBotao(pd, '#med-frente-escolha [data-action="med-frente-cancela"]');
+  await tocaBotao(pd, '#med-frente .med-frente-sem [data-action="med-frente-abre"][data-item="i_sem0001"]');
+  const travado = await A.espera(() => pd.evaluate(() => !!document.getElementById('med-frente-cartao')), ESPERA);
+  const ro = await pd.evaluate(() => { const c = document.getElementById('med-frente-cartao'); if (!c) return null; const campos = Array.from(c.querySelectorAll('input,select,textarea')); return { campos: campos.length, travados: campos.every((e) => e.readOnly || e.disabled), remover: c.querySelectorAll('[data-action="med-remover"]').length }; });
+  A.ok('E26' + tag + ' só leitura: a tira "Sem medida" abre o cartão travado, sem Remover', travado && !!ro && ro.campos > 0 && ro.travados && ro.remover === 0, JSON.stringify(ro));
+  A.ok('E26' + tag + ' sem erro de página na demonstração', erros.length === 0, erros.join(' | '));
+};
+
+// ----- E27: o servidor recusa o ponto novo (422): aviso, o ponto some da lista e do cartão, sem erro de página (F3a) -----
+const E27 = (tag, larg, alt) => async () => {
+  const nome = 'E27 Recusa' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base());
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  let recusas = 0, tentativas = 0;
+  await p.route(/\/api\/op/, async (rota) => {
+    let o = null;
+    try { o = JSON.parse(rota.request().postData() || 'null'); } catch (e) { o = null; }
+    const d = o && o.data ? Object.values(o.data)[0] : null;
+    if (d && d.t === 'ponto' && d.tipo === 'agua_fria' && d.parede === 'A' && !('dist' in d)) tentativas++;
+    if (recusas === 0 && d && d.t === 'ponto' && d.tipo === 'agua_fria' && d.parede === 'A' && !('dist' in d)) {
+      recusas++;
+      return rota.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ erro: 'recusado pelo servidor (teste)' }) });
+    }
+    return rota.continue();
+  });
+  const v = await lugarVazio(p);
+  if (!v) throw new Error('sem lugar vazio no desenho');
+  await p.touchscreen.tap(v.x, v.y);
+  await A.espera(() => escolhaAberta(p), ESPERA);
+  await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-tipo"][data-tipo="agua_fria"]');
+  // o aviso sai logo depois do toque no tipo: o #toast visível ou outro role="status", sempre com o texto da recusa (avisoTela, em web/shim.js)
+  const avisoRecusa = () => p.evaluate(() => {
+    const t = document.getElementById('toast');
+    const s = Array.from(document.querySelectorAll('[role="status"]')).filter((e) => e !== t).concat(t && !t.hidden ? [t] : []).map((e) => e.textContent.trim()).find((x) => x.indexOf('Medida não gravada: recusado pelo servidor (teste)') >= 0);
+    return s || null;
+  });
+  const aviso = await A.espera(async () => !!(await avisoRecusa()), 8000);
+  const txtAviso = await avisoRecusa();
+  const recusou = await A.espera(() => recusas === 1, ESPERA);
+  await A.sleep(6000);
+  const h4s = await p.evaluate(() => Array.from(document.querySelectorAll('#ficha-med .med-parede h4')).map((h) => h.textContent));
+  const faixa = await p.evaluate(() => { const f = document.getElementById('med-faixa'); return f ? f.textContent : ''; });
+  const faixaOk = faixa.indexOf('O servidor não aceitou 1 alteração') >= 0;
+  const noServidor = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+  const aguaNoServidor = noServidor ? Object.keys(noServidor).filter((k) => noServidor[k] && noServidor[k].t === 'ponto' && noServidor[k].tipo === 'agua_fria').length : -1;
+  const estado = await p.evaluate(() => ({
+    cartao: !!document.getElementById('med-frente-cartao'),
+    naFicha: Array.from(document.querySelectorAll('#ficha-med .med-parede h4')).some((h) => h.textContent.indexOf('Água fria') >= 0),
+    naTira: (() => { const e = document.querySelector('#med-frente .med-frente-sem'); return !!e && e.textContent.indexOf('Água fria') >= 0; })(),
+  }));
+  // a linha "Água fria" da ficha (a que nunca foi gravada) recebe 600 no campo dist: uma gravação, e a rota só recusou a primeira
+  const idLinha = await p.evaluate(() => {
+    const campo = Array.from(document.querySelectorAll('#ficha-med [data-campo="dist"][data-item]')).find((x) => {
+      const h = x.closest('.med-parede');
+      const t = h ? h.querySelector('h4') : null;
+      return !!t && t.textContent.indexOf('Água fria') >= 0;
+    });
+    return campo ? campo.dataset.item : null;
+  });
+  if (idLinha) await digita(p, '#ficha-med [data-campo="dist"][data-item="' + idLinha + '"]', '600', 'Tab');
+  const dist600 = async () => {
+    const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+    return d ? Object.keys(d).filter((k) => d[k] && d[k].t === 'ponto' && d[k].tipo === 'agua_fria' && d[k].dist === 600) : [];
+  };
+  const gravou = await A.espera(async () => (await dist600()).length === 1, ESPERA);
+  const depois = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+  const aguaDepois = depois ? Object.keys(depois).filter((k) => depois[k] && depois[k].t === 'ponto' && depois[k].tipo === 'agua_fria').length : -1;
+  console.log('   E27 evidência: tentativas = ' + tentativas + '; aviso = ' + JSON.stringify(txtAviso) + '; faixa = ' + JSON.stringify(faixa) + '; títulos na ficha = ' + JSON.stringify(h4s) + '; pontos de água no servidor antes = ' + aguaNoServidor + ', depois de digitar 600 = ' + aguaDepois + '; linha = ' + idLinha);
+  A.ok('E27' + tag + ' recusa do servidor: avisa, fecha o cartão e a linha fica na ficha para tentar de novo', recusou && tentativas === 1 && aviso && faixaOk && !estado.cartao && !estado.naTira && estado.naFicha && aguaNoServidor === 0 && !!idLinha && gravou && aguaDepois === 1, JSON.stringify({ recusas, tentativas, txtAviso, faixaOk, estado, aguaNoServidor, idLinha, gravou, aguaDepois }));
+  semErro(ana, 'E27' + tag);
+};
+
+// ----- E28: 320 px, com a escolha de tipo e com a lista curta abertas: sem rolagem lateral e botões com 44 px ou mais (F3a) -----
+const E28 = () => async () => {
+  const pid = A.projetoDaVez();
+  const vazio = 'E28 Vazio', lista = 'E28 Lista';
+  await A.semeiaComodo(vazio, pid, {}, base());
+  await A.semeiaComodo(lista, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+    i_agua0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 700, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(320, 714);
+  const p = ana.page;
+  const botoes = () => p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-escolha button')).map((b) => ({ txt: b.textContent.trim(), h: b.getBoundingClientRect().height })));
+  // (a) escolha de tipo
+  await A.abreComodo(p, vazio);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const v = await lugarVazio(p);
+  if (!v) throw new Error('sem lugar vazio no desenho de 320 px');
+  await p.touchscreen.tap(v.x, v.y);
+  await A.espera(() => escolhaAberta(p), ESPERA);
+  const lay1 = await A.layout(p);
+  const bt1 = await botoes();
+  A.ok('E28 320 px, escolha de tipo: folga lateral 0 e todos os botões com 44 px ou mais', lay1.folga <= 0 && bt1.length === 12 && bt1.every((b) => b.h >= 44), JSON.stringify({ folga: lay1.folga, n: bt1.length, menores: bt1.filter((b) => b.h < 44) }));
+  await tocaBotao(p, '#med-frente-escolha [data-action="med-frente-cancela"]');
+  // (b) lista curta: toque entre os dois (600 e 700)
+  await A.abreComodo(p, lista);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await p.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+  const c1 = await centroCirculo(p, 'i_agua0001'), c2 = await centroCirculo(p, 'i_agua0002');
+  if (!c1 || !c2) throw new Error('pontos da lista não estão no desenho de 320 px');
+  const r = await tocaSemEscolher(p, (c1.x + c2.x) / 2, c1.y);
+  const lay2 = await A.layout(p);
+  const bt2 = await botoes();
+  A.ok('E28 320 px, lista curta: folga lateral 0 e todos os botões com 44 px ou mais', !!r.lista && lay2.folga <= 0 && bt2.length > 0 && bt2.every((b) => b.h >= 44), JSON.stringify({ lista: r.lista, folga: lay2.folga, n: bt2.length, menores: bt2.filter((b) => b.h < 44) }));
+  semErro(ana, 'E28');
+};
+
 (async () => {
   try {
     if (!A.temPlaywright()) await A.termina(true);
@@ -983,11 +1553,20 @@ const E20 = (tag, larg, alt) => async () => {
     await A.bloco('E15 a página não pula, sem a âncora do Chrome, em outro cômodo e aparelho', E15('-b', 375, 667, true));
     await A.bloco('E20 o desenho não troca debaixo do dedo', E20('', 402, 714));
     await A.bloco('E21 registros de água e de gás pela tela, e tela antiga', E21('', 402, 714));
-    await A.bloco('E12 repete E1, E2, E5 e E21 em 375 x 667', async () => {
+    await A.bloco('E22 marcar um ponto tocando no lugar vazio', E22('', 402, 714));
+    await A.bloco('E23 cancelar, toque duplo e trocar de aba', E23('', 402, 714));
+    await A.bloco('E24 lista curta quando o toque pega mais de um item', E24('', 402, 714));
+    await A.bloco('E25 sem internet, e o servidor recebe ao religar', E25('', 402, 714));
+    await A.bloco('E26 limite de 200 itens e demonstração só leitura', E26('', 402, 714));
+    await A.bloco('E27 recusa do servidor ao ponto novo', E27('', 402, 714));
+    await A.bloco('E28 largura de 320 px com escolha e lista', E28());
+    await A.bloco('E29 sessão vencida com a escolha aberta', E29('', 402, 714));
+    await A.bloco('E12 repete E1, E2, E5, E21 e E22 em 375 x 667', async () => {
       await E1('-375', 375, 667)();
       await E2('-375', 375, 667)();
       await E5('-375', 375, 667)();
       await E21('-375', 375, 667)();
+      await E22('-375', 375, 667)();
     });
   } catch (e) {
     A.falhaExecucao(e.message);

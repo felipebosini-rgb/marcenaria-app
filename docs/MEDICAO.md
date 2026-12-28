@@ -142,6 +142,10 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - "Passa da parede?" é só visual: não entra na conferência.
 - No croqui, o desenho não usa a medida de parede guardada: valem a distância do canto esquerdo e a altura digitadas.
 - Toque num item para abrir o cartão dele embaixo do desenho. Há um cartão só por item: na lista, ele vira uma frase.
+- Quem grava toca num lugar vazio da parede para marcar um ponto: escolhe o tipo e digita as medidas no cartão. O toque nunca vira medida: `dist` e `altura` nunca saem dele. Ponto recusado pelo servidor avisa, fecha o cartão e fica na lista da ficha sem parede, como a linha do "+ Ponto", para digitar de novo ou remover.
+- O ponto nasce com tipo e parede numa gravação só. Se o toque pega mais de um item, abre uma lista curta.
+- A marca do toque é só da tela: some ao trocar de aba ou ao fechar. "Quanto sobra até o canto direito" é só leitura.
+- A tira "Sem medida" abre o cartão do item; com 200 itens no cômodo, o toque só avisa. Toque que começa até 400 ms depois de a escolha ou o cartão abrir não vale (é o segundo toque de um toque duplo).
 - A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR16) e `tools/teste-medicao-elevacao-tela.js`.
 
 ## A ficha completa e a impressão
