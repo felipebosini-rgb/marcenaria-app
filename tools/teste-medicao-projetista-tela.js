@@ -1,6 +1,7 @@
 // Testes da ficha inteira, impressão, tolerância e conferência do projetista na tela (M5, rodadas E4 a E6). Apoio: tools/apoio-medicao-tela.js.
 // Portas: servidor 23380 a 23419, repassador 23420 a 23459. Precisa do Playwright: sem ele, diz NÃO EXECUTADO e sai com 0.
 // Uso: node tools/teste-medicao-projetista-tela.js   (SO=P0 roda só esse bloco)
+// Q22 e Q23 conferem o texto do PDF com pdftotext: sem ele, essa conferência sai NÃO EXECUTADO (nunca PASSOU). O bloco F7 (capturas) só roda com F7_SAIDA definida.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -643,6 +644,339 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       const r = await impressoes(ana.page);
       const cz = r.length ? secao(r[0], 'Cozinha Q12') : null;
       A.ok('Q12 imprimir sem fotos: sai na hora, sem imagem, com as legendas em lista', chegou && r.length === 1 && !!cz && cz.imgs === 0 && r[0].temLink === 0 && cz.lis.indexOf('Parede A · Legenda Q12 A') >= 0 && cz.lis.indexOf('Parede C · Legenda Q12 B') >= 0, JSON.stringify({ n: r.length, imgs: cz && cz.imgs, lis: cz && cz.lis }));
+    });
+
+    // ----- F7: desenho de cada parede na ficha completa e na impressão, e a coluna Tubulação (contrato F7) -----
+    // paredes A a D; janela e ponto com caminho na A; pilar na C; ponto sem parede; nada em B e D
+    const itensF7 = () => ({
+      i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 },
+      i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2610 },
+      i_altu0001: { t: 'altura', comp: 2600 },
+      i_janel001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1470, altura: 1100, peitoril: 1000 },
+      i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:500>direita:800>cima' },
+      i_pilar001: { t: 'obstaculo', desc: 'Pilar', parede: 'C', dist: 100, largura: 300, alturaPiso: 0, altura: 2600, sai: 100 },
+      i_pont0002: { t: 'ponto', tipo: 'tomada', dist: 1000, altura: 1000, cano: 'cima' },
+    });
+    // saídas do F7: F7_SAIDA ou a pasta temporária; o PDF e o texto dele (pdftotext, se a máquina tiver)
+    const SAIDA_F7 = process.env.F7_SAIDA || require('os').tmpdir();
+    const salvaPdf = (pdf, nome) => { const f = path.join(SAIDA_F7, nome); fs.writeFileSync(f, pdf); return f; };
+    const textoDoPdf = (pdf, nome, pag) => { try { const a = pag ? ['-f', String(pag), '-l', String(pag)] : []; return require('child_process').execFileSync('pdftotext', a.concat([salvaPdf(pdf, nome), '-']), { encoding: 'utf8' }).replace(/\s+/g, ' '); } catch (e) { return null; } };
+    const paginasDoPdf = (pdf) => (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+    // window.print substituído: registra e deixa a folha na tela (sem afterprint, ela fica para o page.pdf())
+    const instalaImpressao = (page) => page.evaluate(() => { window.__imp = []; window.print = function () { window.__imp.push(!!document.getElementById('folha-lista')); }; });
+    // células da coluna Tubulação da tabela de pontos do cômodo (quebra de linha vira "|")
+    const celsTubulacao = () => (nome) => {
+      const sec = Array.from(document.querySelectorAll('#med-vista .med-ficha-c, #folha-lista .med-ficha-c')).find((s) => s.querySelector('h3') && s.querySelector('h3').textContent === nome);
+      if (!sec) return null;
+      const tab = Array.from(sec.querySelectorAll('table')).find((t) => Array.from(t.querySelectorAll('th')).some((th) => th.textContent === 'Tubulação'));
+      if (!tab) return null;
+      const idx = Array.from(tab.querySelectorAll('th')).findIndex((th) => th.textContent === 'Tubulação');
+      return Array.from(tab.querySelectorAll('tbody tr')).map((tr) => tr.children[idx].innerHTML.replace(/<br>/g, '|'));
+    };
+
+    await A.bloco('Q20 ficha completa: um desenho por parede com item, antes da primeira tabela; faixa; coluna Tubulação; tocar não muda nada', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q20', pid, { acabamento: { paredes: 'falta' } }, itensF7());
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const info = await ana.page.evaluate((nome) => {
+        const sec = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((s) => s.querySelector('h3') && s.querySelector('h3').textContent === nome);
+        if (!sec) return null;
+        const blocos = Array.from(sec.querySelectorAll('.med-ficha-frente'));
+        const h4f = Array.from(sec.querySelectorAll('h4')).find((h) => h.textContent === 'Paredes de frente');
+        const primeiraTab = sec.querySelector('table');
+        const ids = Array.from(document.querySelectorAll('[id]')).map((e) => e.id);
+        return {
+          letras: blocos.map((b) => b.querySelector('.med-ficha-frente-t b').textContent),
+          antes: !!h4f && !!primeiraTab && !!(h4f.compareDocumentPosition(primeiraTab) & Node.DOCUMENT_POSITION_FOLLOWING),
+          vertices: blocos.map((b) => Array.from(b.querySelectorAll('polyline.med-f-cano')).map((p) => p.getAttribute('points').trim().split(/\s+/).length)),
+          faixa: blocos.map((b) => b.textContent.indexOf('Faixa tracejada') >= 0),
+          semId: blocos.length === 2 && blocos.every((b) => { const s = b.querySelector('svg'); return !!s && !s.hasAttribute('id') && !s.hasAttribute('data-action') && !s.querySelector('[data-frente-item]') && s.classList.contains('med-frente-parado'); }),
+          repetidos: ids.length - new Set(ids).size,
+          siglas: blocos.map((b) => Array.from(b.querySelectorAll('text.med-f-sigla')).map((t) => t.textContent).sort()),
+        };
+      }, 'Cozinha Q20');
+      A.ok('Q20 ficha completa: desenho só das paredes A e C, antes da primeira tabela; a legenda da faixa só no desenho da A', !!info && info.letras.join(', ') === 'Parede A, Parede C' && info.antes && info.faixa.join() === 'true,false', JSON.stringify(info));
+      A.ok('Q20 ficha completa: a faixa da A tem 4 vértices; o desenho da C não tem faixa', !!info && info.vertices.join('|') === '4|', JSON.stringify(info && info.vertices));
+      A.ok('Q20 ficha completa: sem id repetido e sem id de desenho de tela (#med-frente-svg), nem botão no desenho', !!info && info.repetidos === 0 && info.semId, JSON.stringify(info));
+      A.ok('Q20 siglas do desenho com o número: AF1 e J1 na parede A, OB1 na C', !!info && JSON.stringify(info.siglas) === '[["AF1","J1"],["OB1"]]', JSON.stringify(info && info.siglas));
+      const cels = await ana.page.evaluate(celsTubulacao(), 'Cozinha Q20').catch(() => null);
+      A.ok('Q20 coluna Tubulação: o texto exato do ponto com duas curvas, e o ponto sem parede com só o caminho', !!cels && cels.indexOf('Sobe 500, vai 800 para a direita, sobe até o teto. Curvas: a 1600 do piso e a 1400 do canto esquerdo.') >= 0 && cels.indexOf('Sobe até o teto.') >= 0, JSON.stringify(cels));
+      const antesToque = await ana.page.evaluate(() => document.getElementById('med-vista').innerHTML);
+      await ana.page.click('#med-vista .med-ficha-frente svg', { timeout: 10000 });
+      await pausa(600);
+      const depoisToque = await ana.page.evaluate(() => document.getElementById('med-vista').innerHTML);
+      A.ok('Q20 tocar no desenho da ficha completa não muda nada', antesToque === depoisToque, 'a ficha mudou ao tocar');
+    });
+
+    await A.bloco('Q21 coluna Tubulação: texto de cada caminho, curvas, duas linhas, sem cano, sem altura, fora da parede', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q21', pid, {}, {
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_altu0001: { t: 'altura', comp: 2600 },
+        i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+        i_pont0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 700, altura: 1100, cano: 'cima:?>direita' },
+        i_pont0003: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 800, altura: 1100, cano: 'cima:2000>direita' },
+        i_pont0004: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 900, altura: 1100, cano: 'cima+baixo' },
+        i_pont0005: { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 1000, altura: 300 },
+        i_pont0006: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 1100, cano: 'cima:500>direita' },
+        i_pont0007: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 3600, altura: 1100, cano: 'cima:500>direita' },
+      });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const cels = await ana.page.evaluate(celsTubulacao(), 'Cozinha Q21').catch(() => null);
+      const esperado = ['Sobe até o teto.', 'Sobe (medida?), vai para a direita até o canto direito.', 'Sobe 2000, vai para a direita até o canto direito. Confira: passa da parede.', 'Sobe até o teto.|Desce até o piso.', '—', 'Sobe 500, vai para a direita até o canto direito.', 'Sobe 500, vai para a direita até o canto direito. O ponto passa da parede: a tubulação não foi desenhada.'];
+      const certo = !!cels && cels.length === esperado.length && esperado.slice().sort().every((t, i) => cels.slice().sort()[i] === t);
+      A.ok('Q21 coluna Tubulação: texto exato de cada ponto (sem cano, sem altura e fora da parede inclusos)', certo, JSON.stringify(cels));
+    });
+
+    await A.bloco('Q22 impressão: a folha tem os desenhos e a coluna, com estilos de impressão, e gera PDF A4; sem fotos também', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q22', pid, { acabamento: { paredes: 'falta' } }, itensF7());
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await ana.page.emulateMedia({ media: 'print' });
+      await ana.page.evaluate(() => {
+        window.__imp22 = [];
+        window.print = function () {
+          const f = document.getElementById('folha-lista');
+          const q = (s) => (f ? Array.from(f.querySelectorAll(s)) : []);
+          const cs = (el, p) => (el ? getComputedStyle(el).getPropertyValue(p) : null);
+          const cano = q('.med-ficha-frente .med-f-cano')[0];
+          const parede = q('.med-ficha-frente .med-f-parede')[0];
+          const bloco = q('.med-ficha-frente')[0];
+          const svg = q('.med-ficha-frente svg')[0];
+          const textos = q('.med-ficha-frente .med-f-cota, .med-ficha-frente .med-f-cano-txt, .med-ficha-frente .med-f-sigla');
+          window.__imp22.push({
+            folha: !!f,
+            blocos: q('.med-ficha-frente').length,
+            faixa: cano ? { stroke: cs(cano, 'stroke'), dash: cs(cano, 'stroke-dasharray') } : null,
+            parede: cs(parede, 'fill'),
+            textos: textos.map((t) => cs(t, 'fill')),
+            quebra: cs(bloco, 'break-inside'),
+            svgLargura: svg ? svg.getBoundingClientRect().width : null,
+            cels: q('.med-ficha-c td').map((td) => td.innerHTML.replace(/<br>/g, '|')),
+          });
+        };
+      });
+      await ana.page.click(BOTAO_SEM, { timeout: 15000 });
+      const chegou = await A.espera(async () => ((await ana.page.evaluate(() => window.__imp22.length)) >= 1), 20000);
+      const r = await ana.page.evaluate(() => window.__imp22 || []);
+      const b = r[0] || {};
+      A.ok('Q22 impressão sem fotos: a folha tem os dois desenhos, com faixa preta e tracejada, parede branca e textos pretos', chegou && b.folha && b.blocos === 2 && !!b.faixa && b.faixa.stroke === 'rgb(0, 0, 0)' && b.faixa.dash !== 'none' && b.parede === 'rgb(255, 255, 255)' && b.textos.length > 0 && b.textos.every((x) => x === 'rgb(0, 0, 0)'), JSON.stringify(b));
+      A.ok('Q22 impressão: cada bloco de desenho não quebra no meio (break-inside avoid) e a largura do desenho cabe em 120 mm', b.quebra === 'avoid' && b.svgLargura !== null && b.svgLargura <= 454, JSON.stringify({ quebra: b.quebra, largura: b.svgLargura }));
+      A.ok('Q22 impressão: a coluna Tubulação da folha traz o texto do ponto com curvas', (b.cels || []).indexOf('Sobe 500, vai 800 para a direita, sobe até o teto. Curvas: a 1600 do piso e a 1400 do canto esquerdo.') >= 0, JSON.stringify(b.cels));
+      const pdf = await ana.page.pdf({ format: 'A4', printBackground: true }).catch((e) => String(e));
+      const pdfOk = Buffer.isBuffer(pdf) && pdf.slice(0, 4).toString() === '%PDF';
+      A.ok('Q22 PDF A4 da ficha impressa gera sem erro', pdfOk, typeof pdf === 'string' ? pdf.slice(0, 200) : '');
+      const txt22 = pdfOk ? textoDoPdf(pdf, 'f7-q22.pdf') : null;
+      if (pdfOk && txt22 === null) console.log('NÃO EXECUTADO Q22 PDF texto: pdftotext ausente');
+      else A.ok('Q22 PDF: o texto da página traz "Paredes de frente", as duas paredes e a coluna Tubulação', !!txt22 && txt22.indexOf('Paredes de frente') >= 0 && txt22.indexOf('Parede A, de quem olha de dentro') >= 0 && txt22.indexOf('Parede C, de quem olha de dentro') >= 0 && txt22.toLowerCase().indexOf('tubulação') >= 0 && txt22.indexOf('Sobe 500, vai 800 para a direita') >= 0, txt22 ? txt22.slice(0, 300) : 'sem texto');
+    });
+
+    await A.bloco('Q23 impressão: quatro paredes com item e 12 pontos; cada bloco inteiro dentro de uma página e nenhuma parede partida', async () => {
+      const pid = A.projetoDaVez();
+      const comp = { A: 3520, B: 2610, C: 3520, D: 2610 };
+      const itens = Object.assign({ i_altu0001: { t: 'altura', comp: 2600 } });
+      for (const l of 'ABCD') itens[l === 'A' ? 'i_parede_a' : 'i_parede_' + l.toLowerCase()] = { t: 'parede', rot: l, comp: comp[l] };
+      for (const l of 'ABCD') itens['i_jan' + l.toLowerCase() + '0001'] = { t: 'vao', tipo: 'janela', parede: l, dist: 100, largura: 600, resto: comp[l] - 700, altura: 1000, peitoril: 900 };
+      for (let i = 1; i <= 12; i++) {
+        const l = 'ABCD'[(i - 1) % 4], k = Math.floor((i - 1) / 4);
+        itens['i_pont' + String(i).padStart(4, '0')] = { t: 'ponto', tipo: 'agua_fria', parede: l, dist: 300 + 600 * k, altura: 800 + 100 * i, cano: 'cima:' + (200 + 10 * i) + '>direita:400>cima' };
+      }
+      await A.semeiaComodo('Cozinha Q23', pid, { acabamento: { paredes: 'falta' } }, itens);
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      await ana.page.setViewportSize({ width: 794, height: 1123 });
+      await ana.page.emulateMedia({ media: 'print' });
+      await instalaImpressao(ana.page);
+      await ana.page.click(BOTAO_SEM, { timeout: 15000 });
+      await A.espera(async () => ((await ana.page.evaluate(() => window.__imp.length)) >= 1), 20000);
+      // só a seção deste cômodo: os outros cômodos do projeto (de outros testes) saem da folha medida e do PDF
+      await ana.page.evaluate((nome) => { document.querySelectorAll('#folha-lista .med-ficha-c').forEach((s) => { const h = s.querySelector('h3'); if (!h || h.textContent !== nome) s.remove(); }); }, 'Cozinha Q23');
+      const med = await ana.page.evaluate(() => {
+        const f = document.getElementById('folha-lista');
+        const bl = f ? Array.from(f.querySelectorAll('.med-ficha-frente')) : [];
+        const tab = f ? Array.from(f.querySelectorAll('table')).find((t) => Array.from(t.querySelectorAll('th')).some((th) => th.textContent === 'Tubulação')) : null;
+        const linhas = tab ? Array.from(tab.querySelectorAll('tbody tr')).map((tr) => ({ item: tr.children[0].textContent, parede: tr.children[1].textContent })) : [];
+        const porLetra = bl.map((b) => { const L = b.querySelector('.med-ficha-frente-t b').textContent.replace('Parede ', ''); return { letra: L, siglas: Array.from(b.querySelectorAll('text.med-f-sigla')).map((t) => t.textContent).filter((x) => /^AF\d+$/.test(x)).sort(), esperadas: linhas.filter((r) => r.parede === L).map((r) => 'AF' + (r.item.match(/(\d+)$/) || [])[1]).sort() }; });
+        return { n: bl.length, alturas: bl.map((b) => Math.round(b.getBoundingClientRect().height)), quebra: bl.map((b) => getComputedStyle(b).getPropertyValue('break-inside')), pontos: f ? f.querySelectorAll('.med-f-ponto').length : -1, porLetra: porLetra };
+      });
+      const pdf = await ana.page.pdf({ format: 'A4', printBackground: true });
+      salvaPdf(pdf, 'f7-q23.pdf');
+      const n = paginasDoPdf(pdf);
+      // cada página: quantos títulos de bloco e quantas legendas da faixa; um bloco partido teria título e legenda em páginas diferentes
+      const pag = [];
+      for (let i = 1; i <= n; i++) { const t = textoDoPdf(pdf, 'f7-q23.pdf', i); pag.push(t === null ? null : [t.split('de quem olha de dentro.').length - 1, t.split('Faixa tracejada:').length - 1]); }
+      const alinhado = pag.length > 0 && pag.every((x) => x !== null && x[0] === x[1]) && pag.reduce((a, x) => a + (x ? x[0] : 0), 0) === 4;
+      A.ok('Q23 impressão: 4 blocos, 12 pontos, cada bloco com break-inside avoid e menos de uma página de altura (A4 a 96 dpi: 1123 px)', med.n === 4 && med.pontos === 12 && med.quebra.every((q) => q === 'avoid') && med.alturas.every((h) => h > 0 && h < 1000), JSON.stringify(med));
+      if (pag.some((x) => x === null)) console.log('NÃO EXECUTADO Q23 PDF por página: pdftotext ausente');
+      else A.ok('Q23 PDF: título e legenda de cada bloco na mesma página (' + n + ' páginas)', alinhado, JSON.stringify(pag));
+      const todas = med.porLetra.reduce((a, x) => a.concat(x.siglas), []).sort();
+      const doze = Array.from({ length: 12 }, (_, i) => 'AF' + (i + 1)).sort();
+      A.ok('Q23 siglas: AF1 a AF12, e as de cada parede são as das linhas da tabela com a mesma letra', JSON.stringify(todas) === JSON.stringify(doze) && med.porLetra.every((x) => JSON.stringify(x.siglas) === JSON.stringify(x.esperadas)), JSON.stringify(med.porLetra));
+    });
+
+    await A.bloco('Q24 ficha completa aberta: outro aparelho grava outro cano e o desenho e a célula mudam sem fechar a ficha', async () => {
+      const pid = A.projetoDaVez();
+      const cid = await A.semeiaComodo('Cozinha Q24', pid, { acabamento: { paredes: 'falta' } }, itensF7());
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const antes = await ana.page.evaluate(() => { const s = document.querySelector('#med-vista .med-ficha-frente polyline.med-f-cano'); return s ? s.getAttribute('points') : null; });
+      await A.escreveSemVer(cid, 'i_pont0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:500>direita:700>cima' }, A.M.cookieBeto);
+      const trocou = 'Sobe 500, vai 700 para a direita, sobe até o teto. Curvas: a 1600 do piso e a 1300 do canto esquerdo.';
+      const mudou = await A.espera(async () => { const c = await ana.page.evaluate(celsTubulacao(), 'Cozinha Q24'); return !!c && c.indexOf(trocou) >= 0; }, 15000);
+      const depois = await ana.page.evaluate(() => { const s = document.querySelector('#med-vista .med-ficha-frente polyline.med-f-cano'); return s ? s.getAttribute('points') : null; });
+      A.ok('Q24 a célula Tubulação e o desenho da faixa mudam sem fechar a ficha', mudou && !!antes && !!depois && antes !== depois, JSON.stringify({ antes, depois, mudou }));
+    });
+
+    await A.bloco('Q25 320 px: ficha completa sem rolagem lateral da janela; a tabela rola dentro do seu bloco', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q25', pid, { acabamento: { paredes: 'falta' } }, itensF7());
+      const ana = await A.aparelho(A.USUARIO, { largura: 320 });
+      await abreVista(ana.page, pid);
+      const m = await ana.page.evaluate(() => {
+        const de = document.documentElement, mod = document.querySelector('#modal .modal') || de;
+        const sec = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha Q25') || document.body;
+        const svgs = Array.from(sec.querySelectorAll('.med-ficha-frente svg')).map((s) => s.getBoundingClientRect().width);
+        const cont = Array.from(sec.querySelectorAll('.med-ficha-frente')).map((b) => b.getBoundingClientRect().width);
+        return { janela: de.scrollWidth - de.clientWidth, caixa: mod.scrollWidth - mod.clientWidth, svgs: svgs, cont: cont, tabelas: Array.from(sec.querySelectorAll('.tbl-wrap')).filter((w) => w.scrollWidth > w.clientWidth).length };
+      });
+      A.ok('Q25 320 px: a janela e a caixa da ficha não têm rolagem lateral; os dois desenhos cabem no bloco', m.janela <= 0 && m.caixa <= 0 && m.svgs.length === 2 && m.svgs.every((w, i) => w <= m.cont[i] + 1), JSON.stringify(m));
+      A.ok('Q25 320 px: a tabela de pontos rola dentro do próprio .tbl-wrap', m.tabelas >= 1, JSON.stringify(m));
+    });
+
+    // capturas do F7: só rodam com F7_SAIDA definida (a pasta onde gravar); ficha completa a 390 px, escala 2, e a folha impressa com a largura do A4
+    await A.bloco('F7 capturas: ficha completa a 390 px (escala 2) e folha impressa na largura do A4', async () => {
+      if (!process.env.F7_SAIDA) { console.log('F7 capturas: defina F7_SAIDA=pasta para gravar'); return; }
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha F7', pid, { acabamento: { paredes: 'falta' } }, itensF7());
+      const ana = await A.aparelho(A.USUARIO, { largura: 390, escala: 2 });
+      await abreVista(ana.page, pid);
+      await ana.page.addStyleTag({ content: '#modal .modal{max-height:none!important;height:auto!important;overflow:visible!important}' });
+      await ana.page.screenshot({ path: path.join(SAIDA_F7, 'f7-ficha.png'), fullPage: true });
+      await ana.page.setViewportSize({ width: 794, height: 1123 });
+      await ana.page.emulateMedia({ media: 'print' });
+      await instalaImpressao(ana.page);
+      await ana.page.evaluate(() => document.querySelector('#modal [data-action="med-imprimir"][data-sem="1"]').click());
+      await A.espera(async () => ((await ana.page.evaluate(() => window.__imp.length)) >= 1), 20000);
+      await ana.page.screenshot({ path: path.join(SAIDA_F7, 'f7-impressa.png'), fullPage: true });
+      A.ok('F7 capturas gravadas', fs.existsSync(path.join(SAIDA_F7, 'f7-ficha.png')) && fs.existsSync(path.join(SAIDA_F7, 'f7-impressa.png')), SAIDA_F7);
+    });
+
+    await A.bloco('Q26 sem medida: "Sem medida:" traz os títulos da tabela; nenhum id interno na ficha nem na folha', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q26', pid, { acabamento: { paredes: 'falta' } }, {
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 }, i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2610 },
+        i_altu0001: { t: 'altura', comp: 2600 },
+        i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+        i_jan00001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1470, altura: 1100, peitoril: 1000 },
+        i_pont0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A' },
+        i_jan00002: { t: 'vao', tipo: 'janela', parede: 'A' },
+      });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const info = await ana.page.evaluate(() => {
+        const sec = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha Q26');
+        const sem = sec && sec.querySelector('.med-ficha-frente .med-frente-sem');
+        return { sem: sem ? sem.textContent : null, id: /i_[a-z0-9]{8}/.test(document.getElementById('med-vista').textContent) };
+      });
+      const nomes = info.sem && info.sem.indexOf('Sem medida: ') === 0 ? info.sem.slice('Sem medida: '.length).split(', ').sort() : [];
+      A.ok('Q26 ficha: "Sem medida:" traz Água fria 2 e Janela 2 (títulos da tabela), sem id interno', JSON.stringify(nomes) === JSON.stringify(['Água fria 2', 'Janela 2'].sort()) && !info.id, JSON.stringify(info));
+      await instalaImpressao(ana.page);
+      await ana.page.evaluate(() => document.querySelector('#modal [data-action="med-imprimir"][data-sem="1"]').click());
+      await A.espera(async () => ((await ana.page.evaluate(() => window.__imp.length)) >= 1), 20000);
+      const folha = await ana.page.evaluate(() => { const f = document.getElementById('folha-lista'); return f ? f.textContent : ''; });
+      const achou = /Sem medida: (Água fria 2, Janela 2|Janela 2, Água fria 2)/.test(folha);
+      A.ok('Q26 folha: o "Sem medida:" com os títulos e nenhum id interno', achou && !/i_[a-z0-9]{8}/.test(folha), JSON.stringify({ achou: achou, id: /i_[a-z0-9]{8}/.test(folha) }));
+    });
+
+    await A.bloco('Q27 "Sem faixa": só na parede com ponto sem faixa; a legenda da faixa vem uma vez; parede só com janela não ganha nada; o cômodo não mostra a frase no lugar do ponto sem cano', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q27', pid, { acabamento: { paredes: 'falta' } }, {
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_b: { t: 'parede', rot: 'B', comp: 2610 }, i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_parede_d: { t: 'parede', rot: 'D', comp: 2610 },
+        i_altu0001: { t: 'altura', comp: 2600 },
+        i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+        i_pont0002: { t: 'ponto', tipo: 'tomada', parede: 'B', dist: 600, altura: 1100 },
+        i_jan00001: { t: 'vao', tipo: 'janela', parede: 'C', dist: 850, largura: 1200, resto: 1470, altura: 1100, peitoril: 1000 },
+      });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const frase = 'Sem faixa não quer dizer que está livre.';
+      const info = await ana.page.evaluate((fr) => {
+        const sec = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha Q27');
+        return Array.from(sec.querySelectorAll('.med-ficha-frente')).map((b) => ({ letra: b.querySelector('.med-ficha-frente-t b').textContent, frase: b.textContent.split(fr).length - 1, legenda: b.textContent.split('Faixa tracejada:').length - 1 }));
+      }, frase);
+      const certo = info.length === 3 && info[0].letra === 'Parede A' && info[0].frase === 1 && info[0].legenda === 1 && info[1].letra === 'Parede B' && info[1].frase === 1 && info[1].legenda === 0 && info[2].letra === 'Parede C' && info[2].frase === 0 && info[2].legenda === 0;
+      A.ok('Q27 ficha: A (faixa) com a legenda uma vez; B (ponto sem faixa) com o aviso uma vez; C (só janela) sem nada', certo, JSON.stringify(info));
+      const ana2 = await A.aparelho(A.USUARIO);
+      await A.abreComodo(ana2.page, 'Cozinha Q27');
+      await ana2.page.click('#med-frente .med-aba[data-letra="B"]', { timeout: 15000 });
+      await pausa(400);
+      const naCozinha = await ana2.page.evaluate((fr) => { const d = document.getElementById('med-frente-desenho'); return d ? d.textContent.indexOf(fr) : -2; }, frase);
+      A.ok('Q27 cômodo: a parede B (ponto sem cano) não mostra a frase no desenho', naCozinha === -1, 'índice ' + naCozinha);
+    });
+
+    await A.bloco('Q28 lacunas da ficha e da folha: croqui, outra forma sem medida, sem altura, janela sem altura, curva medida e passa da parede', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q28a', pid, { paredes: 'croqui', acabamento: { paredes: 'falta' } }, {
+        i_altu0001: { t: 'altura', comp: 2600 }, i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' } });
+      await A.semeiaComodo('Cozinha Q28b', pid, { forma: 'outra' }, {
+        i_parede_f: { t: 'parede', rot: 'F' }, i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'F' } });
+      await A.semeiaComodo('Cozinha Q28c', pid, {}, {
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 } });
+      await A.semeiaComodo('Cozinha Q28d', pid, {}, {
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_altu0001: { t: 'altura', comp: 2600 }, i_jan00001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 850, largura: 1200, resto: 1470, peitoril: 1000 } });
+      await A.semeiaComodo('Cozinha Q28e', pid, {}, {
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_parede_c: { t: 'parede', rot: 'C', comp: 3520 }, i_altu0001: { t: 'altura', comp: 2600 },
+        i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:?>direita' },
+        i_pont0002: { t: 'ponto', tipo: 'agua_fria', parede: 'C', dist: 600, altura: 1100, cano: 'cima:2000>direita' } });
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const blocos = (nome) => ana.page.evaluate((n) => {
+        const sec = Array.from(document.querySelectorAll('#med-vista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === n);
+        return sec ? Array.from(sec.querySelectorAll('.med-ficha-frente')).map((b) => ({ letra: b.querySelector('.med-ficha-frente-t b').textContent, texto: b.textContent, svgTextos: Array.from(b.querySelectorAll('text')).map((t) => t.textContent), cotasRetas: Array.from(b.querySelectorAll('.med-f-cota')).filter((t) => !t.getAttribute('transform')).length })) : null;
+      }, nome);
+      const a = await blocos('Cozinha Q28a'), b = await blocos('Cozinha Q28b'), c = await blocos('Cozinha Q28c'), d = await blocos('Cozinha Q28d'), e = await blocos('Cozinha Q28e');
+      A.ok('Q28a ficha (croqui): a frase do Axiordos e o desenho sem número de largura', !!a && a.length === 1 && a[0].texto.indexOf('As medidas desta parede estão no desenho do Axiordos') >= 0 && a[0].cotasRetas === 0, JSON.stringify(a));
+      A.ok('Q28b ficha (outra forma): o bloco F aparece e não cita canto nem parede vizinha', !!b && b.length === 1 && b[0].letra === 'Parede F' && b[0].texto.indexOf('canto') < 0 && b[0].texto.indexOf('À esquerda') < 0, JSON.stringify(b));
+      A.ok('Q28c ficha (sem altura): "Altura ainda não medida."', !!c && c[0].texto.indexOf('Altura ainda não medida.') >= 0, JSON.stringify(c));
+      A.ok('Q28d ficha (janela sem altura): "Tracejado é medida que falta."', !!d && d[0].texto.indexOf('Tracejado é medida que falta.') >= 0, JSON.stringify(d));
+      A.ok('Q28e ficha: "curva: medida?" no desenho da A e "passa da parede?" no da C', !!e && e[0].svgTextos.indexOf('curva: medida?') >= 0 && e[1].svgTextos.indexOf('passa da parede?') >= 0, JSON.stringify(e && e.map((x) => x.svgTextos)));
+      await ana.page.emulateMedia({ media: 'print' });
+      await instalaImpressao(ana.page);
+      await ana.page.evaluate(() => document.querySelector('#modal [data-action="med-imprimir"]:not([data-sem="1"])').click());
+      await A.espera(async () => ((await ana.page.evaluate(() => window.__imp.length)) >= 1), 20000);
+      const impressa = await ana.page.evaluate(() => {
+        const sec = Array.from(document.querySelectorAll('#folha-lista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha Q28e');
+        const passa = sec ? sec.querySelector('.med-ficha-frente .med-f-cano.passa') : null;
+        const fa = Array.from(document.querySelectorAll('#folha-lista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha Q28a');
+        const b = Array.from(document.querySelectorAll('#folha-lista .med-ficha-c')).find((x) => x.querySelector('h3') && x.querySelector('h3').textContent === 'Cozinha Q28b');
+        return { opacidade: passa ? getComputedStyle(passa).getPropertyValue('opacity') : null, croqui: !!fa && fa.textContent.indexOf('As medidas desta parede estão no desenho do Axiordos') >= 0, outraSemCanto: !!b && !!b.querySelector('.med-ficha-frente') && b.querySelector('.med-ficha-frente').textContent.indexOf('canto') < 0 && b.querySelector('.med-ficha-frente').textContent.indexOf('À esquerda') < 0, passa: passa ? passa.getAttribute('class') : null };
+      });
+      A.ok('Q28 folha: a faixa .passa sai com opacidade .6, o croqui traz a frase e a outra forma não cita canto', impressa.opacidade === '0.6' && impressa.croqui && impressa.outraSemCanto, JSON.stringify(impressa));
+    });
+
+    await A.bloco('Q29 coluna Tubulação: caminho com três curvas por extenso; cano que não se lê', async () => {
+      const pid = A.projetoDaVez();
+      await A.semeiaComodo('Cozinha Q29', pid, {}, {
+        i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_altu0001: { t: 'altura', comp: 2600 },
+        i_pont0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:100>direita:100>cima:100>direita' },
+        i_pont0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 900, altura: 1100, cano: 'cima:100' } });
+      const cid = await A.semeiaComodo('Cozinha Q29b', pid, {}, { i_altu0001: { t: 'altura', comp: 2600 } });
+      let ilegivel = 'gravado';
+      try { await A.escreveSemVer(cid, 'i_pont0003', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: '?? ilegível' }, A.M.cookie); }
+      catch (err) { ilegivel = 'recusado: ' + String(err.message).slice(0, 120); }
+      const ana = await A.aparelho(A.USUARIO);
+      await abreVista(ana.page, pid);
+      const cels = await ana.page.evaluate(celsTubulacao(), 'Cozinha Q29').catch(() => null);
+      const esperado = 'Sobe 100, vai 100 para a direita, sobe 100, vai para a direita até o canto direito. Curvas: a 1200 do piso, a 700 do canto esquerdo e a 1300 do piso.';
+      A.ok('Q29 coluna: o caminho de três curvas por extenso, com "a 1200 do piso, a 700 do canto esquerdo e a 1300 do piso"', !!cels && cels.indexOf(esperado) >= 0, JSON.stringify(cels));
+      // o servidor apaga o cano ilegível ao gravar (exceção ao 422, docs/MEDICAO.md): a célula da gravação sai "—"
+      const celsB = await ana.page.evaluate(celsTubulacao(), 'Cozinha Q29b').catch(() => null);
+      A.ok('Q29 gravação de cano ilegível: o servidor não guarda, a célula sai "—"', !!celsB && celsB.length === 1 && celsB[0] === '—', JSON.stringify({ celsB: celsB, gravacao: ilegivel }));
+      // o texto que não se lê chega à célula só pela função da coluna (sem gravação): "não foi possível ler"
+      // o ramo "não foi possível ler" não tem rota: o servidor não guarda cano ilegível e a função não é global na página; não conferido aqui (relatado)
+      console.log('NÃO CONFERIDO Q29: ramo "não foi possível ler" sem rota de teste (cano ilegível não é guardado)');
     });
 
     // P8b (E5a): <b> sai como texto na ressalva e no motivo do desfazer; a ficha mostra as ressalvas

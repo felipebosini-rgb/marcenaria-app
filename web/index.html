@@ -630,6 +630,9 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .med-frente-svg .med-f-cano-txt.passa{fill:var(--warn)}
 .med-frente-svg .med-f-marca{opacity:.7}
 .med-frente-svg .med-f-marca *{fill:none;stroke:var(--ink-2);stroke-width:1.5}
+.med-frente-svg.med-frente-parado{cursor:default;touch-action:auto}
+.med-ficha-frente{margin:10px 0;min-width:0}
+.med-ficha-frente-t{margin:0 0 4px}
 .med-cano{margin:0 0 8px}
 .med-cano-tit{margin:8px 0 6px;font-weight:600}
 .med-cano-lados{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
@@ -721,6 +724,7 @@ input[type=file]{max-width:100%}
   #folha-lista .med-ficha-c+.med-ficha-c{break-before:page;page-break-before:always}
   #folha-lista .med-ficha-c h3{font-size:14pt;margin:0 0 4px;break-after:avoid}
   #folha-lista .med-ficha-c h4{font-size:12pt;margin:10px 0 4px;break-after:avoid}
+  #folha-lista h4+p{break-after:avoid;page-break-after:avoid}
   #folha-lista .med-ficha-c .badge{border:1px solid #000}
   #folha-lista .med-ficha-c .tbl-wrap{overflow:visible}
   #folha-lista .med-fotos-vista{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4mm;margin-top:6px}
@@ -730,6 +734,16 @@ input[type=file]{max-width:100%}
   #folha-lista .med-esq-svg .med-esq-rect{fill:#fff;stroke:#000}
   #folha-lista .med-esq-svg .med-esq-diag{fill:none;stroke:#000}
   #folha-lista .med-esq-svg text{fill:#000}
+  /* desenho da parede na ficha impressa (contrato F7, ponto 3): a largura máxima é 120 mm para 360 unidades do viewBox, então 1 unidade = 0,33 mm; a faixa tem stroke-width 10, ou seja 10 x 0,33 = 3,3 mm no papel, e o tracejado (9 5) continua */
+  #folha-lista .med-ficha-frente{break-inside:avoid;page-break-inside:avoid;margin:0 0 6mm}
+  #folha-lista .med-ficha-frente svg{width:auto;max-width:120mm;height:auto;max-height:110mm}
+  #folha-lista .med-ficha-frente .med-f-parede,#folha-lista .med-ficha-frente .med-f-ret{fill:#fff!important;stroke:none!important}
+  #folha-lista .med-ficha-frente .med-f-borda,#folha-lista .med-ficha-frente .med-f-lado,#folha-lista .med-ficha-frente .med-f-risco{stroke:#000!important}
+  #folha-lista .med-ficha-frente .med-f-ponto{fill:#000!important;stroke:none!important}
+  #folha-lista .med-ficha-frente .med-f-cano{stroke:#000!important;opacity:.35!important}
+  #folha-lista .med-ficha-frente .med-f-cano.passa{opacity:.6!important}
+  #folha-lista .med-ficha-frente text{fill:#000!important}
+  #folha-lista .med-ficha-frente .med-f-sigla,#folha-lista .med-ficha-frente .med-f-cano-txt{stroke:#fff!important}
 }
 </style>
 </head><body>
@@ -8307,6 +8321,7 @@ var MED_CANO_LADOS=['cima','baixo','esquerda','direita'];
 var MED_CANO_NOME={cima:'Cima',baixo:'Baixo',esquerda:'Esquerda',direita:'Direita'};
 // o painel: sem parede só mostra o texto; com cano inválido, a mensagem; quem só lê não vê botão (ponto 2)
 var MED_CANO_CURVAS=4;
+var MED_FORA_PAREDE='O ponto passa da parede: a tubulação não foi desenhada.';
 var MED_CANO_VERBO={cima:'Sobe (mm)',baixo:'Desce (mm)',esquerda:'Vai para a esquerda (mm)',direita:'Vai para a direita (mm)'};
 function medCanoHTML(c,id){
   var it=c[id]&&typeof c[id]==='object'?c[id]:null,CANO=medCanoBase(c,id).valor,lido=medContas.frente.leCano(CANO),par=medValorDe(it,'parede');
@@ -8314,7 +8329,7 @@ function medCanoHTML(c,id){
   var tem=lido.caminhos.length>0;
   if(!par)return tem?'<p class="small">Tubulação: '+esc(medContas.frente.canoPorExtenso(CANO))+'. Escolha a parede para mudar.</p>':'';
   var tub=medContas.frente.tubulacaoDoPonto(Object.assign({},it,{cano:CANO}),medContas.frente.paredeDeFrente(c,par));
-  var foraTxt=tem&&tub.estado==='fora'?'<p class="small">O ponto passa da parede: a tubulação não foi desenhada.</p>':'';
+  var foraTxt=tem&&tub.estado==='fora'?'<p class="small">'+MED_FORA_PAREDE+'</p>':'';
   if(!S.canWrite)return tem?'<p class="med-cano-tit">A tubulação passa por:</p>'+lido.caminhos.map(function(tr,i){return '<p class="med-cano-linha"><b>'+MED_CANO_NOME[tr[0].lado]+':</b> '+esc(medContas.frente.canoPorExtenso(lido.texto.split('+')[i]))+'</p>'}).join('')+foraTxt:'';
   var ligados=lido.caminhos.map(function(tr){return tr[0].lado});
   var botoes=MED_CANO_LADOS.map(function(l){return '<button class="btn" type="button" data-action="med-cano-lado" data-lado="'+l+'" aria-pressed="'+(ligados.indexOf(l)>=0?'true':'false')+'">'+MED_CANO_NOME[l]+'</button>'}).join('');
@@ -8587,11 +8602,13 @@ var MED_CONF_NOMES={vao:{dist:'distância do canto esquerdo',largura:'largura',r
 function medLinhasTela(c,t){return medLinhas(t).filter(function(id){return S.canWrite||medIdsDo(c,t).indexOf(id)>=0})}
 
 // ---------- paredes de frente (contrato F1b): o desenho sai dos campos que já existem; nada novo é gravado ----------
+// as letras das paredes de frente (contrato F7: a ficha completa usa a mesma lista da seção)
+function medFrenteLetras(c){return medContas.frente.letrasDeFrente(c,medOpcoesParede(c).map(function(o){return o[0]}).filter(function(x){return x!==''}))}
 // estado da seção: a aba (letra) e o item aberto no cartão; acerta o que não existe mais (pode rodar mais de uma vez)
 function medFrenteEstado(c){
   var m=S.med;
   if(!m.frente)m.frente={letra:'',item:'',esc:null,marca:null};
-  var f=m.frente,letras=medContas.frente.letrasDeFrente(c,medOpcoesParede(c).map(function(o){return o[0]}).filter(function(x){return x!==''})),
+  var f=m.frente,letras=medFrenteLetras(c),
     it=f.item?c[f.item]:null,tipo=!!it&&typeof it==='object'&&(it.t==='vao'||it.t==='ponto'||it.t==='obstaculo'),
     ok=tipo&&(it.apagado===true?medTemRasc(f.item):!!it.parede);
   if(f.item&&!ok)f.item='';
@@ -8613,8 +8630,8 @@ function medFrenteTitulos(c){
   return out;
 }
 // a parede de frente, o desenho dela e os títulos (o desenho recebe o mapa id → sigla)
-function medFrenteDesenho(c,letra){
-  var tt=medFrenteTitulos(c),sg={},fr=medContas.frente.paredeDeFrente(c,letra);
+function medFrenteDesenho(c,letra,titulos){
+  var tt=titulos||medFrenteTitulos(c),sg={},fr=medContas.frente.paredeDeFrente(c,letra);
   Object.keys(tt).forEach(function(k){sg[k]=tt[k].sigla});
   return {fr:fr,d:medContas.frente.desenhoDaFrente(fr,sg),tt:tt};
 }
@@ -8652,19 +8669,27 @@ function medEsquemaMini(letra){
     '<line class="med-mini-lado" x1="'+lado[0]+'" y1="'+lado[1]+'" x2="'+lado[2]+'" y2="'+lado[3]+'"/>'+
     '<text x="32" y="8">A</text><text x="56" y="32">B</text><text x="32" y="56">C</text><text x="8" y="32">D</text></svg>';
 }
-// cantos, desenho, avisos e a frase dos pontos sem parede (contrato F1b, ponto 4)
-function medFrenteDesenhoHTML(c,letra,item,escolha,marca){
-  var g=medFrenteDesenho(c,letra),fr=g.fr,d=g.d,cantos=medContas.frente.cantosDaParede(c,letra),L=esc(letra),h='',av=[],P='<p class="med-sub small muted">';
-  // o desenho que está na tela: o toque usa este, não refaz (B1)
-  if(S.med)S.med.frenteDes={letra:letra,d:d};
-  if(cantos)h+='<div class="med-frente-cantos">'+medEsquemaMini(letra)+P+'Parede '+L+', de quem olha de dentro. À esquerda: canto '+cantos.esq.canto+', parede '+esc(cantos.esq.parede)+'. À direita: canto '+cantos.dir.canto+', parede '+esc(cantos.dir.parede)+'.</p></div>';
-  else h+=P+'Parede '+L+': canto esquerdo e canto direito, de quem olha de dentro.</p>';
-  h+=medFrenteSvgHTML(letra,fr,d,item,marca);
+// a frase dos cantos da parede (contrato F7, ponto 1): a mesma no cartão do desenho e na ficha completa
+function medFrenteCantosFrase(cantos){return 'À esquerda: canto '+cantos.esq.canto+', parede '+esc(cantos.esq.parede)+'. À direita: canto '+cantos.dir.canto+', parede '+esc(cantos.dir.parede)+'.'}
+// os avisos do desenho de uma parede (contrato F7, ponto 1): os mesmos na ficha completa e no cartão; a tira "Sem medida" fica com cada tela
+function medFrenteAvisos(c,letra,fr,d){
+  var L=esc(letra),av=[],P='<p class="med-sub small muted">';
   if(c.paredes==='croqui')av.push(P+'As medidas desta parede estão no desenho do Axiordos. Aqui valem a distância do canto esquerdo e a altura digitadas.</p>');
   else if(fr.largura===null)av.push(P+'Parede '+L+' ainda sem medida: o desenho mostra só o que foi marcado.</p>');
   if(fr.altura===null)av.push(P+'Altura ainda não medida.</p>');
   if(fr.itens.some(medFrenteTemFalta))av.push(P+'Tracejado é medida que falta.</p>');
   if((d.canos||[]).some(function(cn){return cn.caminhos.some(function(cm){return cm.trechos.length>0})}))av.push(P+'Faixa tracejada: caminho provável da tubulação, como foi informado. Não fure sem conferir. <b>Sem faixa não quer dizer que está livre.</b></p>');
+  return av;
+}
+// cantos, desenho, avisos e a frase dos pontos sem parede (contrato F1b, ponto 4)
+function medFrenteDesenhoHTML(c,letra,item,escolha,marca){
+  var g=medFrenteDesenho(c,letra),fr=g.fr,d=g.d,cantos=medContas.frente.cantosDaParede(c,letra),L=esc(letra),h='',av,P='<p class="med-sub small muted">';
+  // o desenho que está na tela: o toque usa este, não refaz (B1)
+  if(S.med)S.med.frenteDes={letra:letra,d:d};
+  if(cantos)h+='<div class="med-frente-cantos">'+medEsquemaMini(letra)+P+'Parede '+L+', de quem olha de dentro. '+medFrenteCantosFrase(cantos)+'</p></div>';
+  else h+=P+'Parede '+L+': canto esquerdo e canto direito, de quem olha de dentro.</p>';
+  h+=medFrenteSvgHTML(letra,fr,d,item,marca);
+  av=medFrenteAvisos(c,letra,fr,d);
   if(fr.semMedida.length)av.push('<p class="med-sub small med-frente-sem">Sem medida: '+fr.semMedida.map(function(id){var t=g.tt[id];return t?'<button class="btn" type="button" data-action="med-frente-abre" data-item="'+esc(id)+'" aria-pressed="'+(id===item?'true':'false')+'">'+esc(t.titulo)+'</button>':esc(id)}).join(' ')+'</p>');
   if(!item&&!escolha){
     if(S.canWrite)av.push(P+(d.itens.length?'Toque num item para ver as medidas dele, ou num lugar vazio para marcar um ponto.':'Toque no desenho para marcar um ponto.')+'</p>');
@@ -8673,7 +8698,7 @@ function medFrenteDesenhoHTML(c,letra,item,escolha,marca){
   return h+av.join('')+medFrentePontosSemHTML(c);
 }
 // o SVG da parede de frente (contrato F1b, ponto 5): contorno, medidas, itens e siglas, nessa ordem
-function medFrenteSvgHTML(letra,fr,d,item,marca){
+function medFrenteSvgHTML(letra,fr,d,item,marca,parado){
   var mo=d.moldura,xe=medFr1(mo.x),xd=medFr1(mo.x+mo.w),yt=medFr1(mo.y),yp=medFr1(mo.y+mo.h),s='',sg='',n=d.itens.length;
   s+='<rect class="med-f-parede" x="'+xe+'" y="'+yt+'" width="'+mo.w+'" height="'+mo.h+'"/>';
   s+='<line class="med-f-borda" x1="'+xe+'" y1="'+yp+'" x2="'+xd+'" y2="'+yp+'"/>';
@@ -8688,14 +8713,14 @@ function medFrenteSvgHTML(letra,fr,d,item,marca){
   // faixas e textos da tubulação (contrato F5d, ponto 1): as faixas entram depois dos retângulos e antes das linhas e pontos; os textos antes das siglas
   var cn=medFrenteCanosHTML(d,fr);sg=cn.textos;
   // retângulos: os que faltam medida vão por baixo; dentro de cada grupo, o maior por baixo; empate pelo id (d.itens fica como está)
-  d.itens.filter(function(it){return it.forma==='ret'}).sort(function(a,b){return ((b.falta?1:0)-(a.falta?1:0))||((b.w*b.h)-(a.w*a.h))||(a.id<b.id?-1:(a.id>b.id?1:0))}).forEach(function(it){s+=medFrenteItemHTML(it,item)});
+  d.itens.filter(function(it){return it.forma==='ret'}).sort(function(a,b){return ((b.falta?1:0)-(a.falta?1:0))||((b.w*b.h)-(a.w*a.h))||(a.id<b.id?-1:(a.id>b.id?1:0))}).forEach(function(it){s+=medFrenteItemHTML(it,item,parado)});
   s+=cn.faixas;
-  [['linhaV','linhaH'],['ponto']].forEach(function(gr){d.itens.forEach(function(it){if(gr.indexOf(it.forma)>=0)s+=medFrenteItemHTML(it,item)})});
-  d.itens.forEach(function(it){var t=it.sigla;if(t.risco)sg+='<line class="med-f-risco" x1="'+t.risco.x1+'" y1="'+t.risco.y1+'" x2="'+t.risco.x2+'" y2="'+t.risco.y2+'"/>';sg+='<text class="med-f-sigla'+(it.passa?' passa':'')+'" x="'+t.x+'" y="'+t.y+'" data-frente-sigla="'+esc(it.id)+'">'+esc(t.texto)+'</text>'});
+  [['linhaV','linhaH'],['ponto']].forEach(function(gr){d.itens.forEach(function(it){if(gr.indexOf(it.forma)>=0)s+=medFrenteItemHTML(it,item,parado)})});
+  d.itens.forEach(function(it){var t=it.sigla;if(t.risco)sg+='<line class="med-f-risco" x1="'+t.risco.x1+'" y1="'+t.risco.y1+'" x2="'+t.risco.x2+'" y2="'+t.risco.y2+'"/>';sg+='<text class="med-f-sigla'+(it.passa?' passa':'')+'" x="'+t.x+'" y="'+t.y+'"'+(parado?'':' data-frente-sigla="'+esc(it.id)+'"')+'>'+esc(t.texto)+'</text>'});
   // a marca do toque: só da tela, depois dos itens e antes das siglas (contrato F3a, ponto 5)
   var mk='';
   if(marca&&marca.letra===letra){var mx=medFr1(mo.x+marca.fx*mo.w),my=medFr1(mo.y+marca.fy*mo.h);mk='<g class="med-f-marca" aria-hidden="true"><circle cx="'+mx+'" cy="'+my+'" r="9"/><line x1="'+(mx-6)+'" y1="'+my+'" x2="'+(mx+6)+'" y2="'+my+'"/><line x1="'+mx+'" y1="'+(my-6)+'" x2="'+mx+'" y2="'+(my+6)+'"/></g>'}
-  return '<svg class="med-frente-svg" id="med-frente-svg" data-action="med-frente-toque" viewBox="0 0 360 '+d.altura+'" role="img" aria-label="Parede '+esc(letra)+' de frente, '+(n===0?'sem itens':'com '+n+(n===1?' item':' itens'))+'">'+s+mk+sg+'</svg>';
+  return '<svg class="med-frente-svg'+(parado?' med-frente-parado':'')+'"'+(parado?'':' id="med-frente-svg" data-action="med-frente-toque"')+' viewBox="0 0 360 '+d.altura+'" role="img" aria-label="Parede '+esc(letra)+' de frente, '+(n===0?'sem itens':'com '+n+(n===1?' item':' itens'))+'">'+s+mk+sg+'</svg>';
 }
 function medFr1(v){return Math.round(v*10)/10}
 // as faixas da tubulação (contrato F5, ponto 5): uma polyline por sequência de trechos 'ok'; o trecho que falta ou que passa da parede é uma linha com texto ao lado
@@ -8751,10 +8776,10 @@ function medCanoRotulo(t,texto,ocup,mo){
 }
 function medCanoPoli(base,pts){return '<polyline class="'+base+'" points="'+pts.join(' ')+'"/>'}
 // um item no desenho: retângulo com as bordas (tracejada quando falta), linha ou ponto (contrato F1b, ponto 5)
-function medFrenteItemHTML(it,aberto){
+function medFrenteItemHTML(it,aberto,parado){
   var cl=String(it.tipo||it.t||''),b=it.bordas||{},g;
   if(!/^[a-z_]+$/.test(cl))cl='outro';
-  g='<g class="med-f-item med-f-'+cl+(it.passa?' passa':'')+(it.id===aberto?' aberto':'')+'" data-frente-item="'+esc(it.id)+'">';
+  g='<g class="med-f-item med-f-'+cl+(it.passa?' passa':'')+(it.id===aberto?' aberto':'')+'"'+(parado?'':' data-frente-item="'+esc(it.id)+'"')+'>';
   if(it.forma==='ret')g+='<rect class="med-f-ret" x="'+it.x+'" y="'+it.y+'" width="'+it.w+'" height="'+it.h+'"/>'+
     '<line class="med-f-lado'+(b.topo===false?' falta':'')+'" x1="'+it.x1+'" y1="'+it.y1+'" x2="'+it.x2+'" y2="'+it.y1+'"/>'+
     '<line class="med-f-lado'+(b.base===false?' falta':'')+'" x1="'+it.x1+'" y1="'+it.y2+'" x2="'+it.x2+'" y2="'+it.y2+'"/>'+
@@ -8971,21 +8996,63 @@ function medFichaItens(c,tits,t,titulo,cols,campos){
   if(!ids.length)return '';
   return '<h4>'+esc(titulo)+'</h4>'+(['vao','ponto','obstaculo'].indexOf(t)>=0?'<p class="small muted">Esquerda e direita são de quem olha a parede de dentro do cômodo.</p>':'')+
     medFichaTab(['Item'].concat(cols),ids.map(function(id){
-      return [esc(tits[id]||'Item')].concat(campos.map(function(f){var v=medValorDe(c[id],f);if(f==='abre')v=medRotulo(MED_ABRE,v)||v;return medFichaV(v)}));
+      return [esc(tits[id]||'Item')].concat(campos.map(function(f){if(f==='cano')return medFichaCano(c,id);var v=medValorDe(c[id],f);if(f==='abre')v=medRotulo(MED_ABRE,v)||v;return medFichaV(v)}));
     }));
 }
-// um cômodo da ficha: paredes, diagonais, alturas, vãos, pontos, obstáculos, anotações e os avisos de conferência (sem fotos: E4b)
 // ressalvas da conferência na ficha inteira (contrato M5, E5a): o texto como a pessoa escreveu, sem negrito
 function medFichaRessalvas(c){
   var rs=c.estado==='conferida'&&c.conferencia&&Array.isArray(c.conferencia.ressalvas)?c.conferencia.ressalvas:[];
   return rs.length?'<h4>Ressalvas</h4><ul>'+rs.map(function(r){return '<li>'+esc(medRessalvaTxt(c,r))+'</li>'}).join('')+'</ul>':'';
 }
+// lista com "e" antes da última (as curvas da coluna Tubulação)
+function medListaE(xs){return xs.length<2?xs.join(''):xs.slice(0,-1).join(', ')+' e '+xs[xs.length-1]}
+// a coluna Tubulação de um ponto (contrato F7, ponto 2): uma linha por caminho, com as curvas 'ok' e o aviso de quem passa da parede; sem cano "—"; cano que não se lê, a frase; tudo escapado
+function medFichaCano(c,id){
+  var it=c[id],lc=medContas.frente.leCano(it.cano);
+  if(lc===null)return esc('não foi possível ler');
+  if(!lc.caminhos.length)return '—';
+  var par=it.parede?medContas.frente.paredeDeFrente(c,it.parede):null,tub=medContas.frente.tubulacaoDoPonto(it,par),pedacos=lc.texto.split('+');
+  var linhas=lc.caminhos.map(function(t,i){
+    var txt=medContas.frente.canoPorExtenso(pedacos[i]),cm=tub.caminhos[i],cv=cm?cm.curvas:[],oks=cv.filter(function(x){return x.estado==='ok'}).map(function(x){return 'a '+x.mm+' do '+(x.eixo==='piso'?'piso':'canto esquerdo')});
+    txt=txt.charAt(0).toUpperCase()+txt.slice(1)+'.';
+    if(oks.length)txt+=(oks.length===1?' Curva: ':' Curvas: ')+medListaE(oks)+'.';
+    if(cv.some(function(x){return x.estado==='passa'}))txt+=' Confira: passa da parede.';
+    return esc(txt);
+  }).join('<br>');
+  // o ponto fora da parede (contrato F7b, item 2): a frase do cartão, uma vez, no fim da célula
+  return tub.estado==='fora'?linhas+' '+esc(MED_FORA_PAREDE):linhas;
+}
+// as siglas e os títulos da ficha (contrato F7b, item 1): a sigla da tabela com o número do título ("AF1", "J1", "OB1"); não depende da seleção da tela
+function medFichaTitulosFrente(c,tits){
+  var out={};
+  medIdsDo(c,'vao').concat(medIdsDo(c,'ponto'),medIdsDo(c,'obstaculo')).forEach(function(id){
+    var t=tits[id]||'',m=/(\d+)$/.exec(t),n=m?m[1]:'';
+    out[id]={titulo:t,sigla:medContas.frente.siglaDoItem(c[id])+n,n:n};
+  });
+  return out;
+}
+// as paredes de frente na ficha completa (contrato F7, ponto 1): só as que têm vão, ponto ou obstáculo vivo; sem nenhuma, nada (nem o título)
+// (contrato F7b, itens 1 e 3): as siglas vêm de medFichaTitulosFrente; a parede com ponto e sem faixa ganha o aviso "Sem faixa"
+function medFichaFrentesHTML(c,tits){
+  var itens=medIdsDo(c,'vao').concat(medIdsDo(c,'ponto'),medIdsDo(c,'obstaculo')),tt=medFichaTitulosFrente(c,tits);
+  var letras=medFrenteLetras(c).filter(function(l){return itens.some(function(id){return c[id].parede===l})});
+  if(!letras.length)return '';
+  return '<h4>Paredes de frente</h4>'+letras.map(function(l){
+    var g=medFrenteDesenho(c,l,tt),cantos=medContas.frente.cantosDaParede(c,l),av=medFrenteAvisos(c,l,g.fr,g.d),sem=g.fr.semMedida.map(function(id){return g.tt[id]?g.tt[id].titulo:id});
+    var pontos=medIdsDo(c,'ponto').some(function(id){return c[id].parede===l}),faixa=(g.d.canos||[]).some(function(cn){return cn.caminhos.some(function(cm){return cm.trechos.length>0})});
+    if(pontos&&!faixa)av.push('<p class="med-sub small muted"><b>Sem faixa não quer dizer que está livre.</b></p>');
+    if(sem.length)av.push('<p class="med-sub small med-frente-sem">Sem medida: '+esc(sem.join(', '))+'</p>');
+    return '<div class="med-ficha-frente"><p class="med-ficha-frente-t"><b>Parede '+esc(l)+'</b>, de quem olha de dentro.'+(cantos?' '+medFrenteCantosFrase(cantos):'')+'</p>'+medFrenteSvgHTML(l,g.fr,g.d,'',null,true)+av.join('')+'</div>';
+  }).join('');
+}
+// um cômodo da ficha: paredes, diagonais, alturas, vãos, pontos, obstáculos, anotações e os avisos de conferência (sem fotos: E4b)
 function medFichaComodoHTML(c,folha){
   var tits=medTitulos(c),conf=medConferencia(c,tits),sl=medSelo(c),a=c.acabamento||{},quatro=c.forma==='quatro',croqui=c.paredes==='croqui',letras=medLetras(c),partes=[],dg,al,mins,pl;
   partes.push('<p class="med-acab">Paredes: '+(a.paredes==='acabadas'?'acabadas':'falta revestir')+' · Piso: '+(a.piso==='acabado'?'acabado':'falta o piso')+'</p>');
   if(quatro&&!croqui)partes.push(medEsquemaHTML());
   if(croqui)partes.push('<div class="med-esq"><p class="med-sub small muted">As medidas das paredes deste cômodo estão no desenho do Axiordos.</p>'+(quatro?medEsquemaHTML():'')+'</div>');
-  else{
+  partes.push(medFichaFrentesHTML(c,tits));
+  if(!croqui){
     // quatro paredes: sempre A a D, com ou sem medida (contrato M5, B1); outra forma: a parede com medida ou só com observação
     pl=letras.filter(function(l){if(quatro&&'ABCD'.indexOf(l)>=0)return true;var it=c[medChaveParede(l)]||{};return medFichaNums(it).length>0||!medValorVazio(medValorDe(it,'obs'))});
     if(pl.length)partes.push('<h4>Paredes</h4>'+medFichaTab(['Parede','A 1 m do piso','Junto ao piso','Junto ao teto','Vão mínimo','Observação'],pl.map(function(l){
@@ -9004,7 +9071,7 @@ function medFichaComodoHTML(c,folha){
     partes.push(medFichaItens(c,tits,'altura','Altura do piso ao teto',['Medida (mm)','Onde'],['comp','onde'])+(al.length>1&&mins.length?'<p><b>Altura mínima: '+Math.min.apply(null,mins)+' mm.</b></p>':''));
   }
   partes.push(medFichaItens(c,tits,'vao','Portas e janelas',['Parede','Do canto esquerdo','Largura','Até o canto direito','Altura','Peitoril','Guarnição','Abre para'],['parede','dist','largura','resto','altura','peitoril','guarnicao','abre']));
-  partes.push(medFichaItens(c,tits,'ponto','Pontos',['Parede','Do canto esquerdo ao centro','Do piso ao centro','Observação'],['parede','dist','altura','obs']));
+  partes.push(medFichaItens(c,tits,'ponto','Pontos',['Parede','Do canto esquerdo ao centro','Do piso ao centro','Tubulação','Observação'],['parede','dist','altura','cano','obs']));
   partes.push(medFichaItens(c,tits,'obstaculo','Vigas, pilares e outros',['O que é','Parede','Do canto esquerdo','Largura','Do piso até a peça','Altura da peça','Quanto sai'],['desc','parede','dist','largura','alturaPiso','altura','sai']));
   partes.push(medFichaItens(c,tits,'nota','Anotações',['Texto'],['texto']));
   if(conf.avisos.length)partes.push('<h4>Avisos de conferência</h4>'+medConfHTML(conf.avisos));
