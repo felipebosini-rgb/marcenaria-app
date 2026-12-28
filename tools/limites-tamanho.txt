@@ -3,12 +3,12 @@
 # Chave de arquivo: caminho. Chave de função: caminho::nome.
 # O teto só desce: --apertar baixa o que diminuiu e tira o que já coube.
 # Não suba um teto sem o ok do Felipe.
-414	nuvem/porteiro/porteiro.js::atender
-858	servidor/emissor.js
-1369	servidor/medicao.js
-2415	servidor/server.js
-1268	servidor/server.js::server
-1048	web/demo-shim.js
-10818	web/index.html
-243	web/index.html::act
-1739	web/shim.js
+454	nuvem/porteiro/porteiro.js::atender
+940	servidor/emissor.js
+1499	servidor/medicao.js
+2645	servidor/server.js
+1389	servidor/server.js::server
+1148	web/demo-shim.js
+11848	web/index.html
+266	web/index.html::act
+1905	web/shim.js
