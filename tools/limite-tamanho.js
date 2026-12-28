@@ -218,7 +218,8 @@ function resolverBase(raiz, ref, semBase) {
 
 // Conteúdo de rel na base, como Buffer; null só se o caminho não existe lá. Outra falha, ou saída acima de 64 MB, é erro.
 function lerDaBase(raiz, sha, rel) {
-  const r = spawnSync('git', ['-C', raiz, 'show', `${sha}:${rel}`], { maxBuffer: MAX_SAIDA_GIT });
+  const r = spawnSync('git', ['-C', raiz, 'show', `${sha}:${rel}`],
+    { maxBuffer: MAX_SAIDA_GIT, env: { ...process.env, LC_ALL: 'C' } }); // LC_ALL: a mensagem lida abaixo sai em inglês
   if (r.error) {
     const motivo = r.error.code === 'ENOBUFS' ? `a saída passou de ${MAX_SAIDA_GIT / (1024 * 1024)} MB` : r.error.message;
     throw new ErroDeUso(`não consegui ler ${rel} na base: ${motivo}`);
