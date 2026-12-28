@@ -420,7 +420,7 @@ async function fumacaGanchos() {
   await new Promise((r) => rep.listen(0, '127.0.0.1', r));
   const porta = rep.address().port;
   const chama = (caminho) => new Promise((res) => {
-    const q = http.request({ host: '127.0.0.1', port: porta, method: 'GET', path: caminho }, (rs) => { rs.resume(); rs.on('end', () => res({ s: rs.statusCode })); });
+    const q = http.request({ host: '127.0.0.1', port: porta, method: 'GET', path: caminho }, (rs) => { rs.resume(); rs.on('end', () => res({ s: rs.statusCode })); rs.on('error', () => res({ erro: true })); /* resposta cortada no meio: não há 'end' */ });
     q.on('error', () => res({ erro: true }));
     q.end();
   });
