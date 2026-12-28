@@ -145,12 +145,18 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - Quem grava toca num lugar vazio da parede para marcar um ponto: escolhe o tipo e digita as medidas no cartão. O toque nunca vira medida: `dist` e `altura` nunca saem dele. Ponto recusado pelo servidor avisa, fecha o cartão e fica na lista da ficha sem parede, como a linha do "+ Ponto", para digitar de novo ou remover.
 - O ponto nasce com tipo e parede numa gravação só. Se o toque pega mais de um item, abre uma lista curta.
 - A marca do toque é só da tela: some ao trocar de aba ou ao fechar. "Quanto sobra até o canto direito" é só leitura.
-- A tira "Sem medida" abre o cartão do item; com 200 itens no cômodo, o toque só avisa. Toque que começa até 400 ms depois de a escolha ou o cartão abrir não vale (é o segundo toque de um toque duplo).
+- A tira "Sem medida" abre o cartão do item; com 200 itens no cômodo, o toque só avisa. Toque que começa até 400 ms depois de a escolha ou o cartão abrir não vale (é o segundo toque de um toque duplo). Isso vale também para os botões da tubulação (Cima, Baixo, Esquerda e Direita).
 - A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR16) e `tools/teste-medicao-elevacao-tela.js`.
 
 ## Tubulação (`cano`)
 
-- O ponto guarda por onde a tubulação passa, em um campo só, `cano`, de texto. Cada caminho sai do centro do ponto por um lado (cima, baixo, esquerda ou direita) e é uma fila de trechos retos; a curva só vira de lado. A tela ainda não mostra nem grava o campo (etapa F5).
+- O ponto guarda por onde a tubulação passa, em um campo só, `cano`, de texto. Cada caminho sai do centro do ponto por um lado (cima, baixo, esquerda ou direita) e é uma fila de trechos retos; a curva só vira de lado.
+- **Painel (F5):** no cartão do ponto com parede, "A tubulação passa por:" com quatro botões, Cima, Baixo, Esquerda e Direita. Um toque liga o lado e grava o caminho reto (`cima`); tocar de novo desliga e tira o caminho. As linhas escritas (`Cima: sobe até o teto`) aparecem embaixo dos botões. Sem parede, o painel só mostra o texto; quem só lê não vê botão.
+  - O texto novo sai do valor que o painel mostra, nunca de outro mais novo guardado no aparelho. Cada toque grava o `cano` inteiro, com `revVista` igual à revisão que o painel mostrava. Se outro celular mudou o `cano` antes, a gravação cai no conflito.
+  - O painel se redesenha sozinho quando o `cano` muda; quem estava com o foco num botão volta a ele (menos quando a ficha estava conferida: o selo muda e a ficha inteira é refeita).
+- **Faixa (F5):** o desenho da parede mostra uma faixa tracejada por caminho, do ponto até a borda, dobrando nas curvas. Trecho com medida que falta sai como "curva: medida?" e trecho que passa da parede como "passa da parede?"; os trechos depois deles não são desenhados. Ponto fora da parede não tem faixa. A legenda diz: "Faixa tracejada: caminho provável da tubulação, como foi informado. Não fure sem conferir. **Sem faixa não quer dizer que está livre.**"
+- **Conflito numerado (F5):** com dois ou três valores diferentes, a frase traz "Opção 1 (a que ficou)", "Opção 2" e, se houver, "Opção 3", cada uma com o caminho inteiro por extenso. Os botões são "Manter a opção 1" e "Voltar para a opção N", um para cada outro valor, inclusive o vazio ("não informado"). Dois caminhos do mesmo valor são escritos separados por ponto e vírgula.
+- Se um celular apaga a tubulação e outro, sem ter visto, grava um caminho, vale o caminho, sem conflito: preencher campo vazio não é conflito, como nas medidas.
 - Forma gravada: caminhos unidos por `+`, trechos por `>`; trecho com medida é `lado:mm`; medida que falta é `lado:?`; o último trecho é só o lado.
   - `cima:500>direita:800>cima`: sobe 500 mm, vai 800 mm para a direita e sobe até o teto.
   - `cima+baixo`: sobe até o teto e desce até o piso, em dois caminhos (registro em coluna).

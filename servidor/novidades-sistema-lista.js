@@ -91,4 +91,6 @@ module.exports = [
     texto: 'Nos pontos da ficha de medição, agora dá para marcar Registro de água e Registro de gás, com a parede, a distância e a altura.' },
   { id: 37, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: marque o ponto tocando na parede',
     texto: 'Na parede vista de frente, toque num lugar vazio, escolha o que é (água, tomada, gás e outros) e digite as medidas no cartão que abre. O toque só mostra onde você marcou: a medida continua sendo a que você digita.' },
+  { id: 38, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: por onde a tubulação passa',
+    texto: 'No cartão do ponto, toque em Cima, Baixo, Esquerda ou Direita para marcar por onde a tubulação passa. A parede de frente mostra a faixa. Sem faixa não quer dizer que está livre.' },
 ];

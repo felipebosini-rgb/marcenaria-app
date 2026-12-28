@@ -4,6 +4,13 @@
 // Blocos E22 a E28 (F3a e F3c): E22 marcar ponto no lugar vazio; E23 cancelar; E24 lista curta; E25 sem internet; E26 limite de 200 itens;
 // E27 o servidor recusa o ponto novo (aviso, linha que fica na ficha); E28 320 px com a escolha e a lista abertas.
 // E29 sessão vencida com a escolha aberta: nada se grava, nenhum ponto no servidor, a tela pede para entrar de novo.
+// Blocos F5b (tubulação no cartão do ponto): E30 um toque em Cima, Baixo e desligar (e 320 px); E31 a marcação do colega não some;
+// E32 antes de a cópia chegar (conflito com Opção 1 e 2); E33 três valores (Opção 1, 2 e 3); E34 caminho com curva gravado (polyline, falta, passa);
+// E35 sem faixa (fora da parede, sem altura, sem parede); E36 quem só lê (demonstração); E37 sem internet; E38 colega apagou o cano; E39 dois toques seguidos.
+// Blocos F5d (revisão do F5): E42 faixa por cima de pilar e janela; E43 rótulo nos cantos, dentro do desenho; E44 toque duplo no Cima;
+// E45 desligar com a cópia antiga; E46 foco no botão da tubulação; E47 a janela de conferir mostra o que mudou na tubulação.
+// Blocos F5c (rótulos e dedo): E40 os rótulos "curva: medida?" e "passa da parede?" não se cobrem (402 e 320 px); E41 dedo parado no botão Esquerda.
+// E12 repete E1, E2, E5, E21, E22, E30 e E31 em 375 x 667. Uso com três processos: SO=E30,E32 ; SO=E33,E37 ; SO=E34,E35,E36,E38.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -1526,6 +1533,715 @@ const E28 = () => async () => {
   semErro(ana, 'E28');
 };
 
+// ----- F5b: tubulação no cartão do ponto (painel "A tubulação passa por", faixas no desenho, conflito numerado) -----
+// painel do cano de um ponto: revisão e valor mostrados, e os quatro botões (lado, ligado, altura em px)
+const canoDoPainel = (page, id) => page.evaluate((i) => {
+  const c = document.querySelector('.med-cano[data-item="' + i + '"]');
+  if (!c) return null;
+  const bts = Array.from(c.querySelectorAll('[data-action="med-cano-lado"]')).map((b) => ({ lado: b.dataset.lado, on: b.getAttribute('aria-pressed') === 'true', h: b.getBoundingClientRect().height }));
+  return { rev: c.dataset.rev, valor: c.dataset.valor, bts, texto: c.textContent };
+}, id);
+// faixas do desenho: quantas há e a distância (px) da ponta mais alta da faixa até o topo da moldura
+const faixasDoDesenho = (page) => page.evaluate(() => {
+  const svg = document.getElementById('med-frente-svg');
+  if (!svg) return null;
+  const mol = svg.querySelector('rect.med-f-parede');
+  const f = Array.from(svg.querySelectorAll('polyline.med-f-cano, line.med-f-cano'));
+  const topo = mol ? mol.getBoundingClientRect().top : null;
+  return { n: f.length, distTopo: f.length && topo !== null ? Math.min.apply(null, f.map((x) => x.getBoundingClientRect().top)) - topo : null };
+});
+// ops de cano que o aparelho mandou para um item de um cômodo (uma linha por envio)
+const opsCano = (cid, id) => A.medOps(A.M.ctl).filter((o) => o.id === cid && o.data && o.data[id] && Object.prototype.hasOwnProperty.call(o.data[id], 'cano')).map((o) => o.data[id]);
+// devolve o painel lido quando a condição chega à tela (null se não chegou em ESPERA ms)
+const esperaPainel = async (page, id, teste) => {
+  let c = null;
+  const chegou = await A.espera(async () => { c = await canoDoPainel(page, id); return !!c && !!teste(c); }, ESPERA);
+  return chegou ? c : null;
+};
+const btCano = (id, lado) => '.med-cano[data-item="' + id + '"] [data-lado="' + lado + '"]';
+const legendaCano = (page) => page.evaluate(() => { const e = document.getElementById('med-frente'); return !!e && e.textContent.indexOf('Sem faixa não quer dizer que está livre') >= 0; });
+// o conflito do campo cano aparece na página inteira (fora de #med-frente): procura o texto no corpo da página
+const conflitoCano = (page) => page.evaluate(() => (document.body.innerText || '').indexOf('dois celulares anotaram') >= 0);
+
+// ----- E30: um toque em Cima; Baixo; desligar Cima e Baixo -----
+const E30 = (tag, larg, alt) => async () => {
+  const nome = 'E30 Cano um toque' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  const antes = await canoDoPainel(p, 'i_agua0001');
+  // Cima: uma gravação, cano 'cima', revVista igual ao data-rev lido antes do toque
+  await tocaBotao(p, btCano('i_agua0001', 'cima'));
+  const g1 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima', 15000);
+  const o1 = opsCano(cid, 'i_agua0001');
+  A.ok('E30' + tag + ' Cima: uma gravação só, cano "cima", revVista igual ao data-rev do painel antes do toque', !!g1 && o1.length === 1 && o1[0].cano === 'cima' && o1[0].revVista === Number(antes.rev),
+    JSON.stringify({ ops: o1, revPainel: antes.rev }));
+  const painel1 = await esperaPainel(p, 'i_agua0001', (c) => c.bts.find((b) => b.lado === 'cima' && b.on));
+  const f1 = await faixasDoDesenho(p);
+  A.ok('E30' + tag + ' Cima: botão com aria-pressed true, faixa do ponto ao teto (até 2 px), linha "Cima: sobe até o teto" e legenda', !!painel1 && f1.n === 1 && f1.distTopo !== null && Math.abs(f1.distTopo) <= 2 && painel1.texto.indexOf('Cima: sobe até o teto') >= 0 && (await legendaCano(p)),
+    JSON.stringify({ f1, texto: painel1 ? painel1.texto : null }));
+  A.ok('E30' + tag + ' botões de Cima, Baixo, Esquerda e Direita com 44 px ou mais', !!painel1 && painel1.bts.length === 4 && painel1.bts.every((b) => b.h >= 44), JSON.stringify(painel1 ? painel1.bts : null));
+  // Baixo: cima+baixo, duas faixas
+  await tocaBotao(p, btCano('i_agua0001', 'baixo'));
+  const g2 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+baixo', 15000);
+  await esperaPainel(p, 'i_agua0001', (c) => c.bts.find((b) => b.lado === 'baixo' && b.on));
+  const f2 = await faixasDoDesenho(p);
+  A.ok('E30' + tag + ' Baixo: servidor "cima+baixo" e duas faixas no desenho', !!g2 && f2.n === 2, JSON.stringify({ g2: !!g2, f2 }));
+  // desligar Cima: sobra baixo
+  await tocaBotao(p, btCano('i_agua0001', 'cima'));
+  const g3 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'baixo', 15000);
+  A.ok('E30' + tag + ' desligar Cima: servidor "baixo"', !!g3, JSON.stringify(g3 && g3.i_agua0001 ? g3.i_agua0001.cano : null));
+  // desligar Baixo: sem cano, "Não informado", sem legenda
+  await tocaBotao(p, btCano('i_agua0001', 'baixo'));
+  const g4 = await A.doc(cid, (d) => d.i_agua0001 && !d.i_agua0001.cano, 15000);
+  const painel4 = await esperaPainel(p, 'i_agua0001', (c) => c.texto.indexOf('Não informado') >= 0);
+  A.ok('E30' + tag + ' desligar Baixo: servidor sem cano, painel "Não informado", legenda some', !!g4 && !!painel4 && !(await legendaCano(p)),
+    JSON.stringify({ semCano: !!g4, texto: painel4 ? painel4.texto : null }));
+  const lay = await A.layout(p);
+  A.ok('E30' + tag + ' sem rolagem lateral na página em ' + larg + ' px', lay.folga <= 0, JSON.stringify(lay));
+  semErro(ana, 'E30' + tag);
+};
+
+// ----- E31: a marcação do colega não some; Esquerda depois dela não tem conflito -----
+const E31 = (tag, larg, alt) => async () => {
+  const nome = 'E31 Marcacao do colega' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  // Beto grava cima+baixo com a revisão atual; Ana não toca em nada
+  await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima+baixo' });
+  const sincroniza = await esperaPainel(p, 'i_agua0001', (c) => c.bts.find((b) => b.lado === 'baixo' && b.on) && c.bts.find((b) => b.lado === 'cima' && b.on));
+  const f1 = await faixasDoDesenho(p);
+  A.ok('E31' + tag + ' sem toque, o painel mostra Cima e Baixo ligados e o desenho tem duas faixas', !!sincroniza && f1.n === 2, JSON.stringify({ f1, bts: sincroniza ? sincroniza.bts : null }));
+  // Ana liga Esquerda: cima+baixo+esquerda, sem conflito
+  await tocaBotao(p, btCano('i_agua0001', 'esquerda'));
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+baixo+esquerda', 15000);
+  const f2 = await faixasDoDesenho(p);
+  // a tela se atualiza a cada 2 s: espera a gravação chegar antes de dizer que não há conflito
+  await A.sleep(2500);
+  A.ok('E31' + tag + ' Esquerda: servidor "cima+baixo+esquerda", três faixas e nenhum conflito', !!g && f2.n === 3 && !(await conflitoCano(p)), JSON.stringify({ g: !!g, f2, conflito: await conflitoCano(p) }));
+  semErro(ana, 'E31' + tag);
+};
+
+// ----- E39: "Cima" e "Baixo" com dois toques seguidos, sem espera -----
+const E39 = (tag, larg, alt) => async () => {
+  const nome = 'E39 Toques rapidos' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  // a tela ignora toque nos 400 ms depois de o cartão abrir (toque duplo, medFrenteCedo): espera 450 ms, como o tocaBotao
+  await A.sleep(450);
+  // os botões podem estar abaixo da dobra: rola até eles antes de medir (boundingBox dá posição fora da tela sem isso)
+  await p.locator(btCano('i_agua0001', 'cima')).scrollIntoViewIfNeeded();
+  await p.locator(btCano('i_agua0001', 'baixo')).scrollIntoViewIfNeeded();
+  const bCima = await p.locator(btCano('i_agua0001', 'cima')).boundingBox();
+  const bBaixo = await p.locator(btCano('i_agua0001', 'baixo')).boundingBox();
+  await p.touchscreen.tap(bCima.x + bCima.width / 2, bCima.y + bCima.height / 2);
+  await p.touchscreen.tap(bBaixo.x + bBaixo.width / 2, bBaixo.y + bBaixo.height / 2);
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+baixo', 20000);
+  const ops = opsCano(cid, 'i_agua0001');
+  // a tela se atualiza a cada 2 s: espera a gravação chegar antes de dizer que não há conflito
+  await A.sleep(2500);
+  A.ok('E39' + tag + ' Cima e Baixo sem espera: servidor "cima+baixo", sem conflito', !!g && !(await conflitoCano(p)), JSON.stringify({ final: g ? g.i_agua0001.cano : null, ops, conflito: await conflitoCano(p) }));
+  semErro(ana, 'E39' + tag);
+};
+
+// ----- F5b (cont.): E32 a E38 -----
+const textoTodo = (page) => page.evaluate(() => document.body.innerText || '');
+const botoesTodos = (page) => page.evaluate(() => Array.from(document.querySelectorAll('button')).map((b) => b.textContent.trim()).filter((t) => t));
+const esperaTexto = (page, txt, ms) => A.espera(async () => (await textoTodo(page)).indexOf(txt) >= 0, ms || ESPERA);
+// valores de cano que o servidor guardou em `antes` (linhas de conflito do campo cano)
+const antesCano = async (cid, id) => {
+  const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+  const it = d && d[id];
+  return it && Array.isArray(it.antes) ? it.antes.filter((l) => l && l.campo === 'cano').map((l) => l.valor) : [];
+};
+// o cano no servidor: a string, null (apagado) ou undefined (campo ausente)
+const canoServidor = async (cid, id) => { const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid); return d && d[id] ? d[id].cano : null; };
+// corta só as leituras da tela (a cópia de Ana fica antiga); a escrita do Beto vai direto ao servidor
+const cortaLeitura = (on) => { A.M.ctl.segura = on ? /^\/api\/(?!op)/ : null; };
+// formas dos canos no desenho: polyline (com a contagem de pontos e a caixa), linha falta/passa e os textos
+const formaCanos = (page) => page.evaluate(() => {
+  const svg = document.getElementById('med-frente-svg');
+  if (!svg) return null;
+  const mol = svg.querySelector('rect.med-f-parede');
+  const m = mol ? mol.getBoundingClientRect() : null;
+  const pl = Array.from(svg.querySelectorAll('polyline.med-f-cano')).map((x) => { const b = x.getBoundingClientRect(); return { pontos: x.getAttribute('points').trim().split(/\s+/).length, left: b.left, right: b.right, top: b.top }; });
+  const ls = Array.from(svg.querySelectorAll('line.med-f-cano')).map((x) => ({ falta: x.classList.contains('falta'), passa: x.classList.contains('passa') }));
+  const txt = Array.from(svg.querySelectorAll('.med-f-cano-txt')).map((x) => x.textContent.trim());
+  return { mol: m ? { left: m.left, right: m.right, top: m.top } : null, pl, ls, txt };
+});
+
+// ----- E32: Ana com a cópia antiga (leitura cortada); Beto grava cima+baixo; Ana liga Esquerda -----
+const E32 = (tag, larg, alt) => async () => {
+  const nome = 'E32 Antes da copia' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  cortaLeitura(true);
+  try {
+    await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima+baixo' });
+    await A.sleep(800);
+    await tocaBotao(p, btCano('i_agua0001', 'esquerda'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+esquerda', 15000);
+    const antes = await antesCano(cid, 'i_agua0001');
+    A.ok('E32' + tag + ' com a cópia antiga, Esquerda manda "cima+esquerda": servidor com cima+esquerda e uma linha de antes com cima+baixo, nunca cima+baixo+esquerda',
+      !!g && g.i_agua0001.cano === 'cima+esquerda' && antes.indexOf('cima+baixo') >= 0 && !(await canoServidor(cid, 'i_agua0001') === 'cima+baixo+esquerda'),
+      JSON.stringify({ cano: g ? g.i_agua0001.cano : null, antes }));
+    cortaLeitura(false);
+    const chegou = await esperaTexto(p, 'dois celulares anotaram');
+    const txt = await textoTodo(p);
+    const bts = await botoesTodos(p);
+    A.ok('E32' + tag + ' conflito: "Opção 1 (a que ficou): sobe até o teto; vai para a esquerda até o canto esquerdo" e "Opção 2: sobe até o teto; desce até o piso"',
+      chegou && txt.indexOf('Opção 1 (a que ficou): sobe até o teto') >= 0 && txt.indexOf('vai para a esquerda até o canto esquerdo') >= 0 && txt.indexOf('Opção 2: sobe até o teto; desce até o piso') >= 0,
+      JSON.stringify({ chegou, trecho: txt.slice(txt.indexOf('dois celulares') - 20, txt.indexOf('dois celulares') + 260) }));
+    // A6: quem anotou cada opção; os nomes são os logins do apoio (A.USUARIO e A.BETO)
+    A.ok('E32' + tag + ' A6 quem anotou: "Opção 1: ' + A.USUARIO + '" e "Opção 2: Beto Teste" no texto do conflito', txt.indexOf('Opção 1: ' + A.USUARIO) >= 0 && txt.indexOf('Opção 2: Beto Teste') >= 0,
+      JSON.stringify(txt.slice(txt.indexOf('dois celulares') - 5, txt.indexOf('dois celulares') + 300)));
+    A.ok('E32' + tag + ' conflito: botões "Manter a opção 1" e "Voltar para a opção 2"', bts.indexOf('Manter a opção 1') >= 0 && bts.indexOf('Voltar para a opção 2') >= 0, JSON.stringify(bts));
+    await tocaBotao(p, 'button:text-is("Voltar para a opção 2")');
+    const volta = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+baixo', 15000);
+    const fechou = await A.espera(async () => (await textoTodo(p)).indexOf('dois celulares anotaram') < 0, ESPERA);
+    A.ok('E32' + tag + ' "Voltar para a opção 2" grava cima+baixo e fecha o conflito', !!volta && fechou, JSON.stringify({ volta: !!volta, fechou }));
+  } finally {
+    cortaLeitura(false);
+  }
+  semErro(ana, 'E32' + tag);
+};
+
+// ----- E33: três valores (atual e dois de outros celulares): Opção 1, 2 e 3 e três botões -----
+const E33 = (tag, larg, alt) => async () => {
+  const nome = 'E33 Tres valores' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+  }));
+  await A.escreveSemVer(cid, 'i_agua0001', { cano: 'cima+baixo' }, A.M.cookieBeto);
+  await A.escreveSemVer(cid, 'i_agua0001', { cano: 'cima+direita' }, A.M.cookieBeto);
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  const chegou = await esperaTexto(p, 'dois celulares anotaram');
+  const txt = await textoTodo(p);
+  const bts = await botoesTodos(p);
+  const frase = ['Opção 1 (a que ficou)', 'Opção 2', 'Opção 3'].every((s) => txt.indexOf(s) >= 0);
+  const botoes = bts.indexOf('Manter a opção 1') >= 0 && bts.indexOf('Voltar para a opção 2') >= 0 && bts.indexOf('Voltar para a opção 3') >= 0;
+  const semTexto = !bts.some((b) => b.indexOf('o texto atual') >= 0 || b.indexOf('o outro texto') >= 0);
+  A.ok('E33' + tag + ' três valores: frase com Opção 1, 2 e 3; botões Manter a opção 1, Voltar para a opção 2 e 3; nenhum "o texto atual" nem "o outro texto"',
+    chegou && frase && botoes && semTexto, JSON.stringify({ chegou, frase, botoes, semTexto, bts }));
+  // o texto da Opção 3 na frase, e o valor que ele quer dizer: o canoPorExtenso da própria tela dá o texto de cada um dos três valores
+  // textos esperados (fixos no teste): cima = "sobe até o teto" e cima+baixo = "sobe até o teto; desce até o piso" (como em E32);
+  // cima+direita é o valor da Opção 1 (a que ficou), conferido pela própria frase
+  const extensoDe = { 'cima+direita': 'sobe até o teto; vai para a direita até o canto direito', 'cima+baixo': 'sobe até o teto; desce até o piso', 'cima': 'sobe até o teto' };
+  const candidatos = Object.keys(extensoDe);
+  // A6: textos exatos da Opção 2 e da Opção 3 (com o ponto final da frase, para não casar com a linha de quem anotou)
+  A.ok('E33' + tag + ' A6 textos exatos: "Opção 2: sobe até o teto." e "Opção 3: sobe até o teto; desce até o piso."',
+    txt.indexOf('Opção 2: sobe até o teto.') >= 0 && txt.indexOf('Opção 3: sobe até o teto; desce até o piso.') >= 0, JSON.stringify(txt.slice(txt.indexOf('dois celulares') - 5, txt.indexOf('dois celulares') + 260)));
+  // A6: quem anotou a Opção 3 é o Beto, e a Opção 2 não
+  A.ok('E33' + tag + ' A6 quem anotou: "Opção 3: Beto Teste" e nenhum "Opção 2: Beto Teste"', txt.indexOf('Opção 3: Beto Teste') >= 0 && txt.indexOf('Opção 2: Beto Teste') < 0, JSON.stringify(txt.slice(txt.indexOf('dois celulares') - 5, txt.indexOf('dois celulares') + 400)));
+  const seg1 = /Opção 1 \(a que ficou\): ([^.]+)/.exec(txt);
+  const seg3 = /Opção 3: ([^.]+)/.exec(txt);
+  const esperado = seg3 ? candidatos[candidatos.map((k) => extensoDe[k]).indexOf(seg3[1].trim())] : undefined;
+  A.ok('E33' + tag + ' textos: Opção 1 é "' + extensoDe['cima+direita'] + '" e a Opção 3 é o de um dos três valores', !!seg1 && seg1[1].trim() === extensoDe['cima+direita'] && esperado !== undefined,
+    JSON.stringify({ opcao1: seg1 ? seg1[1] : null, opcao3: seg3 ? seg3[1] : null, esperado }));
+  await tocaBotao(p, 'button:text-is("Voltar para a opção 3")');
+  const g = await A.doc(cid, (d) => d.i_agua0001 && esperado !== undefined && d.i_agua0001.cano === esperado, 15000);
+  A.ok('E33' + tag + ' "Voltar para a opção 3" grava exatamente o valor da Opção 3 (' + esperado + ')', !!g, JSON.stringify({ esperado, cano: await canoServidor(cid, 'i_agua0001') }));
+  semErro(ana, 'E33' + tag);
+};
+
+// ----- E34: caminho com curva gravado: polyline com dobras, linha escrita, sem "Faz curva" -----
+const E34 = (tag, larg, alt) => async () => {
+  const casos = [
+    { k: 'curva', cano: 'cima:500>direita:800>cima', frase: 'sobe 500, vai 800 para a direita, sobe até o teto' },
+    { k: 'falta', cano: 'cima:?>direita', frase: 'curva: medida?' },
+    { k: 'passa', cano: 'cima:2000>direita', frase: 'passa da parede?' },
+  ];
+  for (const c of casos) {
+    const nome = 'E34 Curva ' + c.k + tag;
+    const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+      i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: c.cano },
+    }));
+    const ana = await aparelhoTela(larg, alt);
+    const p = ana.page;
+    await A.abreComodo(p, nome);
+    await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+    await tocaItem(p, 'i_agua0001');
+    // a frase da curva está no painel; a de falta e passa está na faixa (conferida abaixo), então aqui só se espera o painel
+    const painel = await esperaPainel(p, 'i_agua0001', (x) => c.k !== 'curva' || x.texto.indexOf(c.frase) >= 0);
+    const bts = await botoesTodos(p);
+    const forma = await formaCanos(p);
+    const m = await molduraDe(p);
+    let ok = false;
+    if (c.k === 'curva') {
+      // os quatro vértices da polyline (atributo points, convertidos para tela pelo CTM do elemento) contra os mm da moldura:
+      // x = left + mm/3520 * largura; y = base da moldura (piso) - mm/2600 * altura. O círculo do ponto (600/1100) prova a escala vertical.
+      const vert = await p.evaluate(() => {
+        const el = document.querySelector('#med-frente-svg polyline.med-f-cano');
+        if (!el) return null;
+        const ctm = el.getScreenCTM();
+        return el.getAttribute('points').trim().split(/\s+/).map((par) => { const [x, y] = par.split(',').map(Number); const q = new DOMPoint(x, y).matrixTransform(ctm); return { x: q.x, y: q.y }; });
+      });
+      const mb = await p.evaluate(() => { const r = document.querySelector('#med-frente-svg rect.med-f-parede').getBoundingClientRect(); return { left: r.left, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; });
+      const mm = [[600, 1100], [600, 1600], [1400, 1600], [1400, 2600]];
+      const esperados = mm.map(([x, y]) => ({ x: mb.left + (x / 3520) * mb.width, y: mb.bottom - (y / 2600) * mb.height }));
+      const cc = await centroCirculo(p, 'i_agua0001');
+      const circuloOk = !!cc && Math.abs(cc.x - esperados[0].x) <= TOL && Math.abs(cc.y - esperados[0].y) <= TOL;
+      console.log('   E34 vértices (px): ' + JSON.stringify(vert) + ' esperados: ' + JSON.stringify(esperados) + ' círculo: ' + JSON.stringify(cc));
+      ok = !!painel && !!forma && forma.pl.length === 1 && !!vert && vert.length === 4 && circuloOk &&
+        vert.every((v, i) => Math.abs(v.x - esperados[i].x) <= TOL && Math.abs(v.y - esperados[i].y) <= TOL);
+    } else if (c.k === 'falta') {
+      ok = !!painel && !!forma && forma.ls.length === 1 && forma.ls[0].falta && forma.txt.indexOf('curva: medida?') >= 0;
+    } else {
+      ok = !!painel && !!forma && forma.ls.length === 1 && forma.ls[0].passa && forma.txt.indexOf('passa da parede?') >= 0;
+    }
+    A.ok('E34' + tag + ' ' + c.k + ' (' + c.cano + '): linha escrita "' + c.frase + '", faixa certa e sem botão "Faz curva"', ok && bts.indexOf('Faz curva') < 0,
+      JSON.stringify({ painel: painel ? painel.texto.slice(0, 200) : null, forma, mol: m, faz: bts.indexOf('Faz curva') >= 0 }));
+    semErro(ana, 'E34' + tag + ' ' + c.k);
+    await ana.ctx.close();
+  }
+};
+
+// ----- E35: sem faixa, mas com painel e texto (ponto fora da parede, sem altura, sem parede) -----
+const E35 = (tag, larg, alt) => async () => {
+  const casos = [
+    { k: 'fora', item: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 3600, altura: 1100, cano: 'cima' }, frase: 'O ponto passa da parede: a tubulação não foi desenhada.', peloDesenho: true },
+    { k: 'sem altura', item: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: null, cano: 'cima' }, frase: 'Cima: sobe até o teto', peloDesenho: true },
+    { k: 'sem parede com cano', item: { t: 'ponto', tipo: 'agua_fria', parede: null, dist: 600, altura: 1100, cano: 'cima' }, frase: 'Escolha a parede para mudar.', peloDesenho: false },
+    { k: 'sem parede e sem cano', item: { t: 'ponto', tipo: 'agua_fria', parede: null, dist: 600, altura: 1100 }, frase: '', peloDesenho: false },
+  ];
+  for (const c of casos) {
+    const nome = 'E35 Sem faixa ' + c.k + tag;
+    const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({ i_agua0001: c.item }));
+    const ana = await aparelhoTela(larg, alt);
+    const p = ana.page;
+    await A.abreComodo(p, nome);
+    if (c.peloDesenho) {
+      await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+      await tocaItem(p, 'i_agua0001');
+    } else {
+      await A.sleep(1500); // sem parede não há desenho para tocar: o painel vem da lista da ficha
+    }
+    const painel = await esperaPainel(p, 'i_agua0001', (x) => !c.frase || x.texto.indexOf(c.frase) >= 0);
+    const bts = painel ? painel.bts.length : -1;
+    const forma = await formaCanos(p);
+    const faixas = forma ? forma.pl.length + forma.ls.length : 0;
+    const legenda = await legendaCano(p);
+    let ok = !!painel && faixas === 0 && !legenda;
+    if (c.k === 'fora') ok = ok && painel.texto.indexOf('O ponto passa da parede: a tubulação não foi desenhada.') >= 0 && painel.texto.indexOf('Cima: sobe até o teto') >= 0;
+    if (c.k === 'sem altura') ok = ok && painel.texto.indexOf('Cima: sobe até o teto') >= 0;
+    if (c.k === 'sem parede com cano') ok = ok && bts === 0;
+    if (c.k === 'sem parede e sem cano') ok = !!painel && painel.texto.trim() === '' && bts === 0 && faixas === 0;
+    A.ok('E35' + tag + ' ' + c.k + ': ' + (c.frase || 'painel vazio') + ', sem faixa' + (c.k === 'sem parede com cano' ? ' e sem botão' : ''), ok,
+      JSON.stringify({ texto: painel ? painel.texto.slice(0, 200) : null, bts, faixas, legenda }));
+    semErro(ana, 'E35' + tag + ' ' + c.k);
+    await ana.ctx.close();
+  }
+};
+
+// ----- E36: quem só lê (demonstração, como o E26): linhas escritas e nenhum botão med-cano-lado -----
+const E36 = (tag, larg, alt) => async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-f5b-'));
+  const pagina = A.preparaPagina(tmp, true);
+  const pd = await A.abreDemo(pagina);
+  const erros = [];
+  pd.on('pageerror', (e) => erros.push(e.message));
+  await abreFichaDemoQualquer(pd);
+  await fechaFichaDemo(pd);
+  const nomeDemo = await pd.evaluate(() => {
+    const S = window.__estado();
+    const c = (S.medicoes || []).find((x) => x && typeof x === 'object' && !x.excluido);
+    if (!c) return null;
+    if (!Object.keys(c).some((k) => c[k] && c[k].t === 'parede' && c[k].rot === 'A')) c.i_parede_a = { t: 'parede', rot: 'A', comp: 3000 };
+    c.i_dup0001 = { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 500, altura: 300, cano: 'cima' };
+    return c.nome || '';
+  });
+  if (nomeDemo === null) throw new Error('demonstração sem cômodo para semear');
+  await abreFichaDemoQualquer(pd);
+  await pd.locator('#ficha-med .med-comodo', { hasText: nomeDemo }).first().tap({ timeout: ESPERA });
+  await pd.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(pd, 'i_dup0001');
+  const painel = await esperaPainel(pd, 'i_dup0001', (x) => x.texto.indexOf('Cima: sobe até o teto') >= 0);
+  const botoes = await pd.evaluate(() => document.querySelectorAll('[data-action="med-cano-lado"]').length);
+  A.ok('E36' + tag + ' só leitura: linha "Cima: sobe até o teto" escrita e nenhum botão med-cano-lado', !!painel && botoes === 0, JSON.stringify({ texto: painel ? painel.texto.slice(0, 200) : null, botoes }));
+  A.ok('E36' + tag + ' sem erro de página na demonstração', erros.length === 0, erros.join(' | '));
+  await pd.context().close();
+};
+
+// ----- E37: sem internet: Cima e Direita ficam na fila e sobem ao religar (como o E25) -----
+const E37 = (tag, larg, alt) => async () => {
+  const nome = 'E37 Sem internet cima direita' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  A.M.ctl.cortado = true;
+  try {
+    await tocaBotao(p, btCano('i_agua0001', 'cima'));
+    await esperaPainel(p, 'i_agua0001', (c) => c.bts.find((b) => b.lado === 'cima' && b.on));
+    await tocaBotao(p, btCano('i_agua0001', 'direita'));
+    const local = await esperaPainel(p, 'i_agua0001', (c) => c.bts.find((b) => b.lado === 'direita' && b.on) && c.bts.find((b) => b.lado === 'cima' && b.on));
+    const semNoServidor = !(await canoServidor(cid, 'i_agua0001') === 'cima+direita');
+    A.ok('E37' + tag + ' sem internet: Cima e Direita ligados no painel, e o servidor ainda sem cima+direita', !!local && semNoServidor, JSON.stringify({ local: !!local, semNoServidor }));
+  } finally {
+    A.M.ctl.cortado = false;
+  }
+  const chegou = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+direita', 60000);
+  A.ok('E37' + tag + ' religar: o servidor recebe "cima+direita" em até 60 s', !!chegou, JSON.stringify(chegou && chegou.i_agua0001 ? chegou.i_agua0001.cano : null));
+  semErro(ana, 'E37' + tag);
+};
+
+// ----- E38: colega apagou o cano; Ana, com a cópia antiga, liga Baixo: vale o caminho, sem conflito -----
+const E38 = (tag, larg, alt) => async () => {
+  const nome = 'E38 Colega apagou' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:500>direita' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'baixo'), { timeout: ESPERA });
+  cortaLeitura(true);
+  try {
+    await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: null });
+    await A.sleep(800);
+    await tocaBotao(p, btCano('i_agua0001', 'baixo'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita+baixo', 15000);
+    const antes = await antesCano(cid, 'i_agua0001');
+    A.ok('E38' + tag + ' colega apagou, Ana liga Baixo: servidor "cima:500>direita+baixo" e nenhuma linha de conflito em antes para cano',
+      !!g && antes.length === 0, JSON.stringify({ cano: g ? g.i_agua0001.cano : null, antes }));
+  } finally {
+    cortaLeitura(false);
+  }
+  semErro(ana, 'E38' + tag);
+};
+
+// ----- F5c: os rótulos da tubulação não se cobrem (E40) e o dedo parado no botão Esquerda (E41) -----
+// caixas (na tela) dos textos do cano e das siglas do desenho, com o nome do que é
+const caixasRotulos = (page) => page.evaluate(() => {
+  const svg = document.getElementById('med-frente-svg');
+  if (!svg) return null;
+  const sv = svg.getBoundingClientRect();
+  const txt = Array.from(svg.querySelectorAll('.med-f-cano-txt, .med-f-sigla')).map((x) => {
+    const b = x.getBoundingClientRect();
+    return { tipo: x.classList.contains('med-f-cano-txt') ? 'cano' : 'sigla', texto: x.textContent.trim(), l: b.left, r: b.right, t: b.top, b: b.bottom };
+  });
+  return { sv: { l: sv.left, r: sv.right, t: sv.top, b: sv.bottom }, txt };
+});
+const E40 = (tag, larg, alt) => async () => {
+  const nome = 'E40 Rotulos' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 300, altura: 1100, cano: 'cima:500>direita:800>cima' },
+    i_agua0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 1600, altura: 1100, cano: 'cima:?>direita' },
+    i_agua0003: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 2700, altura: 1100, cano: 'cima:2000>direita' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // sem abrir nenhum item: os rótulos do desenho da parede A
+  const achou = await A.espera(async () => {
+    const x = await caixasRotulos(p);
+    return !!x && x.txt.some((t) => t.texto === 'curva: medida?') && x.txt.some((t) => t.texto === 'passa da parede?');
+  }, ESPERA);
+  const r = await caixasRotulos(p);
+  // encolhe cada caixa 1 px de cada lado; cobrir é sobreposição de área (um lado tocando o outro não conta)
+  const enc = (t) => ({ l: t.l + 1, r: t.r - 1, t: t.t + 1, b: t.b - 1 });
+  const pares = [];
+  if (r) for (let i = 0; i < r.txt.length; i++) for (let j = i + 1; j < r.txt.length; j++) {
+    const a = enc(r.txt[i]), b = enc(r.txt[j]);
+    if (a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b) pares.push(r.txt[i].texto + ' | ' + r.txt[j].texto);
+  }
+  const dentro = !!r && r.txt.every((t) => t.l >= r.sv.l && t.r <= r.sv.r && t.t >= r.sv.t && t.b <= r.sv.b);
+  A.ok('E40' + tag + ' há "curva: medida?" e "passa da parede?" no desenho', achou, JSON.stringify(r ? r.txt.map((t) => t.texto) : null));
+  A.ok('E40' + tag + ' nenhum par de rótulos ou siglas se cobre (1 px de folga de cada lado)', !!r && pares.length === 0, JSON.stringify(pares));
+  A.ok('E40' + tag + ' todos os rótulos e siglas ficam dentro do retângulo do desenho', dentro, JSON.stringify(r));
+  semErro(ana, 'E40' + tag);
+  await ana.ctx.close();
+};
+
+// E41: o dedo parado no botão Esquerda; o Beto grava cima+baixo e a tela segura o painel (sem cortar a leitura) até soltar
+const E41 = (tag, larg, alt) => async () => {
+  const nome = 'E41 Dedo no botao' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'esquerda'), { timeout: ESPERA });
+  // o mouse não rola a página (o tap rola): o botão pode estar abaixo da dobra; rola até o centro dele antes de ler a posição
+  await p.evaluate((sel) => { const b = document.querySelector(sel); if (b) b.scrollIntoView({ block: 'center' }); }, btCano('i_agua0001', 'esquerda'));
+  await A.sleep(450);
+  const alvo = await p.evaluate((sel) => { const b = document.querySelector(sel); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, btCano('i_agua0001', 'esquerda'));
+  // confere que o ponto do dedo é mesmo o botão Esquerda deste ponto (nada cobre por cima, como a etiqueta "Conectado")
+  const sobBotao = await p.evaluate((q) => { const e = q ? document.elementFromPoint(q.x, q.y) : null; return !!e && !!e.closest('[data-action="med-cano-lado"][data-lado="esquerda"]') && !!e.closest('.med-cano[data-item="i_agua0001"]'); }, alvo);
+  A.ok('E41' + tag + ' o centro do botão Esquerda é o ponto onde o dedo para (elementFromPoint)', sobBotao, JSON.stringify(alvo));
+  await p.mouse.move(alvo.x, alvo.y);
+  await p.mouse.down();
+  let painelParado = null, escreveu = false;
+  try {
+    await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima+baixo' });
+    escreveu = true;
+    // a leitura nova chega à página enquanto o dedo está parado: espera-se o mínimo de 4 s
+    await A.sleep(4000);
+    painelParado = await canoDoPainel(p, 'i_agua0001');
+  } finally {
+    await p.mouse.up();
+  }
+  const soCima = !!painelParado && painelParado.bts.some((b) => b.lado === 'cima' && b.on) && !painelParado.bts.some((b) => b.lado !== 'cima' && b.on);
+  A.ok('E41' + tag + ' dedo parado: Beto grava cima+baixo e o painel segue com só Cima ligado', escreveu && soCima, JSON.stringify({ escreveu, bts: painelParado ? painelParado.bts : null }));
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+esquerda', 15000);
+  const antes = await antesCano(cid, 'i_agua0001');
+  const cano = await canoServidor(cid, 'i_agua0001');
+  A.ok('E41' + tag + ' ao soltar: servidor "cima+esquerda", antes com "cima+baixo", nunca "cima+baixo+esquerda"',
+    !!g && cano === 'cima+esquerda' && antes.indexOf('cima+baixo') >= 0 && cano !== 'cima+baixo+esquerda', JSON.stringify({ cano, antes }));
+  // o ajudante conflitoCano enxerga o conflito na página inteira (o mesmo texto que o E32 procura)
+  const conflito = await A.espera(async () => conflitoCano(p), ESPERA);
+  A.ok('E41' + tag + ' a tela mostra o conflito (dois celulares anotaram)', conflito, '');
+  semErro(ana, 'E41' + tag);
+};
+
+// ----- F5d: testes da revisão do F5 (E42 a E47) -----
+// ordem no SVG: as faixas da tubulação (.med-f-cano) vêm depois do último retângulo e antes do primeiro ponto; os textos vêm depois dos círculos
+const ordemSvg = (page) => page.evaluate(() => {
+  const svg = document.getElementById('med-frente-svg');
+  if (!svg) return null;
+  const rets = Array.from(svg.querySelectorAll('rect.med-f-ret'));
+  const canos = Array.from(svg.querySelectorAll('.med-f-cano'));
+  const pontos = Array.from(svg.querySelectorAll('circle.med-f-ponto'));
+  const circulos = Array.from(svg.querySelectorAll('circle'));
+  const txts = Array.from(svg.querySelectorAll('.med-f-cano-txt'));
+  const depois = (a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const ultimoRet = rets.length ? rets[rets.length - 1] : null;
+  const primeiroPonto = pontos.length ? pontos[0] : null;
+  return {
+    rets: rets.length, n: canos.length, pontos: pontos.length, txts: txts.length,
+    canosDepoisRet: canos.every((c) => !ultimoRet || depois(ultimoRet, c)),
+    canosAntesPonto: canos.every((c) => !primeiroPonto || depois(c, primeiroPonto)),
+    txtDepoisCirc: txts.every((t) => circulos.every((c) => depois(c, t))),
+  };
+});
+// caixas (na tela) do texto de cano e das cotas e siglas do desenho
+const caixasDesenho = (page) => page.evaluate(() => {
+  const svg = document.getElementById('med-frente-svg');
+  if (!svg) return null;
+  const sv = svg.getBoundingClientRect();
+  const caixa = (el) => { const b = el.getBoundingClientRect(); return { texto: el.textContent.trim(), l: b.left, r: b.right, t: b.top, b: b.bottom }; };
+  return { sv: { l: sv.left, r: sv.right, t: sv.top, b: sv.bottom }, cano: Array.from(svg.querySelectorAll('.med-f-cano-txt')).map(caixa), outros: Array.from(svg.querySelectorAll('.med-f-cota, .med-f-sigla')).map(caixa) };
+});
+
+// E42: a faixa da tubulação sai por cima do pilar e da janela (ordem no SVG)
+const E42 = (tag, larg, alt) => async () => {
+  const casos = [
+    { k: 'pilar', itens: {
+      i_pilar001: { t: 'obstaculo', desc: 'Pilar', parede: 'A', dist: 400, largura: 600, altura: 2600 },
+      i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' } } },
+    { k: 'janela', itens: {
+      i_janel001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 500, largura: 1800, peitoril: 1000, altura: 1100 },
+      i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 900, altura: 600, cano: 'cima:?>direita' } } },
+  ];
+  for (const c of casos) {
+    const nome = 'E42 Faixa por cima ' + c.k + tag;
+    await A.semeiaComodo(nome, A.projetoDaVez(), {}, base(c.itens));
+    const ana = await aparelhoTela(larg, alt);
+    const p = ana.page;
+    await A.abreComodo(p, nome);
+    await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+    await A.sleep(300);
+    const o = await ordemSvg(p);
+    A.ok('E42' + tag + ' ' + c.k + ': faixa depois dos retângulos e antes dos pontos; textos depois de todos os círculos', !!o && o.rets >= 1 && o.n >= 1 && o.txts >= (c.k === 'janela' ? 1 : 0) && o.canosDepoisRet && o.canosAntesPonto && o.txtDepoisCirc, JSON.stringify(o));
+    semErro(ana, 'E42' + tag + ' ' + c.k);
+    await ana.ctx.close();
+  }
+};
+
+// E43: o texto da curva ou da passagem, no canto, fica dentro do desenho e não cobre cota nem sigla
+const E43 = (tag, larg, alt) => async () => {
+  const casos = [
+    { k: 'passa no canto direito', texto: 'passa da parede?', item: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 3420, altura: 1100, cano: 'direita:500>cima' } },
+    { k: 'curva no canto esquerdo', texto: 'curva: medida?', item: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 100, altura: 1300, cano: 'esquerda:?>cima' } },
+  ];
+  for (const c of casos) {
+    const nome = 'E43 Rotulo no canto ' + c.k + tag;
+    await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({ i_agua0001: c.item }));
+    const ana = await aparelhoTela(larg, alt);
+    const p = ana.page;
+    await A.abreComodo(p, nome);
+    await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+    const achou = await A.espera(async () => { const x = await caixasDesenho(p); return !!x && x.cano.some((t) => t.texto === c.texto); }, ESPERA);
+    const r = await caixasDesenho(p);
+    const t = r ? r.cano.find((x) => x.texto === c.texto) : null;
+    const enc = (q) => ({ l: q.l + 1, r: q.r - 1, t: q.t + 1, b: q.b - 1 });
+    const cobre = t && r ? r.outros.filter((o) => { const a = enc(t), b = enc(o); return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }).map((o) => o.texto) : null;
+    const dentro = !!t && !!r && t.l >= r.sv.l - 1 && t.r <= r.sv.r + 1 && t.t >= r.sv.t - 1 && t.b <= r.sv.b + 1;
+    A.ok('E43' + tag + ' ' + c.k + ': "' + c.texto + '" inteiro dentro do desenho (1 px)', achou && dentro, JSON.stringify({ t, sv: r ? r.sv : null }));
+    A.ok('E43' + tag + ' ' + c.k + ': "' + c.texto + '" não cobre cota nem sigla (1 px de folga)', achou && !!cobre && cobre.length === 0, JSON.stringify(cobre));
+    semErro(ana, 'E43' + tag + ' ' + c.k);
+    await ana.ctx.close();
+  }
+};
+
+// E44: um toque duplo no Cima (pointerdown, pointerup e click sintéticos logo que o botão aparece) não desliga o cano
+const E44 = (tag, larg, alt) => async () => {
+  const nome = 'E44 Toque duplo no Cima' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await p.evaluate((sel) => {
+    window.__dupCima = null;
+    const tick = () => {
+      const b = document.querySelector(sel);
+      if (b) {
+        window.__dupCima = { t: Date.now(), dentro: !!b.closest('#med-frente-cartao') };
+        const o = { bubbles: true, cancelable: true };
+        b.dispatchEvent(new PointerEvent('pointerdown', o));
+        b.dispatchEvent(new PointerEvent('pointerup', o));
+        b.dispatchEvent(new MouseEvent('click', Object.assign({ detail: 1 }, o)));
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, '#med-frente-cartao ' + btCano('i_agua0001', 'cima'));
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  await A.sleep(2500);
+  // o laço só procura o Cima dentro do cartão aberto: a lista da ficha também tem um painel deste ponto
+  const dup = await p.evaluate(() => window.__dupCima);
+  const disparou = !!dup && dup.dentro === true;
+  const servidor = await canoServidor(cid, 'i_agua0001');
+  const painel = await canoDoPainel(p, 'i_agua0001');
+  const cimaLigado = !!painel && painel.bts.some((b) => b.lado === 'cima' && b.on);
+  A.ok('E44' + tag + ' toque duplo no Cima: depois de 2,5 s o servidor segue com "cima" e o botão Cima ligado', disparou && servidor === 'cima' && cimaLigado, JSON.stringify({ disparou, servidor, cimaLigado }));
+  await tocaBotao(p, btCano('i_agua0001', 'baixo'));
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+baixo', 15000);
+  A.ok('E44' + tag + ' depois, Baixo grava "cima+baixo"', !!g, JSON.stringify(g && g.i_agua0001 ? g.i_agua0001.cano : null));
+  semErro(ana, 'E44' + tag);
+};
+
+// E45: Ana desliga Cima com a cópia antiga; o conflito mostra "não informado" como Opção 1, e "Voltar para a opção 2" resolve
+const E45 = (tag, larg, alt) => async () => {
+  const nome = 'E45 Desligar com copia antiga' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  cortaLeitura(true);
+  try {
+    await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima+baixo' });
+    await A.sleep(800);
+    await tocaBotao(p, btCano('i_agua0001', 'cima'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && !d.i_agua0001.cano, 15000);
+    const antes = await antesCano(cid, 'i_agua0001');
+    A.ok('E45' + tag + ' Ana desliga Cima com a cópia antiga: servidor sem cano e "antes" com cima+baixo', !!g && antes.indexOf('cima+baixo') >= 0, JSON.stringify({ cano: await canoServidor(cid, 'i_agua0001'), antes }));
+  } finally {
+    cortaLeitura(false);
+  }
+  const chegou = await esperaTexto(p, 'dois celulares anotaram');
+  const txt = await textoTodo(p);
+  A.ok('E45' + tag + ' conflito: "Opção 1 (a que ficou): não informado" e "Opção 2: sobe até o teto; desce até o piso"', chegou && txt.indexOf('Opção 1 (a que ficou): não informado.') >= 0 && txt.indexOf('Opção 2: sobe até o teto; desce até o piso.') >= 0,
+    JSON.stringify({ chegou }));
+  await tocaBotao(p, 'button:text-is("Voltar para a opção 2")');
+  const volta = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+baixo', 15000);
+  const fechou = await A.espera(async () => (await textoTodo(p)).indexOf('dois celulares anotaram') < 0, ESPERA);
+  A.ok('E45' + tag + ' "Voltar para a opção 2" grava cima+baixo e o conflito some', !!volta && fechou, JSON.stringify({ volta: !!volta, fechou }));
+  semErro(ana, 'E45' + tag);
+};
+
+// E46: o foco no botão Esquerda fica nele quando o painel muda sozinho, e Enter com o foco nele grava e mantém o foco
+const E46 = (tag, larg, alt) => async () => {
+  const nome = 'E46 Foco no botao' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'esquerda'), { timeout: ESPERA });
+  await A.sleep(450);
+  const focoEsq = () => p.evaluate((sel) => { const a = document.activeElement; return !!a && a.matches(sel); }, btCano('i_agua0001', 'esquerda'));
+  await p.evaluate((sel) => document.querySelector(sel).focus(), btCano('i_agua0001', 'esquerda'));
+  await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima+baixo' });
+  const painel = await esperaPainel(p, 'i_agua0001', (c) => c.bts.some((b) => b.lado === 'baixo' && b.on));
+  const focoA = await focoEsq();
+  A.ok('E46' + tag + ' (a) painel mudou sozinho e o foco continua no botão Esquerda', !!painel && focoA, JSON.stringify({ painel: !!painel, focoA }));
+  await p.keyboard.press('Enter');
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima+baixo+esquerda', 15000);
+  await A.sleep(1000);
+  const focoB = await focoEsq();
+  A.ok('E46' + tag + ' (b) Enter com o foco no Esquerda grava "cima+baixo+esquerda" e o foco continua nele', !!g && focoB, JSON.stringify({ grava: !!g, focoB }));
+  semErro(ana, 'E46' + tag);
+};
+
+// E47: a janela de conferir mostra o que mudou quando o cano sai de vazio (copia o jeito do V18 de teste-medicao-conferir-tela.js)
+const E47 = (tag, larg, alt) => async () => {
+  const nome = 'E47 Janela mudou cano' + tag;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await p.click('#med-conferir [data-action="med-conferir"]', { timeout: 15000 });
+  await p.waitForSelector('#modal #med-conf-form, #modal h2', { timeout: 15000 });
+  await A.escreveSemVer(cid, 'i_agua0001', { cano: 'cima' }, A.M.cookieBeto);
+  const formTexto = () => p.evaluate(() => { const f = document.querySelector('#modal #med-conf-form'); return f ? f.textContent : ''; });
+  const mostrou = await A.espera(async () => (await formTexto()).indexOf('tubulação: não informado virou sobe até o teto') >= 0, 15000);
+  const txt = await formTexto();
+  A.ok('E47' + tag + ' a janela de conferir diz "tubulação: não informado virou sobe até o teto"', mostrou, JSON.stringify(txt.slice(0, 300)));
+  semErro(ana, 'E47' + tag);
+};
+
 (async () => {
   try {
     if (!A.temPlaywright()) await A.termina(true);
@@ -1561,12 +2277,34 @@ const E28 = () => async () => {
     await A.bloco('E27 recusa do servidor ao ponto novo', E27('', 402, 714));
     await A.bloco('E28 largura de 320 px com escolha e lista', E28());
     await A.bloco('E29 sessão vencida com a escolha aberta', E29('', 402, 714));
-    await A.bloco('E12 repete E1, E2, E5, E21 e E22 em 375 x 667', async () => {
+    await A.bloco('E30 um toque em Cima, Baixo e desligar', E30('', 402, 714));
+    await A.bloco('E31 a marcação do colega não some', E31('', 402, 714));
+    await A.bloco('E39 Cima e Baixo com dois toques seguidos', E39('', 402, 714));
+    await A.bloco('E30 em 320 px, sem rolagem lateral', E30('-320', 320, 640));
+    await A.bloco('E32 antes de a cópia chegar', E32('', 402, 714));
+    await A.bloco('E33 três valores de tubulação', E33('', 402, 714));
+    await A.bloco('E34 caminho com curva gravado', E34('', 402, 714));
+    await A.bloco('E35 sem faixa, com painel e texto', E35('', 402, 714));
+    await A.bloco('E36 tubulação só leitura (demonstração)', E36('', 402, 714));
+    await A.bloco('E37 sem internet, Cima e Direita', E37('', 402, 714));
+    await A.bloco('E38 colega apagou o cano', E38('', 402, 714));
+    await A.bloco('E40 rótulos não se cobrem', E40('', 402, 714));
+    await A.bloco('E40 rótulos não se cobrem em 320 px', E40('-320', 320, 640));
+    await A.bloco('E41 dedo parado no botão Esquerda', E41('', 402, 714));
+    await A.bloco('E42 faixa por cima de pilar e janela', E42('', 402, 714));
+    await A.bloco('E43 rótulo nos cantos, dentro do desenho', E43('', 402, 714));
+    await A.bloco('E44 toque duplo no Cima não desliga', E44('', 402, 714));
+    await A.bloco('E45 desligar com a cópia antiga', E45('', 402, 714));
+    await A.bloco('E46 foco no botão da tubulação', E46('', 402, 714));
+    await A.bloco('E47 janela de conferir mostra não informado virou sobe até o teto', E47('', 402, 714));
+    await A.bloco('E12 repete E1, E2, E5, E21, E22, E30 e E31 em 375 x 667', async () => {
       await E1('-375', 375, 667)();
       await E2('-375', 375, 667)();
       await E5('-375', 375, 667)();
       await E21('-375', 375, 667)();
       await E22('-375', 375, 667)();
+      await E30('-375', 375, 667)();
+      await E31('-375', 375, 667)();
     });
   } catch (e) {
     A.falhaExecucao(e.message);
