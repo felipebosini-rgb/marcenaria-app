@@ -6,8 +6,8 @@
  *   conferirVisto   compara com os números que a pessoa viu (1 centavo por item de diferença é aceito)
  *   montar          o documento que a coleção custosPrevistos guarda, e a marca no anterior
  *   semDinheiro     o que sai para quem não tem proj.custo (lista fechada, nenhum campo de dinheiro)
- * Quem grava é o server.js (rota /api/custo/fechar, parte B). A quantidade é a de qtdCusto e areaChapa em web/index.html,
- * copiada; tools/teste-custo-previsto.js confere com o trecho da tela.
+ * Quem grava é o server.js (rota /api/custo/fechar, parte B). A quantidade é a de qtdCusto (web/partes/custo-contas.js) e
+ * areaChapa (web/index.html), copiada; tools/teste-custo-previsto.js confere com o trecho da tela.
  */
 const DIN = require('./dinheiro');
 
@@ -176,7 +176,7 @@ function areaChapa(m) {
   const c = Number(m && m.comprimentoChapa) || 2750, l = Number(m && m.larguraChapa) || 1850;
   return c * l / 1e6;
 }
-// quantidade na unidade da matéria-prima, com a perda do corte: a conta de qtdCusto em web/index.html
+// quantidade na unidade da matéria-prima, com a perda do corte: a conta de qtdCusto em web/partes/custo-contas.js
 function qtdCusto(it, m, perda, folga) {
   if (it.qtdManual || !it.base) return Number(it.qtd) || 0;
   const b = it.base, un = m ? m.unidade : unidadePeloTipo(it.tipo);
@@ -186,7 +186,7 @@ function qtdCusto(it, m, perda, folga) {
   if (un === 'm') return Math.round((b.metros || 0) * (1 + sobra / 100) * 10) / 10;
   return b.pecas || 0;
 }
-// foto da matéria-prima usada na conta (o formato de fotoPreco em web/index.html)
+// foto da matéria-prima usada na conta (o formato de fotoPreco em web/partes/custo-contas.js)
 function fotoPreco(m, id, hoje) {
   const f = { materialId: id, nome: m.nome || '', preco: typeof m.preco === 'number' ? m.preco : null, unidade: m.unidade || null, em: hoje };
   if (m.unidade === 'chapa') { f.comprimentoChapa = Number(m.comprimentoChapa) || 2750; f.larguraChapa = Number(m.larguraChapa) || 1850; }
