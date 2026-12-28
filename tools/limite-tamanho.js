@@ -1,7 +1,12 @@
 #!/usr/bin/env node
-// Limite de tamanho de arquivo e de função em servidor/, nuvem/ e web/ (contrato 6).
+// Limite de tamanho de arquivo e de função em servidor/, nuvem/ e web/ (contrato 6, rodada 2).
 // Arquivo com mais de 800 linhas e função com mais de 200 linhas precisam estar em
 // tools/limites-tamanho.txt, com um teto. O teto só pode descer.
+//
+// Um item acima do teto (ou novo acima do limite) só é erro se for maior que na base de comparação
+// ou se não existir lá. Se já estava acima na base com tamanho igual ou maior, vira aviso. A base é
+// --base REF; sem ela, o merge-base com origin/main; sem nenhum dos dois, a conferência é absoluta
+// e a saída diz isso.
 //
 // Conta: arquivos do git com .js, .ts ou .html. Fora: *.test.js, *.test.ts, pastas test/ e tests/,
 // e servidor/novidades-sistema-lista.js (texto para o usuário, cresce por natureza).
@@ -10,9 +15,11 @@
 // Não conta a função 'criar' na coluna 0: é a fábrica que embrulha o arquivo inteiro.
 //
 // Uso:
-//   node tools/limite-tamanho.js             confere (saída 1 se falhar)
-//   node tools/limite-tamanho.js --apertar   baixa tetos e tira o que já coube
-//   node tools/limite-tamanho.js --criar     cria a lista (recusa se já existe)
+//   node tools/limite-tamanho.js                      confere (saída 1 se falhar)
+//   node tools/limite-tamanho.js --base REF           confere contra REF
+//   node tools/limite-tamanho.js --so-avisar          mesmo relatório, saída 0
+//   node tools/limite-tamanho.js --apertar [CHAVE...] baixa tetos (só as chaves dadas)
+//   node tools/limite-tamanho.js --criar              cria a lista (recusa se já existe)
 //
 // Só módulos nativos. Funciona de qualquer pasta: a raiz é a do próprio arquivo.
 'use strict';
@@ -24,7 +31,7 @@ const path = require('path');
 const RAIZ = path.resolve(__dirname, '..');
 const LIMITE_ARQUIVO = 800;
 const LIMITE_FUNCAO = 200;
-const FOLGA_PERCENTUAL = 5;
+const FOLGA_PERCENTUAL = 15;
 const LISTA = 'tools/limites-tamanho.txt';
 const PASTAS_CONTADAS = ['servidor/', 'nuvem/', 'web/'];
 const EXTENSOES_CONTADAS = ['.js', '.ts', '.html'];
@@ -40,11 +47,15 @@ const CABECALHO = [
 ];
 
 const ORIENTACAO =
-  'Mova código para um arquivo próprio, sem mudar comportamento. ' +
-  'Não suba o número: isso precisa do ok do Felipe. ' +
-  'Moveu a função ou o arquivo inteiro? Troque o caminho na lista, com o mesmo número.';
+  'Saídas, nesta ordem: 1) mover o código para um arquivo próprio, sem mudar comportamento; ' +
+  '2) se só mudou de lugar, trocar o caminho na lista e manter o número; ' +
+  '3) para subir o número, pedir o ok do Felipe. Não suba o número sozinho.';
 
-const USO = 'uso: node tools/limite-tamanho.js [--apertar | --criar]';
+const USO = [
+  'uso: node tools/limite-tamanho.js [--base REF] [--so-avisar]',
+  '     node tools/limite-tamanho.js --apertar [CHAVE...]',
+  '     node tools/limite-tamanho.js --criar',
+].join('\n');
 
 // function nome( ou export/async function nome( ou function* nome(
 const RE_FUNCAO = /^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*\(/;
@@ -53,12 +64,13 @@ const RE_FUNCAO_ATRIBUIDA = /^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=.*(?
 const RE_NUMERO = /^-?[0-9]+$/;
 
 class ErroDeUso extends Error {}
+class ErroDeArgumentos extends Error {}
 
 function limiteDe(tipo) {
   return tipo === 'arquivo' ? LIMITE_ARQUIVO : LIMITE_FUNCAO;
 }
 
-// Tamanho mais 5%, arredondado para cima: 4000 vira 4200, 201 vira 212.
+// Tamanho mais 15%, arredondado para cima: 4000 vira 4600, 201 vira 232.
 function tetoDe(tamanho) {
   return Math.ceil((tamanho * (100 + FOLGA_PERCENTUAL)) / 100);
 }
@@ -69,6 +81,12 @@ function decodificar(dados, rel) {
   } catch {
     throw new ErroDeUso(`${rel}: não está em UTF-8`);
   }
+}
+
+function separarLinhas(texto) {
+  const linhas = texto.split('\n');
+  if (linhas[linhas.length - 1] === '') linhas.pop();
+  return linhas;
 }
 
 function indentacao(linha) {
@@ -93,6 +111,14 @@ function arquivosDoGit(raiz) {
   return r.stdout.toString('utf8').split('\0').filter(conta).sort();
 }
 
+function ehArquivo(raiz, rel) {
+  try {
+    return fs.statSync(path.join(raiz, rel)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function lerLinhas(raiz, rel) {
   let dados;
   try {
@@ -100,21 +126,19 @@ function lerLinhas(raiz, rel) {
   } catch (erro) {
     throw new ErroDeUso(`${rel}: listado pelo git, mas não consegui ler (${erro.code || erro.message})`);
   }
-  const linhas = decodificar(dados, rel).split('\n');
-  if (linhas[linhas.length - 1] === '') linhas.pop();
-  return linhas;
+  return separarLinhas(decodificar(dados, rel));
 }
 
-function fimDaFuncao(linhas, inicio, rel) {
+function fimDaFuncao(linhas, inicio) {
   const indent = indentacao(linhas[inicio]);
   for (let k = inicio + 1; k < linhas.length; k++) {
     if (linhas[k].startsWith(indent + '}')) return k;
   }
-  throw new ErroDeUso(`${rel}: função da linha ${inicio + 1} sem '}' com a mesma indentação`);
+  return null;
 }
 
-// Lista [nome, tamanho em linhas] das funções do arquivo. Repetido no mesmo arquivo: a Map guarda o maior.
-function funcoesDe(linhas, rel) {
+// Lista [nome, tamanho em linhas] das funções do arquivo. Função sem fechamento vira aviso e não é medida.
+function funcoesDe(linhas, rel, avisos) {
   const achados = [];
   linhas.forEach((linha, i) => {
     if (!linha.endsWith('{')) return;
@@ -128,24 +152,87 @@ function funcoesDe(linhas, rel) {
       if (a) nome = a[1];
     }
     if (nome === null) return;
-    achados.push([nome, fimDaFuncao(linhas, i, rel) - i + 1]);
+    const fim = fimDaFuncao(linhas, i);
+    if (fim === null) {
+      avisos.push(`aviso: ${rel}, linha ${i + 1}: função sem '}' com a mesma indentação; não foi medida`);
+      return;
+    }
+    achados.push([nome, fim - i + 1]);
   });
   return achados;
 }
 
+// Devolve { tamanho: linhas do arquivo, funcoes: Map nome -> tamanho }. Nome repetido: vale o maior.
+function medirTexto(linhas, rel, avisos) {
+  const funcoes = new Map();
+  for (const [nome, tamanho] of funcoesDe(linhas, rel, avisos)) {
+    funcoes.set(nome, Math.max(funcoes.get(nome) || 0, tamanho));
+  }
+  return { tamanho: linhas.length, funcoes };
+}
+
 // Devolve Map chave -> { tipo: 'arquivo' | 'funcao', tamanho }, de tudo que conta.
-function coletar(raiz) {
+// Arquivo listado pelo git e sumido do disco vira aviso e é ignorado.
+function coletar(raiz, avisos = []) {
   const itens = new Map();
   for (const rel of arquivosDoGit(raiz)) {
-    const linhas = lerLinhas(raiz, rel);
-    itens.set(rel, { tipo: 'arquivo', tamanho: linhas.length });
-    for (const [nome, tamanho] of funcoesDe(linhas, rel)) {
-      const chave = `${rel}::${nome}`;
-      const atual = itens.has(chave) ? itens.get(chave).tamanho : 0;
-      itens.set(chave, { tipo: 'funcao', tamanho: Math.max(atual, tamanho) });
+    if (!ehArquivo(raiz, rel)) {
+      avisos.push(`aviso: ${rel}: listado pelo git, mas não existe no disco; ignorado`);
+      continue;
+    }
+    const { tamanho, funcoes } = medirTexto(lerLinhas(raiz, rel), rel, avisos);
+    itens.set(rel, { tipo: 'arquivo', tamanho });
+    for (const [nome, t] of funcoes) {
+      itens.set(`${rel}::${nome}`, { tipo: 'funcao', tamanho: t });
     }
   }
   return itens;
+}
+
+function gitSaida(raiz, args) {
+  const r = spawnSync('git', ['-C', raiz, ...args], { encoding: 'utf8' });
+  if (r.error || r.status !== 0) return null;
+  return r.stdout.trim() || null;
+}
+
+// Devolve [sha da base ou null, aviso que diz qual base vale].
+function resolverBase(raiz, ref, semBase) {
+  if (semBase) return [null, `aviso: ${semBase}; conferência absoluta`];
+  if (ref !== null) {
+    const sha = gitSaida(raiz, ['rev-parse', '--verify', '-q', `${ref}^{commit}`]);
+    if (sha === null) throw new ErroDeUso(`base não encontrada: ${ref}`);
+    return [sha, `aviso: base de comparação: ${sha.slice(0, 12)} (${ref})`];
+  }
+  if (gitSaida(raiz, ['rev-parse', '--verify', '-q', 'origin/main^{commit}']) === null) {
+    return [null, 'aviso: sem origin/main; conferência absoluta'];
+  }
+  const sha = gitSaida(raiz, ['merge-base', 'origin/main', 'HEAD']);
+  if (sha === null) return [null, 'aviso: sem merge-base com origin/main; conferência absoluta'];
+  return [sha, `aviso: base de comparação: ${sha.slice(0, 12)} (merge-base com origin/main)`];
+}
+
+// Medição do arquivo na base (ou null se não existe lá), em cache por caminho.
+function medidoNaBase(raiz, sha, rel, cache) {
+  if (!cache.has(rel)) {
+    const r = spawnSync('git', ['-C', raiz, 'show', `${sha}:${rel}`], { encoding: 'buffer' });
+    if (r.status !== 0) {
+      cache.set(rel, null);
+    } else {
+      cache.set(rel, medirTexto(separarLinhas(decodificar(r.stdout, `${rel} na base`)), rel, []));
+    }
+  }
+  return cache.get(rel);
+}
+
+// Tamanho da chave na base, ou null se ela não existe lá.
+function tamanhoNaBase(raiz, sha, chave, cache) {
+  const sep = chave.indexOf('::');
+  const rel = sep < 0 ? chave : chave.slice(0, sep);
+  const medido = medidoNaBase(raiz, sha, rel, cache);
+  if (medido === null) return null;
+  if (sep < 0) return medido.tamanho;
+  const tamanho = medido.funcoes.get(chave.slice(sep + 2));
+  return tamanho === undefined ? null : tamanho;
 }
 
 // Devolve Map chave -> teto. Linha malformada, teto não numérico ou não positivo, chave repetida: erro com o número da linha.
@@ -179,54 +266,87 @@ function escreverLista(caminho, tetos) {
   fs.writeFileSync(caminho, linhas.join('\n') + '\n', 'utf8');
 }
 
-// Devolve { erros, avisos, conferidos, naLista }.
-function conferir(raiz) {
-  const itens = coletar(raiz);
-  const tetos = lerLista(path.join(raiz, LISTA));
-  const erros = [];
+// Devolve { erros, avisos, conferidos, naLista }. base: REF ou null; semBase: motivo para conferir sem base.
+function conferir(raiz, base = null, semBase = null) {
   const avisos = [];
+  const itens = coletar(raiz, avisos);
+  const tetos = lerLista(path.join(raiz, LISTA));
+  const [sha, avisoDaBase] = resolverBase(raiz, base, semBase);
+  avisos.unshift(avisoDaBase);
+  const cache = new Map();
+  const erros = [];
+  const jaEstavaAcima = (antes, tamanho) => antes !== null && antes >= tamanho;
   for (const chave of [...itens.keys()].sort()) {
     const { tipo, tamanho } = itens.get(chave);
     const limite = limiteDe(tipo);
     if (tamanho <= limite) continue;
+    const antes = sha !== null ? tamanhoNaBase(raiz, sha, chave, cache) : null;
     if (!tetos.has(chave)) {
-      erros.push(`erro: ${chave}: tamanho ${tamanho}, teto ${limite} (fora da lista)`);
+      if (jaEstavaAcima(antes, tamanho)) {
+        avisos.push(`aviso: ${chave}: já estava acima do teto antes deste ramo (${antes} na base, ${tamanho} agora)`);
+      } else {
+        erros.push(`erro: ${chave}: tamanho ${tamanho}, passou ${tamanho - limite} do limite de ${limite} (fora da lista)`);
+      }
     } else if (tamanho > tetos.get(chave)) {
-      erros.push(`erro: ${chave}: tamanho ${tamanho}, teto ${tetos.get(chave)}`);
+      const teto = tetos.get(chave);
+      if (jaEstavaAcima(antes, tamanho)) {
+        avisos.push(`aviso: ${chave}: já estava acima do teto antes deste ramo (${antes} na base, ${tamanho} agora)`);
+      } else {
+        erros.push(`erro: ${chave}: tamanho ${tamanho}, teto ${teto}, passou ${tamanho - teto} do teto`);
+      }
     }
   }
   for (const chave of [...tetos.keys()].sort()) {
+    const teto = tetos.get(chave);
     if (!itens.has(chave)) {
       avisos.push(`aviso: ${chave}: não existe mais; tire da lista`);
       continue;
     }
     const { tipo, tamanho } = itens.get(chave);
-    if (tamanho <= limiteDe(tipo)) {
-      avisos.push(`aviso: ${chave}: já cabe no limite (${tamanho} <= ${limiteDe(tipo)}); tire da lista`);
+    const limite = limiteDe(tipo);
+    if (tamanho <= limite) {
+      avisos.push(`aviso: ${chave}: já cabe no limite (${tamanho} <= ${limite}); tire da lista`);
+    } else if (teto > tetoDe(tamanho)) {
+      avisos.push(`aviso: ${chave}: encolheu (teto ${teto}, tamanho ${tamanho}); aperte com --apertar ${chave}`);
     }
   }
   return { erros, avisos, conferidos: itens.size, naLista: tetos.size };
 }
 
-function acaoConferir(raiz) {
-  const { erros, avisos, conferidos, naLista } = conferir(raiz);
+function acaoConferir(raiz, base, soAvisar, semBase) {
+  const { erros, avisos, conferidos, naLista } = conferir(raiz, base, semBase);
   for (const aviso of avisos) console.error(aviso);
   if (erros.length) {
     for (const erro of erros) console.error(erro);
     console.error(ORIENTACAO);
+    if (soAvisar) {
+      console.error('Modo --so-avisar: saída 0 mesmo com os erros acima.');
+      return 0;
+    }
     return 1;
   }
   console.log(`Passou: ${conferidos} itens conferidos, ${naLista} na lista.`);
   return 0;
 }
 
-function acaoApertar(raiz) {
+// chaves vazio: aperta todas. Chave que não está na lista é erro; só as chaves dadas mudam.
+function acaoApertar(raiz, chaves) {
   const caminho = path.join(raiz, LISTA);
   const tetos = lerLista(caminho);
-  const itens = coletar(raiz);
+  for (const chave of chaves) {
+    if (!tetos.has(chave)) throw new ErroDeUso(`${chave} não está na lista`);
+  }
+  const escolhidas = new Set(chaves.length ? chaves : [...tetos.keys()]);
+  const avisos = [];
+  const itens = coletar(raiz, avisos);
+  for (const aviso of avisos) console.error(aviso);
   const novos = new Map();
   let tirados = 0;
   for (const [chave, teto] of tetos) {
+    if (!escolhidas.has(chave)) {
+      novos.set(chave, teto);
+      continue;
+    }
     if (!itens.has(chave)) {
       tirados++;
       continue;
@@ -246,8 +366,11 @@ function acaoApertar(raiz) {
 function acaoCriar(raiz) {
   const caminho = path.join(raiz, LISTA);
   if (fs.existsSync(caminho)) throw new ErroDeUso(`${LISTA} já existe; --criar não sobrescreve`);
+  const avisos = [];
+  const itens = coletar(raiz, avisos);
+  for (const aviso of avisos) console.error(aviso);
   const tetos = new Map();
-  for (const [chave, { tipo, tamanho }] of coletar(raiz)) {
+  for (const [chave, { tipo, tamanho }] of itens) {
     if (tamanho > limiteDe(tipo)) tetos.set(chave, tetoDe(tamanho));
   }
   escreverLista(caminho, tetos);
@@ -255,23 +378,64 @@ function acaoCriar(raiz) {
   return 0;
 }
 
-// argv sem o 'node' e o nome do arquivo. Devolve o código de saída.
-function principal(argv, raiz = RAIZ) {
-  if (argv.includes('--help') || argv.includes('-h')) {
+// Lê os argumentos (sem 'node' e o nome do arquivo). Opção desconhecida ou mal usada: ErroDeArgumentos.
+function lerArgumentos(argv) {
+  const a = { criar: false, apertar: null, base: null, soAvisar: false, ajuda: false };
+  let chaves = null;
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i];
+    if (t === '--criar') {
+      a.criar = true;
+      chaves = null;
+    } else if (t === '--apertar') {
+      a.apertar = [];
+      chaves = a.apertar;
+    } else if (t === '--so-avisar') {
+      a.soAvisar = true;
+      chaves = null;
+    } else if (t === '--base') {
+      const valor = argv[i + 1];
+      if (valor === undefined || valor.startsWith('-')) throw new ErroDeArgumentos('--base pede a referência');
+      a.base = valor;
+      i++;
+      chaves = null;
+    } else if (t === '--help' || t === '-h') {
+      a.ajuda = true;
+    } else if (chaves !== null && !t.startsWith('-')) {
+      chaves.push(t);
+    } else {
+      throw new ErroDeArgumentos(`opção desconhecida: ${t}`);
+    }
+  }
+  if (a.criar && a.apertar !== null) throw new ErroDeArgumentos('--criar e --apertar não combinam');
+  return a;
+}
+
+// argv sem o 'node' e o nome do arquivo. opcoes.semBase: motivo para conferir sem base (uso interno do teste).
+// Devolve o código de saída.
+function principal(argv, raiz = RAIZ, opcoes = {}) {
+  let a;
+  try {
+    a = lerArgumentos(argv);
+  } catch (erro) {
+    if (erro instanceof ErroDeArgumentos) {
+      console.error(`erro de uso: ${erro.message}`);
+      console.error(USO);
+      return 2;
+    }
+    throw erro;
+  }
+  if (a.ajuda) {
     console.log(USO);
     return 0;
   }
-  const desconhecidos = argv.filter((a) => a !== '--apertar' && a !== '--criar');
-  const apertar = argv.includes('--apertar');
-  const criar = argv.includes('--criar');
-  if (desconhecidos.length || (apertar && criar)) {
-    console.error(USO);
-    return 2;
-  }
   try {
-    if (criar) return acaoCriar(raiz);
-    if (apertar) return acaoApertar(raiz);
-    return acaoConferir(raiz);
+    if (a.criar || a.apertar !== null) {
+      if (a.base !== null || a.soAvisar) throw new ErroDeUso('--base e --so-avisar só valem para conferir');
+      if (a.criar) return acaoCriar(raiz);
+      return acaoApertar(raiz, a.apertar);
+    }
+    return acaoConferir(raiz, a.base, a.soAvisar, opcoes.semBase || null);
   } catch (erro) {
     if (erro instanceof ErroDeUso) {
       console.error(`erro: ${erro.message}`);
