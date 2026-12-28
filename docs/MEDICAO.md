@@ -147,6 +147,7 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - A marca do toque é só da tela: some ao trocar de aba ou ao fechar. "Quanto sobra até o canto direito" é só leitura.
 - A tira "Sem medida" abre o cartão do item; com 200 itens no cômodo, o toque só avisa. Toque que começa até 400 ms depois de a escolha ou o cartão abrir não vale (é o segundo toque de um toque duplo). Isso vale também para os botões da tubulação (Cima, Baixo, Esquerda e Direita).
 - A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR16) e `tools/teste-medicao-elevacao-tela.js`.
+- **Ficha completa e impressão (F7):** a ficha completa e a impressão mostram, para cada parede com vão, ponto ou obstáculo, o desenho de frente, com portas, janelas, pontos, obstáculos e a faixa da tubulação. Os desenhos saem antes da primeira tabela e não respondem ao toque. A tabela de Pontos ganhou a coluna Tubulação, com o caminho por extenso ("Sobe 500, vai 800 para a direita, sobe até o teto. Curvas: a 1600 do piso e a 1400 do canto esquerdo."). Na impressão, o desenho sai em preto e branco, com até 120 mm de largura, e não é partido entre páginas. A faixa de 10 unidades do desenho (de 360) vira 3,3 mm no papel.
 
 ## Tubulação (`cano`)
 
@@ -178,10 +179,11 @@ Por cômodo, a ficha mostra, nesta ordem:
 
 - o nome, o selo e as ressalvas;
 - o esquema (A em cima, B à direita, C embaixo, D à esquerda), só em cômodo de quatro paredes;
+- as paredes de frente, uma por parede que tem vão, ponto ou obstáculo, com as mesmas siglas e números da tabela (AF1, J1, OB1); a parede com ponto e sem faixa traz o aviso "Sem faixa não quer dizer que está livre.";
 - a tabela das paredes: A a 1 m do piso, junto ao piso, junto ao teto e vão mínimo (o menor dos três, em negrito). No croqui, no lugar da tabela aparece "As medidas das paredes deste cômodo estão no desenho do Axiordos.";
 - as diagonais e o esquadro, só em cômodo de quatro paredes;
 - as alturas do piso ao teto, com a altura mínima em negrito quando há mais de uma;
-- portas e janelas, pontos, vigas, pilares e outros;
+- portas e janelas, pontos (com a coluna Tubulação), vigas, pilares e outros;
 - as anotações, os avisos de conferência e as fotos com legenda.
 
 Campo vazio aparece como "—"; zero aparece como "0". Seção sem item não aparece. Os nomes dos itens são os mesmos dos cartões (Janela 1, Janela 2, Porta 1, e assim por diante). Esquerda e direita são de quem olha a parede de dentro do cômodo. O botão **Abrir cômodo** leva para a edição, para corrigir ou conferir.

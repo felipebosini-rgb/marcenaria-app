@@ -95,4 +95,6 @@ module.exports = [
     texto: 'No cartão do ponto, toque em Cima, Baixo, Esquerda ou Direita para marcar por onde a tubulação passa. A parede de frente mostra a faixa. Sem faixa não quer dizer que está livre.' },
   { id: 39, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: tubulação com curva',
     texto: 'Se a tubulação faz curva, toque em Faz curva, escolha o lado e digite a medida até a curva. A parede de frente mostra o caminho e a ficha diz onde cada curva fica.' },
+  { id: 40, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: as paredes na ficha impressa',
+    texto: 'A ficha completa e a impressão mostram cada parede de frente, com portas, janelas, pontos e por onde a tubulação passa. A tabela de pontos ganhou a coluna Tubulação.' },
 ];
