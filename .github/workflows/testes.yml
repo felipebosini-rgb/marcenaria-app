@@ -99,6 +99,7 @@ jobs:
           node tools/teste-segredo-conversao.js
           node tools/teste-regressao-servidor-notas.js
           node --test .github/avisar-main.teste.js
+          node tools/teste-tamanho.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm

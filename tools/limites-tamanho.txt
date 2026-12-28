@@ -1,0 +1,14 @@
+# Arquivos e funções acima do limite de tamanho (contrato 6).
+# Limites: arquivo 800 linhas, função 200 linhas. Cada linha: teto<TAB>chave.
+# Chave de arquivo: caminho. Chave de função: caminho::nome.
+# O teto só desce: --apertar baixa o que diminuiu e tira o que já coube.
+# Não suba um teto sem o ok do Felipe.
+454	nuvem/porteiro/porteiro.js::atender
+940	servidor/emissor.js
+1499	servidor/medicao.js
+2645	servidor/server.js
+1389	servidor/server.js::server
+1148	web/demo-shim.js
+11848	web/index.html
+266	web/index.html::act
+1905	web/shim.js
