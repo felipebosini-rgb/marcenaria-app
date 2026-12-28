@@ -50,7 +50,7 @@ async function espera(cond, ms) {
 const DOM = 'klistocch.teste.app';
 const USUARIO = 'ana', BETO = 'beto', SENHA = 'senha-forte-123'; // ana é a administradora; beto é do escritório
 const CLIENTE = 'cliteste01';
-const PROJETOS = ['protest01', 'protest02', 'protest03']; // Projeto Teste 1 a 3
+const PROJETOS = ['protest01', 'protest02', 'protest03', 'protest04', 'protest05']; // Projeto Teste 1 a 5: o servidor aceita até 40 cômodos por projeto
 const M = { PSERV: 0, cookie: '', cookieBeto: '', ctl: null, url: '', browser: null, procs: [], abertos: [], projetoDe: {} };
 let vez = 0;
 function projetoDaVez() { return PROJETOS[(vez++) % PROJETOS.length]; }
