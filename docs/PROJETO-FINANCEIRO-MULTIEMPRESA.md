@@ -655,7 +655,7 @@ O que o Opus precisa saber para não ter de decidir sozinho. Onde §3–§8 e es
   inteiros (BigInt) com `prod/dinheiro.js` do SGPC portado como está para `servidor/dinheiro.js`, sem multiplicar números
   com vírgula antes de arredondar;
   `diasAtraso = max(0, dias(vencimentoEfetivo, dataDaBaixa))`. Rateio de parcelas: `base = floor(total / n)`, última
-  parcela recebe `total − base × (n − 1)` (igual ao `pgGerar` de hoje, `web/index.html:1687`).
+  parcela recebe `total − base × (n − 1)` (igual ao `pgGerar` de hoje, `web/partes/pagamentos-janela.js`).
 - `status` é gravado pelo servidor a cada mudança: `cancelado` e `renegociado` são explícitos e finais; os outros três
   seguem R3. `pago` é recalculado como Σ `principal` dos movimentos não estornados do título.
 - "Valor a identificar" (R6/D13): movimento `recebimento` com `tituloId: null`, `clienteId`, `pendente: true`. Resolver:

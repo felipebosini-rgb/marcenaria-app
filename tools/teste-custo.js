@@ -1,5 +1,5 @@
-// Custo do móvel e preço sugerido (web/index.html, trecho entre /*@@CUSTO-INICIO@@ e /*@@CUSTO-FIM@@*/), rodado fora do
-// navegador: leitura do CSV do OpenCutList com ambiente, mão de obra, rateio em centavos, composição do preço que fecha
+// Custo do móvel e preço sugerido (web/partes/custo-contas.js, trecho entre /*@@CUSTO-INICIO@@ e /*@@CUSTO-FIM@@*/),
+// rodado fora do navegador: leitura do CSV do OpenCutList com ambiente, mão de obra, rateio em centavos, composição do preço que fecha
 // centavo a centavo e custo por ambiente. Uso: node tools/teste-custo.js
 'use strict';
 const path = require('path');

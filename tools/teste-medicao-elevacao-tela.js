@@ -1035,7 +1035,7 @@ const E20 = (tag, larg, alt) => async () => {
 };
 
 // ----- E22: marcar um ponto tocando num lugar vazio do desenho (F3a, D4 e D8) -----
-const TIPOS_ORDEM = ['agua_fria', 'agua_quente', 'registro_agua', 'esgoto', 'tomada', 'interruptor', 'gas', 'registro_gas', 'ar_condicionado', 'luz', 'outro']; // MED_TIPOS_PONTO em web/index.html
+const TIPOS_ORDEM = ['agua_fria', 'agua_quente', 'registro_agua', 'esgoto', 'tomada', 'interruptor', 'gas', 'registro_gas', 'ar_condicionado', 'luz', 'outro']; // MED_TIPOS_PONTO em web/partes/medicao-ficha.js
 const E22 = (tag, larg, alt) => async () => {
   const nome = 'E22 Marcar' + tag;
   const pid = A.projetoDaVez();

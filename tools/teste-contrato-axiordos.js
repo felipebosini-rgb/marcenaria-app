@@ -1,7 +1,7 @@
 // Contrato com o CAD Axiordos Arq: o orcamento.csv que ele gera (formato OpenCutList, arquivo de ouro em
 // tools/fixtures/axiordos-orcamento.csv, copiado byte a byte de moveis-cad/crates/fabricacao/tests/dados/orcamento.csv)
-// tem de ser lido por lerOpenCutList (web/index.html) do jeito que o CAD pretende: medidas de corte, espessura, material,
-// fita por comprimento/largura, ferragem e ambiente. Roda fora do navegador. Uso: node tools/teste-contrato-axiordos.js
+// tem de ser lido por lerOpenCutList (web/partes/custo-contas.js) do jeito que o CAD pretende: medidas de corte,
+// espessura, material, fita por comprimento/largura, ferragem e ambiente. Roda fora do navegador. Uso: node tools/teste-contrato-axiordos.js
 'use strict';
 const fs = require('fs');
 const path = require('path');

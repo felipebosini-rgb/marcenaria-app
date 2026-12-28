@@ -107,7 +107,8 @@ Rotas (admin; emitir/cancelar só `local(req)`? não — o escritório em outro 
   `POST /api/fiscal/status` (status do serviço, para o botão "Testar SEFAZ").
 - Toda chamada à SEFAZ passa por um helper único `sefazCtx()` que lê `cfg.fiscal`, abre o certificado e monta `mtls`.
 
-Tela (`web/index.html`, só escritório, `modOn('fiscal')` novo módulo em Configurações, desligado por padrão):
+Tela (`modalNota` em `web/partes/nota-projeto.js`, `fiscalCfgHTML` em `web/partes/fiscal-config.js`; só escritório,
+`modOn('fiscal')` novo módulo em Configurações, desligado por padrão):
 - Cartão do projeto (`modBtns`): botão **Nota fiscal** quando `status !== 'orcamento'`; mostra badge `Autorizada nº 123`,
   `Rejeitada`, `Cancelada`.
 - `modalNota(pid)`: rascunho com emitente/destinatário resumidos, item editável (descrição, NCM, CFOP, CSOSN, valor), parcelas
@@ -174,6 +175,8 @@ Pequeno e visual; não mexer no que funciona:
 Não fazer: NFC-e, nota de serviço (NFS-e), IBS/CBS, Sicoob, mudar o app Android.
 
 ## 7. Mapa rápido do Klistocch (linhas em 2026-10-29)
+
+O mapa de linhas é de 29/10/2026. Em 28/12/2026 a tela foi dividida em `web/partes/`: procure pelo nome da função.
 
 `servidor/server.js`: cfg/salvarConfig 36–41 · db/aplicar 48–100 · backup 102–160 · segurança (`local`, `hostOk`, `origemOk`,
 `bloqueado`, `autorizado`) 164–213 · recortes do campo 215–235 · arquivos 256–273 · Receita (`resumoNfe`, `salvarNfe`,

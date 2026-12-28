@@ -1,4 +1,5 @@
-// Avisos da aprovação do cliente antes da produção (web/index.html, trecho entre /*@@ACEITE-INICIO@@ e /*@@ACEITE-FIM@@*/),
+// Avisos da aprovação do cliente antes da produção (web/partes/aceite-situacao.js, trecho entre
+// /*@@ACEITE-INICIO@@ e /*@@ACEITE-FIM@@*/),
 // rodado fora do navegador: a linha de cada situação da tabela, o selo, o banner do desenho, o valor e as versões paralelas.
 // Uso: node tools/teste-aceite-avisos.js  (conferir também com TZ=America/Sao_Paulo e TZ=UTC)
 'use strict';

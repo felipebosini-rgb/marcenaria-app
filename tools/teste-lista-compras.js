@@ -1,5 +1,5 @@
-// Lista de compras, parte A (web/index.html, entre /*@@LISTA-INICIO@@ e /*@@LISTA-FIM@@*/): a conta sobre o documento de
-// verdade (calcular + montar de servidor/custo-previsto.js) e sobre a versão sem dinheiro (semDinheiro). Sem navegador e
+// Lista de compras, parte A (web/partes/lista-compras.js, entre /*@@LISTA-INICIO@@ e /*@@LISTA-FIM@@*/): a conta sobre
+// o documento de verdade (calcular + montar de servidor/custo-previsto.js) e sobre a versão sem dinheiro (semDinheiro). Sem navegador e
 // sem rede. Uso: node tools/teste-lista-compras.js
 'use strict';
 const assert = require('assert');
