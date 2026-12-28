@@ -1425,14 +1425,15 @@ const server = http.createServer(async (req, res) => {
         if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
         const id = crypto.randomBytes(8).toString('hex') + '.axarq';
         const tmp = path.join(ARQUIVOS, id + '.tmp'); // o .tmp no fim faz o backup pular o arquivo enquanto ele é recebido
+        const responde = (st, corpo) => { try { fs.unlinkSync(tmp); } catch (e) { /* já foi para o lugar certo */ } return json(res, st, corpo); }; // a cópia temporária sai antes da resposta
         try {
           const tamanho = await gravarCorpo(req, tmp, MAX_ARQUIVO);
-          if (!tamanho) return json(res, 400, { erro: 'vazio' });
+          if (!tamanho) return responde(400, { erro: 'vazio' });
           const man = await axiordos.lerManifesto(tmp);
           const sha256 = await axiordos.sha256Arquivo(tmp);
           await disco.forcarArquivoAberto(tmp);
           // daqui até a gravação não há await: dois envios chegando juntos não se atropelam
-          if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
+          if (!Object.hasOwn(db.cols.projetos, projetoId)) return responde(404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
           const doc = Object.hasOwn(db.cols.axiordosProjetos, projetoId) ? db.cols.axiordosProjetos[projetoId] : null;
           const por = NUVEM ? (req.usuario.nome || req.usuario.usuario) : (local(req) ? 'Computador do sistema' : 'Outro computador');
           const r = axiordos.enviar(doc, { id, idProjeto: man.idProjeto, idGravacao: man.idGravacao, gravadoEm: man.gravadoEm, tamanho, sha256,
@@ -1449,7 +1450,7 @@ const server = http.createServer(async (req, res) => {
             catch (e) { try { fs.unlinkSync(path.join(ARQUIVOS, id)); } catch (x) { /* já não existe */ } throw e; }
             for (const x of r.removidas) paraLixeira(ARQUIVOS, x);
           }
-          return json(res, 200, { situacao: r.situacao, versao: r.versao, projeto: db.cols.axiordosProjetos[projetoId] });
+          return responde(200, { situacao: r.situacao, versao: r.versao, projeto: db.cols.axiordosProjetos[projetoId] });
         } finally {
           try { fs.unlinkSync(tmp); } catch (e) { /* já foi para o lugar certo ou nunca chegou */ }
         }
