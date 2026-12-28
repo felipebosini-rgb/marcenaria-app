@@ -9,6 +9,11 @@ const assert = require('node:assert');
 
 const RAIZ = path.join(__dirname, '..');
 const { criar, slugValido, RESERVADOS, ErroEmpresa } = require(path.join(RAIZ, 'nuvem', 'porteiro', 'empresas.js'));
+const { FUSOS } = require(path.join(RAIZ, 'nuvem', 'porteiro', 'empresas.js'));
+const chaves = require(path.join(RAIZ, 'nuvem', 'porteiro', 'chaves.js'));
+const crypto = require('crypto');
+const MESTRA = 'mestra-inventada-de-teste-0123456789';
+const MESTRA_ERRADA = 'outra-mestra-inventada-de-teste-99999';
 const DOM = 'exemplo.com';
 const pastas = [];
 const temp = () => { const p = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-empresas-')); pastas.push(p); return p; };
@@ -289,4 +294,280 @@ test('lerArquivo: empresas.json.bak que é pasta, com o principal sumido, lança
   const pasta = temp();
   fs.mkdirSync(path.join(pasta, 'empresas.json.bak'));
   assert.equal(codigoDe(() => reg(pasta)), 'registro_danificado');
+});
+
+// ---- bloco 2b: chave própria, módulos e fuso (nuvem/porteiro/chaves.js e empresas.js) ----
+const tempReal = () => {
+  const p = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kl-empresas-')));
+  pastas.push(p);
+  return p;
+};
+const regM = (pasta, mestra) => criar(pasta, { dominio: DOM, avisar: () => {}, mestra: mestra === undefined ? MESTRA : mestra });
+const ehErroChave = (e) => e instanceof chaves.ErroChave && e.codigo === 'chave';
+
+test('chaves: mestraOk pede texto com 32 caracteres ou mais', () => {
+  assert.ok(chaves.mestraOk('a'.repeat(32)));
+  assert.ok(chaves.mestraOk(MESTRA));
+  assert.ok(!chaves.mestraOk('a'.repeat(31)));
+  for (const x of [undefined, null, 5, '', ['a'.repeat(40)]]) assert.ok(!chaves.mestraOk(x), String(x));
+});
+
+test('chaves: embrulhar e desembrulhar devolvem a mesma chave, com prefixo ch1: e sem a chave à vista', () => {
+  const k = crypto.randomBytes(32);
+  const id = '0123456789abcdef';
+  const t = chaves.embrulhar(k, MESTRA, id);
+  assert.ok(t.startsWith('ch1:'));
+  assert.ok(!t.includes(k.toString('base64')) && !t.includes(k.toString('hex')));
+  assert.ok(chaves.desembrulhar(t, MESTRA, id).equals(k));
+  assert.notStrictEqual(chaves.embrulhar(k, MESTRA, id), t, 'iv novo a cada embrulho');
+});
+
+test('chaves: embrulhar recusa chave de tamanho errado, mestra curta e id que não é de 16 hex', () => {
+  const k = crypto.randomBytes(32);
+  assert.throws(() => chaves.embrulhar(crypto.randomBytes(31), MESTRA, '0123456789abcdef'));
+  assert.throws(() => chaves.embrulhar(k, 'curta', '0123456789abcdef'));
+  assert.throws(() => chaves.embrulhar(k, MESTRA, 'alfa'));
+  assert.throws(() => chaves.embrulhar(k, MESTRA, undefined));
+});
+
+test('chaves: defeito em desembrulhar lança ErroChave sem valor na mensagem', () => {
+  const k = crypto.randomBytes(32);
+  const id = '0123456789abcdef';
+  const t = chaves.embrulhar(k, MESTRA, id);
+  const corpo = t.slice(4);
+  const b = Buffer.from(corpo, 'base64');
+  const adulterado = Buffer.from(b);
+  adulterado[40] ^= 0x01;
+  const casos = {
+    'prefixo errado': ['ch2:' + corpo, MESTRA, id],
+    'sem prefixo': [corpo, MESTRA, id],
+    'não é texto': [undefined, MESTRA, id],
+    'tamanho errado': ['ch1:' + b.subarray(0, 59).toString('base64'), MESTRA, id],
+    'base64 não canônico': [t + '=', MESTRA, id],
+    'outra mestra': [t, MESTRA_ERRADA, id],
+    'outro id': [t, MESTRA, '1123456789abcdef'],
+    'id que é slug': [t, MESTRA, 'alfa'],
+    'mestra curta': [t, 'curta', id],
+    'adulterado': ['ch1:' + adulterado.toString('base64'), MESTRA, id],
+  };
+  for (const [nome, [valor, m, i]] of Object.entries(casos)) {
+    assert.throws(() => chaves.desembrulhar(valor, m, i), (e) => {
+      assert.ok(ehErroChave(e), nome);
+      assert.ok(!e.message.includes(corpo) && !e.message.includes(k.toString('base64')), nome);
+      assert.ok(!e.message.includes(MESTRA), nome);
+      return true;
+    }, nome);
+  }
+});
+
+test('chaves: a chave de uma empresa não abre com o id de outra (o id entra como dado associado)', () => {
+  const kA = crypto.randomBytes(32);
+  const t = chaves.embrulhar(kA, MESTRA, '0123456789abcdef');
+  assert.throws(() => chaves.desembrulhar(t, MESTRA, '1123456789abcdef'), ehErroChave);
+  assert.ok(chaves.desembrulhar(t, MESTRA, '0123456789abcdef').equals(kA));
+});
+
+test('criar: mestra inválida (curta, vazia, nula ou número) é recusada na criação, sem mostrar o valor', () => {
+  for (const m of ['curta', '', null, 42]) {
+    assert.throws(() => criar(tempReal(), { dominio: DOM, avisar: () => {}, mestra: m }), /Chave mestra inválida/, String(m));
+  }
+});
+
+test('sem mestra: a empresa não tem campo chave; chaveDe e conferirChaves recusam', () => {
+  const pasta = tempReal();
+  const r = reg(pasta);
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const no = JSON.parse(fs.readFileSync(path.join(pasta, 'empresas.json'), 'utf8')).empresas[0];
+  assert.ok(!('chave' in no));
+  assert.throws(() => r.chaveDe(alfa.id), /Sem chave mestra/);
+  assert.throws(() => r.conferirChaves(), /Sem chave mestra/);
+});
+
+test('chave própria por empresa: duas empresas, chaves diferentes; listar e porId nunca trazem a chave', () => {
+  const r = regM(tempReal());
+  const a = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const b = r.adicionar({ slug: 'beta', nome: 'Beta' });
+  const ka = r.chaveDe(a.id);
+  const kb = r.chaveDe(b.id);
+  assert.strictEqual(ka.length, 32);
+  assert.ok(!ka.equals(kb));
+  assert.ok(!JSON.stringify(r.listar()).includes('ch1:'));
+  assert.ok(!JSON.stringify(r.porId(a.id)).includes('ch1:'));
+  assert.ok(!('chave' in r.porId(a.id)));
+  assert.deepStrictEqual(r.conferirChaves(), []);
+});
+
+test('chave: sobrevive a adicionar, mudarEstado, definirDominios, definirModulos, definirFuso e à reabertura do disco', () => {
+  const pasta = tempReal();
+  const r = regM(pasta);
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const k = r.chaveDe(alfa.id);
+  r.adicionar({ slug: 'beta', nome: 'Beta' });
+  r.mudarEstado(alfa.id, 'ativa');
+  r.definirDominios(alfa.id, ['loja.cliente.com.br']);
+  r.definirModulos(alfa.id, ['atendente']);
+  r.definirFuso(alfa.id, 'America/Manaus');
+  assert.ok(r.chaveDe(alfa.id).equals(k));
+  const de = regM(pasta);
+  assert.ok(de.chaveDe(alfa.id).equals(k));
+  assert.deepStrictEqual(de.conferirChaves(), []);
+});
+
+test('chave: encerrar não apaga a chave (quem encerra não perde a chave guardada)', () => {
+  const r = regM(tempReal());
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const k = r.chaveDe(alfa.id);
+  r.mudarEstado(alfa.id, 'encerrada');
+  assert.ok(r.chaveDe(alfa.id).equals(k));
+  assert.deepStrictEqual(r.conferirChaves(), [], 'encerrada fica fora da conferência');
+});
+
+test('o empresas.json traz o embrulho, nunca a chave em base64 nem em hex', () => {
+  const pasta = tempReal();
+  const r = regM(pasta);
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const k = r.chaveDe(alfa.id);
+  const texto = fs.readFileSync(path.join(pasta, 'empresas.json'), 'utf8');
+  assert.ok(texto.includes('"ch1:'));
+  assert.ok(!texto.includes(k.toString('base64')));
+  assert.ok(!texto.includes(k.toString('hex')));
+});
+
+test('conferirChaves: mestra errada lista as não encerradas; a chave não abre e chaveDe lança ErroChave', () => {
+  const pasta = tempReal();
+  const r = regM(pasta);
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  r.adicionar({ slug: 'beta', nome: 'Beta' });
+  const errada = regM(pasta, MESTRA_ERRADA);
+  assert.deepStrictEqual(errada.conferirChaves(), ['alfa', 'beta']);
+  assert.throws(() => errada.chaveDe(alfa.id), ehErroChave);
+  assert.deepStrictEqual(regM(pasta).conferirChaves(), []);
+});
+
+test('conferirChaves: empresa sem chave (criada sem mestra) entra na lista e chaveDe lança ErroChave', () => {
+  const pasta = tempReal();
+  const alfa = reg(pasta).adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const com = regM(pasta);
+  com.adicionar({ slug: 'beta', nome: 'Beta' });
+  assert.deepStrictEqual(com.conferirChaves(), ['alfa']);
+  assert.throws(() => com.chaveDe(alfa.id), ehErroChave);
+});
+
+test('chave copiada para outra empresa no arquivo não abre (e aparece na conferência)', () => {
+  const pasta = tempReal();
+  const r = regM(pasta);
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const beta = r.adicionar({ slug: 'beta', nome: 'Beta' });
+  const arq = path.join(pasta, 'empresas.json');
+  const j = JSON.parse(fs.readFileSync(arq, 'utf8'));
+  j.empresas.find((x) => x.id === beta.id).chave = j.empresas.find((x) => x.id === alfa.id).chave;
+  fs.writeFileSync(arq, JSON.stringify(j));
+  const de = regM(pasta);
+  assert.throws(() => de.chaveDe(beta.id), ehErroChave);
+  assert.deepStrictEqual(de.conferirChaves(), ['beta']);
+  assert.ok(de.chaveDe(alfa.id));
+});
+
+test('fuso: padrão America/Sao_Paulo; fora da lista é recusado; todos os FUSOS o Node aceita', () => {
+  const r = reg();
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  assert.strictEqual(alfa.fuso, 'America/Sao_Paulo');
+  const beta = r.adicionar({ slug: 'beta', nome: 'Beta', fuso: 'America/Manaus' });
+  assert.strictEqual(beta.fuso, 'America/Manaus');
+  assert.strictEqual(codigoDe(() => r.adicionar({ slug: 'gama', nome: 'Gama', fuso: 'Europe/Lisbon' })), 'fuso');
+  assert.strictEqual(codigoDe(() => r.adicionar({ slug: 'gama', nome: 'Gama', fuso: '' })), 'fuso');
+  assert.strictEqual(codigoDe(() => r.definirFuso(alfa.id, 'UTC')), 'fuso');
+  assert.strictEqual(r.definirFuso(alfa.id, 'America/Rio_Branco').fuso, 'America/Rio_Branco');
+  assert.strictEqual(codigoDe(() => r.definirFuso('deadbeefdeadbeef', 'America/Rio_Branco')), 'nao_encontrada');
+  assert.strictEqual(r.listar().length, 2);
+  assert.strictEqual(FUSOS.length, 16);
+  for (const f of FUSOS) assert.doesNotThrow(() => new Intl.DateTimeFormat('pt-BR', { timeZone: f }), f);
+});
+
+test('modulos: aceita só os do catálogo, sem repetido, sem fora de lista; listar leva cópia', () => {
+  const r = reg();
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  assert.deepStrictEqual(alfa.modulos, []);
+  assert.deepStrictEqual(r.definirModulos(alfa.id, ['atendente']).modulos, ['atendente']);
+  assert.strictEqual(codigoDe(() => r.definirModulos(alfa.id, ['financeiro'])), 'modulo');
+  assert.strictEqual(codigoDe(() => r.definirModulos(alfa.id, ['atendente', 'atendente'])), 'modulo');
+  assert.strictEqual(codigoDe(() => r.definirModulos(alfa.id, ['constructor'])), 'modulo');
+  assert.strictEqual(codigoDe(() => r.definirModulos(alfa.id, [null])), 'modulo');
+  assert.strictEqual(codigoDe(() => r.definirModulos(alfa.id, 'atendente')), 'modulo');
+  assert.strictEqual(codigoDe(() => r.definirModulos('deadbeefdeadbeef', [])), 'nao_encontrada');
+  assert.strictEqual(r.definirModulos(alfa.id, []).modulos.length, 0);
+  r.definirModulos(alfa.id, ['atendente']);
+  const l = r.listar();
+  l[0].modulos.push('x');
+  assert.deepStrictEqual(r.porId(alfa.id).modulos, ['atendente']);
+  assert.strictEqual(codigoDe(() => r.adicionar({ slug: 'beta', nome: 'Beta', modulos: ['atendente'] })), null);
+  assert.deepStrictEqual(r.listar().find((e) => e.slug === 'beta').modulos, []);
+});
+
+test('modulos: gravados em ordem alfabética (catálogo de teste com dois a mais, tirado no fim)', () => {
+  const catalogo = require(path.join(RAIZ, 'servidor', 'modulos.js')).CATALOGO;
+  catalogo.zeta = 'Teste zeta';
+  catalogo.beta = 'Teste beta';
+  try {
+    const pasta = tempReal();
+    const r = regM(pasta);
+    const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+    assert.deepStrictEqual(r.definirModulos(alfa.id, ['zeta', 'atendente', 'beta']).modulos, ['atendente', 'beta', 'zeta']);
+    const gravado = JSON.parse(fs.readFileSync(path.join(pasta, 'empresas.json'), 'utf8')).empresas[0];
+    assert.deepStrictEqual(gravado.modulos, ['atendente', 'beta', 'zeta']);
+  } finally {
+    delete catalogo.zeta;
+    delete catalogo.beta;
+  }
+});
+
+test('definirModulos e definirFuso: gravação que falha não muda a memória', () => {
+  const pasta = tempReal();
+  const r = regM(pasta);
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  fs.mkdirSync(path.join(pasta, 'empresas.json.tmp'));
+  assert.throws(() => r.definirModulos(alfa.id, ['atendente']));
+  assert.throws(() => r.definirFuso(alfa.id, 'America/Manaus'));
+  assert.deepStrictEqual(r.porId(alfa.id).modulos, []);
+  assert.strictEqual(r.porId(alfa.id).fuso, 'America/Sao_Paulo');
+  assert.ok(r.chaveDe(alfa.id).length === 32);
+});
+
+test('arquivo antigo sem os campos novos é aceito: módulos vazios, fuso padrão e sem chave', () => {
+  const pasta = gravarBruto(temp(), { v: 1, empresas: [empresa({})] });
+  const e = reg(pasta).porId(HEX);
+  assert.deepStrictEqual(e.modulos, []);
+  assert.strictEqual(e.fuso, 'America/Sao_Paulo');
+  assert.ok(!('chave' in e));
+  assert.throws(() => regM(pasta).chaveDe(HEX), ehErroChave);
+  assert.deepStrictEqual(regM(pasta).conferirChaves(), ['alfa']);
+});
+
+test('campo novo presente e inválido é registro_danificado; módulo desconhecido no arquivo é conservado', () => {
+  const casos = {
+    'chave que não é ch1:': { chave: 'abc' },
+    'chave null': { chave: null },
+    'chave número': { chave: 5 },
+    'modulos que não é lista': { modulos: 'atendente' },
+    'modulos com número': { modulos: [5] },
+    'fuso fora da lista': { fuso: 'Europe/Lisbon' },
+    'fuso null': { fuso: null },
+  };
+  for (const [nome, extra] of Object.entries(casos)) {
+    const pasta = gravarBruto(temp(), { v: 1, empresas: [empresa(extra)] });
+    assert.throws(() => reg(pasta), (e) => e instanceof ErroEmpresa && e.codigo === 'registro_danificado' && /bak/.test(e.message), nome);
+  }
+  const pasta = gravarBruto(temp(), { v: 1, empresas: [empresa({ modulos: ['futuro'], fuso: 'America/Manaus' })] });
+  const e = reg(pasta).porId(HEX);
+  assert.deepStrictEqual(e.modulos, ['futuro']);
+  assert.strictEqual(e.fuso, 'America/Manaus');
+});
+
+test('chave guardada no arquivo com formato bom (ch1:) é aceita na leitura e abre com a mestra', () => {
+  const pasta = tempReal();
+  const r = regM(pasta);
+  const alfa = r.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  const k = r.chaveDe(alfa.id);
+  const de = regM(pasta);
+  assert.ok(de.chaveDe(alfa.id).equals(k));
 });

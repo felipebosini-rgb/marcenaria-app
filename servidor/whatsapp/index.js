@@ -89,6 +89,7 @@ function criar(ctx) {
   // ---------- mídia (depois de responder à Meta) ----------
   const fila = [];
   let baixando = false;
+  let agendadas = 0, transcrevendo = 0; // para o porteiro saber se a empresa está ocupada (ocupado())
   function nomeMidia(metaId, mime) { return 'wa-' + crypto.createHash('sha256').update(String(metaId)).digest('hex').slice(0, 16) + '.' + extDe(mime); }
   async function baixarFila() {
     if (baixando) return;
@@ -104,7 +105,10 @@ function criar(ctx) {
           if (it.tipo === 'audio') await transcrever(it, r.buffer);
         } catch (e) {
           it.tentativas = (it.tentativas || 0) + 1;
-          if (it.tentativas < 3 && !(e instanceof ErroCobranca && e.codigo === 'grande')) setTimeout(() => { fila.push(it); baixarFilaSeguro(); }, (ctx.teste ? 200 : 30000) * it.tentativas).unref();
+          if (it.tentativas < 3 && !(e instanceof ErroCobranca && e.codigo === 'grande')) {
+            agendadas++;
+            setTimeout(() => { agendadas--; fila.push(it); baixarFilaSeguro(); }, (ctx.teste ? 200 : 30000) * it.tentativas).unref();
+          }
           else {
             try { msgs.status({ metaId: it.metaId, status: 'midia_erro', erro: { texto: String(e.message || e).slice(0, 300) } }); } catch (e2) { console.error('WhatsApp: não consegui registrar a falha da mídia:', e2.message); }
             mexeu([it.idV]);
@@ -120,8 +124,10 @@ function criar(ctx) {
     if (!transcricao.pronto()) return fimAudio(it, null, 'sem transcrição configurada');
     if (buffer.length > MAX_AUDIO_TRANSCREVER) return fimAudio(it, null, 'áudio longo demais para transcrever (mais de 10 minutos)');
     if (claude.estourou()) return fimAudio(it, null, 'limite de gasto do dia');
+    transcrevendo++;
     try { const r = await transcricao.transcrever(buffer, it.mime, it.arquivo); claude.somarTranscricao(r.usd); fimAudio(it, r.texto, null); }
     catch (e) { console.error('WhatsApp: transcrição falhou:', e.message); fimAudio(it, null, String(e.message).slice(0, 200)); }
+    finally { transcrevendo--; }
   }
   function fimAudio(it, texto, erro) {
     try { msgs.status(texto != null ? { metaId: it.metaId, status: 'transcricao', texto } : { metaId: it.metaId, status: 'transcricao_erro', erro: { texto: erro } }); }
@@ -460,7 +466,10 @@ function criar(ctx) {
   setTimeout(() => { try { const n = semModuloParaEquipe(); if (n) console.log('WhatsApp: ' + n + ' conversa(s) passada(s) para a equipe (sem o módulo da atendente).'); } catch (e) { console.error('WhatsApp: não consegui passar as conversas para a equipe:', e.message); } }, teste.esperaMs != null ? 200 : 4000).unref();
   setTimeout(() => { try { const n = atendente.retomar(); if (n) console.log('Atendente: ' + n + ' conversa(s) conferida(s) ao ligar.'); } catch (e) { console.error('Atendente: não consegui retomar as conversas:', e.message); } }, teste.esperaMs != null ? 300 : 5000).unref();
 
-  return { moduloAtendente: modOn, exigeModulo, receber, verificar, enviar, resumo, salvar, conferir, ligado, identificar, definirEstado, conversaApp, responderApp, arquivoMidia, atendente, questionario, aprovacoes, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
+  // porteiro (servidor/rotinas.js): mídia baixando, transcrevendo ou com tentativa agendada, ou a atendente em andamento
+  const ocupado = () => fila.length > 0 || baixando || agendadas > 0 || transcrevendo > 0 || atendente._rodando() > 0;
+  const ativo = () => ligado() && modOn();
+  return { moduloAtendente: modOn, exigeModulo, receber, verificar, enviar, resumo, salvar, conferir, ligado, ativo, ocupado, identificar, definirEstado, conversaApp, responderApp, arquivoMidia, atendente, questionario, aprovacoes, mensagens: msgs, _fila: () => fila.length + (baixando ? 1 : 0) };
 }
 
 module.exports = { criar, idContato, idConversa, extDe, JANELA };
