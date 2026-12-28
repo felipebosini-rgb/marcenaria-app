@@ -5,7 +5,7 @@
  *   gravar               monta o que uma gravação muda (criar, editar item, apagar, excluir, conflito entre celulares).
  *                        Não grava nada: quem grava é o server.js, por `aplicar`.
  *   contasDaMedicao      paredes, pé-direito, esquadro (duas diagonais), trechos e avisos. Entre os marcadores fica o
- *                        trecho copiável: a tela leva uma cópia, então ele não usa nada de fora.
+ *                        trecho copiável: a tela leva uma cópia (web/partes/medicao-contas.js), então ele não usa nada de fora.
  *   conferir, desfazer   o selo "conferida" e a volta para "não conferida".
  *   conflitosDaMedicao, seloDaMedicao, fotosDaMedicao   leitura para a tela e o relatório.
  * Conflito é por campo: cada campo guarda em `origem` quem gravou o valor atual dele, e em `antes` os valores que
