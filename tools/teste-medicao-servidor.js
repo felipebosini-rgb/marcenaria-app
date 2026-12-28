@@ -397,6 +397,25 @@ async function principal() {
       gas.t.slice(0, 120) + ' ' + rv.t.slice(0, 200));
   });
 
+  await roda('tubulação (cano) no servidor: inválido não barra o resto; válido grava e arruma; sem cano não apaga; null tira', async () => {
+    const id = mid(15);
+    const r1 = await opM(s, id, 'set', comodo('p1', 'Canos', { i_cano0001: { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 600, altura: 1100, cano: 'cima+diagonal' } }), chave());
+    const d1 = await docM(s, id);
+    confere('cano inválido na criação: 200, dist 600 e altura 1100 gravam, e o cano não entra', r1.s === 200 && !!d1 && d1.i_cano0001.dist === 600 && d1.i_cano0001.altura === 1100 && !('cano' in d1.i_cano0001), r1.t.slice(0, 200));
+    const r2 = await opM(s, id, 'update', await itemVisto(s, id, 'i_cano0001', { cano: 'baixo+cima' }), chave());
+    const d2 = await docM(s, id);
+    confere('cano "baixo+cima": 200 e volta como "cima+baixo"', r2.s === 200 && !!d2 && d2.i_cano0001.cano === 'cima+baixo', r2.t.slice(0, 200));
+    const r3 = await opM(s, id, 'update', await itemVisto(s, id, 'i_cano0001', { dist: 700 }), chave());
+    const d3 = await docM(s, id);
+    confere('gravação só de dist: 200, dist 700 e o cano continua', r3.s === 200 && !!d3 && d3.i_cano0001.dist === 700 && d3.i_cano0001.cano === 'cima+baixo', r3.t.slice(0, 200));
+    const r4 = await opM(s, id, 'update', await itemVisto(s, id, 'i_cano0001', { cano: 'cima+diagonal' }), chave());
+    const d4 = await docM(s, id);
+    confere('cano inválido sozinho numa gravação: 200 e o cano continua "cima+baixo"', r4.s === 200 && !!d4 && d4.i_cano0001.cano === 'cima+baixo', r4.t.slice(0, 200));
+    const r5 = await opM(s, id, 'update', await itemVisto(s, id, 'i_cano0001', { cano: null }), chave());
+    const d5 = await docM(s, id);
+    confere('cano null: 200 e tira o campo', r5.s === 200 && !!d5 && d5.i_cano0001.cano === undefined, r5.t.slice(0, 200));
+  });
+
   await desliga(s);
 }
 

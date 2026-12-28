@@ -6983,7 +6983,7 @@ function contasDaMedicao(doc, tolerancia) {
     const linhas = antesQueConflitam(it);
     if (!linhas.length) continue;
     const medida = MEDIDA_TIPOS.has(it.t)
-      && linhas.some((l) => MEDIDAS.has(l.campo) || l.campo === 'parede' || l.campo === 'tipo' || l.campo === 'apagado');
+      && linhas.some((l) => MEDIDAS.has(l.campo) || l.campo === 'parede' || l.campo === 'tipo' || l.campo === 'apagado' || l.campo === 'cano');
     aviso('conflito:' + k, medida, `${rotuloItem(k, it)} tem valores diferentes de dois celulares. Escolha qual vale.`);
   }
 
@@ -7097,11 +7097,22 @@ function paredeDeFrente(doc, letra) {
     if (it.t === 'ponto' && ehNumero(it.altura)) maiorY = Math.max(maiorY, it.altura);
     if (it.t === 'vao') maiorY = Math.max(maiorY, (ehNumero(it.peitoril) ? it.peitoril : 0) + (ehNumero(it.altura) ? it.altura : 0));
     if (it.t === 'obstaculo') maiorY = Math.max(maiorY, (ehNumero(it.alturaPiso) ? it.alturaPiso : 0) + (ehNumero(it.altura) ? it.altura : 0));
+    // a tubulação só cresce a moldura pelas curvas que caem na parede (estado 'ok')
+    if (it.t === 'ponto') {
+      for (const cm of tubulacaoDoPonto(it, { largura, altura, w: 0, h: 0 }).caminhos) {
+        for (const cv of cm.curvas) {
+          if (cv.estado !== 'ok') continue;
+          if (cv.eixo === 'esquerda') maiorX = Math.max(maiorX, cv.mm);
+          else maiorY = Math.max(maiorY, cv.mm);
+        }
+      }
+    }
   }
   const w = largura !== null ? largura : Math.max(3000, maiorX + 300);
   const h = altura !== null ? altura : Math.max(2600, maiorY + 300);
   const itens = [];
   const semMedida = [];
+  const canos = [];
   for (const k of daParede) {
     const it = vivos[k];
     const p = posicaoDoItem(it, w, h);
@@ -7113,7 +7124,13 @@ function paredeDeFrente(doc, letra) {
       falta: p.falta, passa, bordas: p.bordas,
     });
   }
-  return { letra, largura, altura, w, h, itens, semMedida };
+  for (const k of daParede) {
+    const it = vivos[k];
+    if (it.t !== 'ponto') continue;
+    const tub = tubulacaoDoPonto(it, { largura, altura, w, h });
+    if (tub.estado !== 'vazio') canos.push({ id: k, tipo: typeof it.tipo === 'string' ? it.tipo : '', estado: tub.estado, caminhos: tub.caminhos });
+  }
+  return { letra, largura, altura, w, h, itens, semMedida, canos };
 }
 
 // caixa centrada em (cx, cy)
@@ -7294,11 +7311,19 @@ function desenhoDaFrente(frente, siglas) {
   // depois os retângulos, sem risco
   for (const l of linhas) if (l.forma === 'ret') posicionaRet(l, ocupado, H, mx);
   const r = arred1;
+  // a tubulação: só os caminhos que cabem na parede (estado 'ok'), em unidades do desenho; sem nada escrito
+  const canos = (frente.canos || []).filter((c) => c.estado === 'ok').map((c) => ({
+    id: c.id, tipo: c.tipo,
+    caminhos: c.caminhos.map((cm) => ({
+      trechos: cm.trechos.map((t) => ({ x1: r(X(t.x1)), y1: r(Y(t.y1)), x2: r(X(t.x2)), y2: r(Y(t.y2)), estado: t.estado })),
+    })),
+  }));
   return {
     largura: 360,
     altura: r(H),
     escala,
     moldura: { x: r(mx), y: r(my), w: r(mw), h: r(mh) },
+    canos,
     itens: linhas.map((l) => {
       const s = l.sigla;
       return {
@@ -7346,8 +7371,133 @@ function itensNoToque(desenho, x, y, raio) {
   achados.sort((a, b) => (a.turma - b.turma) || (a.d - b.d) || (a.falta - b.falta) || (a.area - b.area) || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
   return achados.map((a) => a.id);
 }
+// ---------------- tubulação (campo `cano` do ponto): caminho em trechos (plano, D13) ----------------
+// forma gravada: caminhos unidos por "+", trechos por ">", trecho com medida "lado:mm", medida que falta "lado:?"; o último só o lado
+const CANO_LADOS = ['cima', 'baixo', 'esquerda', 'direita'];
+const CANO_TEXTO = 300;
+const CANO_CURVAS = 4;
+const CANO_MM_MAX = 100000;
+const RE_TRECHO_CANO = /^(cima|baixo|esquerda|direita)(?::([1-9][0-9]{0,5}|\?))?$/;
+
+// lê o texto do cano: { texto, caminhos } ou null se for inválido. Vazio, nulo ou só espaços: sem caminho.
+// caminhos: listas de { lado, mm, falta }; texto: o arrumado (ordem dos lados, repetidos tirados)
+function leCano(valor) {
+  if (valor === undefined || valor === null) return { texto: '', caminhos: [] };
+  if (typeof valor !== 'string') return null;
+  const t = valor.trim();
+  if (t === '') return { texto: '', caminhos: [] };
+  if (t.length > CANO_TEXTO) return null;
+  const todos = [];
+  for (const pedaco of t.split('+')) {
+    const trechos = [];
+    const partes = pedaco.split('>');
+    for (let i = 0; i < partes.length; i++) {
+      const m = RE_TRECHO_CANO.exec(partes[i]);
+      if (!m) return null;
+      const ultimo = i === partes.length - 1;
+      const temMedida = m[2] !== undefined;
+      if (ultimo === temMedida) return null; // o último não tem medida; os outros têm
+      if (temMedida && m[2] !== '?' && Number(m[2]) > CANO_MM_MAX) return null;
+      const lado = m[1];
+      if (i > 0) {
+        const ladoAnt = trechos[i - 1].lado;
+        if ((lado === 'cima' || lado === 'baixo') === (ladoAnt === 'cima' || ladoAnt === 'baixo')) return null; // a curva vira de lado
+      }
+      trechos.push({ lado, mm: temMedida && m[2] !== '?' ? Number(m[2]) : null, falta: m[2] === '?' });
+    }
+    if (trechos.length > CANO_CURVAS + 1) return null;
+    const txt = trechos.map((tr) => tr.lado + (tr.falta ? ':?' : tr.mm !== null ? ':' + tr.mm : '')).join('>');
+    todos.push({ txt, trechos });
+  }
+  const vistos = new Set();
+  const unicos = [];
+  for (const c of todos) if (!vistos.has(c.txt)) { vistos.add(c.txt); unicos.push(c); }
+  const lados = new Set();
+  for (const c of unicos) {
+    const lado = c.trechos[0].lado;
+    if (lados.has(lado)) return null; // dois caminhos saindo do mesmo lado
+    lados.add(lado);
+  }
+  unicos.sort((a, b) => CANO_LADOS.indexOf(a.trechos[0].lado) - CANO_LADOS.indexOf(b.trechos[0].lado));
+  return { texto: unicos.map((c) => c.txt).join('+'), caminhos: unicos.map((c) => c.trechos) };
+}
+
+const CANO_BORDA = { cima: 'até o teto', baixo: 'até o piso', esquerda: 'até o canto esquerdo', direita: 'até o canto direito' };
+const CANO_VERBO = { cima: 'sobe', baixo: 'desce' };
+function trechoPorExtenso(t, ultimo) {
+  const vertical = t.lado === 'cima' || t.lado === 'baixo';
+  if (ultimo) return vertical ? `${CANO_VERBO[t.lado]} ${CANO_BORDA[t.lado]}` : `vai para a ${t.lado} ${CANO_BORDA[t.lado]}`;
+  const medida = t.falta ? '(medida?)' : String(t.mm);
+  return vertical ? `${CANO_VERBO[t.lado]} ${medida}` : `vai ${medida} para a ${t.lado}`;
+}
+// o caminho escrito por extenso, para o cartão, a tabela e a conferência
+function canoPorExtenso(valor) {
+  const c = leCano(valor);
+  if (c === null || c.caminhos.length === 0) return 'não informado';
+  return c.caminhos.map((trechos) => trechos.map((t, i) => trechoPorExtenso(t, i === trechos.length - 1)).join(', ')).join('; ');
+}
+
+function fraseDePassa(lado, p, lim) {
+  if (lado === 'cima') return `A curva ficaria a ${p} mm do piso e a parede tem ${lim.A} mm de altura. Confira.`;
+  if (lado === 'direita') return `A curva ficaria a ${p} mm do canto esquerdo e a parede tem ${lim.L} mm. Confira.`;
+  return `A curva ficaria ${-p} mm ${lado === 'baixo' ? 'abaixo do piso' : 'além do canto esquerdo'}. Confira.`;
+}
+// um caminho a partir de (x0, y0) = (distância, altura): trechos em mm e as curvas, cada uma com a sua posição
+function caminhoDoPonto(trechosDoCano, x0, y0, lim) {
+  const trechos = [];
+  const curvas = [];
+  let x = x0, y = y0;
+  const borda = (lado) => (lado === 'cima' ? lim.h : lado === 'direita' ? lim.w : 0);
+  const anda = (lado, alvo, estado) => {
+    const vertical = lado === 'cima' || lado === 'baixo';
+    const x2 = vertical ? x : alvo, y2 = vertical ? alvo : y;
+    if (x2 !== x || y2 !== y) trechos.push({ x1: x, y1: y, x2, y2, estado });
+    x = x2; y = y2;
+  };
+  for (let i = 0; i < trechosDoCano.length; i++) {
+    const t = trechosDoCano[i];
+    const vertical = t.lado === 'cima' || t.lado === 'baixo';
+    const eixo = vertical ? 'piso' : 'esquerda';
+    if (t.falta) {
+      anda(t.lado, borda(t.lado), 'falta');
+      curvas.push({ eixo, mm: null, estado: 'falta', frase: '' });
+      break;
+    }
+    if (i === trechosDoCano.length - 1) {
+      anda(t.lado, borda(t.lado), 'ok');
+      break;
+    }
+    const p = (vertical ? y : x) + (t.lado === 'cima' || t.lado === 'direita' ? t.mm : -t.mm);
+    const passa = (t.lado === 'cima' && lim.A !== null && p > lim.A) || (t.lado === 'baixo' && p < 0) ||
+      (t.lado === 'esquerda' && p < 0) || (t.lado === 'direita' && lim.L !== null && p > lim.L);
+    if (passa) {
+      anda(t.lado, t.lado === 'cima' ? lim.A : t.lado === 'direita' ? lim.L : 0, 'passa');
+      curvas.push({ eixo, mm: null, estado: 'passa', frase: fraseDePassa(t.lado, p, lim) });
+      break;
+    }
+    anda(t.lado, p, 'ok');
+    curvas.push({ eixo, mm: p, estado: 'ok', frase: vertical ? `curva a ${p} mm do piso` : `curva a ${p} mm do canto esquerdo` });
+  }
+  return { trechos, curvas };
+}
+// o caminho do ponto na parede: { estado, caminhos }. parede = { largura, altura, w, h }; largura e altura null = não medida
+function tubulacaoDoPonto(it, parede) {
+  const cano = leCano(it && typeof it === 'object' ? it.cano : undefined);
+  if (cano === null || cano.caminhos.length === 0) return { estado: 'vazio', caminhos: [] };
+  if (!parede || typeof parede !== 'object' || !it || typeof it.parede !== 'string' || !ehNumero(it.dist) || !ehNumero(it.altura)) {
+    return { estado: 'sem_lugar', caminhos: [] };
+  }
+  const lim = {
+    L: ehNumero(parede.largura) ? parede.largura : null,
+    A: ehNumero(parede.altura) ? parede.altura : null,
+    w: parede.w, h: parede.h,
+  };
+  if ((lim.L !== null && it.dist > lim.L) || (lim.A !== null && it.altura > lim.A)) return { estado: 'fora', caminhos: [] };
+  return { estado: 'ok', caminhos: cano.caminhos.map((trechos) => caminhoDoPonto(trechos, it.dist, it.altura, lim)) };
+}
+
 /*@@MEDICAO-FIM@@*/
-contasDaMedicao.frente={siglaDoItem,letrasDeFrente,cantosDaParede,doCantoDireito,paredeDeFrente,desenhoDaFrente,itensNoToque};
+contasDaMedicao.frente={siglaDoItem,letrasDeFrente,cantosDaParede,doCantoDireito,paredeDeFrente,desenhoDaFrente,itensNoToque,leCano,canoPorExtenso,tubulacaoDoPonto};
 return contasDaMedicao})();
 
 /* ---------- medição da obra ---------- */
