@@ -164,10 +164,8 @@ const exigeChave = (req, res) => {
   respostaJson(res, 401, '{"erro":"chave"}');
   return true;
 };
-const portaFechada = () => new Promise((ok) => {
-  const s = http.createServer();
-  s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); });
-});
+// porta em que ninguém escuta. Fixa: uma porta livre sorteada e solta podia ser dada, logo depois, ao próprio cenário
+const portaFechada = async () => 1;
 // sem a Date, para comparar respostas
 const resumo = (r) => {
   const h = Object.assign({}, r.cabecalhos);
