@@ -1525,6 +1525,18 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
   const caixaSigla = (s) => ({ l: s.x - s.w / 2, t: s.y - s.h / 2, r: s.x + s.w / 2, b: s.y + s.h / 2 });
   const caixaSimbolo = (it) => ({ l: it.x - 7, t: it.y - 7, r: it.x + 7, b: it.y + 7 });
   const tocam = (p, q) => Math.max(p.l - q.r, q.l - p.r) < 1 && Math.max(p.t - q.b, q.t - p.b) < 1;
+  const caixaCentro = (cx, cy, w, h) => ({ l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 });
+  // as duas cotas que a tela escreve (A1), calculadas pela moldura do desenho; a altura é de pé (14 de largura, texto de altura)
+  const cotasDaFrente = (f, des) => {
+    const m = des.moldura;
+    const cotas = [];
+    if (f.largura !== null) { const t = f.largura + ' mm'; cotas.push(caixaCentro(m.x + m.w / 2, m.y + m.h + 16, t.length * 6.4 + 6, 14)); }
+    if (f.altura !== null) { const t = f.altura + ' mm'; cotas.push(caixaCentro(m.x - 10, m.y + m.h / 2, 14, t.length * 6.4 + 6)); }
+    return cotas;
+  };
+  // ponto de dentro de um item do desenho, em frações do retângulo (x, y são o canto de cima à esquerda)
+  const dentroDe = (it, fx, fy) => ({ x: it.x + it.w * fx, y: it.y + it.h * fy });
+  const naSigla = (des, p) => des.itens.some((it) => { const s = caixaSigla(it.sigla); return p.x >= s.l && p.x <= s.r && p.y >= s.t && p.y <= s.b; });
 
   ok('FR1 torneira a 600 e 1100 em parede de 3520: 600 da esquerda, 2920 da direita e 1100 do piso, pela escala; canto direito', () => {
     const f = frenteA({ i_torn0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 } });
@@ -1733,14 +1745,19 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
       i_va0001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 1000, largura: 800, peitoril: 800, altura: 1000 },
       i_ob0001: { t: 'obstaculo', desc: 'Viga', parede: 'A', dist: 2000, largura: 300, alturaPiso: 200 },
     });
+    const mapa = { i_pa0001: 'AF1' };
     const fS = M.paredeDeFrente(d, 'A'), fT = tela.paredeDeFrente(d, 'A');
     assert.strictEqual(JSON.stringify(fT), JSON.stringify(fS));
-    const dS = M.desenhoDaFrente(fS, {}), dT = tela.desenhoDaFrente(fT, {});
+    const dS = M.desenhoDaFrente(fS, mapa), dT = tela.desenhoDaFrente(fT, mapa);
     assert.strictEqual(JSON.stringify(dT), JSON.stringify(dS));
     assert.strictEqual(tela.siglaDoItem({ t: 'ponto', tipo: 'tomada' }), M.siglaDoItem({ t: 'ponto', tipo: 'tomada' }));
     // arrays da sandbox são de outro contexto: compara pelo JSON
     assert.strictEqual(JSON.stringify(tela.letrasDeFrente(d, ['A', 'B'])), JSON.stringify(M.letrasDeFrente(d, ['A', 'B'])));
-    assert.strictEqual(JSON.stringify(tela.itensNoToque(dT, 600, 1100, 22)), JSON.stringify(M.itensNoToque(dS, 600, 1100, 22)));
+    // toque no centro do ponto, em unidades do desenho: os dois lados acham o ponto
+    const p = ache(dS, 'i_pa0001');
+    const listaS = M.itensNoToque(dS, p.x, p.y, 22), listaT = tela.itensNoToque(dT, p.x, p.y, 22);
+    assert.ok(listaS.length > 0 && listaT.length > 0, 'lista não vazia dos dois lados');
+    assert.strictEqual(JSON.stringify(listaT), JSON.stringify(listaS));
   });
 
   ok('FR12 dado malformado não derruba nada: dist em texto, item sem tipo, parede ausente, cômodo só com a forma, documento sem altura', () => {
@@ -1764,6 +1781,107 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
     const semAlt = paredeDeFrente(doc({ i_parede_a: P('A', 3520) }), 'A');
     assert.strictEqual(semAlt.altura, null);
     assert.strictEqual(semAlt.h, 2600);
+  });
+
+  ok('FR13 sigla e cotas (A1 e A2): ponto, obstáculo e porta sem altura não tocam a cota da largura nem a da altura; a viga junto à esquerda fica dentro da parede', () => {
+    const casos = [
+      { sigla: 'AF1', id: 'i_ag0001', itens: { i_ag0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 300 } } },
+      { sigla: 'OB1', id: 'i_ob0001', itens: { i_ob0001: { t: 'obstaculo', desc: 'Viga', parede: 'A', dist: 0, largura: 200, altura: 300 } } },
+      { sigla: 'P1', id: 'i_va0001', itens: { i_va0001: { t: 'vao', tipo: 'porta', parede: 'A', dist: 100, largura: 800 } } },
+    ];
+    casos.forEach((c) => {
+      const f = frenteA(c.itens);
+      assert.strictEqual(f.largura, 3520, c.sigla + ': largura');
+      assert.strictEqual(f.altura, 2600, c.sigla + ': altura');
+      const d = desenhoDaFrente(f, { [c.id]: c.sigla });
+      const it = ache(d, c.id);
+      assert.ok(it.sigla.texto.startsWith(c.sigla), c.sigla + ': texto ' + it.sigla.texto);
+      const sg = caixaSigla(it.sigla);
+      cotasDaFrente(f, d).forEach((q, j) => assert.ok(!tocam(sg, q),
+        c.sigla + ' toca a cota ' + j + ': sigla ' + JSON.stringify(sg) + ', cota ' + JSON.stringify(q)));
+    });
+    // A2: a viga de 200 junto à borda esquerda: a sigla não passa da moldura
+    const dB = desenhoDaFrente(frenteA(casos[1].itens), { i_ob0001: 'OB1' });
+    assert.ok(caixaSigla(ache(dB, 'i_ob0001').sigla).l >= dB.moldura.x - 0.2, 'OB1 passa da borda esquerda da parede');
+  });
+
+  ok('FR14 toque (A3): no meio da porta embaixo da viga dá [porta, viga]; dentro de duas janelas dá a menor antes da maior', () => {
+    // viga de 3000 sem altura do piso cobre a parede toda; porta 800 x 2100 dentro dela; a viga tem o id que vem antes na ordem
+    const d1 = naA({
+      i_ob0001: { t: 'obstaculo', desc: 'Viga', parede: 'A', dist: 0, largura: 3000 },
+      i_va0001: { t: 'vao', tipo: 'porta', parede: 'A', dist: 1000, largura: 800, altura: 2100 },
+    });
+    const des1 = desenhoDaFrente(paredeDeFrente(d1, 'A'), {});
+    const porta = ache(des1, 'i_va0001');
+    // o toque vai ao corpo da porta, fora da sigla "P" que fica no centro (tocar a sigla daria a porta por outro motivo)
+    const p1 = dentroDe(porta, 0.5, 0.25);
+    assert.ok(!naSigla(des1, p1), 'o toque cai numa sigla: escolha outro ponto');
+    assert.deepStrictEqual(itensNoToque(des1, p1.x, p1.y, 22), ['i_va0001', 'i_ob0001']);
+    // duas janelas completas, a menor dentro da maior; os ids põem a maior primeiro na ordem alfabética
+    const d2 = naA({
+      i_va0002: { t: 'vao', tipo: 'janela', parede: 'A', dist: 500, largura: 2000, peitoril: 300, altura: 1800 },
+      i_va0003: { t: 'vao', tipo: 'janela', parede: 'A', dist: 1000, largura: 600, peitoril: 800, altura: 800 },
+    });
+    const des2 = desenhoDaFrente(paredeDeFrente(d2, 'A'), {});
+    const pequena = ache(des2, 'i_va0003');
+    const p2 = dentroDe(pequena, 0.2, 0.2);
+    assert.ok(!naSigla(des2, p2), 'o toque cai numa sigla: escolha outro ponto');
+    assert.deepStrictEqual(itensNoToque(des2, p2.x, p2.y, 22), ['i_va0003', 'i_va0002']);
+  });
+
+  ok('FR15 siglas pelo mapa: id no mapa vale o texto dele; sem id vale siglaDoItem; falta altura e passa da parede somam o aviso', () => {
+    const comMapa = (itens) => desenhoDaFrente(frenteA(itens), { i_x: 'AF12' });
+    const incompleto = comMapa({ i_x: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600 } });
+    assert.strictEqual(ache(incompleto, 'i_x').sigla.texto, 'AF12 altura?');
+    const passa = comMapa({ i_x: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 3600, altura: 1100 } });
+    assert.strictEqual(ache(passa, 'i_x').sigla.texto, 'AF12 passa da parede?');
+    const inteiro = comMapa({ i_x: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 } });
+    assert.strictEqual(ache(inteiro, 'i_x').sigla.texto, 'AF12');
+    const semId = desenhoDaFrente(frenteA({ i_x: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 } }), { i_outro: 'ZZ' });
+    assert.strictEqual(ache(semId, 'i_x').sigla.texto, 'AF');
+  });
+
+  ok('FR8b trinta cômodos sorteados (semente 20261228): quatro pontos, uma janela e uma porta completas; siglas dentro do desenho, sem tocar outra sigla de ponto, símbolo de ponto nem cota', () => {
+    let s = 20261228;
+    const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    const inteiro = (a, b) => a + Math.floor(r() * (b - a + 1));
+    for (let c = 0; c < 30; c++) {
+      const d = quad();
+      const mapa = {};
+      for (let k = 1; k <= 4; k++) {
+        const id = 'i_pt' + String(k).padStart(4, '0');
+        mapa[id] = 'AF' + k;
+        d[id] = { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: inteiro(0, 3520) };
+        if (k > 1) d[id].altura = inteiro(0, 2600);
+      }
+      const larg = inteiro(600, 1000);
+      d.i_va0005 = { t: 'vao', tipo: 'janela', parede: 'A', dist: inteiro(0, 3520 - larg), largura: larg, peitoril: inteiro(0, 900), altura: inteiro(600, 1200) };
+      d.i_va0006 = { t: 'vao', tipo: 'porta', parede: 'A', dist: inteiro(0, 3520 - 800), largura: 800, altura: 2100 };
+      const f = paredeDeFrente(d, 'A');
+      const des = desenhoDaFrente(f, mapa);
+      const cotas = cotasDaFrente(f, des);
+      const caixasDe = (it) => caixaSigla(it.sigla);
+      const pontos = des.itens.filter((it) => it.t === 'ponto');
+      assert.strictEqual(pontos.length, 4, 'cômodo ' + c + ': quatro pontos');
+      des.itens.forEach((it) => {
+        const p = caixasDe(it);
+        assert.ok(p.l >= 0 && p.r <= 360 && p.t >= 0 && p.b <= des.altura,
+          'cômodo ' + c + ': sigla de ' + it.id + ' fora do desenho ' + JSON.stringify(p));
+      });
+      pontos.forEach((it, i) => {
+        const p = caixasDe(it);
+        pontos.forEach((outro, j) => {
+          if (j > i) assert.ok(!tocam(p, caixasDe(outro)),
+            'cômodo ' + c + ': siglas de ' + it.id + ' e ' + outro.id + ' se tocam ' + JSON.stringify([p, caixasDe(outro)]));
+        });
+        des.itens.filter((x) => x.forma === 'ponto').forEach((x) => {
+          assert.ok(!tocam(p, caixaSimbolo(x)), 'cômodo ' + c + ': sigla de ' + it.id + ' toca o símbolo de ' + x.id
+            + ' ' + JSON.stringify([p, caixaSimbolo(x)]));
+        });
+        cotas.forEach((q, j) => assert.ok(!tocam(p, q), 'cômodo ' + c + ': sigla de ' + it.id + ' toca a cota ' + j
+          + ' ' + JSON.stringify([p, q])));
+      });
+    }
   });
 }
 

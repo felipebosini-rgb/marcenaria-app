@@ -636,15 +636,20 @@ function posicionaVarias(grupo, ocupado, H) {
 }
 
 // sigla de retângulo (vão ou obstáculo): no centro, sem risco; se não couber, em cima ou embaixo
-function posicionaRet(l, ocupado, H) {
+function posicionaRet(l, ocupado, H, mx) {
   const sw = l.sigla.w;
   const cx = empurra(l.x + l.w / 2, sw);
+  // o mesmo centro, mas nunca mais à esquerda que a borda da parede: retângulo junto ao canto esquerdo
+  const cx2 = empurra(Math.max(cx, mx + sw / 2), sw);
   const yc = l.y + l.h / 2;
-  const tentativas = [yc];
-  for (let j = 1; j < 60 && 15 * j <= l.h / 2; j++) tentativas.push(yc - 15 * j, yc + 15 * j);
-  tentativas.push(l.y - 9, l.y + l.h + 9);
-  for (const cy of tentativas) {
-    if (caixaLivre(caixaDe(cx, cy, sw, SIGLA_ALTURA), ocupado, H)) { alocaSigla(l, cx, cy, false, ocupado); return; }
+  const deslocados = [];
+  for (let j = 1; j < 60 && 15 * j <= l.h / 2; j++) deslocados.push(yc - 15 * j, yc + 15 * j);
+  deslocados.push(l.y - 9, l.y + l.h + 9);
+  const tentativas = [[cx, yc], [cx2, yc]];
+  for (const cy of deslocados) tentativas.push([cx, cy]);
+  for (const cy of deslocados) tentativas.push([cx2, cy]);
+  for (const [x, y] of tentativas) {
+    if (caixaLivre(caixaDe(x, y, sw, SIGLA_ALTURA), ocupado, H)) { alocaSigla(l, x, y, false, ocupado); return; }
   }
   alocaSigla(l, cx, yc, false, ocupado);
 }
@@ -687,6 +692,15 @@ function desenhoDaFrente(frente, siglas) {
   // o ocupado começa com o símbolo de cada ponto
   const ocupado = [];
   for (const l of linhas) if (l.forma === 'ponto') ocupado.push(caixaDe(l.x, l.y, SIMBOLO_PONTO, SIMBOLO_PONTO));
+  // as duas cotas que a tela escreve (medida da parede) também ocupam lugar
+  if (frente.largura !== null) {
+    const texto = frente.largura + ' mm';
+    ocupado.push(caixaDe(mx + mw / 2, my + mh + 16, texto.length * 6.4 + 6, SIGLA_ALTURA));
+  }
+  if (frente.altura !== null) {
+    const texto = frente.altura + ' mm';
+    ocupado.push(caixaDe(mx - 10, my + mh / 2, SIGLA_ALTURA, texto.length * 6.4 + 6));
+  }
   // primeiro as siglas que não são retângulo, em grupos de âncoras a menos de 24
   const porAncora = linhas.filter((l) => l.forma !== 'ret').sort(ordemDaFrente);
   const visto = new Set();
@@ -704,7 +718,7 @@ function desenhoDaFrente(frente, siglas) {
     else posicionaVarias(grupo, ocupado, H);
   }
   // depois os retângulos, sem risco
-  for (const l of linhas) if (l.forma === 'ret') posicionaRet(l, ocupado, H);
+  for (const l of linhas) if (l.forma === 'ret') posicionaRet(l, ocupado, H, mx);
   const r = arred1;
   return {
     largura: 360,
@@ -750,9 +764,12 @@ function itensNoToque(desenho, x, y, raio) {
     const d = distanciaAoItem(it, x, y);
     if (!toca && !(d <= raio)) continue;
     const turma = toca ? 0 : (it.forma === 'ret' ? 2 : 1);
-    achados.push({ id: it.id, turma, d });
+    // dentro de um retângulo, o que está completo vem antes do que falta medida, e o menor antes do maior
+    const falta = it.forma === 'ret' && it.falta ? 1 : 0;
+    const area = it.forma === 'ret' ? it.w * it.h : 0;
+    achados.push({ id: it.id, turma, d, falta, area });
   }
-  achados.sort((a, b) => (a.turma - b.turma) || (a.d - b.d) || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
+  achados.sort((a, b) => (a.turma - b.turma) || (a.d - b.d) || (a.falta - b.falta) || (a.area - b.area) || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
   return achados.map((a) => a.id);
 }
 /*@@MEDICAO-FIM@@*/
