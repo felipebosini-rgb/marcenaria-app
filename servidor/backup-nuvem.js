@@ -263,7 +263,7 @@ function criar(ctx) {
         let nomes = [];
         try { nomes = await fs.promises.readdir(dir); } catch (e) { continue; }
         for (const nome of nomes) {
-          if (!/^[A-Za-z0-9_.-]{1,120}$/.test(nome) || /\.(parcial|tmp)$/.test(nome)) continue;
+          if (!/^[A-Za-z0-9_.-]{1,120}$/.test(nome) || /\.(parcial|tmp|sinc)$/.test(nome)) continue;
           const arq = path.join(dir, nome);
           let st; try { st = await fs.promises.stat(arq); } catch (e) { continue; }
           if (!st.isFile()) continue;

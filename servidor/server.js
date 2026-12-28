@@ -27,6 +27,7 @@ const amb = require('./ambiente');
 const acessoMod = require('./acesso');
 const backupNuvem = require('./backup-nuvem');
 const diarioMod = require('./diario');
+const rotinas = require('./rotinas');
 const axiordos = require('./axiordos');
 const custoPrevisto = require('./custo-previsto');
 const aceite = require('./aceite');
@@ -34,11 +35,18 @@ const medicao = require('./medicao');
 const csp = require('./csp');
 const whatsappMod = require('./whatsapp');
 // módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
-const modulos = require('./modulos').criar(process.env);
+// porteiro: os módulos vêm da entrada (sem entrada válida, a lista fica vazia e o processo sai logo abaixo)
+const modulos = require('./modulos').criar(amb.PORTEIRO ? { KLISTOCCH_MODULOS: (amb.ENTRADA ? amb.ENTRADA.modulos : []).join(',') } : process.env);
 const { gravarArquivoSeguro, lerJson } = require('./arquivo');
+const disco = require('./disco');
 const NUVEM = amb.NUVEM;
 if (NUVEM && amb.problemasNuvem().length) {
   console.error('\nO Klistocch na nuvem não liga sem estas variáveis:\n - ' + amb.problemasNuvem().join('\n - ') + '\n');
+  process.exit(2);
+}
+// porteiro: a pasta do programa não pode ter dados nem configuração de outra instalação (a empresa tem pasta própria)
+if (amb.PORTEIRO && (fs.existsSync(path.join(__dirname, 'dados')) || fs.existsSync(path.join(__dirname, 'config.json')))) {
+  console.error('Não ligo: há dados de outra instalação na pasta do programa.');
   process.exit(2);
 }
 
@@ -67,6 +75,18 @@ const COLS = ['clientes', 'projetos', 'ocorrencias', 'config', 'materiais', 'not
 const SO_SERVIDOR = ['notasFiscais', 'chavesOp', 'contatosWhatsapp', 'conversas', 'solicitacoes', 'aprovacoes', 'novidadesVistas', 'axiordosProjetos', 'custosPrevistos', 'aceitesCliente'];
 const PRAZO_CHAVE = 72 * 3600 * 1000;
 const CHAVE_OP = /^op[0-9a-f]{24}$/;
+// chave de operação (op…) vale 72 h; a do aviso do Asaas (av…) vale 30 dias, para o aviso repetido não voltar a valer
+const PRAZO_AVISO = 30 * 24 * 3600 * 1000;
+function chaveVencida(k, x, agora) {
+  const prazo = String(k).startsWith('av') ? PRAZO_AVISO : PRAZO_CHAVE;
+  return !(x && Number(x.em) > agora - prazo);
+}
+// chave do aviso do Asaas: 'av' + 32 letras do sha256 do id do evento (o mesmo aviso repetido tem a mesma chave)
+function chaveAviso(corpo) {
+  const id = corpo && corpo.id;
+  if (typeof id !== 'string' || id.length < 1 || id.length > 200) return '';
+  return 'av' + crypto.createHash('sha256').update('asaas|' + id).digest('hex').slice(0, 32);
+}
 const MAX_FOTO = 20 * 1024 * 1024;
 const MAX_JSON = 2 * 1024 * 1024;
 
@@ -86,7 +106,7 @@ if (NUVEM) {
   for (;;) {
     const t = lerTrava();
     if (!t || Date.now() - Number(t.batida || 0) > 30000) {
-      bater(); dormir(1500);
+      bater(); dormir(amb.PORTEIRO ? 200 : 1500); // porteiro: um processo por empresa já é garantido; a trava é a segunda proteção
       const depois = lerTrava();
       if (depois && depois.dono === EU) break; // outro chegou junto e ganhou: espera de novo
     }
@@ -226,8 +246,8 @@ if (NUVEM && !fs.existsSync(DB_ARQ) && !ultimoBackupBom() && fs.existsSync(path.
     for (const c of COLS) if (c !== 'chavesOp') for (const d of Object.values(db.cols[c])) if (d && typeof d === 'object' && !Number.isInteger(d.v)) { d.v = db.seq; ganharamV.push(d); }
     mudou = true;
   }
-  // chaves de operação vencidas (72 h)
-  for (const [k, x] of Object.entries(db.cols.chavesOp)) if (!(x && Number(x.em) > Date.now() - PRAZO_CHAVE)) { delete db.cols.chavesOp[k]; mudou = true; }
+  // chaves vencidas (op… 72 h; av… do aviso do Asaas, 30 dias)
+  for (const [k, x] of Object.entries(db.cols.chavesOp)) if (chaveVencida(k, x, Date.now())) { delete db.cols.chavesOp[k]; mudou = true; }
   // primeira vez: o banco vazio já vai para o disco (assim um banco que some depois é percebido).
   // Com tudo no db.json, os diários são apagados; se a gravação falhar, ficam (o próximo corte cuida deles).
   if (mudou || diario.existe() || !fs.existsSync(DB_ARQ)) {
@@ -254,20 +274,11 @@ function gravarAgora() {
   gravando = true; sujo = false;
   const tmp = DB_ARQ + '.tmp';
   const minha = geracao;
-  gravarComSync(tmp, JSON.stringify(db), (err) => {
+  // grava e força a ida ao disco antes de trocar o arquivo (disco.js: também com as permissões do Node)
+  disco.gravarComSync(tmp, JSON.stringify(db), (err) => {
     if (err) { console.error('Erro ao gravar os dados:', err.message); return falhou(); }
     renomear(5);
   });
-  // grava e força a ida ao disco antes de trocar o arquivo
-  function gravarComSync(arq, texto, cb) {
-    fs.open(arq, 'w', (e, fd) => {
-      if (e) return cb(e);
-      fs.write(fd, texto, (e2) => {
-        if (e2) return fs.close(fd, () => cb(e2));
-        fs.fsync(fd, (e3) => fs.close(fd, (e4) => cb(e3 || e4 || null)));
-      });
-    });
-  }
   // no Windows o antivírus ou o backup podem segurar o arquivo por um instante: tenta de novo
   // A conferência da geração e a troca do arquivo acontecem juntas (rename síncrono): uma gravação imediata
   // (gravarSincrono) não consegue entrar no meio e ser coberta depois por este db.json mais velho, nem o diário
@@ -353,10 +364,10 @@ function aplicarVarios(ops, opcoes) {
   return seq;
 }
 function aplicar(op, coll, id, data) { return aplicarVarios([{ op, coll, id, data }]); }
-// chaves de operação com mais de 72 h saem (um lote só); ao ligar já saíram da memória
+// chaves vencidas (op… com mais de 72 h, av… com mais de 30 dias) saem (um lote só); ao ligar já saíram da memória
 function podarChaves() {
-  const lim = Date.now() - PRAZO_CHAVE;
-  const velhas = Object.keys(db.cols.chavesOp).filter((k) => !(Number((db.cols.chavesOp[k] || {}).em) > lim));
+  const agora = Date.now();
+  const velhas = Object.keys(db.cols.chavesOp).filter((k) => chaveVencida(k, db.cols.chavesOp[k], agora));
   if (velhas.length) { try { aplicarVarios(velhas.map((k) => ({ op: 'delete', coll: 'chavesOp', id: k }))); } catch (e) { /* tenta na próxima hora */ } }
 }
 setInterval(podarChaves, 3600 * 1000).unref();
@@ -426,11 +437,11 @@ function paraLixeira(pasta, nome) {
 function gravarFoto(id, corpo) {
   const tmp = path.join(FOTOS, id + '.tmp');
   try {
-    const fd = fs.openSync(tmp, 'w');
+    const fd = disco.abrirParaGravar(tmp);
     try {
-      fs.writeFileSync(fd, corpo);
+      disco.escreverTudo(fd, corpo);
       // disco sem suporte a fsync (EINVAL/ENOTSUP) não recusa a foto: a mesma tolerância do diário
-      try { fs.fsyncSync(fd); } catch (e) { if (e.code !== 'EINVAL' && e.code !== 'ENOTSUP') throw e; }
+      try { disco.forcar(fd); } catch (e) { if (e.code !== 'EINVAL' && e.code !== 'ENOTSUP') throw e; }
     } finally { fs.closeSync(fd); }
     for (let t = 1; ; t++) {
       try { fs.renameSync(tmp, path.join(FOTOS, id)); break; }
@@ -885,6 +896,24 @@ function salvarCobranca(m) {
 // ---------- verificação automática dos pagamentos ----------
 // Confere os boletos em aberto a cada 3 horas, mesmo sem webhook (Sicredi, ou Asaas sem endereço público).
 let ultimaVerificacao = null;
+let verificandoBoletos = false, ultimaVerificacaoMs = 0; // rotinas.js: a conferência em andamento e a última
+// aviso do Asaas (corpo.id) vale uma vez: a mudança e a marca vão na mesma linha do diário (aplicarVarios)
+function tratarAvisoAsaas(corpo) {
+  const chave = chaveAviso(corpo);
+  if (chave && db.cols.chavesOp[chave]) return { ok: true, repetido: true };
+  let mudou = false;
+  const ctx = { db, aplicar: (op, coll, id, data) => { aplicarVarios([{ op, coll, id, data }], chave ? { chave, alvo: 'asaas', resposta: { ok: true } } : undefined); mudou = true; } };
+  const r = cobranca.tratarWebhook(ctx, corpo);
+  // cobrança reconhecida sem mudança (já estava igual): grava só a marca. Desconhecida não marca: o aviso pode chegar antes do boleto.
+  if (chave && r && r.evento && !mudou) aplicarVarios([], { chave, alvo: 'asaas', resposta: { ok: true } });
+  return r;
+}
+// banco com as credenciais guardadas (sem abrir as senhas: quem confere de verdade é verificarAuto)
+function cobrancaPronta() {
+  const c = cobranca.configAsaas(cfg);
+  const s = c.sicredi || {};
+  return !!(c.banco === 'sicredi' ? (s.apiKey && s.codigoAcesso) : c.apiKey);
+}
 async function verificarAuto() {
   try {
     const c = cfgCobranca();
@@ -892,14 +921,46 @@ async function verificarAuto() {
     if (!pronto) return;
     const temAberta = Object.values(db.cols.projetos).some((p) => (p.parcelas || []).some((x) => x && x.cobranca && x.cobranca.id && !['paga', 'cancelada'].includes(x.cobranca.status)));
     if (!temAberta) return;
-    const r = await cobranca.verificarPagamentos({ db, aplicar, asaas: c });
-    ultimaVerificacao = Object.assign({ em: new Date().toISOString() }, r);
+    verificandoBoletos = true;
+    try {
+      const r = await cobranca.verificarPagamentos({ db, aplicar, asaas: c });
+      ultimaVerificacao = Object.assign({ em: new Date().toISOString() }, r);
+    } finally { verificandoBoletos = false; ultimaVerificacaoMs = Date.now(); }
   } catch (e) {
     ultimaVerificacao = { em: new Date().toISOString(), erro: e.message };
   }
 }
 setTimeout(verificarAuto, 60 * 1000);
 setInterval(verificarAuto, 3 * 3600 * 1000);
+
+// ---------- porteiro: ocupado e próxima tarefa (rotinas.js) ----------
+// Só no modo do porteiro. Avalia já e a cada 5 s; escreve uma linha JSON na saída quando muda.
+function estadoRotinas() {
+  return rotinas.calcular({
+    agora: Date.now(), emAndamento, consultandoReceita: consultando, verificandoBoletos, backupRodando,
+    whatsappOcupado: whatsapp ? whatsapp.ocupado() : false, whatsappAtivo: whatsapp ? whatsapp.ativo() : false,
+    nfe: cfg.nfe, cobrancaPronta: cobrancaPronta(), ultimaVerificacaoMs,
+    projetos: db.cols.projetos, notasFiscais: db.cols.notasFiscais, aprovacoes: db.cols.aprovacoes, compromissos: db.cols.compromissos,
+  });
+}
+function vigiarRotinas() {
+  let ocupadoAntes = null, proxAntes = undefined, erroAvisado = false;
+  const dizer = () => {
+    let e;
+    try { e = estadoRotinas(); }
+    catch (err) {
+      if (!erroAvisado) { erroAvisado = true; console.error('Rotinas: erro ao calcular (trato como livre e confiro em 1 h):', err.message); }
+      e = { ocupado: false, proximaTarefa: new Date(Date.now() + 3600 * 1000).toISOString() };
+    }
+    if (e.ocupado !== ocupadoAntes) { process.stdout.write(JSON.stringify({ ocupado: e.ocupado }) + '\n'); ocupadoAntes = e.ocupado; }
+    const prox = e.proximaTarefa;
+    const mudou = proxAntes === undefined || (prox === null) !== (proxAntes === null) ||
+      (prox !== null && Math.abs(Date.parse(prox) - Date.parse(proxAntes)) > 5 * 60 * 1000);
+    if (mudou) { process.stdout.write(JSON.stringify({ proximaTarefa: prox }) + '\n'); proxAntes = prox; }
+  };
+  dizer();
+  setInterval(dizer, 5000).unref();
+}
 
 // ---------- usuários e backup da nuvem ----------
 const acesso = NUVEM ? acessoMod.criar(DADOS, { adminUsuario: process.env.KLISTOCCH_ADMIN_USUARIO, adminSenha: process.env.KLISTOCCH_ADMIN_SENHA, adminNome: process.env.KLISTOCCH_ADMIN_NOME, avisar, perfis: () => cfg.perfis, gravarPerfis: (lista) => {
@@ -921,7 +982,7 @@ const whatsapp = NUVEM ? whatsappMod.criar({
   empresa: () => empresa.nomeExibicao(cfg),
   segmentos: () => empresa.dados(cfg).segmentos, // marcenaria, estofaria ou os dois: muda o jeito da atendente se apresentar
   // chaves da implantação (.env): API do Claude e transcrição de áudio da atendente; nunca no config.json nem no log
-  chaves: { claude: process.env.KLISTOCCH_CLAUDE_CHAVE || '', transcricao: process.env.KLISTOCCH_TRANSCRICAO_CHAVE || '' },
+  chaves: amb.PORTEIRO ? amb.ENTRADA.chaves : { claude: process.env.KLISTOCCH_CLAUDE_CHAVE || '', transcricao: process.env.KLISTOCCH_TRANSCRICAO_CHAVE || '' },
   modulo: modulos.tem,
   // Meta, Claude e transcrição simulados, só nos testes automáticos (tools/teste-whatsapp-*.js); nunca defina em produção
   teste: (() => { try { return process.env.KLISTOCCH_WHATSAPP_TESTE ? JSON.parse(process.env.KLISTOCCH_WHATSAPP_TESTE) : null; } catch (e) { console.error('KLISTOCCH_WHATSAPP_TESTE inválido: ignorado.'); return null; } })(),
@@ -934,6 +995,8 @@ const msgNaNuvem = (o) => Object.assign({ erro: 'na_nuvem' }, o);
 const server = http.createServer(async (req, res) => {
   emAndamento++;
   res.on('close', () => { emAndamento--; });
+  // porteiro: a primeira conferência de todo pedido (antes de OPTIONS, da saúde e dos webhooks); sem o token, 403
+  if (amb.PORTEIRO && !igual(req.headers['x-klistocch-porteiro'] || '', amb.ENTRADA.token)) return json(res, 403, { erro: 'porteiro' });
   // sem CORS: só a própria tela do servidor e o app falam com a API
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -954,7 +1017,7 @@ const server = http.createServer(async (req, res) => {
       if (!cobranca.tokenOk(req.headers['asaas-access-token'], asaas.webhookToken)) return json(res, 401, { erro: 'token' });
       let corpo;
       try { corpo = JSON.parse((await lerCorpo(req, MAX_SEM_LOGIN * 4)).toString('utf8')); } catch (e) { return json(res, e.status === 413 ? 413 : 400, { erro: 'json' }); }
-      return json(res, 200, cobranca.tratarWebhook({ db, aplicar }, corpo));
+      return json(res, 200, tratarAvisoAsaas(corpo));
     }
 
     // aviso do WhatsApp (Meta): GET de verificação com o token de verificação; POST assinado com o segredo do app
@@ -1367,8 +1430,7 @@ const server = http.createServer(async (req, res) => {
           if (!tamanho) return json(res, 400, { erro: 'vazio' });
           const man = await axiordos.lerManifesto(tmp);
           const sha256 = await axiordos.sha256Arquivo(tmp);
-          const fh = await fs.promises.open(tmp, 'r+');
-          try { await fh.sync(); } finally { await fh.close(); }
+          await disco.forcarArquivoAberto(tmp);
           // daqui até a gravação não há await: dois envios chegando juntos não se atropelam
           if (!Object.hasOwn(db.cols.projetos, projetoId)) return json(res, 404, { erro: 'projeto', mensagem: 'Projeto não encontrado.' });
           const doc = Object.hasOwn(db.cols.axiordosProjetos, projetoId) ? db.cols.axiordosProjetos[projetoId] : null;
@@ -2160,19 +2222,36 @@ async function iniciar() {
     fiscal = null;
     console.error('Aviso: Node 22.18 ou mais novo é necessário para a parte fiscal (NF-e, notas da Receita). Seguindo sem ela. (' + String(e && e.message || e).slice(0, 160) + ')');
   }
+  if (amb.PORTEIRO) return ouvirSocket();
   server.listen(PORTA, '0.0.0.0', aoLigar);
+}
+// porteiro: ouve só no socket da pasta da empresa (kl.sock, modo 0600), não numa porta
+function ouvirSocket() {
+  const sock = path.join(DADOS, 'kl.sock');
+  if (Buffer.byteLength(sock) > 100) { console.error('Não ligo: o caminho da pasta dos dados é longo demais para o socket (mais de 100 bytes).'); process.exit(2); }
+  try { fs.unlinkSync(sock); } catch (e) { /* não havia socket antigo */ }
+  server.listen(sock, () => {
+    fs.chmodSync(sock, 0o600);
+    aoLigar();
+    // a entrada padrão é do porteiro: fechada, a empresa encerra (nenhuma fica órfã). Só agora, depois do listen.
+    process.stdin.on('end', () => sair(0));
+    process.stdin.on('close', () => sair(0));
+    process.stdin.resume();
+  });
 }
 function aoLigar() {
   // sobras de um envio cortado por queda (.tmp e .parcial na pasta arquivos): só a cópia que conseguiu ouvir a porta apaga
   let nomes = [];
   try { nomes = fs.readdirSync(ARQUIVOS); } catch (e) { /* pasta sumiu: segue */ }
   for (const f of nomes) {
-    if (!/^[a-f0-9]{16}\.[a-z0-9]{2,6}(\.tmp)?\.parcial$/.test(f) && !/^[a-f0-9]{16}\.axarq\.tmp$/.test(f)) continue;
+    if (!/^[a-f0-9]{16}\.[a-z0-9]{2,6}(\.tmp)?\.parcial$/.test(f) && !/^[a-f0-9]{16}\.axarq\.tmp(\.sinc)?$/.test(f)) continue;
     try { fs.unlinkSync(path.join(ARQUIVOS, f)); } catch (e) { /* já não existe */ }
   }
   if (NUVEM) {
-    console.log('Klistocch na nuvem ligado: https://' + amb.DOMINIOS.join(', https://') + ' (porta interna ' + PORTA + ', dados em ' + DADOS + ').');
+    if (amb.PORTEIRO) console.log('Klistocch na nuvem ligado (atrás do porteiro, dados em ' + DADOS + ').');
+    else console.log('Klistocch na nuvem ligado: https://' + amb.DOMINIOS.join(', https://') + ' (porta interna ' + PORTA + ', dados em ' + DADOS + ').');
     console.log('Backup: ' + (bkNuvem.resumo().destino === 'nenhum' ? 'DESLIGADO (KLISTOCCH_BACKUP_DESTINO=nenhum)' : bkNuvem.resumo().destino + ' ' + bkNuvem.resumo().onde) + '.');
+    if (amb.PORTEIRO) { process.stdout.write('{"pronto":true}\n'); vigiarRotinas(); } // o porteiro espera esta linha para mandar pedidos
     return;
   }
   console.log('==============================================');
@@ -2205,6 +2284,7 @@ function sair(codigo) {
     try { if (acesso) acesso.encerrar(); } catch (e) { /* segue */ }
     try { travas.encerrar(); } catch (e) { /* segue */ }
     if (NUVEM) soltarTrava();
+    if (amb.PORTEIRO) { try { fs.unlinkSync(path.join(DADOS, 'kl.sock')); } catch (e) { /* já saiu ou nunca ligou */ } }
     process.exit(codigo || 0);
   };
   if (!NUVEM) return fim();

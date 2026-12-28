@@ -173,3 +173,28 @@ O PWA do iPad fica no mesmo servidor, em endereço próprio (`https://arq.marcen
 ## Mais de uma empresa
 
 Uma instalação por empresa: copie a pasta `nuvem/` (ou use outro `name:` no compose) com outro `.env`, outro domínio (ex.: `outra.marceneiro.app`, com o seu registro A) e outra `KLISTOCCH_INSTANCIA`. Cada empresa tem o seu link de marceneiro (`https://<domínio dela>/?campo`) e a sua chave de 12 números; não há APK nem instalador por empresa. Sem SGPC, num servidor só, o Caddy de uma instalação ocupa as portas 80/443: para a segunda empresa no mesmo servidor, acrescente o domínio dela ao Caddyfile da primeira apontando para o contêiner da segunda, ou espere o porteiro (vários processos, um por empresa, desenhado em `docs/PROJETO-FINANCEIRO-MULTIEMPRESA.md` §8), que fica para quando houver mais clientes. O porteiro está em construção (`nuvem/porteiro/`); por enquanto, vale o passo a passo acima.
+
+## Porteiro (várias empresas), ainda não usado em produção
+
+O programa é `nuvem/porteiro/ligar.js`. Ainda não está no `docker-compose.yml` nem no ar. Ele liga um processo por
+empresa, cada um preso à pasta dela. Variáveis (o programa lê os valores e nunca os imprime):
+
+| Variável | O que é |
+|---|---|
+| `PORTEIRO_DOMINIO` | domínio raiz; cada empresa tem o endereço `<slug>.<domínio>`. Obrigatória |
+| `PORTEIRO_DADOS` | pasta de dados, em caminho absoluto. Obrigatória |
+| `KLISTOCCH_CHAVE_MESTRA` | chave mestra, 32 caracteres ou mais. Cifra a chave de cada empresa. Obrigatória |
+| `PORTEIRO_PORTA` | porta pública, 8080 por padrão. O Caddy aponta para ela |
+| `PORTEIRO_PORTA_INTERNA` | porta da rede interna, 8081 por padrão: `/saude` e `/tls-permitido` (certificado) |
+| `KLISTOCCH_CLAUDE_CHAVE` | chave da API do Claude. Opcional; só vai às empresas com o módulo `atendente` |
+| `KLISTOCCH_TRANSCRICAO_CHAVE` | chave da transcrição de áudio. Opcional; mesma regra |
+
+- Variável faltando ou inválida: o porteiro sai com código 2 e diz só os nomes das variáveis.
+- Chave mestra errada: se nenhuma empresa não encerrada abrir com ela, o porteiro não liga (código 2). Se só algumas não
+  abrirem, ele avisa quais, elas ficam fora do ar e as outras funcionam. Sem empresa cadastrada não há como conferir:
+  a primeira empresa criada fica presa à chave mestra em uso, então confira a chave antes de criar.
+- `PORTEIRO_DADOS` não pode ficar dentro de `servidor/` nem de `web/` do programa.
+- Dois porteiros na mesma pasta de dados não ligam juntos (trava `porteiro.trava`; sai com código 3).
+- Parar: SIGTERM ou SIGINT. Segundo sinal não repete.
+- Quando entrar no `docker-compose`, o `stop_grace_period` do contêiner tem de passar de 90 s. O encerramento espera,
+  um depois do outro, 25 s dos pedidos, 25 s dos avisos e 30 s das empresas.

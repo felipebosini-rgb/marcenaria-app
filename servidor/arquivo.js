@@ -2,11 +2,12 @@
 // Gravação segura de arquivos pequenos (JSON): grava numa cópia, força para o disco (fsync) e só então troca.
 // Queda de energia no meio deixa o arquivo antigo inteiro. No Windows o antivírus pode segurar o arquivo: tenta 5 vezes.
 const fs = require('fs');
+const disco = require('./disco');
 
 function gravarArquivoSeguro(arq, texto, sufixo) {
   const tmp = arq + (sufixo || '.tmp');
-  const fd = fs.openSync(tmp, 'w');
-  try { fs.writeSync(fd, texto); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  const fd = disco.abrirParaGravar(tmp);
+  try { disco.escreverTudo(fd, texto); disco.forcar(fd); } finally { fs.closeSync(fd); }
   for (let n = 5; ; n--) {
     try { fs.renameSync(tmp, arq); return; }
     catch (e) { if (n <= 1) throw e; const ate = Date.now() + 200; while (Date.now() < ate) { /* antivírus segurando o arquivo */ } }

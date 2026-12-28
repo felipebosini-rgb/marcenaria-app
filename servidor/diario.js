@@ -14,15 +14,12 @@
  */
 const fs = require('fs');
 const path = require('path');
+const disco = require('./disco');
 
 // sistema de arquivos sem fsync (alguns de rede): segue sem
-function fsyncOk(fd) { try { fs.fsyncSync(fd); } catch (e) { if (e.code !== 'EINVAL' && e.code !== 'ENOTSUP') throw e; } }
+function fsyncOk(fd) { try { disco.forcar(fd); } catch (e) { if (e.code !== 'EINVAL' && e.code !== 'ENOTSUP') throw e; } }
 // a pasta também vai ao disco (arquivo novo ou renomeado); no Windows não se abre pasta: ignora
-function fsyncPasta(dir) {
-  let fd = null;
-  try { fd = fs.openSync(dir, 'r'); fs.fsyncSync(fd); } catch (e) { /* Windows ou sistema sem suporte */ }
-  finally { if (fd !== null) { try { fs.closeSync(fd); } catch (e) { /* segue */ } } }
-}
+function fsyncPasta(dir) { disco.forcarPasta(dir); }
 const erroDisco = (m) => Object.assign(new Error(m), { code: 'EIO' });
 
 function criar(dir, opcoes) {
@@ -36,7 +33,7 @@ function criar(dir, opcoes) {
 
   function abrir() {
     fechar(); // já aberto (gravou ao ligar): não deixa o descritor anterior para trás
-    fd = fs.openSync(ATUAL, 'a');
+    fd = disco.abrirParaAcrescentar(ATUAL);
     tam = fs.fstatSync(fd).size;
     quebrado = false;
     if (tam > 0) { // termina sem \n (pedaço de uma queda): a próxima linha começa numa nova

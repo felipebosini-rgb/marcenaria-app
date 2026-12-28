@@ -393,8 +393,9 @@ Internet ─► Caddy (HTTPS; certificado só para endereço que o porteiro conf
    do Caddy (obrigatório: pelo socket o endereço da conexão vem vazio, e sem ele todas as travas de senha cairiam na
    mesma chave) e `X-Forwarded-Proto: https` (sem ele o servidor não marca o cookie como `Secure`, e o navegador recusa
    o `__Host-`: ninguém entraria). Põe o token do processo. O processo confia nesses cabeçalhos só com o token certo.
-   A lista de domínios da empresa (para o `hostOk`) vai na partida; mudança de domínio, estado ou módulos com a empresa
-   aberta vai pela ligação com o porteiro, sem reiniciar (como `atualizarModulos` do SGPC, `inquilinos.ts:257`).
+   A lista de domínios da empresa (para o `hostOk`) vai na partida. Mudança de domínio, módulo ou fuso não altera o
+   processo aberto: `reabrir()` (`processos.js`) fecha a empresa e o próximo pedido a abre com os dados novos (13.8, item a).
+   Ainda não há chamada de produção para `reabrir()`. Mudança de estado e de cota: blocos 3 e 7.
 4. **Limites antes de acordar a empresa** (SGPC PR #45): `Content-Length` acima do permitido para a rota → 413 sem
    abrir nada (64 KB para entrar, 2 MB para dados, 20 MB para foto, 400 MB só para `/api/arquivo`); 60 s sem chegar
    nada → 408; recebendo mais de 512 MB ao mesmo tempo no total → 503. O processo da empresa confere a sessão antes de
@@ -418,17 +419,21 @@ Internet ─► Caddy (HTTPS; certificado só para endereço que o porteiro conf
    `bloqueioOrigem` (`painel`/`cobranca`: o pagamento não desfaz bloqueio do painel, regra do SGPC), `dominios`,
    `chave` (cifrada), `cota`, `modulos`, `assinatura`, `criadaEm`. Poucas empresas: arquivo basta; sem Postgres.
 
-**Situação (26/12/2026):** o porteiro e o cadastro das empresas existem em `nuvem/porteiro/` e estão testados
-(`tools/teste-porteiro-empresas.js`, `tools/teste-porteiro.js` e, com duas empresas de verdade, `tools/teste-porteiro-real.js`),
-mas ainda não ligam os processos das empresas nem entram no `docker-compose` (bloco 2b). Certificado curinga
+**Situação (28/12/2026):** o porteiro liga um processo por empresa (`nuvem/porteiro/processos.js`), guarda os avisos de
+fora com a empresa fechada (`nuvem/porteiro/avisos.js`) e tem programa próprio (`nuvem/porteiro/ligar.js`). Testado com
+servidor de verdade (`tools/teste-porteiro-isolamento.js`, `tools/teste-empresa-processo.js`), mas ainda fora do
+`docker-compose` e do ar. Continuam valendo os testes do cadastro e do porteiro (`tools/teste-porteiro-empresas.js`,
+`tools/teste-porteiro.js` e, com duas empresas de verdade, `tools/teste-porteiro-real.js`). Certificado curinga
 `*.marceneiro.app` pela Cloudflare, decidido em 26/12/2026; o `/tls-permitido` fica para quando houver domínio próprio.
 Limites: 60 erros em 1 h, somados entre as empresas, travam o endereço por 1 h; a chave do campo conta cada chave errada
-diferente uma vez por endereço. Ficam para o bloco 2b o limite de 512 MB recebidos ao mesmo tempo no total, a conferência do token pela empresa, e o registro de `uncaughtException`/`unhandledRejection` no programa que liga o porteiro.
+diferente uma vez por endereço. Já feitos no bloco 2b: o limite de 512 MB recebidos ao mesmo tempo no total
+(`porteiro.js`), a conferência do token pela empresa (`servidor/server.js`) e o registro de `uncaughtException` e
+`unhandledRejection` (`ligar.js`). Detalhes em 13.8.
 
 ### 8.4 Chaves e dados de cada empresa
 
 - **Chave própria por empresa**: 32 bytes aleatórios, guardados no registro cifrados pela chave mestra (AES-256-GCM, com o
-  slug como dado associado). A mestra fica só no porteiro. Na partida, o porteiro escreve a chave da empresa (e o token)
+  id fixo da empresa, 16 caracteres hexadecimais, como dado associado; trocar o endereço não desfaz a cifra). A mestra fica só no porteiro. Na partida, o porteiro escreve a chave da empresa (e o token)
   na entrada padrão do processo, que lê tudo de uma vez antes de abrir o `config.json` — `segredo.protegerTudo` e a chave
   do backup são usados logo na carga, de forma síncrona (testado com as permissões ligadas). Nem variável de ambiente, nem
   arquivo. `ambiente.js` passa a aceitar esse modo no lugar de `KLISTOCCH_CHAVE_MESTRA`. `segredo.js` passa a derivar de `HMAC(chave da empresa,
@@ -546,6 +551,23 @@ backup final → pasta apagada → 90 dias depois apaga os backups e a chave da 
   `emitindo` continuam ligados; tela antiga salvando pagamentos), e **desligar o servidor à força logo depois da
   resposta**: a baixa está lá ao ligar.
 - **Carga**: 50 empresas cadastradas, 10 abertas com uma tela cada → memória total e tempo de resposta.
+
+**Bloco 2b (28/12/2026)**: testes no job `servidor` do `testes.yml`.
+- `tools/teste-disco.js`: gravação com garantia no disco nos dois modos (normal e `--permission`, com `O_SYNC`).
+- `tools/teste-empresa-processo.js`: o processo da empresa ligado como o porteiro liga (entrada padrão, `kl.sock` 0600,
+  token em todo pedido, sem `ERR_ACCESS_DENIED`). Só Linux e macOS.
+- `tools/teste-rotinas.js`: as regras de ocupado e de próxima tarefa, e o fuso da empresa pelo `TZ`; o fiscal continua em Brasília.
+- `tools/teste-porteiro-processos.js`: 20 pedidos juntos ligam um processo só; fechar na parada e religar com token novo;
+  agenda; três quedas viram manutenção; `reabrir()`; encerramento; permissão real entre pastas de empresas.
+  Roda três vezes seguidas.
+- `tools/teste-porteiro-avisos.js`: a fila de avisos guardados (entrega na ordem, uma por vez por empresa, limites,
+  aviso adulterado ou de outra empresa vai para não-entregues, recusa guardada em não-entregues, uma origem não segura a outra).
+  Roda três vezes seguidas.
+- `tools/teste-porteiro-ligar.js`: variáveis erradas, chave que não abre, porta ocupada e limpeza de sobras.
+- `tools/teste-porteiro-isolamento.js`: duas empresas de verdade e o porteiro: a empresa alfa não lê nem grava a beta;
+  socket com o token errado dá 403; cookie e senha de uma empresa não valem na outra; empresa fechada abre no primeiro
+  pedido.
+  Roda duas vezes seguidas.
 
 ## 11. Fases e entregas (uma PR cada)
 
@@ -728,7 +750,7 @@ assim, para o navegador que estava sem rede.
 - Todo pedido do porteiro leva `X-Klistocch-Porteiro: <token>`; o processo compara com `timingSafeEqual` e responde 403 a
   qualquer pedido sem ele (inclusive `/webhooks/asaas` e `/api/saude`). O porteiro apaga qualquer `X-Klistocch-*`,
   `X-Forwarded-*` e `X-Real-IP` que venham de fora antes de pôr os seus.
-- Mudanças em processo aberto: o porteiro escreve na entrada padrão outra linha JSON `{estado?, dominios?, modulos?, cota?}`;
+- Mudanças em processo aberto (**substituído pelo item a de "Como ficou"**: não há mais segunda linha na entrada):
   o processo aplica sem reiniciar. O processo escreve na saída padrão `{"proximaTarefa": "<ISO>"}` quando o cálculo das
   rotinas (§13.4) mudar e `{"ocupado": true|false}` quando entrar/sair de trabalho pendente; o porteiro só fecha a empresa
   com `ocupado: false` e 15 min sem pedido, e a acorda em `proximaTarefa`.
@@ -738,6 +760,37 @@ assim, para o navegador que estava sem rede.
   `<slug>/` e repassa ao `destinoS3`/`destinoPasta` da plataforma.
 - Em `nuvem/teste-local` o endereço é `http://localhost:8090`: o navegador aceita cookie `Secure`/`__Host-` em `localhost`,
   então o teste local continua funcionando; qualquer outro endereço sem https não entra (é o comportamento desejado).
+
+**Como ficou (28/12/2026):**
+
+- a) Mudança de módulo, domínio ou fuso fecha a empresa com calma (`reabrir()`, `processos.js`): para de entregar
+  pedidos novos, espera os em andamento (até 30 s) e fecha. O próximo pedido abre com os dados novos. Não há segunda
+  mensagem na entrada. Por isso a entrada tem só a primeira linha, e a empresa desliga quando a entrada padrão fecha.
+  Ainda não há chamada de produção para `reabrir()`: até ela existir, a troca só vale quando a empresa fechar sozinha
+  (15 min sem pedido e sem trabalho) ou reiniciar.
+- b) Entrada: `chave`, `token`, `dominios`, `modulos` e `chaves` `{claude, transcricao}`. As chaves de IA só vão com o
+  módulo `atendente`. Estado e cota entram nos blocos 3 e 7.
+- c) Com `--permission` o Node recusa `fsync`: `servidor/disco.js` abre os arquivos com `O_SYNC`. A garantia da troca
+  de nome depende do ext4 (limite conhecido).
+- d) Avisos são guardados sem conferir o token na borda; quem confere é a empresa, na entrega. Uma fila por origem
+  (Asaas, Focus, WhatsApp), com 200 avisos e 5 MB cada. O que a empresa recusar, ou passar de 3 dias depois de uma
+  tentativa que falhou, vai para `nao-entregues/` por 30 dias, com um aviso no registro: pode ser pagamento ou estorno a
+  conferir. Só os recusados têm teto (500 arquivos e 10 MB por empresa e origem); passou do teto, o recusado mais novo é
+  apagado, com aviso. Depois de uma recusa 401, 403 ou 404, por 1 h os avisos daquele endereço vão direto para a empresa,
+  e quem mandou vê a recusa de verdade e repete (se ainda há fila daquela origem, recebem 503, para não passar na frente). O recebimento tem teto próprio por origem (32 MB, 8 MB por endereço,
+  30 s para o corpo) para não tomar o lugar dos envios das empresas.
+- e) Backup na nuvem desligado no processo da empresa (`KLISTOCCH_BACKUP_DESTINO=nenhum`) até o bloco 5. Fica a cópia
+  diária na pasta.
+- f) `agenda.json` é só lembrança: sem ele, cada empresa acorda uma vez ao iniciar. Ao acordar por tarefa, no máximo
+  duas empresas ao mesmo tempo.
+- g) Empresa com a atendente ligada e aprovação pendente (até 7 dias) não fecha (`servidor/rotinas.js`).
+- h) Medido no bloco 2b: abre em cerca de 0,4 s e usa cerca de 105 MB parada, acima da meta de 80 MB e abaixo do limite
+  de 120 MB. Rever o tamanho da VPS perto de 30 empresas.
+- i) A pasta nova da empresa precisa ser ligada uma vez antes de receber `usuarios.json`. O convite do bloco 3 grava
+  com a empresa já ligada.
+- j) O fuso de cada empresa vem do `TZ` do processo. A hora fiscal continua em Brasília (`servidor/fuso.js`).
+- k) Antes de ir ao ar: definir o máximo de empresas abertas ao mesmo tempo (qualquer visita acorda uma empresa, a cerca
+  de 105 MB cada) e ver se o Caddy pode aceitar `/webhooks/asaas` só dos endereços que o Asaas publicar.
 
 ### 13.9 O que o Opus deve confirmar antes de marcar pronto
 

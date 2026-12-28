@@ -87,6 +87,13 @@ jobs:
           node tools/teste-porteiro-empresas.js
           node tools/teste-porteiro.js
           node tools/teste-porteiro-real.js
+          node tools/teste-porteiro-processos.js
+          node tools/teste-porteiro-avisos.js
+          node tools/teste-porteiro-ligar.js
+          node tools/teste-porteiro-isolamento.js
+          node tools/teste-disco.js
+          node tools/teste-empresa-processo.js
+          node tools/teste-rotinas.js
           node tools/teste-segredo-conversao.js
           node tools/teste-regressao-servidor-notas.js
 

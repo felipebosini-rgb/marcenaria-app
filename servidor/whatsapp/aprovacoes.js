@@ -24,6 +24,7 @@
  */
 const crypto = require('crypto');
 const telefone = require('../telefone');
+const fuso = require('../fuso');
 const { ErroCobranca } = require('../cobranca-erro');
 
 const DIA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
@@ -35,8 +36,8 @@ const novoId = (p) => p + crypto.randomBytes(8).toString('hex');
 const t = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max || 200);
 const q = (v, max) => '"' + t(v, max || 60).replace(/"/g, "'") + '"';
 const primeiro = (n) => String(n || '').trim().split(' ')[0] || '';
-// horário de Brasília (UTC−3)
-const bsb = (d) => { const x = new Date((d || new Date()).getTime() - 3 * 3600 * 1000); return { dia: x.toISOString().slice(0, 10), hora: x.toISOString().slice(11, 16) }; };
+// horário da empresa (fuso.js: Brasília fora do porteiro)
+const bsb = (d) => { const x = fuso.local(d); return { dia: x.toISOString().slice(0, 10), hora: x.toISOString().slice(11, 16) }; };
 const maisDias = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const semana = (iso) => new Date(iso + 'T12:00:00Z').getUTCDay();
 const dataCurta = (iso) => DIA[semana(iso)] + ' ' + iso.slice(8, 10) + '/' + iso.slice(5, 7);

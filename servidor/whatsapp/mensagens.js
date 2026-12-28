@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const disco = require('../disco');
 
 const MAX_VISTOS = 50000;
 const mesDe = (iso) => String(iso || new Date().toISOString()).slice(0, 7);
@@ -43,8 +44,8 @@ function criar(dir) {
   }
   // grava uma linha e força para o disco (o aviso só é respondido depois disso)
   function acrescentar(reg) {
-    const fd = fs.openSync(arqDe(mesDe(reg.em)), 'a');
-    try { fs.writeSync(fd, JSON.stringify(reg) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const fd = disco.abrirParaAcrescentar(arqDe(mesDe(reg.em)));
+    try { disco.escreverTudo(fd, JSON.stringify(reg) + '\n'); disco.forcar(fd); } finally { fs.closeSync(fd); }
   }
   // opcoes.lembrar === false: quem chama marca o id como visto depois (só quando o resto também gravou)
   function registrar(reg, opcoes) {

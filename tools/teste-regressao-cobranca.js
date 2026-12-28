@@ -6,6 +6,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
 const cob = require(path.join(__dirname, '..', 'servidor', 'cobranca.js'));
 const sicr = require(path.join(__dirname, '..', 'servidor', 'sicredi.js'));
 
@@ -309,4 +313,132 @@ test('verificarPagamentos (Sicredi): liquidado vira paga com data e valor líqui
     assert.strictEqual(tokens, 1); // duas consultas na mesma instância: o token foi reaproveitado
     assert.strictEqual(parc(ctx, 0).pagoEm, '2026-09-11'); assert.strictEqual(parc(ctx, 0).cobranca.liquido, 1500.5); assert.strictEqual(parc(ctx, 1).cobranca.status, 'aberta');
   } finally { delete process.env.SICREDI_URL; b.fechar(); }
+});
+
+// ---------- aviso repetido do Asaas e chaves de operação: o servidor de verdade (modo nuvem, sem porteiro), numa pasta temporária ----------
+const DOM_AVISO = 'alfa.exemplo.com';
+const TOKEN_AVISO = 'token-inventado-do-aviso';
+const SERVIDOR = path.join(__dirname, '..', 'servidor', 'server.js');
+let portaAviso = 19300 + Math.floor(Math.random() * 300);
+// a mesma chave mestra em todas as partidas de uma empresa (o config.json guarda o token cifrado com ela)
+const MESTRA_AVISO = crypto.randomBytes(32).toString('base64');
+const espAviso = (ms) => new Promise((ok) => setTimeout(ok, ms));
+// a chave que o servidor grava para um aviso: 'av' + 32 letras do sha256 de 'asaas|' + id do evento
+const chaveDoAviso = (id) => 'av' + crypto.createHash('sha256').update('asaas|' + id).digest('hex').slice(0, 32);
+const pastaAviso = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kl-aviso-')));
+const lerDb = (dados) => JSON.parse(fs.readFileSync(path.join(dados, 'db.json'), 'utf8'));
+
+// dados que o servidor lê ao ligar: um projeto com uma parcela de boleto aberto, o token do aviso e as chaves dadas
+function semearAviso(dados, chavesOp) {
+  const parcelas = [{ id: 'pcA', valor: 1500, vence: '2026-12-10', cobranca: { id: 'pay_A', status: 'aberta' } }];
+  fs.writeFileSync(path.join(dados, 'db.json'), JSON.stringify({ seq: 10, cols: { projetos: { p1: { id: 'p1', nome: 'Cozinha inventada', clienteId: 'c1', parcelas, v: 10 } }, chavesOp } }));
+  fs.writeFileSync(path.join(dados, 'config.json'), JSON.stringify({ banco: 'asaas', asaas: { webhookToken: TOKEN_AVISO, ambiente: 'sandbox' } }));
+}
+
+async function paraAviso(s) {
+  if (!s.saiu) s.proc.kill('SIGTERM');
+  for (let i = 0; i < 300 && !s.saiu; i++) await espAviso(100);
+  if (!s.saiu) { s.proc.kill('SIGKILL'); throw new Error('o servidor não saiu em 30 s'); }
+}
+
+// liga o servidor e espera a linha "ligado"; o processo é morto no fim do teste mesmo quando falha
+async function ligaAviso(dados) {
+  const porta = portaAviso++;
+  const proc = spawn(process.execPath, [SERVIDOR], {
+    env: {
+      PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'America/Sao_Paulo', KLISTOCCH_NUVEM: '1', KLISTOCCH_DOMINIO: DOM_AVISO,
+      KLISTOCCH_CHAVE_MESTRA: MESTRA_AVISO, KLISTOCCH_DADOS: dados, KLISTOCCH_CONFIAR_PROXY: '1',
+      KLISTOCCH_PORTA: String(porta), KLISTOCCH_BACKUP_DESTINO: 'nenhum',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const s = { proc, porta, saida: '', saiu: false };
+  proc.stdout.on('data', (d) => { s.saida += d.toString('utf8'); });
+  proc.stderr.on('data', (d) => { s.saida += d.toString('utf8'); });
+  proc.on('exit', () => { s.saiu = true; });
+  for (let i = 0; i < 150 && !/ligado/.test(s.saida) && !s.saiu; i++) await espAviso(100);
+  if (!/ligado/.test(s.saida)) { if (!s.saiu) await paraAviso(s); throw new Error('o servidor não ligou: ' + s.saida.slice(0, 300)); }
+  return s;
+}
+
+// POST /webhooks/asaas com o token do aviso; devolve { s: status, j: corpo da resposta }
+function avisoAsaas(s, corpo) {
+  const txt = JSON.stringify(corpo);
+  return new Promise((ok, falha) => {
+    const q = http.request({ host: '127.0.0.1', port: s.porta, method: 'POST', path: '/webhooks/asaas', agent: false, headers: {
+      host: DOM_AVISO, 'x-forwarded-proto': 'https', 'x-real-ip': '198.51.100.9', 'content-type': 'application/json',
+      'content-length': Buffer.byteLength(txt), 'asaas-access-token': TOKEN_AVISO,
+    } }, (res) => {
+      let t = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { t += d; });
+      res.on('end', () => { try { ok({ s: res.statusCode, j: JSON.parse(t) }); } catch (e) { falha(new Error('resposta do aviso sem JSON (status ' + res.statusCode + ')')); } });
+    });
+    q.on('error', falha);
+    q.end(txt);
+  });
+}
+
+const RECEBIDO = { id: 'evt_rec_1', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_A', status: 'RECEIVED', netValue: 1450, paymentDate: '2026-12-20' } };
+// mesmo id do RECEBIDO, dados diferentes: se fosse aplicado de novo, o líquido viraria 9999
+const RECEBIDO_DE_NOVO = { id: 'evt_rec_1', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_A', status: 'RECEIVED', netValue: 9999, paymentDate: '2026-12-21' } };
+const ESTORNO = { id: 'evt_ref_1', event: 'PAYMENT_REFUNDED', payment: { id: 'pay_A', status: 'REFUNDED' } };
+const DESCONHECIDO = { id: 'evt_zz_1', event: 'PAYMENT_RECEIVED', payment: { id: 'pay_zz', status: 'RECEIVED', netValue: 5 } };
+
+test('aviso do Asaas repetido: o mesmo id não paga nem estorna de novo, nem depois de religar; cobrança desconhecida não fica marcada', async () => {
+  const dados = pastaAviso();
+  let s = null;
+  try {
+    semearAviso(dados, {});
+    s = await ligaAviso(dados);
+    let r = await avisoAsaas(s, RECEBIDO);
+    assert.strictEqual(r.s, 200);
+    assert.strictEqual(r.j.evento, 'PAYMENT_RECEIVED', 'o pagamento não foi reconhecido: ' + JSON.stringify(r.j));
+    r = await avisoAsaas(s, RECEBIDO_DE_NOVO);
+    assert.deepStrictEqual(r.j, { ok: true, repetido: true }, 'o aviso repetido não foi reconhecido');
+    await paraAviso(s);
+
+    s = await ligaAviso(dados);
+    r = await avisoAsaas(s, RECEBIDO_DE_NOVO);
+    assert.deepStrictEqual(r.j, { ok: true, repetido: true }, 'depois de religar, o aviso repetido voltou a valer');
+    r = await avisoAsaas(s, ESTORNO);
+    assert.strictEqual(r.j.evento, 'PAYMENT_REFUNDED', 'o estorno com outro id não foi aplicado: ' + JSON.stringify(r.j));
+    r = await avisoAsaas(s, DESCONHECIDO);
+    assert.strictEqual(r.j.ignorado, 'cobrança desconhecida');
+    await paraAviso(s);
+    s = null;
+
+    const db = lerDb(dados);
+    const par = db.cols.projetos.p1.parcelas[0];
+    assert.strictEqual(par.cobranca.status, 'cancelada', 'o estorno não chegou à parcela');
+    assert.strictEqual(par.cobranca.liquido, 1450, 'o aviso repetido foi aplicado de novo (o líquido mudou)');
+    assert.ok(db.cols.chavesOp[chaveDoAviso('evt_rec_1')], 'faltou a marca do pagamento');
+    assert.ok(db.cols.chavesOp[chaveDoAviso('evt_ref_1')], 'faltou a marca do estorno');
+    assert.ok(!db.cols.chavesOp[chaveDoAviso('evt_zz_1')], 'a cobrança desconhecida ficou marcada');
+  } finally {
+    if (s && !s.saiu) s.proc.kill('SIGKILL');
+    fs.rmSync(dados, { recursive: true, force: true });
+  }
+});
+
+test("chaves do servidor: av… (aviso do Asaas) ficam 30 dias; op… (operação) saem depois de 72 h", async () => {
+  const dados = pastaAviso();
+  let s = null;
+  try {
+    const H = 3600 * 1000, D = 24 * H, agora = Date.now();
+    const marca = (em) => ({ em, status: 200, corpo: { ok: true }, alvo: '' });
+    const av29 = 'av' + 'ab'.repeat(16), av31 = 'av' + 'cd'.repeat(16), op10 = 'op' + '1'.repeat(24), op73 = 'op' + 'e'.repeat(24);
+    semearAviso(dados, { [av29]: marca(agora - 29 * D), [av31]: marca(agora - 31 * D), [op10]: marca(agora - 10 * H), [op73]: marca(agora - 73 * H) });
+    s = await ligaAviso(dados);
+    await paraAviso(s);
+    s = null;
+    const ch = lerDb(dados).cols.chavesOp;
+    assert.ok(ch[av29], "a chave 'av' de 29 dias saiu antes dos 30 dias");
+    assert.ok(!ch[av31], "a chave 'av' de 31 dias ficou depois dos 30 dias");
+    assert.ok(ch[op10], "a chave 'op' de 10 h saiu antes das 72 h");
+    assert.ok(!ch[op73], "a chave 'op' de 73 h ficou depois das 72 h");
+  } finally {
+    if (s && !s.saiu) s.proc.kill('SIGKILL');
+    fs.rmSync(dados, { recursive: true, force: true });
+  }
 });

@@ -86,7 +86,7 @@ async function cenario(o) {
       abriu[e.slug] = (abriu[e.slug] || 0) + 1;
       return opc.abrir ? opc.abrir(e) : abrirPadrao(e);
     };
-    c.porteiro = criarPorteiro({ registro, tentativas, abrir, avisar: opc.avisar || (() => {}), tempos: opc.tempos });
+    c.porteiro = criarPorteiro({ registro, tentativas, abrir, avisar: opc.avisar || (() => {}), tempos: opc.tempos, maxRecebendo: opc.maxRecebendo });
     c.pub = await ouvir(c.porteiro.publico);
     c.int = await ouvir(c.porteiro.interno);
   };
@@ -972,4 +972,596 @@ test('funcionaram por empresa: 600 chaves certas na beta não tiram a da alfa', 
     assert.equal((await chave(c, 'alfa', ip, 'chave-errada-60')).status, 429);
     assert.equal((await chave(c, 'alfa', ip, CHAVE_OK)).status, 200, 'a chave da alfa saiu da lista');
   } finally { await c.fechar(); }
+});
+
+// c4b: fim() do destino, manutenção e teto de recebimento
+async function esperarAte(fn, ms) {
+  const t0 = Date.now();
+  while (!fn()) {
+    if (Date.now() - t0 > (ms || 3000)) return false;
+    await espera(10);
+  }
+  return true;
+}
+
+test('c4b) destino.fim é chamado uma vez quando a resposta termina', T30, async () => {
+  const fins = [];
+  let c = null;
+  const abrir = (e) => ({ porta: c.emp[e.slug].porta, token: TOKENS[e.slug], fim: () => fins.push(e.slug) });
+  c = await cenario({ abrir });
+  try {
+    const r = await pedir(c.pub, { host: 'alfa.exemplo.com', caminho: '/api/x' });
+    assert.equal(r.status, 200);
+    assert.ok(await esperarAte(() => fins.length >= 1), 'fim não foi chamado');
+    await espera(100);
+    assert.deepEqual(fins, ['alfa'], 'fim chamado mais de uma vez');
+  } finally { await c.fechar(); }
+});
+
+test('c4b) destino.fim é chamado uma vez quando o cliente desiste com a empresa segurando a resposta', T30, async () => {
+  const fins = [];
+  let c = null;
+  const abrir = (e) => ({ porta: c.emp[e.slug].porta, token: TOKENS[e.slug], fim: () => fins.push(e.slug) });
+  c = await cenario({ abrir, comportamentos: { alfa: () => true } });
+  try {
+    const q = http.request({ host: '127.0.0.1', port: c.pub, method: 'GET', path: '/api/x', agent: false, headers: { host: 'alfa.exemplo.com' } });
+    q.on('error', () => {});
+    q.on('response', () => {});
+    q.end();
+    assert.ok(await esperarAte(() => c.emp.alfa.hits.n === 1), 'a empresa não recebeu o pedido');
+    q.destroy();
+    assert.ok(await esperarAte(() => fins.length >= 1), 'fim não foi chamado depois da desistência');
+    await espera(100);
+    assert.deepEqual(fins, ['alfa'], 'fim chamado mais de uma vez');
+  } finally { await c.fechar(); }
+});
+
+test('c4b) destino.fim é chamado uma vez quando a ligação à empresa falha (porta fechada)', T30, async () => {
+  const fins = [];
+  const fechada = await portaFechada();
+  const c = await cenario({ abrir: () => ({ porta: fechada, token: TOKENS.alfa, fim: () => fins.push('alfa') }) });
+  try {
+    const r = await pedir(c.pub, { host: 'alfa.exemplo.com', caminho: '/api/x' });
+    assert.equal(r.status, 503);
+    assert.ok(await esperarAte(() => fins.length >= 1), 'fim não foi chamado depois do erro');
+    await espera(100);
+    assert.deepEqual(fins, ['alfa'], 'fim chamado mais de uma vez');
+  } finally { await c.fechar(); }
+});
+
+test('c4b) abrir que termina depois do prazo: 503 e, quando termina, o fim dele é chamado; a empresa não é chamada', T30, async () => {
+  const fins = [];
+  let c = null;
+  const lenta = async (e) => {
+    await espera(500);
+    return { porta: c.emp[e.slug].porta, token: TOKENS[e.slug], fim: () => fins.push(e.slug) };
+  };
+  c = await cenario({ tempos: { abrir: 200 }, abrir: lenta });
+  try {
+    const r = await pedir(c.pub, { host: 'alfa.exemplo.com', caminho: '/api/x' });
+    assert.equal(r.status, 503);
+    assert.equal(JSON.parse(r.corpo).erro, 'empresa_indisponivel');
+    assert.ok(await esperarAte(() => fins.length >= 1, 2000), 'o fim da abertura tardia não foi chamado');
+    await espera(100);
+    assert.deepEqual(fins, ['alfa'], 'fim chamado mais de uma vez');
+    assert.equal(c.emp.alfa.hits.n, 0, 'a empresa foi chamada depois do prazo de abrir');
+  } finally { await c.fechar(); }
+});
+
+test('c4b) cliente desiste enquanto a abertura ainda corre: o fim da abertura é chamado uma vez; a empresa não é chamada', T30, async () => {
+  const fins = [];
+  let c = null;
+  const lenta = async (e) => {
+    await espera(400);
+    return { porta: c.emp[e.slug].porta, token: TOKENS[e.slug], fim: () => fins.push(e.slug) };
+  };
+  c = await cenario({ abrir: lenta });
+  try {
+    const q = http.request({ host: '127.0.0.1', port: c.pub, method: 'GET', path: '/api/x', agent: false, headers: { host: 'alfa.exemplo.com' } });
+    q.on('error', () => {});
+    q.on('response', () => {});
+    q.end();
+    await espera(100);
+    q.destroy();
+    assert.ok(await esperarAte(() => fins.length >= 1, 2000), 'o fim da abertura não foi chamado');
+    await espera(100);
+    assert.deepEqual(fins, ['alfa'], 'fim chamado mais de uma vez');
+    assert.equal(c.emp.alfa.hits.n, 0, 'a empresa foi chamada depois da desistência');
+  } finally { await c.fechar(); }
+});
+
+test('c4b) empresa em manutenção: 503 com Retry-After 60 e a mensagem de manutenção; a empresa não é chamada', T30, async () => {
+  const c = await cenario({ abrir: () => { const e = new Error('Empresa em manutenção.'); e.codigo = 'manutencao'; return Promise.reject(e); } });
+  try {
+    const r = await pedir(c.pub, { host: 'alfa.exemplo.com', caminho: '/api/x' });
+    assert.equal(r.status, 503);
+    assert.equal(r.cabecalhos['retry-after'], '60');
+    assert.deepEqual(JSON.parse(r.corpo), {
+      erro: 'manutencao', mensagem: 'O sistema desta empresa está em manutenção. Já fomos avisados. Tente de novo em alguns minutos.',
+    });
+    assert.equal(c.emp.alfa.hits.n, 0);
+  } finally { await c.fechar(); }
+});
+
+test('c4b) teto de 512 MB: dois envios de 400 MB (chunked) ao mesmo tempo → o segundo é 503 ocupado; ao cair o primeiro, passa', T30, async () => {
+  const c = await cenario();
+  let primeiro = null;
+  try {
+    primeiro = http.request({
+      host: '127.0.0.1', port: c.pub, method: 'POST', path: '/api/arquivo', agent: false,
+      headers: { host: 'alfa.exemplo.com', 'transfer-encoding': 'chunked', 'x-real-ip': IP(27) },
+    });
+    primeiro.on('error', () => {});
+    primeiro.on('response', () => {});
+    primeiro.flushHeaders();
+    primeiro.write('x');
+    await espera(150);
+    const r2 = await pedir(c.pub, {
+      host: 'beta.exemplo.com', metodo: 'POST', caminho: '/api/arquivo',
+      cabecalhos: { 'transfer-encoding': 'chunked', 'x-real-ip': IP(28) },
+    });
+    assert.equal(r2.status, 503, 'o segundo envio passou do teto: ' + r2.status);
+    assert.equal(r2.cabecalhos['retry-after'], '5');
+    assert.equal(JSON.parse(r2.corpo).erro, 'ocupado');
+    assert.equal(c.emp.beta.hits.n, 0, 'a empresa foi aberta antes de passar pelo teto');
+    primeiro.destroy();
+    let r3 = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 3000) {
+      r3 = await pedir(c.pub, {
+        host: 'beta.exemplo.com', metodo: 'POST', caminho: '/api/arquivo',
+        cabecalhos: { 'transfer-encoding': 'chunked', 'x-real-ip': IP(28) },
+      });
+      if (r3.status === 200) break;
+      await espera(20);
+    }
+    assert.equal(r3.status, 200, 'a reserva não voltou depois de o primeiro cair: ' + r3.status);
+  } finally {
+    if (primeiro) primeiro.destroy();
+    await c.fechar();
+  }
+});
+
+test('c4b) maxRecebendo de 1000 bytes: 600 reservados; outro de 600 → 503 ocupado; de 300 passa; ao terminar o de 600, outro de 600 passa', T30, async () => {
+  // a empresa alfa lê o corpo e não responde: só a devolução no fim do corpo libera os 600 bytes
+  const c = await cenario({ maxRecebendo: 1000, comportamentos: { alfa: (req) => { req.resume(); return true; } } });
+  let primeiro = null;
+  try {
+    primeiro = http.request({
+      host: '127.0.0.1', port: c.pub, method: 'POST', path: '/api/arquivo', agent: false,
+      headers: { host: 'alfa.exemplo.com', 'content-length': 600, 'x-real-ip': IP(29) },
+    });
+    primeiro.on('error', () => {});
+    primeiro.on('response', () => {});
+    primeiro.write('x'.repeat(100));
+    await espera(150);
+    const r2 = await pedir(c.pub, {
+      host: 'beta.exemplo.com', metodo: 'POST', caminho: '/api/arquivo',
+      cabecalhos: { 'content-length': 600, 'x-real-ip': IP(30) }, corpo: 'y'.repeat(600),
+    });
+    assert.equal(r2.status, 503);
+    assert.equal(JSON.parse(r2.corpo).erro, 'ocupado');
+    const r3 = await pedir(c.pub, {
+      host: 'beta.exemplo.com', metodo: 'POST', caminho: '/api/arquivo',
+      cabecalhos: { 'content-length': 300, 'x-real-ip': IP(30) }, corpo: 'z'.repeat(300),
+    });
+    assert.equal(r3.status, 200, 'o de 300 com 600 reservados (900 de 1000) devia passar: ' + r3.status);
+    primeiro.end('x'.repeat(500));
+    await espera(200);
+    const r4 = await pedir(c.pub, {
+      host: 'beta.exemplo.com', metodo: 'POST', caminho: '/api/arquivo',
+      cabecalhos: { 'content-length': 600, 'x-real-ip': IP(30) }, corpo: 'w'.repeat(600),
+    });
+    assert.equal(r4.status, 200, 'a reserva do de 600 não voltou depois do fim do corpo: ' + r4.status);
+  } finally {
+    if (primeiro) primeiro.destroy();
+    await c.fechar();
+  }
+});
+
+// ---- avisos de fora (opção avisos do porteiro) ----
+const CAMINHOS_AVISO = ['/webhooks/asaas', '/webhooks/focus', '/webhooks/whatsapp'];
+// avisos falsos: o que o porteiro pede (ehAviso, deveGuardar, esperarFila, guardar) e o que ele recebeu
+function avisosFalsos(o) {
+  const guardados = [];
+  return {
+    guardados,
+    ehAviso: (m, c) => m === 'POST' && CAMINHOS_AVISO.includes(c),
+    deveGuardar: () => (o.deveGuardar === undefined ? true : o.deveGuardar),
+    guardar: (id, aviso) => {
+      if (o.guardar) return o.guardar(id, aviso);
+      guardados.push({ id, caminho: aviso.caminho, corpo: aviso.corpo, cabecalhos: aviso.cabecalhos, ip: aviso.ip });
+      return 'guardado';
+    },
+  };
+}
+// alfa e beta falsas, como cenario(), com o avisos dado; abriu conta as aberturas de cada empresa
+async function cenarioAvisos(avisos, opc) {
+  const o = opc || {};
+  const pasta = temp('avi');
+  const arq = path.join(pasta, 'travas.json');
+  const registro = criarRegistro(path.join(pasta, 'cadastro'), { dominio: DOM, avisar: () => {} });
+  registro.adicionar({ slug: 'alfa', nome: 'Alfa' });
+  registro.adicionar({ slug: 'beta', nome: 'Beta' });
+  const emp = {};
+  for (const slug of ['alfa', 'beta']) emp[slug] = await empresaFalsa(slug);
+  const abriu = { alfa: 0, beta: 0 };
+  const tentativas = criarTentativas({ arq, avisar: () => {} });
+  const abrir = async (e) => {
+    abriu[e.slug] += 1;
+    if (o.atrasoAbrir) await espera(o.atrasoAbrir);
+    return { porta: emp[e.slug].porta, token: TOKENS[e.slug] };
+  };
+  const porteiro = criarPorteiro({
+    registro, tentativas, abrir, avisos, avisar: o.avisar || (() => {}), tempos: o.tempos, maxRecebendo: o.maxRecebendo,
+    maxAvisos: o.maxAvisos,
+  });
+  const pub = await ouvir(porteiro.publico);
+  await ouvir(porteiro.interno);
+  const fechar = async () => {
+    const fechou = porteiro.encerrar();
+    porteiro.publico.closeAllConnections();
+    porteiro.interno.closeAllConnections();
+    await fechou;
+    for (const s of Object.values(emp)) { s.srv.closeAllConnections(); s.srv.close(); }
+  };
+  return { emp, abriu, pub, fechar };
+}
+const CORPO_ASAAS = JSON.stringify({ event: 'PAYMENT_RECEIVED', payment: { id: 'pag-inventado-0001' } });
+const postAviso = (c, slug, caminho, corpo, cab) => pedir(c.pub, {
+  host: slug + '.' + DOM, metodo: 'POST', caminho, corpo,
+  cabecalhos: Object.assign({ 'X-Real-IP': IP(40), 'Content-Type': 'application/json' }, cab || {}),
+});
+
+test('avisos) aviso de Asaas com empresa fechada: guarda com corpo e cabeçalhos, responde 200 e não abre a empresa', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos);
+  try {
+    const r = await postAviso(c, 'alfa', '/webhooks/asaas', CORPO_ASAAS, { 'asaas-access-token': 'token-inventado-0001' });
+    assert.equal(r.status, 200);
+    assert.deepStrictEqual(JSON.parse(r.corpo), { ok: true });
+    assert.equal(avisos.guardados.length, 1);
+    const g = avisos.guardados[0];
+    assert.equal(g.caminho, '/webhooks/asaas');
+    assert.equal(g.corpo.toString('utf8'), CORPO_ASAAS);
+    assert.equal(g.cabecalhos['asaas-access-token'], 'token-inventado-0001');
+    assert.equal(g.ip, IP(40));
+    assert.equal(c.abriu.alfa, 0, 'o aviso não pode abrir a empresa');
+    assert.equal(c.emp.alfa.hits.n, 0, 'a empresa não recebeu o aviso pelo porteiro');
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) deveGuardar falso: o aviso segue direto para a empresa aberta', T30, async () => {
+  const avisos = avisosFalsos({ deveGuardar: false });
+  const c = await cenarioAvisos(avisos);
+  try {
+    const r = await postAviso(c, 'beta', '/webhooks/asaas', CORPO_ASAAS);
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.corpo).empresa, 'beta');
+    assert.equal(avisos.guardados.length, 0);
+    assert.equal(c.abriu.beta, 1);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) GET em /webhooks/whatsapp segue direto, mesmo com a empresa fechada', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos);
+  try {
+    const r = await pedir(c.pub, { host: 'alfa.' + DOM, caminho: '/webhooks/whatsapp', cabecalhos: { 'X-Real-IP': IP(41) } });
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.corpo).empresa, 'alfa');
+    assert.equal(avisos.guardados.length, 0);
+    assert.equal(c.abriu.alfa, 1);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) corpo de 300 KB no Asaas → 413, em Content-Length e em pedaços; nada guardado nem aberto', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos);
+  try {
+    const grande = 'x'.repeat(300 * 1024);
+    const r1 = await postAviso(c, 'alfa', '/webhooks/asaas', grande);
+    assert.equal(r1.status, 413);
+    const r2 = await pedir(c.pub, {
+      host: 'alfa.' + DOM, metodo: 'POST', caminho: '/webhooks/asaas', cabecalhos: { 'X-Real-IP': IP(42) },
+      corpoStream: Readable.from([Buffer.alloc(100 * 1024, 120), Buffer.alloc(100 * 1024, 120), Buffer.alloc(100 * 1024, 120), Buffer.alloc(100 * 1024, 120)]),
+    });
+    assert.equal(r2.status, 413);
+    assert.equal(avisos.guardados.length, 0);
+    assert.equal(c.abriu.alfa, 0);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) fila cheia → 503 ocupado com Retry-After 60; nada aberto', T30, async () => {
+  const avisos = avisosFalsos({ guardar: () => 'cheio' });
+  const c = await cenarioAvisos(avisos);
+  try {
+    const r = await postAviso(c, 'alfa', '/webhooks/asaas', CORPO_ASAAS);
+    assert.equal(r.status, 503);
+    assert.equal(r.cabecalhos['retry-after'], '60');
+    assert.deepStrictEqual(JSON.parse(r.corpo), { erro: 'ocupado', mensagem: 'Tente de novo em instantes.' });
+    assert.equal(c.abriu.alfa, 0);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) exceção ao guardar → 503 e o aviso de erro não leva o corpo', T30, async () => {
+  const msgs = [];
+  const avisos = avisosFalsos({ guardar: () => { throw new Error('falha inventada'); } });
+  const c = await cenarioAvisos(avisos, { avisar: (t) => msgs.push(t) });
+  try {
+    const r = await postAviso(c, 'alfa', '/webhooks/asaas', CORPO_ASAAS);
+    assert.equal(r.status, 503);
+    assert.equal(JSON.parse(r.corpo).erro, 'ocupado');
+    assert.ok(msgs.some((t) => t.includes('Aviso não guardado')), 'o erro devia ir a avisar: ' + JSON.stringify(msgs));
+    assert.ok(msgs.every((t) => !t.includes('pag-inventado-0001')), 'o corpo não pode aparecer no aviso');
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) o porteiro pergunta a deveGuardar a empresa, o caminho e o endereço de quem mandou; falso segue direto', T30, async () => {
+  const perguntas = [];
+  const avisos = avisosFalsos({});
+  avisos.deveGuardar = (id, caminho, ip) => { perguntas.push([id, caminho, ip]); return false; };
+  const c = await cenarioAvisos(avisos);
+  try {
+    const r = await postAviso(c, 'alfa', '/webhooks/asaas', CORPO_ASAAS);
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.corpo).empresa, 'alfa');
+    assert.equal(perguntas.length, 1);
+    assert.equal(typeof perguntas[0][0], 'string');
+    assert.equal(perguntas[0][1], '/webhooks/asaas');
+    assert.equal(perguntas[0][2], IP(40));
+    assert.equal(avisos.guardados.length, 0);
+    assert.equal(c.abriu.alfa, 1);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) reserva do teto volta depois de guardar: dois avisos de 600 bytes com teto de 1000 passam em sequência', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos, { maxAvisos: 1000 });
+  try {
+    const r1 = await postAviso(c, 'alfa', '/webhooks/asaas', 'a'.repeat(600));
+    assert.equal(r1.status, 200);
+    const r2 = await postAviso(c, 'beta', '/webhooks/asaas', 'b'.repeat(600));
+    assert.equal(r2.status, 200, 'a reserva do primeiro não voltou: ' + r2.status);
+    assert.equal(avisos.guardados.length, 2);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) corpo parado no aviso → 408 e nada guardado', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos, { tempos: { corpoParado: 300 } });
+  try {
+    const resposta = await new Promise((ok, falha) => {
+      const req = http.request({
+        host: '127.0.0.1', port: c.pub, method: 'POST', path: '/webhooks/asaas', agent: false,
+        headers: { host: 'alfa.' + DOM, 'content-length': 100, 'x-real-ip': IP(43) },
+      }, (res) => {
+        const partes = [];
+        res.on('data', (d) => partes.push(d));
+        res.on('end', () => ok({ status: res.statusCode, corpo: Buffer.concat(partes).toString('utf8') }));
+        res.on('error', () => {});
+      });
+      req.on('error', falha);
+      req.write('x'.repeat(10));
+    });
+    assert.equal(resposta.status, 408);
+    assert.equal(JSON.parse(resposta.corpo).erro, 'parado');
+    assert.equal(avisos.guardados.length, 0);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) teto próprio: aviso lento que enche o teto de avisos não impede POST de outra empresa', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos, { maxAvisos: 100, tempos: { corpoAviso: 5000 } });
+  let lento = null;
+  try {
+    lento = http.request({
+      host: '127.0.0.1', port: c.pub, method: 'POST', path: '/webhooks/asaas', agent: false,
+      headers: { host: 'alfa.' + DOM, 'content-length': 100, 'x-real-ip': IP(50) },
+    });
+    lento.on('error', () => {});
+    lento.write('x'.repeat(10));
+    await espera(100);
+    const aviso = await postAviso(c, 'beta', '/webhooks/asaas', 'b'.repeat(100), { 'X-Real-IP': IP(51) });
+    assert.equal(aviso.status, 503, 'o teto de avisos cheio devia dar 503, deu ' + aviso.status);
+    assert.equal(aviso.cabecalhos['retry-after'], '5');
+    const op = await pedir(c.pub, {
+      host: 'beta.' + DOM, metodo: 'POST', caminho: '/api/op', corpo: '{}',
+      cabecalhos: { 'X-Real-IP': IP(52), 'Content-Type': 'application/json' },
+    });
+    assert.equal(op.status, 200, 'o POST de outra empresa travou: ' + op.status);
+    assert.equal(JSON.parse(op.corpo).empresa, 'beta');
+    assert.equal(avisos.guardados.length, 0);
+  } finally {
+    if (lento) lento.destroy();
+    await c.fechar();
+  }
+});
+
+test('avisos) corpo de aviso que vai pingando passa de corpoAviso → 408, e a reserva volta', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos, { maxAvisos: 150, tempos: { corpoAviso: 300, corpoParado: 60000 } });
+  try {
+    let bate = null;
+    const resposta = await new Promise((ok) => {
+      const req = http.request({
+        host: '127.0.0.1', port: c.pub, method: 'POST', path: '/webhooks/asaas', agent: false,
+        headers: { host: 'alfa.' + DOM, 'content-length': 100, 'x-real-ip': IP(53) },
+      }, (res) => {
+        const partes = [];
+        res.on('data', (d) => partes.push(d));
+        res.on('end', () => { clearInterval(bate); ok({ status: res.statusCode, corpo: Buffer.concat(partes).toString('utf8') }); });
+        res.on('error', () => {});
+      });
+      req.on('error', () => {});
+      bate = setInterval(() => { if (!req.destroyed) req.write('x'); }, 50);
+      req.on('close', () => clearInterval(bate));
+    });
+    assert.equal(resposta.status, 408);
+    assert.equal(JSON.parse(resposta.corpo).erro, 'parado');
+    const r2 = await postAviso(c, 'beta', '/webhooks/asaas', 'b'.repeat(100), { 'X-Real-IP': IP(54) });
+    assert.equal(r2.status, 200, 'a reserva do aviso parado não voltou: ' + r2.status);
+    assert.equal(avisos.guardados.length, 1);
+  } finally {
+    await c.fechar();
+  }
+});
+
+// esperarFila (avisos.js): endereço marcado por recusa com fila da origem não vazia não passa na frente da fila
+test('avisos) esperarFila: endereço marcado com fila da origem não vazia → 503 com Retry-After 60, sem abrir a empresa', T30, async () => {
+  const perguntas = [];
+  const avisos = avisosFalsos({ deveGuardar: false });
+  avisos.esperarFila = (id, caminho, ip) => { perguntas.push([id, caminho, ip]); return true; };
+  const c = await cenarioAvisos(avisos);
+  try {
+    const r = await postAviso(c, 'alfa', '/webhooks/asaas', CORPO_ASAAS);
+    assert.equal(r.status, 503);
+    assert.equal(r.cabecalhos['retry-after'], '60');
+    assert.equal(perguntas.length, 1);
+    assert.equal(perguntas[0][1], '/webhooks/asaas');
+    assert.equal(perguntas[0][2], IP(40));
+    assert.equal(c.abriu.alfa, 0);
+    assert.equal(avisos.guardados.length, 0);
+  } finally {
+    await c.fechar();
+  }
+});
+
+test('avisos) esperarFila falso: o aviso segue direto para a empresa', T30, async () => {
+  const avisos = avisosFalsos({ deveGuardar: false });
+  avisos.esperarFila = () => false;
+  const c = await cenarioAvisos(avisos);
+  try {
+    const r = await postAviso(c, 'alfa', '/webhooks/asaas', CORPO_ASAAS);
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.corpo).empresa, 'alfa');
+    assert.equal(c.abriu.alfa, 1);
+  } finally {
+    await c.fechar();
+  }
+});
+
+// porteiro depois de abrir: se o pedido já foi respondido (408 pelo corpoAviso), não responde de novo
+test('avisos) abertura que demora mais que corpoAviso → uma resposta só (408), sem "Erro inesperado" no aviso', T30, async () => {
+  const msgs = [];
+  const avisos = avisosFalsos({ deveGuardar: false });
+  const c = await cenarioAvisos(avisos, { avisar: (t) => msgs.push(t), atrasoAbrir: 300, tempos: { corpoAviso: 100, abrir: 200 } });
+  try {
+    const r = await postAviso(c, 'alfa', '/webhooks/asaas', CORPO_ASAAS);
+    assert.equal(r.status, 408);
+    await espera(400);
+    assert.ok(msgs.every((t) => !t.includes('Erro inesperado')), 'aviso de erro: ' + JSON.stringify(msgs));
+    assert.equal(c.emp.alfa.hits.n, 0);
+  } finally {
+    await c.fechar();
+  }
+});
+
+// teto por origem (maxAvisos) e reserva que cresce com os bytes que chegam
+test('avisos) teto por origem: 40 whatsapp que declaram 1 MB e mandam 10 bytes não impedem asaas nem outro whatsapp', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos, { tempos: { corpoAviso: 20000 } });
+  const lentos = [];
+  try {
+    for (let i = 0; i < 40; i++) {
+      const req = http.request({
+        host: '127.0.0.1', port: c.pub, method: 'POST', path: '/webhooks/whatsapp', agent: false,
+        headers: { host: 'alfa.' + DOM, 'content-length': 1024 * 1024, 'x-real-ip': IP(60 + i) },
+      });
+      req.on('error', () => {});
+      req.write('x'.repeat(10));
+      lentos.push(req);
+    }
+    await espera(200);
+    const zap = await postAviso(c, 'beta', '/webhooks/whatsapp', 'z'.repeat(100), { 'X-Real-IP': IP(120) });
+    assert.equal(zap.status, 200, 'o teto do whatsapp travou o próprio whatsapp: ' + zap.status);
+    const asaas = await postAviso(c, 'beta', '/webhooks/asaas', CORPO_ASAAS, { 'X-Real-IP': IP(121) });
+    assert.equal(asaas.status, 200, 'o teto do whatsapp travou o asaas: ' + asaas.status);
+    assert.equal(avisos.guardados.length, 2);
+  } finally {
+    for (const r of lentos) r.destroy();
+    await c.fechar();
+  }
+});
+
+test('avisos) whatsapp cheio de verdade (teto de 1000 bytes): 503 com Retry-After 5 no meio do corpo; asaas passa; ao soltar, a reserva volta', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos, { maxAvisos: 1000 });
+  let lento = null;
+  try {
+    lento = http.request({
+      host: '127.0.0.1', port: c.pub, method: 'POST', path: '/webhooks/whatsapp', agent: false,
+      headers: { host: 'alfa.' + DOM, 'content-length': 5000, 'x-real-ip': IP(70) },
+    });
+    lento.on('error', () => {});
+    lento.write('x'.repeat(900));
+    await espera(100);
+    const cheio = await postAviso(c, 'beta', '/webhooks/whatsapp', 'w'.repeat(200), { 'X-Real-IP': IP(71) });
+    assert.equal(cheio.status, 503);
+    assert.equal(cheio.cabecalhos['retry-after'], '5');
+    const asaas = await postAviso(c, 'beta', '/webhooks/asaas', CORPO_ASAAS, { 'X-Real-IP': IP(72) });
+    assert.equal(asaas.status, 200);
+    lento.destroy();
+    await espera(150);
+    const cabe = await postAviso(c, 'beta', '/webhooks/whatsapp', 'w'.repeat(1000), { 'X-Real-IP': IP(73) });
+    assert.equal(cabe.status, 200, 'a reserva do aviso parado não voltou: ' + cabe.status);
+    assert.equal(avisos.guardados.length, 2);
+  } finally {
+    if (lento) lento.destroy();
+    await c.fechar();
+  }
+});
+
+test('avisos) limite por endereço: 8 MB por endereço e origem; o byte a mais desse endereço → 503; outro endereço e outra origem passam; ao soltar, volta', T30, async () => {
+  const avisos = avisosFalsos({});
+  const c = await cenarioAvisos(avisos, { tempos: { corpoAviso: 20000 } });
+  const UM_MB = 1024 * 1024;
+  const lentos = [];
+  const escritas = [];
+  try {
+    for (let i = 0; i < 8; i++) {
+      const req = http.request({
+        host: '127.0.0.1', port: c.pub, method: 'POST', path: '/webhooks/whatsapp', agent: false,
+        headers: { host: 'alfa.' + DOM, 'content-length': UM_MB, 'x-real-ip': IP(80) },
+      });
+      req.on('error', () => {});
+      // 1 byte a menos que o declarado: o corpo fica aberto e a reserva segue (com 1 MB completo o corpo acabaria)
+      escritas.push(new Promise((ok) => req.write(Buffer.alloc(UM_MB - 1, 120), ok)));
+      lentos.push(req);
+    }
+    await Promise.all(escritas); // os 8 MB saíram do cliente
+    await espera(300); // e o porteiro teve tempo de lê-los
+    const a_mais = await postAviso(c, 'beta', '/webhooks/whatsapp', 'n'.repeat(10), { 'X-Real-IP': IP(80) });
+    assert.equal(a_mais.status, 503);
+    assert.equal(a_mais.cabecalhos['retry-after'], '5');
+    const outro = await postAviso(c, 'beta', '/webhooks/whatsapp', 'o'.repeat(10), { 'X-Real-IP': IP(81) });
+    assert.equal(outro.status, 200);
+    const asaas = await postAviso(c, 'beta', '/webhooks/asaas', CORPO_ASAAS, { 'X-Real-IP': IP(80) });
+    assert.equal(asaas.status, 200);
+    for (const r of lentos) r.destroy();
+    await espera(300);
+    const volta = await postAviso(c, 'beta', '/webhooks/whatsapp', 'v'.repeat(UM_MB), { 'X-Real-IP': IP(80) });
+    assert.equal(volta.status, 200, 'a reserva do endereço não voltou: ' + volta.status);
+  } finally {
+    for (const r of lentos) r.destroy();
+    await c.fechar();
+  }
 });

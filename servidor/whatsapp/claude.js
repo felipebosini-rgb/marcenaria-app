@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pedir } = require('../provedor-http');
+const fuso = require('../fuso');
 const { ErroCobranca } = require('../cobranca-erro');
 
 const VERSAO_API = '2026-10-21';
@@ -28,7 +29,7 @@ const PRECO = {
   'claude-sonnet-5-5': { ent: 2, sai: 10, cacheLe: 0.10, cacheGrava: 2.5 },
 };
 const TENTATIVAS = 3;
-const diaBrasilia = (d) => new Date((d || new Date()).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+const diaBrasilia = (d) => fuso.local(d).toISOString().slice(0, 10);
 
 function custo(modelo, uso) {
   const p = PRECO[modelo] || PRECO[MODELO_EQUIPE];

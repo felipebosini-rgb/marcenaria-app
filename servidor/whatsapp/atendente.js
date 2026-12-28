@@ -16,6 +16,7 @@
 const claudeMod = require('./claude');
 const ferramentas = require('./ferramentas');
 const telefone = require('../telefone');
+const fuso = require('../fuso');
 const { ErroCobranca } = require('../cobranca-erro');
 
 const RODADAS = 6;
@@ -26,8 +27,8 @@ const POR_HORA = 30; // respostas da IA por contato por hora; passou, a conversa
 const q = (v) => '"' + String(v || '').replace(/[\r\n"]+/g, ' ').slice(0, 60) + '"'; // texto da pessoa nos avisos à equipe
 const MSG_ESPERA = 'Oi! Recebi sua mensagem 😊 Já já alguém da nossa equipe te responde.';
 
-// horário de Brasília (UTC−3, sem horário de verão desde 2019)
-function brasilia(d) { const x = new Date((d || new Date()).getTime() - 3 * 3600 * 1000); return { iso: x.toISOString(), dia: x.toISOString().slice(0, 10), hora: x.toISOString().slice(11, 16), semana: x.getUTCDay() }; }
+// horário da empresa (fuso.js: Brasília fora do porteiro; UTC−3, sem horário de verão desde 2019)
+function brasilia(d) { const x = fuso.local(d); return { iso: x.toISOString(), dia: x.toISOString().slice(0, 10), hora: x.toISOString().slice(11, 16), semana: x.getUTCDay() }; }
 function periodo(hora) { const h = Number(hora.slice(0, 2)); return h < 12 ? 'bom dia' : h < 18 ? 'boa tarde' : 'boa noite'; }
 // h: { dias: [0..6], inicio: 'HH:MM', fim: 'HH:MM', fora: 'responder' | 'anotar' }
 function foraDoHorario(h, agora) {
