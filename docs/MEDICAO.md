@@ -148,6 +148,21 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - A tira "Sem medida" abre o cartão do item; com 200 itens no cômodo, o toque só avisa. Toque que começa até 400 ms depois de a escolha ou o cartão abrir não vale (é o segundo toque de um toque duplo).
 - A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR16) e `tools/teste-medicao-elevacao-tela.js`.
 
+## Tubulação (`cano`)
+
+- O ponto guarda por onde a tubulação passa, em um campo só, `cano`, de texto. Cada caminho sai do centro do ponto por um lado (cima, baixo, esquerda ou direita) e é uma fila de trechos retos; a curva só vira de lado. A tela ainda não mostra nem grava o campo (etapa F5).
+- Forma gravada: caminhos unidos por `+`, trechos por `>`; trecho com medida é `lado:mm`; medida que falta é `lado:?`; o último trecho é só o lado.
+  - `cima:500>direita:800>cima`: sobe 500 mm, vai 800 mm para a direita e sobe até o teto.
+  - `cima+baixo`: sobe até o teto e desce até o piso, em dois caminhos (registro em coluna).
+- Limites: 4 caminhos por ponto (um por lado), 4 curvas por caminho (5 trechos), 300 caracteres no máximo (o maior texto válido tem 259), medida de 1 a 100000 mm, sem zero na frente.
+- Arrumação: o servidor tira os espaços das pontas, tira o caminho repetido igual e põe os caminhos na ordem cima, baixo, esquerda, direita. Vazio ou nulo tira o campo ("não informado").
+- **Exceção ao 422, de propósito:** um `cano` inválido é ignorado inteiro, como se não tivesse vindo, e o resto da gravação (distância, altura) grava normalmente. Ele também sai da lista `resolvido`. Assim, um defeito nesse campo não leva a distância e a altura do ponto para "Não aceitos".
+- **Conflito entre celulares:** o campo inteiro conflita, sem juntar caminhos. Conflito aberto no `cano` pede ressalva na conferência, como medida, parede, tipo e remoção.
+- **Medida que falta (`?`):** o trecho vai até a borda e a curva fica marcada como "medida que falta". Os trechos depois dela não têm lugar na conta.
+- Mudar o `cano` (lado, curva ou medida) volta a ficha conferida para não conferida. Gravar o mesmo valor não volta.
+- Depois de publicado, o campo não sai mais do servidor. Um servidor antigo, que não conhece `cano`, ignora o campo e o apaga na próxima gravação do ponto (o programa antigo apaga o que não conhece). Por isso a forma só pode crescer: o que é aceito hoje continua aceito.
+- A conta está em `servidor/medicao.js` (`leCano`, `canoPorExtenso`, `tubulacaoDoPonto`) e a cópia na tela. Testes: `tools/teste-medicao.js` (CN1 a CN29) e `tools/teste-medicao-servidor.js` (gravação pelo HTTP).
+
 ## A ficha completa e a impressão
 
 A **ficha completa** mostra o projeto inteiro de uma vez, só para leitura, para o projetista ver ao lado do desenho do Axiordos. Abre pelo botão **Ver ficha completa**, na lista de cômodos da medição, ou pelo **Abrir ficha** do quadro da medição, que fica em **Arquivos do projeto**. A janela se chama "Ficha de medição" e traz o projeto e o cliente.

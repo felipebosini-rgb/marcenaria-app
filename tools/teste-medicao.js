@@ -1730,7 +1730,7 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
     assert.strictEqual(siglaDoItem({ t: 'vao', tipo: 'constructor' }), '?');
   });
 
-  ok('FR11 a tela tem as sete funções e dá o mesmo JSON que o servidor num cômodo com um item de cada tipo', () => {
+  ok('FR11 a tela tem as dez funções (sete da ficha e três da tubulação, F4) e dá o mesmo JSON que o servidor num cômodo com um item de cada tipo', () => {
     const fecha = 'return contasDaMedicao})();';
     const a = htmlTela.indexOf('var medContas=(function(){');
     const b = htmlTela.indexOf(fecha, a);
@@ -1738,7 +1738,8 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
     const sb = vm.createContext({});
     vm.runInContext(htmlTela.slice(a, b + fecha.length), sb);
     const tela = sb.medContas.frente;
-    const nomes = ['siglaDoItem', 'letrasDeFrente', 'cantosDaParede', 'doCantoDireito', 'paredeDeFrente', 'desenhoDaFrente', 'itensNoToque'];
+    const nomes = ['siglaDoItem', 'letrasDeFrente', 'cantosDaParede', 'doCantoDireito', 'paredeDeFrente', 'desenhoDaFrente', 'itensNoToque',
+      'leCano', 'canoPorExtenso', 'tubulacaoDoPonto'];
     assert.deepStrictEqual(Object.keys(tela).sort(), nomes.slice().sort());
     const d = naA({
       i_pa0001: { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 600, altura: 1100 },
@@ -1920,6 +1921,329 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
           + ' ' + JSON.stringify([p, q])));
       });
     }
+  });
+}
+
+// ---------- F4: tubulação (campo cano) no servidor: forma, arrumação, gravação, conta, moldura e texto (CN1 a CN29) ----------
+{
+  const { leCano, canoPorExtenso, tubulacaoDoPonto, paredeDeFrente, desenhoDaFrente } = M;
+  // a conta como fica nos testes: trechos [x1, y1, x2, y2, estado] e curvas [eixo, mm, estado, frase], por caminho
+  const trechosDe = (r) => r.caminhos.map((c) => c.trechos.map((t) => [t.x1, t.y1, t.x2, t.y2, t.estado]));
+  const curvasDe = (r) => r.caminhos.map((c) => c.curvas.map((v) => [v.eixo, v.mm, v.estado, v.frase]));
+  // parede de 3520 por 2600 medida; ponto a 600 do canto e 1100 do piso (padrão)
+  const PAR = { largura: 3520, altura: 2600, w: 3520, h: 2600 };
+  const SEM = { largura: null, altura: null, w: 3000, h: 2600 };
+  const pt = (cano, dist, altura) => ({
+    t: 'ponto', tipo: 'tomada', parede: 'A', cano, dist: dist === undefined ? 600 : dist, altura: altura === undefined ? 1100 : altura,
+  });
+  const tub = (cano, par, dist, altura) => tubulacaoDoPonto(pt(cano, dist, altura), par === undefined ? PAR : par);
+  const MAIOR_CAMINHOS = [
+    'cima:100000>esquerda:100000>baixo:100000>esquerda:100000>baixo',
+    'baixo:100000>esquerda:100000>baixo:100000>esquerda:100000>baixo',
+    'esquerda:100000>baixo:100000>esquerda:100000>baixo:100000>esquerda',
+    'direita:100000>baixo:100000>esquerda:100000>baixo:100000>esquerda',
+  ].join('+');
+
+  // casos ignorados do plano (F4): usados por CN3 (leitura) e CN6 (gravação, com o cano antigo que deve continuar)
+  const IGNORADOS = ['cima+diagonal', 'Cima', 'cima: 500>direita', 'cima+', '+cima', 'cima:500>', 'cima:0>direita', 'cima:0500>direita',
+    'cima:100001>direita', 'cima:-5>direita', 'cima:1,5>direita', 'cima:5e2>direita', 'cima:500', 'cima>direita',
+    'cima:500>cima', 'cima:500>baixo', 'cima:1>direita:1>cima:1>direita:1>cima:1>direita', 'cima+cima:500>direita',
+    'cima+'.repeat(58) + 'baixo+baixo', 'a'.repeat(301), 12, true, {}];
+
+  ok('CN1 aceitos como vieram: cima, cima+baixo, a curva com medida, a falta, 4 curvas, 100000 mm e o maior texto (259)', () => {
+    for (const v of ['cima', 'cima+baixo', 'cima:500>direita:800>cima', 'cima:?>direita',
+      'cima:100>direita:100>cima:100>direita:100>cima', 'cima:100000>direita']) {
+      assert.strictEqual(leCano(v).texto, v, v);
+    }
+    assert.strictEqual(MAIOR_CAMINHOS.length, 259);
+    assert.strictEqual(leCano(MAIOR_CAMINHOS).texto, MAIOR_CAMINHOS);
+    assert.strictEqual(leCano(MAIOR_CAMINHOS).caminhos.length, 4);
+  });
+
+  ok('CN2 arrumados: espaços nas pontas, repetido sai antes de contar, ordem do primeiro lado; vazio, nulo e só espaços tiram o campo', () => {
+    assert.strictEqual(leCano(' cima ').texto, 'cima');
+    assert.strictEqual(leCano('baixo+cima+cima').texto, 'cima+baixo');
+    assert.strictEqual(leCano('cima+cima+cima+cima+cima').texto, 'cima');
+    assert.strictEqual(leCano('direita+cima:500>direita:800>cima').texto, 'cima:500>direita:800>cima+direita');
+    for (const v of [undefined, null, '', '   ']) assert.deepStrictEqual(leCano(v), { texto: '', caminhos: [] }, String(v));
+  });
+
+  ok('CN3 ignorados (null): lado fora ou com maiúscula, espaço no meio, pedaço vazio, medida 0, 0500, 100001, -5, 1,5, 5e2; último com medida; meio sem medida; curva que não vira; 5 curvas; dois do mesmo lado; número; 301 letras', () => {
+    for (const v of IGNORADOS) assert.strictEqual(leCano(v), null, JSON.stringify(v));
+  });
+
+  ok('CN4 tamanho: espaços nas pontas que passam de 300 caracteres são tirados e o miolo válido é aceito; sem espaço, 301 é null', () => {
+    const cheio = ' '.repeat(100) + MAIOR_CAMINHOS + ' '.repeat(100);
+    assert.ok(cheio.length > 300);
+    assert.strictEqual(leCano(cheio).texto, MAIOR_CAMINHOS);
+    assert.strictEqual(leCano('cima' + ' '.repeat(297)).texto, 'cima');
+    // o limite de 300 só falha pelo tamanho: 300 aceito, 301 null (a linha do limite, se tirada, deixa o 301 passar)
+    const limite = 'cima+'.repeat(59) + 'baixo';
+    assert.strictEqual(limite.length, 300);
+    assert.strictEqual(leCano(limite).texto, 'cima+baixo');
+    const passa = 'cima+'.repeat(58) + 'baixo+baixo';
+    assert.strictEqual(passa.length, 301);
+    assert.strictEqual(leCano(passa), null);
+    assert.strictEqual(leCano(' ' + passa + ' '), null, 'espaço nas pontas não salva: depois de tirar, continua 301');
+  });
+
+  ok('CN5 gravação: ponto novo com cano inválido nasce sem cano, com dist e altura; " baixo+cima " nasce "cima+baixo"', () => {
+    const a = grava(criada(), { i_pa000001: { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 600, altura: 1100, cano: 'cima+diagonal', aparelho: APA_J } }).doc;
+    assert.strictEqual(a.i_pa000001.dist, 600);
+    assert.strictEqual(a.i_pa000001.altura, 1100);
+    assert.strictEqual(a.i_pa000001.cano, undefined);
+    const b = grava(criada(), { i_pa000001: { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 600, altura: 1100, cano: ' baixo+cima ', aparelho: APA_J } }).doc;
+    assert.strictEqual(b.i_pa000001.cano, 'cima+baixo');
+  });
+
+  ok('CN6 cano inválido em gravação de ponto existente: dist 600 e altura 1100 gravam e o cano fica como estava', () => {
+    const base = grava(criada(), { i_pa000001: { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 300, altura: 900, cano: 'cima', aparelho: APA_J } }).doc;
+    for (const v of IGNORADOS) {
+      const r = grava(base, { i_pa000001: { dist: 600, altura: 1100, cano: v, revVista: 1, aparelho: APA_J } });
+      assert.strictEqual(r.doc.i_pa000001.dist, 600, JSON.stringify(v));
+      assert.strictEqual(r.doc.i_pa000001.altura, 1100, JSON.stringify(v));
+      assert.strictEqual(r.doc.i_pa000001.cano, 'cima', JSON.stringify(v));
+    }
+  });
+
+  ok('CN7 cano inválido sozinho, em ficha conferida: aceito, nada muda e a ficha continua conferida', () => {
+    let d = grava(fichaCompleta(), { i_pa000001: pt('cima') }).doc;
+    d = confere(d).doc;
+    assert.strictEqual(d.estado, 'conferida');
+    const r = grava(d, { i_pa000001: { cano: 'cima+diagonal', revVista: 1, aparelho: APA_J } });
+    assert.strictEqual(r.mudou, false);
+    assert.strictEqual(r.doc.estado, 'conferida');
+    assert.strictEqual(r.doc.i_pa000001.cano, 'cima');
+  });
+
+  ok('CN8 cano inválido com resolvido ["cano"] num conflito aberto no cano: o conflito continua e o valor não muda; com valor válido o mesmo resolvido fecha', () => {
+    let d = grava(fichaCompleta(), { i_pa000001: pt('cima') }).doc;
+    d = grava(d, { i_pa000001: { cano: 'baixo', revVista: 0, aparelho: APA_M } }, { por: 'Maria' }).doc;
+    assert.ok(d.i_pa000001.antes.some((l) => l.campo === 'cano'), 'o conflito está aberto');
+    const r = grava(d, { i_pa000001: { cano: 'cima+diagonal', resolvido: ['cano'], revVista: 2, aparelho: APA_J } });
+    assert.strictEqual(r.mudou, false);
+    assert.strictEqual(r.doc.i_pa000001.cano, 'baixo');
+    assert.ok(r.doc.i_pa000001.antes.some((l) => l.campo === 'cano'), 'o conflito continua aberto');
+    const fecha = grava(d, { i_pa000001: { cano: 'baixo', resolvido: ['cano'], revVista: 2, aparelho: APA_J } });
+    assert.strictEqual(fecha.doc.i_pa000001.antes, undefined, 'controle: com valor válido o resolvido fecha o conflito');
+  });
+
+  ok('CN9 conflito do cano entre dois celulares: não junta, a conta pede ressalva; escolhido um valor, deixa de pedir', () => {
+    let d = grava(fichaCompleta(), { i_pa000001: pt('cima') }).doc;
+    d = grava(d, { i_pa000001: { cano: 'baixo', revVista: 0, aparelho: APA_M } }, { por: 'Maria' }).doc;
+    assert.strictEqual(d.i_pa000001.cano, 'baixo', 'o valor da última gravação, sem junção');
+    assert.ok(avisoDe(contasDaMedicao(d, 5), 'conflito:i_pa000001').exigeRessalva, 'exige ressalva');
+    const e = recusa(() => confere(d), 422, 'ressalva');
+    assert.deepStrictEqual(e.extra.contas, ['conflito:i_pa000001']);
+    const ok2 = confere(d, { ressalvas: [{ conta: 'conflito:i_pa000001', texto: 'Medi de novo, ficou baixo.' }] });
+    assert.strictEqual(seloDaMedicao(ok2.doc), 'conferida_ressalva');
+    const fim = grava(d, { i_pa000001: { cano: 'baixo', resolvido: ['cano'], revVista: 2, aparelho: APA_J } }).doc;
+    assert.strictEqual(avisoDe(contasDaMedicao(fim, 5), 'conflito:i_pa000001'), undefined);
+    // escolher o outro valor (o do João) também fecha o conflito e deixa de pedir ressalva
+    const outro = grava(d, { i_pa000001: { cano: 'cima', resolvido: ['cano'], revVista: 2, aparelho: APA_J } }).doc;
+    assert.strictEqual(outro.i_pa000001.cano, 'cima', 'escolhido o outro valor');
+    assert.strictEqual(avisoDe(contasDaMedicao(outro, 5), 'conflito:i_pa000001'), undefined, 'deixa de pedir ressalva');
+    assert.strictEqual(seloDaMedicao(confere(outro).doc), 'conferida');
+  });
+
+  ok('CN10 mudar o cano (lado ou medida) volta a ficha para não conferida; gravar o mesmo valor não volta', () => {
+    let d = grava(fichaCompleta(), { i_pa000001: pt('cima:500>direita') }).doc;
+    d = confere(d).doc;
+    assert.strictEqual(d.estado, 'conferida');
+    const igual = grava(d, { i_pa000001: { cano: 'cima:500>direita', revVista: d.i_pa000001.rev, aparelho: APA_J } });
+    assert.strictEqual(igual.doc.estado, 'conferida', 'mesmo valor: continua conferida');
+    const mudou = grava(d, { i_pa000001: { cano: 'cima:600>direita', revVista: d.i_pa000001.rev, aparelho: APA_J } });
+    assert.strictEqual(mudou.doc.estado, 'nao_conferida', 'medida nova: não conferida');
+    const lado = grava(d, { i_pa000001: { cano: 'cima:500>esquerda', revVista: d.i_pa000001.rev, aparelho: APA_J } });
+    assert.strictEqual(lado.doc.estado, 'nao_conferida', 'só o lado mudou: não conferida');
+  });
+
+  ok('CN11 gravação sem cano (tela antiga) não apaga o cano; cano null ou vazio tira o campo', () => {
+    let d = grava(criada(), { i_pa000001: pt('cima') }).doc;
+    d = grava(d, { i_pa000001: { dist: 700, revVista: 1, aparelho: APA_J } }).doc;
+    assert.strictEqual(d.i_pa000001.cano, 'cima');
+    assert.strictEqual(d.i_pa000001.dist, 700);
+    const sem = grava(d, { i_pa000001: { cano: null, revVista: 2, aparelho: APA_J } }).doc;
+    assert.strictEqual(sem.i_pa000001.cano, undefined);
+    const vazio = grava(sem, { i_pa000001: { cano: 'baixo', revVista: 3, aparelho: APA_J } }).doc;
+    const vazio2 = grava(vazio, { i_pa000001: { cano: '  ', revVista: 4, aparelho: APA_J } }).doc;
+    assert.strictEqual(vazio2.i_pa000001.cano, undefined);
+  });
+
+  ok('CN12 item apagado: gravação só com cano inválido não o traz de volta; com cano válido traz', () => {
+    const base = grava(criada(), { i_pa000001: pt('cima') }).doc;
+    const apagado = grava(base, { i_pa000001: { apagado: true, revVista: 1, aparelho: APA_M } }, { por: 'Maria' }).doc;
+    assert.strictEqual(apagado.i_pa000001.apagado, true);
+    const ruim = grava(apagado, { i_pa000001: { cano: 'cima+diagonal', revVista: 2, aparelho: APA_J } }).doc;
+    assert.strictEqual(ruim.i_pa000001.apagado, true, 'cano inválido não traz de volta');
+    const bom = grava(apagado, { i_pa000001: { cano: 'baixo', revVista: 2, aparelho: APA_J } }).doc;
+    assert.notStrictEqual(bom.i_pa000001.apagado, true, 'cano válido traz de volta');
+    assert.strictEqual(bom.i_pa000001.cano, 'baixo');
+  });
+
+  ok('CN13 conta: cima:500>direita:800>cima dá três trechos (600,1100)-(600,1600)-(1400,1600)-(1400,2600) e as curvas a 1600 do piso e a 1400 do canto esquerdo', () => {
+    const r = tub('cima:500>direita:800>cima');
+    assert.strictEqual(r.estado, 'ok');
+    assert.deepStrictEqual(trechosDe(r), [[[600, 1100, 600, 1600, 'ok'], [600, 1600, 1400, 1600, 'ok'], [1400, 1600, 1400, 2600, 'ok']]]);
+    assert.deepStrictEqual(curvasDe(r), [[['piso', 1600, 'ok', 'curva a 1600 mm do piso'], ['esquerda', 1400, 'ok', 'curva a 1400 mm do canto esquerdo']]]);
+  });
+
+  ok('CN14 conta: baixo:300>esquerda:400>baixo dá (600,800), (200,800) e (200,0); curvas a 800 do piso e a 200 do canto esquerdo (trocar o sinal de esquerda derruba)', () => {
+    const r = tub('baixo:300>esquerda:400>baixo');
+    assert.deepStrictEqual(trechosDe(r), [[[600, 1100, 600, 800, 'ok'], [600, 800, 200, 800, 'ok'], [200, 800, 200, 0, 'ok']]]);
+    assert.deepStrictEqual(curvasDe(r)[0].map((v) => [v[0], v[1], v[2]]), [['piso', 800, 'ok'], ['esquerda', 200, 'ok']]);
+  });
+
+  ok('CN15 conta: direita dá um trecho só, de (600,1100) a (3520,1100), sem curva', () => {
+    const r = tub('direita');
+    assert.deepStrictEqual(trechosDe(r), [[[600, 1100, 3520, 1100, 'ok']]]);
+    assert.deepStrictEqual(curvasDe(r), [[]]);
+  });
+
+  ok('CN16 conta: cima:?>direita dá um trecho de (600,1100) a (600,2600), "falta", e mais nenhum; a curva é falta', () => {
+    const r = tub('cima:?>direita');
+    assert.deepStrictEqual(trechosDe(r), [[[600, 1100, 600, 2600, 'falta']]]);
+    assert.deepStrictEqual(curvasDe(r), [[['piso', null, 'falta', '']]]);
+  });
+
+  ok('CN17 teto: cima:1500 é curva na linha do teto e não é passa; cima:1501 é passa até o teto; cima:2000 escreve 3100 e 2600', () => {
+    const na = tub('cima:1500>direita');
+    assert.strictEqual(na.caminhos[0].curvas[0].estado, 'ok');
+    assert.strictEqual(na.caminhos[0].curvas[0].mm, 2600);
+    assert.deepStrictEqual(trechosDe(na)[0][0], [600, 1100, 600, 2600, 'ok']);
+    const passa = tub('cima:1501>direita');
+    assert.deepStrictEqual(trechosDe(passa), [[[600, 1100, 600, 2600, 'passa']]]);
+    assert.deepStrictEqual(curvasDe(passa), [[['piso', null, 'passa', 'A curva ficaria a 2601 mm do piso e a parede tem 2600 mm de altura. Confira.']]]);
+    const dois = tub('cima:2000>direita');
+    assert.strictEqual(curvasDe(dois)[0][0][3], 'A curva ficaria a 3100 mm do piso e a parede tem 2600 mm de altura. Confira.');
+  });
+
+  ok('CN18 piso: baixo:1100 é curva no piso e não é passa; baixo:1300 é passa, "200 mm abaixo do piso", sem número negativo', () => {
+    const na = tub('baixo:1100>direita');
+    assert.strictEqual(na.caminhos[0].curvas[0].estado, 'ok');
+    assert.strictEqual(na.caminhos[0].curvas[0].mm, 0);
+    const passa = tub('baixo:1300>direita');
+    assert.strictEqual(passa.caminhos[0].curvas[0].estado, 'passa');
+    assert.strictEqual(passa.caminhos[0].curvas[0].frase, 'A curva ficaria 200 mm abaixo do piso. Confira.');
+    assert.deepStrictEqual(trechosDe(passa), [[[600, 1100, 600, 0, 'passa']]]);
+  });
+
+  ok('CN19 canto esquerdo: esquerda:600 é curva no canto e não é passa; esquerda:800 é passa, "200 mm além do canto esquerdo"', () => {
+    const na = tub('esquerda:600>cima');
+    assert.strictEqual(na.caminhos[0].curvas[0].estado, 'ok');
+    assert.strictEqual(na.caminhos[0].curvas[0].mm, 0);
+    const passa = tub('esquerda:800>cima');
+    assert.strictEqual(passa.caminhos[0].curvas[0].estado, 'passa');
+    assert.strictEqual(passa.caminhos[0].curvas[0].frase, 'A curva ficaria 200 mm além do canto esquerdo. Confira.');
+  });
+
+  ok('CN20 canto direito: direita:2920 é curva no canto direito e não é passa; direita:3120 é passa, 3720 e 3520', () => {
+    const na = tub('direita:2920>cima');
+    assert.strictEqual(na.caminhos[0].curvas[0].estado, 'ok');
+    assert.strictEqual(na.caminhos[0].curvas[0].mm, 3520);
+    const passa = tub('direita:3120>cima');
+    assert.strictEqual(passa.caminhos[0].curvas[0].estado, 'passa');
+    assert.strictEqual(passa.caminhos[0].curvas[0].frase, 'A curva ficaria a 3720 mm do canto esquerdo e a parede tem 3520 mm. Confira.');
+  });
+
+  ok('CN21 sem medida: sem largura direita:5000 não é passa; sem altura cima:5000 não é passa; baixo:1300 e esquerda:800 são passa nos dois casos', () => {
+    const semL = { largura: null, altura: 2600, w: 3000, h: 2600 };
+    const semA = { largura: 3520, altura: null, w: 3520, h: 2600 };
+    assert.strictEqual(tub('direita:5000>cima', semL).caminhos[0].curvas[0].estado, 'ok');
+    assert.strictEqual(tub('cima:5000>direita', semA).caminhos[0].curvas[0].estado, 'ok');
+    assert.strictEqual(tub('cima:5000>direita', SEM).caminhos[0].curvas[0].estado, 'ok');
+    for (const par of [SEM, semL, semA]) {
+      assert.strictEqual(tub('baixo:1300>direita', par).caminhos[0].curvas[0].estado, 'passa');
+      assert.strictEqual(tub('esquerda:800>cima', par).caminhos[0].curvas[0].estado, 'passa');
+    }
+  });
+
+  ok('CN22 ponto fora da parede: distância 3600 em parede de 3520 e altura 2700 em cômodo de 2600 dão "fora", sem trecho; a 3520 na borda não é fora e não tem trecho', () => {
+    for (const [cano, dist, altura] of [['direita', 3600, 1100], ['cima:500>esquerda', 3600, 1100], ['cima:500>direita', 600, 2700]]) {
+      const r = tub(cano, PAR, dist, altura);
+      assert.strictEqual(r.estado, 'fora', cano);
+      assert.deepStrictEqual(r.caminhos, [], cano);
+    }
+    const borda = tub('direita', PAR, 3520);
+    assert.strictEqual(borda.estado, 'ok');
+    assert.deepStrictEqual(trechosDe(borda), [[]]);
+    assert.deepStrictEqual(curvasDe(borda), [[]]);
+  });
+
+  ok('CN23 sem distância, sem altura ou sem parede: sem_lugar, sem trecho; o texto por extenso continua', () => {
+    const semDist = tubulacaoDoPonto({ parede: 'A', cano: 'cima', altura: 1100 }, PAR);
+    const semAltura = tubulacaoDoPonto({ parede: 'A', cano: 'cima', dist: 600 }, PAR);
+    const semParede = tubulacaoDoPonto({ cano: 'cima', dist: 600, altura: 1100 }, PAR);
+    const semLugar = tubulacaoDoPonto(pt('cima'), null);
+    for (const r of [semDist, semAltura, semParede, semLugar]) assert.deepStrictEqual(r, { estado: 'sem_lugar', caminhos: [] });
+    assert.strictEqual(canoPorExtenso('cima'), 'sobe até o teto');
+    assert.deepStrictEqual(tubulacaoDoPonto(pt(undefined), PAR), { estado: 'vazio', caminhos: [] });
+    assert.deepStrictEqual(tubulacaoDoPonto(pt('cima+diagonal'), PAR), { estado: 'vazio', caminhos: [] }, 'inválido é vazio');
+  });
+
+  ok('CN24 ponto movido para 1000 do canto: o mesmo cima:500>direita:800>cima dá a segunda curva a 1800; o cano gravado é o mesmo', () => {
+    const d = grava(criada(), { i_pa000001: pt('cima:500>direita:800>cima') }).doc;
+    const m = grava(d, { i_pa000001: { dist: 1000, revVista: 1, aparelho: APA_J } }).doc;
+    assert.strictEqual(m.i_pa000001.cano, 'cima:500>direita:800>cima');
+    const r = tubulacaoDoPonto(m.i_pa000001, PAR);
+    assert.strictEqual(r.caminhos[0].curvas[1].mm, 1800);
+    assert.strictEqual(r.caminhos[0].curvas[1].frase, 'curva a 1800 mm do canto esquerdo');
+  });
+
+  ok('CN25 texto por extenso: os do plano, esquerda, vazio, nulo e inválido; a curva com medida escreve a medida', () => {
+    assert.strictEqual(canoPorExtenso('cima:500>direita:800>cima'), 'sobe 500, vai 800 para a direita, sobe até o teto');
+    assert.strictEqual(canoPorExtenso('cima+baixo'), 'sobe até o teto; desce até o piso');
+    assert.strictEqual(canoPorExtenso('cima:?>direita'), 'sobe (medida?), vai para a direita até o canto direito');
+    assert.strictEqual(canoPorExtenso('esquerda'), 'vai para a esquerda até o canto esquerdo');
+    assert.strictEqual(canoPorExtenso('baixo:300>esquerda:400>baixo'), 'desce 300, vai 400 para a esquerda, desce até o piso');
+    assert.strictEqual(canoPorExtenso(''), 'não informado');
+    assert.strictEqual(canoPorExtenso(null), 'não informado');
+    assert.strictEqual(canoPorExtenso('cima+diagonal'), 'não informado');
+  });
+
+  ok('CN26 moldura: parede e altura não medidas, ponto 600/1100 com direita:5000>cima:3000>direita dá w 5900 e h 4400; sem cano, w 3000 e h 2600', () => {
+    const comCano = paredeDeFrente(doc({ i_pa000001: pt('direita:5000>cima:3000>direita') }), 'A');
+    assert.strictEqual(comCano.w, 5900);
+    assert.strictEqual(comCano.h, 4400);
+    assert.strictEqual(comCano.canos.length, 1);
+    assert.strictEqual(comCano.canos[0].estado, 'ok');
+    const semCano = paredeDeFrente(doc({ i_pa000001: { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 600, altura: 1100 } }), 'A');
+    assert.strictEqual(semCano.w, 3000);
+    assert.strictEqual(semCano.h, 2600);
+    assert.deepStrictEqual(semCano.canos, []);
+  });
+
+  ok('CN27 desenho: o primeiro trecho começa no centro do símbolo do ponto e o último termina na borda da moldura (até 0,1); só caminhos "ok" vão ao desenho', () => {
+    const d = quad();
+    d.i_pa000001 = pt('cima:500>direita');
+    d.i_pa000002 = pt('direita', 3600);
+    const f = paredeDeFrente(d, 'A');
+    assert.deepStrictEqual(f.canos.map((c) => c.estado), ['ok', 'fora']);
+    const des = desenhoDaFrente(f, {});
+    assert.strictEqual(des.canos.length, 1, 'o ponto fora não tem faixa');
+    const item = des.itens.find((i) => i.id === 'i_pa000001');
+    const c = des.canos[0];
+    assert.strictEqual(c.id, 'i_pa000001');
+    const trechos = c.caminhos[0].trechos;
+    assert.strictEqual(trechos.length, 2);
+    perto(trechos[0].x1, item.x, 0.1);
+    perto(trechos[0].y1, item.y, 0.1);
+    perto(trechos[1].x2, des.moldura.x + des.moldura.w, 0.1);
+    perto(trechos[1].y2, trechos[0].y2, 0.1);
+  });
+
+  ok('CN28 ponto a 2600 do piso (teto) com cima:?>direita: nenhum trecho e uma curva "falta" (a conta não cria trecho de comprimento zero)', () => {
+    const r = tub('cima:?>direita', PAR, 600, 2600);
+    assert.deepStrictEqual(trechosDe(r), [[]]);
+    assert.deepStrictEqual(curvasDe(r), [[['piso', null, 'falta', '']]]);
+  });
+
+  ok('CN29 o maior texto grava e volta igual pela gravação; a ordem dos caminhos é cima, baixo, esquerda, direita', () => {
+    const shuffled = ['direita:100000>baixo:100000>esquerda:100000>baixo:100000>esquerda', 'cima:100000>esquerda:100000>baixo:100000>esquerda:100000>baixo',
+      'esquerda:100000>baixo:100000>esquerda:100000>baixo:100000>esquerda', 'baixo:100000>esquerda:100000>baixo:100000>esquerda:100000>baixo'].join('+');
+    const d = grava(criada(), { i_pa000001: pt(shuffled) }).doc;
+    assert.strictEqual(d.i_pa000001.cano, MAIOR_CAMINHOS);
+    assert.strictEqual(MAIOR_CAMINHOS.length, 259);
   });
 }
 
