@@ -24,7 +24,7 @@ const VARIAVEIS_DA_EMPRESA = ['KLISTOCCH_BACKUP_DESTINO', 'KLISTOCCH_DADOS', 'KL
   'KLISTOCCH_PORTEIRO', 'NODE_ENV', 'PATH', 'TZ'];
 
 // programa da empresa de mentira: lê a primeira linha da entrada, ouve no kl.sock e responde o que viu.
-// Caminhos: /info, /acesso, /cair, /ocupado, /livre, /proxima, /log, /erro, /grande, /demorar, /lento.
+// Caminhos: /info, /acesso, /cair, /ocupado, /livre, /proxima, /log, /erro, /grande, /lento.
 // Sai no SIGTERM (depois de 600 ms se /lento) e quando a entrada fecha. A empresa 'mudo' nunca manda pronto.
 function programaFalso() {
   const fs = require('fs');
@@ -89,7 +89,6 @@ function programaFalso() {
       process.stdout.write('x'.repeat(70000) + '\n');
       return resposta(res, { ok: true });
     }
-    if (p === '/demorar') return setTimeout(() => resposta(res, { ok: true }), Number(q.get('ms')) || 0);
     if (p === '/lento') {
       lento = true;
       return resposta(res, { ok: true });
