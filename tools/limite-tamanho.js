@@ -38,6 +38,9 @@ const EXTENSOES_CONTADAS = ['.js', '.ts', '.html'];
 const ARQUIVO_FORA = 'servidor/novidades-sistema-lista.js';
 const PASTAS_DE_TESTE = ['test', 'tests'];
 
+// Saída do git não pode passar de 64 MB. Acima disso, o erro diz o arquivo; nunca vira "arquivo novo".
+const MAX_SAIDA_GIT = 64 * 1024 * 1024;
+
 const CABECALHO = [
   '# Arquivos e funções acima do limite de tamanho (contrato 6).',
   `# Limites: arquivo ${LIMITE_ARQUIVO} linhas, função ${LIMITE_FUNCAO} linhas. Cada linha: teto<TAB>chave.`,
@@ -83,8 +86,9 @@ function decodificar(dados, rel) {
   }
 }
 
+// Linhas do texto, sem o '\r' do fim: arquivo com CRLF mede igual ao com LF.
 function separarLinhas(texto) {
-  const linhas = texto.split('\n');
+  const linhas = texto.split('\n').map((linha) => linha.replace(/\r$/, ''));
   if (linhas[linhas.length - 1] === '') linhas.pop();
   return linhas;
 }
@@ -105,7 +109,7 @@ function conta(rel) {
 }
 
 function arquivosDoGit(raiz) {
-  const r = spawnSync('git', ['-C', raiz, 'ls-files', '-z'], { encoding: 'buffer' });
+  const r = spawnSync('git', ['-C', raiz, 'ls-files', '-z'], { encoding: 'buffer', maxBuffer: MAX_SAIDA_GIT });
   if (r.error) throw new ErroDeUso(`não consegui rodar o git: ${r.error.message}`);
   if (r.status !== 0) throw new ErroDeUso('git ls-files falhou: ' + r.stderr.toString('utf8').trim());
   return r.stdout.toString('utf8').split('\0').filter(conta).sort();
@@ -190,8 +194,9 @@ function coletar(raiz, avisos = []) {
 }
 
 function gitSaida(raiz, args) {
-  const r = spawnSync('git', ['-C', raiz, ...args], { encoding: 'utf8' });
-  if (r.error || r.status !== 0) return null;
+  const r = spawnSync('git', ['-C', raiz, ...args], { encoding: 'utf8', maxBuffer: MAX_SAIDA_GIT });
+  if (r.error) throw new ErroDeUso(`não consegui rodar o git: ${r.error.message}`);
+  if (r.status !== 0) return null;
   return r.stdout.trim() || null;
 }
 
@@ -211,15 +216,26 @@ function resolverBase(raiz, ref, semBase) {
   return [sha, `aviso: base de comparação: ${sha.slice(0, 12)} (merge-base com origin/main)`];
 }
 
+// Conteúdo de rel na base, como Buffer; null só se o caminho não existe lá. Outra falha, ou saída acima de 64 MB, é erro.
+function lerDaBase(raiz, sha, rel) {
+  const r = spawnSync('git', ['-C', raiz, 'show', `${sha}:${rel}`], { maxBuffer: MAX_SAIDA_GIT });
+  if (r.error) {
+    const motivo = r.error.code === 'ENOBUFS' ? `a saída passou de ${MAX_SAIDA_GIT / (1024 * 1024)} MB` : r.error.message;
+    throw new ErroDeUso(`não consegui ler ${rel} na base: ${motivo}`);
+  }
+  if (r.status !== 0) {
+    const erro = r.stderr.toString('utf8').trim();
+    if (/does not exist|exists on disk, but not in/.test(erro)) return null;
+    throw new ErroDeUso(`não consegui ler ${rel} na base: ${erro}`);
+  }
+  return r.stdout;
+}
+
 // Medição do arquivo na base (ou null se não existe lá), em cache por caminho.
 function medidoNaBase(raiz, sha, rel, cache) {
   if (!cache.has(rel)) {
-    const r = spawnSync('git', ['-C', raiz, 'show', `${sha}:${rel}`], { encoding: 'buffer' });
-    if (r.status !== 0) {
-      cache.set(rel, null);
-    } else {
-      cache.set(rel, medirTexto(separarLinhas(decodificar(r.stdout, `${rel} na base`)), rel, []));
-    }
+    const dados = lerDaBase(raiz, sha, rel);
+    cache.set(rel, dados === null ? null : medirTexto(separarLinhas(decodificar(dados, `${rel} na base`)), rel, []));
   }
   return cache.get(rel);
 }
@@ -274,10 +290,10 @@ function mesmoNome(a, b) {
 // Compara a lista com a lista da base. Teto que subiu: aviso. Item novo: aviso, salvo troca de caminho
 // (mesmo nome e teto igual ou menor que um item que saiu). Se a lista não existe na base, não diz nada.
 function avisosDaListaNaBase(raiz, sha, tetos) {
-  const r = spawnSync('git', ['-C', raiz, 'show', `${sha}:${LISTA}`], { encoding: 'buffer' });
-  if (r.status !== 0) return [];
+  const dados = lerDaBase(raiz, sha, LISTA);
+  if (dados === null) return [];
   const rotulo = `${LISTA} na base`;
-  const antigos = lerListaTexto(decodificar(r.stdout, rotulo), rotulo);
+  const antigos = lerListaTexto(decodificar(dados, rotulo), rotulo);
   const saiu = [...antigos.keys()].filter((chave) => !tetos.has(chave));
   const avisos = [];
   for (const [chave, teto] of tetos) {

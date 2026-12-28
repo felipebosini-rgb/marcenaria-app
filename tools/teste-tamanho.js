@@ -493,6 +493,31 @@ function baseComLista(arquivos, tetos) {
   confere('sem junção em curso, a mensagem não aparece', !sem.erros.some((e) => e.includes('junção sem commit')), sem.erros);
 }
 
+// ---------- Base grande e CRLF ----------
+
+{
+  // Base com arquivo de mais de 1 MiB, sem mudança: passa. Com o buffer padrão do Node (1 MiB) isto falharia.
+  const texto = ('x'.repeat(99) + '\n').repeat(12000);
+  const dir = baseComLista({ 'servidor/grande.js': texto }, { 'servidor/grande.js': L.tetoDe(12000) });
+  const tamanho = fs.statSync(path.join(dir, 'servidor/grande.js')).size;
+  let conf = null;
+  let msg = '';
+  try {
+    conf = L.conferir(dir);
+  } catch (e) {
+    msg = e.message;
+  }
+  confere('arquivo de mais de 1 MiB na base, sem mudança: passa', tamanho > 1024 * 1024 && conf !== null && conf.erros.length === 0, msg || (conf && conf.erros) || tamanho);
+}
+{
+  const dir = repo({ 'servidor/f.js': funcao('grande', 201).replace(/\n/g, '\r\n') }, {});
+  confere('arquivo com CRLF: função de 201 linhas conta', temErro(L.conferir(dir), 'servidor/f.js::grande: tamanho 201'), L.conferir(dir).erros);
+}
+{
+  const dir = repo({ 'servidor/c.js': linhas(801).replace(/\n/g, '\r\n') }, {});
+  confere('arquivo com CRLF: 801 linhas, sem contar o CR do fim', temErro(L.conferir(dir), 'servidor/c.js: tamanho 801'), L.conferir(dir).erros);
+}
+
 // ---------- Repositório de verdade ----------
 
 // Nome da base que vai para o git: só letras, números, ponto, barra e hífen, e não começa com hífen.
@@ -527,13 +552,18 @@ function conferenciaDoRepositorio() {
   if (c.falha) {
     confere('conferência do repositório: ' + c.falha, false, c.falha);
   } else {
-    const saida = silencio(() => L.principal(c.argv, L.RAIZ, c.opcoes));
-    confere(`conferência do repositório passa (${c.rotulo})`, saida.retorno === 0, saida.err.concat(saida.out).join('\n'));
+    console.log(`-- conferência do repositório (${c.rotulo}), saída inteira:`);
+    const retorno = L.principal(c.argv, L.RAIZ, c.opcoes);
+    confere(`conferência do repositório passa (${c.rotulo})`, retorno === 0, `saída ${retorno}`);
   }
 }
 {
-  const saida = spawnSync(process.execPath, [path.join(L.RAIZ, 'tools', 'limite-tamanho.js')], { cwd: os.tmpdir(), encoding: 'utf8', timeout: 10000 });
-  confere('conferência do repositório passa de qualquer pasta, sem opções (saída 0)', saida.status === 0, (saida.stderr || '') + (saida.stdout || ''));
+  // Repositório temporário, conferido de qualquer pasta e sem opções: quem não mexeu no arquivo não é acusado.
+  const dir = baseComLista({ 'servidor/a.js': linhas(900) }, { 'servidor/a.js': 1035 });
+  fs.mkdirSync(path.join(dir, 'tools'), { recursive: true });
+  fs.copyFileSync(path.join(L.RAIZ, 'tools', 'limite-tamanho.js'), path.join(dir, 'tools', 'limite-tamanho.js'));
+  const saida = spawnSync(process.execPath, [path.join(dir, 'tools', 'limite-tamanho.js')], { cwd: os.tmpdir(), encoding: 'utf8', timeout: 10000 });
+  confere('repositório temporário, sem opções e de qualquer pasta: quem não mexeu no arquivo não é acusado (saída 0)', saida.status === 0 && !saida.stderr.includes('erro:'), (saida.stderr || '') + (saida.stdout || ''));
 }
 
 for (const dir of criadas) fs.rmSync(dir, { recursive: true, force: true });
