@@ -327,6 +327,7 @@ async function testesAparelho() {
       const chave = chaveNaFila(idb);
       const n0 = log.length;
       for (let i = 0; i < 3; i++) { w.KlNet.agora(); await esperaAte(() => log.length - n0 >= i + 1); }
+      await esperaAte(() => chaveNaFila(idb) === undefined); // o servidor já recebeu; a fila esvazia quando a resposta chega ao aparelho
       const tentativas = log.slice(n0);
       const nomes = comTexto(dados, 'foto-aparelho-b');
       confere('fila com 503 duas vezes: as três tentativas mandam a mesma chave (a da fila), e uma foto só no servidor',

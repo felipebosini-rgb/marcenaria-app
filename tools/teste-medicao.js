@@ -1718,7 +1718,7 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
   });
 
   ok('FR10 siglaDoItem: pontos por tipo, vãos (porta, janela, vão, sem tipo), obstáculo, tipo desconhecido e constructor', () => {
-    const pontos = { agua_fria: 'AF', agua_quente: 'AQ', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
+    const pontos = { agua_fria: 'AF', agua_quente: 'AQ', registro_agua: 'RA', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', registro_gas: 'RG', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
     for (const [tipo, sig] of Object.entries(pontos)) assert.strictEqual(siglaDoItem({ t: 'ponto', tipo }), sig, tipo);
     assert.strictEqual(siglaDoItem({ t: 'vao', tipo: 'porta' }), 'P');
     assert.strictEqual(siglaDoItem({ t: 'vao', tipo: 'janela' }), 'J');
@@ -1758,6 +1758,33 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
     const listaS = M.itensNoToque(dS, p.x, p.y, 22), listaT = tela.itensNoToque(dT, p.x, p.y, 22);
     assert.ok(listaS.length > 0 && listaT.length > 0, 'lista não vazia dos dois lados');
     assert.strictEqual(JSON.stringify(listaT), JSON.stringify(listaS));
+  });
+
+  const tiposDoServidor = () => {
+    const srv = /ponto: \[('agua_fria'[^\]]*)\]/.exec(srvTrecho);
+    assert.ok(srv, 'o servidor tem a lista de tipos de ponto');
+    return srv[1].match(/'[a-z_]+'/g).map((s) => s.slice(1, -1));
+  };
+  const tiposDaTela = () => {
+    const tela = /var MED_TIPOS_PONTO=\[(.*?)\];/.exec(htmlTela);
+    assert.ok(tela, 'a tela tem MED_TIPOS_PONTO');
+    return [...tela[1].matchAll(/\['([a-z_]+)','[^']*'\]/g)].map((m) => m[1]);
+  };
+  ok('FR16 a lista da tela é parte da do servidor, na mesma ordem relativa; todo tipo do servidor tem sigla diferente de ?', () => {
+    const doServidor = tiposDoServidor(), daTela = tiposDaTela();
+    assert.ok(daTela.length > 0, 'a tela tem tipos');
+    let i = 0;
+    for (const t of daTela) {
+      i = doServidor.indexOf(t, i);
+      assert.ok(i >= 0, 'tipo da tela que não existe no servidor, ou fora de ordem: ' + t);
+      i++;
+    }
+    for (const tipo of doServidor) assert.notStrictEqual(M.siglaDoItem({ t: 'ponto', tipo }), '?', tipo);
+  });
+  ok('FR16b a tela tem os dois registros (só esta conferência sai se a tela for desfeita; o servidor fica com eles)', () => {
+    const daTela = tiposDaTela();
+    assert.ok(daTela.includes('registro_agua') && daTela.includes('registro_gas'),
+      'a tela tem os dois registros; se a tela for desfeita, só esta conferência pode sair');
   });
 
   ok('FR12 dado malformado não derruba nada: dist em texto, item sem tipo, parede ausente, cômodo só com a forma, documento sem altura', () => {
