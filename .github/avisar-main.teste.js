@@ -601,6 +601,48 @@ test('só ##[error]: a linha antes e a de erro saem cortadas em 300 e com crases
   assert.ok(linhas[1].endsWith('…'));
 });
 
+const TAP_COM_FALHA = [
+  'TAP version 13',
+  'ok 1 - primeiro passa',
+  'not ok 2 - hash: <script> vazio',
+  '  ---',
+  "  error: 'hash diferente'",
+  "  expected: 'sha256-abc'",
+  "  actual: 'sha256-xyz'",
+  '  ...',
+  'not ok 3 - grupo que quebrou',
+  '  ok 1 - filho',
+  '1..3',
+  '# fail 2',
+].join('\n');
+
+test('TAP: sai o not ok com YAML até o ..., e o not ok de grupo; o ok passa fora', () => {
+  const linhas = resumirLog(TAP_COM_FALHA).split('\n');
+  assert.ok(linhas.includes('not ok 2 - hash: <script> vazio'));
+  assert.ok(linhas.includes("  error: 'hash diferente'"));
+  assert.ok(linhas.includes("  expected: 'sha256-abc'"));
+  assert.ok(linhas.includes("  actual: 'sha256-xyz'"));
+  assert.ok(linhas.includes('  ...'));
+  assert.ok(linhas.includes('not ok 3 - grupo que quebrou'));
+  assert.ok(!linhas.includes('ok 1 - primeiro passa'));
+});
+
+test('TAP sem ... corta em 20 linhas', () => {
+  const log = ['not ok 1 - sem fim', ...Array.from({ length: 30 }, (_, n) => `  linha ${n}`)].join('\n');
+  const linhas = resumirLog(log).split('\n');
+  assert.deepEqual(linhas, ['not ok 1 - sem fim', ...Array.from({ length: 19 }, (_, n) => `  linha ${n}`)]);
+});
+
+test('TAP: not ok com # TODO ou # SKIP não conta como falha', () => {
+  const log = ['not ok 3 - x # TODO', '  detalhe', 'not ok 4 - y # SKIP', '  detalhe', 'FALHOU algo'].join('\n');
+  assert.deepEqual(resumirLog(log).split('\n'), ['FALHOU algo']);
+});
+
+test('✖ conta como linha de teste, também com espaço antes', () => {
+  const log = ['saida antes', '✖ nome do teste (1.2ms)', '  ✖ indentado (2ms)', '  detalhe do ✖', 'saida depois'].join('\n');
+  assert.deepEqual(resumirLog(log).split('\n'), ['✖ nome do teste (1.2ms)', '  ✖ indentado (2ms)']);
+});
+
 test('corpo gigante fica abaixo de 60.000 caracteres, com a marca e o texto fixo', () => {
   const resumo = Array.from({ length: 80 }, () => 'l'.repeat(299)).join('\n');
   const jobs = Array.from({ length: 300 }, (_, i) => ({
