@@ -184,7 +184,7 @@ ferramentas novas em `ferramentas.js` e a ligação em `index.js`.
 
 ## Bloco E: as telas
 
-Plano: bloco E da fase 1. Código: a aba **WhatsApp** em `web/index.html` (`viewWhatsapp` e funções `wa*`), as rotas em
+Plano: bloco E da fase 1. Código: a aba **WhatsApp** em `web/partes/whatsapp-conversas.js` (`viewWhatsapp` e funções `wa*`), as rotas em
 `server.js` e `conversaApp`, `responderApp` e `arquivoMidia` em `whatsapp/index.js`.
 
 - **Aba WhatsApp** (só na nuvem): aparece para quem tem `whatsapp.atender` ou `whatsapp.aprovar`. O número ao lado soma
