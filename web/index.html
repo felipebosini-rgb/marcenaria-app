@@ -622,7 +622,12 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .med-frente-svg .passa .med-f-lado{stroke:var(--warn)}
 .med-frente-svg .aberto .med-f-lado{stroke-width:3}
 .med-frente-svg .aberto .med-f-ponto{stroke:var(--ink);stroke-width:3}
-#med-frente-cartao{outline:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px}
+.med-frente-svg .med-f-marca{opacity:.7}
+.med-frente-svg .med-f-marca *{fill:none;stroke:var(--ink-2);stroke-width:1.5}
+.med-frente-opcs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+#med-frente-escolha .btn,.med-frente-sem .btn{min-height:44px;white-space:normal}
+.med-canto-dir{min-height:1.4em}
+#med-frente-cartao,#med-frente-escolha{outline:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px}
 .med-frente-cantos{display:flex;gap:12px;align-items:center;margin:0 0 10px}
 .med-frente-cantos .med-sub{flex:1 1 0;min-width:0;margin:0}
 .med-mini-svg{flex:0 0 auto;width:64px;height:64px}
@@ -1598,6 +1603,7 @@ function menuRecolher(min){
 }
 function setTab(t){if(window.KL_CAMPO&&t!=="agenda")t="campo";S.tab=t;if(t==='financeiro')S.finRes=null;if(t!=="clientes")S.clienteId=null;try{localStorage.setItem("kl_tab",t)}catch(e){}renderControls();render()}
 async function act(a,el,e){
+  if(/^med-frente-(tipo|novo|abre|cancela|fechar)$/.test(a)&&medFrenteCedo(e))return;
   if(a.indexOf('med-')===0)medGravaAberto();
   var id=el.dataset.id;
   switch(a){
@@ -1617,6 +1623,10 @@ async function act(a,el,e){
     case 'med-frente-aba':medFrenteAba(el);break;
     case 'med-frente-toque':medFrenteToque(e);break;
     case 'med-frente-fechar':medFrenteFecha();break;
+    case 'med-frente-tipo':medFrenteTipo(el.dataset.tipo);break;
+    case 'med-frente-novo':medFrenteNovo();break;
+    case 'med-frente-abre':medFrenteAbre(el.dataset.item);break;
+    case 'med-frente-cancela':medFrenteCancela();break;
     case 'med-altura-mais':medNovaLinha('altura');break;
     case 'med-nota-mais':medNovaLinha('nota');break;
     case 'med-obstaculo-mais':medNovaLinha('obstaculo');break;
@@ -7733,7 +7743,7 @@ function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={
 function medAbre(pid){
   permsCarregar(); // o apagar de vez precisa de S.admin: carrega as permissões uma vez (contrato M5, E7, F1)
   if(S.med)medFecha();
-  S.med={projetoId:pid,comodoId:null,abertaEm:new Date().toISOString(),sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[],vistos:{},tipos:{},frente:{letra:'A',item:''}};
+  S.med={projetoId:pid,comodoId:null,abertaEm:new Date().toISOString(),sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[],vistos:{},tipos:{},frente:{letra:'A',item:'',esc:null,marca:null}};
   medEstrutura(true);
   lockScroll();
 }
@@ -8094,6 +8104,18 @@ function medPontosHTML(c){
   if(S.canWrite&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn" type="button" data-action="med-ponto-mais">+ Ponto</button></div>';
   return h;
 }
+// quanto sobra até o canto direito, só para ler (contrato F3a, ponto 8): vazio quando falta medida ou a parede é do croqui
+function medCantoDirTxt(c,id,cache){
+  var it=c[id]&&typeof c[id]==='object'?c[id]:null;
+  if(!it||it.apagado===true||!it.parede||it.dist===undefined||it.dist===null||c.paredes==='croqui')return '';
+  // há texto recusado no campo: a conta seria do valor antigo, então não mostra
+  if(S.med&&S.med.rasc&&S.med.rasc[id+'.dist'])return '';
+  var L=it.parede,lg=cache&&cache[L]!==undefined?cache[L]:undefined;
+  if(lg===undefined){var fr=medContas.frente.paredeDeFrente(c,L);lg=fr?fr.largura:null;if(cache)cache[L]=lg}
+  var r=medContas.frente.doCantoDireito(it.dist,lg);
+  if(!r)return '';
+  return r.passa?'Passa da parede: confira.':'= '+r.mm+' mm do canto direito';
+}
 function medPontoHTML(c,id,n){
   var it=c[id]&&typeof c[id]==='object'?c[id]:null,tp=medTipoDe(id),base=medTituloPonto(tp,n),par=medValorDe(it,'parede'),
     ops=(tp?[]:[['','Escolha o tipo']]).concat(MED_TIPOS_PONTO);
@@ -8101,6 +8123,7 @@ function medPontoHTML(c,id,n){
     medCampo(id,'tipo','escolha','Tipo',Object.assign({opcoes:ops},medEx('ponto',base,'tipo')))+
     (tp?medCampo(id,'parede','escolha','Parede',Object.assign({opcoes:medOpcoesParede(c)},medEx('ponto',base,'parede')))+
       '<div class="med-par">'+medCampo(id,'dist','medida','Do canto esquerdo até o centro (mm)',medEx('ponto',base,'distância do canto esquerdo'))+medCampo(id,'altura','medida','Do piso até o centro (mm)',medEx('ponto',base,'altura'))+'</div>'+
+      '<p class="small muted med-canto-dir" data-item="'+esc(id)+'">'+esc(medCantoDirTxt(c,id))+'</p>'+
       medCampo(id,'obs','texto','Observação',medEx('ponto',base,'observação',{max:200})):'')+
     (S.canWrite?'<div class="med-acoes"><button class="btn sm" type="button" data-action="med-remover" data-item="'+esc(id)+'" data-t="ponto" data-quem="'+esc(base)+'">Remover</button></div>':'')+'</div>';
 }
@@ -8133,14 +8156,19 @@ function medLinhasTela(c,t){return medLinhas(t).filter(function(id){return S.can
 // estado da seção: a aba (letra) e o item aberto no cartão; acerta o que não existe mais (pode rodar mais de uma vez)
 function medFrenteEstado(c){
   var m=S.med;
-  if(!m.frente)m.frente={letra:'',item:''};
+  if(!m.frente)m.frente={letra:'',item:'',esc:null,marca:null};
   var f=m.frente,letras=medContas.frente.letrasDeFrente(c,medOpcoesParede(c).map(function(o){return o[0]}).filter(function(x){return x!==''})),
     it=f.item?c[f.item]:null,tipo=!!it&&typeof it==='object'&&(it.t==='vao'||it.t==='ponto'||it.t==='obstaculo'),
     ok=tipo&&(it.apagado===true?medTemRasc(f.item):!!it.parede);
   if(f.item&&!ok)f.item='';
   if(f.item&&it.apagado!==true&&it.parede!==f.letra)f.letra=it.parede;
   if(letras.indexOf(f.letra)<0){f.letra=letras[0]||'';f.item=''}
-  return {letras:letras,letra:f.letra,item:f.item};
+  // a escolha some quando há item aberto; a lista só fica com o que ainda existe; a marca some com a aba (contrato F3a, ponto 1)
+  if(f.item)f.esc=null;
+  if(f.esc&&f.esc.modo==='lista'){var vivos=f.esc.ids.filter(function(id){return medFrenteOk(c,id)});f.esc=vivos.length?{modo:'lista',ids:vivos}:null}
+  if(f.marca&&f.marca.letra!==f.letra){f.esc=null;f.marca=null}
+  if(!f.item&&!f.esc)f.marca=null;
+  return {letras:letras,letra:f.letra,item:f.item,esc:f.esc,marca:f.marca};
 }
 // títulos, siglas e números dos vãos, pontos e obstáculos da tela (mesma numeração dos cartões)
 function medFrenteTitulos(c){
@@ -8161,9 +8189,10 @@ function medFrenteHTML(c){
   var e=medFrenteEstado(c);
   if(!e.letras.length)return '<p class="med-vazio">Acrescente uma parede para ver o desenho.</p>'+medFrentePontosSemHTML(c);
   var h='<div class="med-abas" role="group" aria-label="Paredes">'+e.letras.map(function(l){return '<button class="btn sm med-aba" type="button" data-action="med-frente-aba" data-letra="'+esc(l)+'" aria-pressed="'+(l===e.letra?'true':'false')+'" aria-label="Parede '+esc(l)+'">'+esc(l)+'</button>'}).join('')+'</div>'+
-    '<div id="med-frente-desenho">'+medFrenteDesenhoHTML(c,e.letra,e.item)+'</div>';
+    '<div id="med-frente-desenho">'+medFrenteDesenhoHTML(c,e.letra,e.item,e.esc,e.marca)+'</div>';
   // B7: o botão de fechar vem antes do cartão, para a mensagem de erro de um campo não empurrar o botão
   if(e.item)h+='<div id="med-frente-cartao" tabindex="-1"><div class="med-acoes"><button class="btn" type="button" data-action="med-frente-fechar">Fechar e voltar para a lista</button></div>'+medFrenteCartaoHTML(c,e.item)+'</div>';
+  else if(e.esc)h+=medFrenteEscolhaHTML(c,e.esc);
   return h;
 }
 // o cartão do item aberto: o mesmo HTML da lista, com o mesmo número
@@ -8190,23 +8219,26 @@ function medEsquemaMini(letra){
     '<text x="32" y="8">A</text><text x="56" y="32">B</text><text x="32" y="56">C</text><text x="8" y="32">D</text></svg>';
 }
 // cantos, desenho, avisos e a frase dos pontos sem parede (contrato F1b, ponto 4)
-function medFrenteDesenhoHTML(c,letra,item){
+function medFrenteDesenhoHTML(c,letra,item,escolha,marca){
   var g=medFrenteDesenho(c,letra),fr=g.fr,d=g.d,cantos=medContas.frente.cantosDaParede(c,letra),L=esc(letra),h='',av=[],P='<p class="med-sub small muted">';
   // o desenho que está na tela: o toque usa este, não refaz (B1)
   if(S.med)S.med.frenteDes={letra:letra,d:d};
   if(cantos)h+='<div class="med-frente-cantos">'+medEsquemaMini(letra)+P+'Parede '+L+', de quem olha de dentro. À esquerda: canto '+cantos.esq.canto+', parede '+esc(cantos.esq.parede)+'. À direita: canto '+cantos.dir.canto+', parede '+esc(cantos.dir.parede)+'.</p></div>';
   else h+=P+'Parede '+L+': canto esquerdo e canto direito, de quem olha de dentro.</p>';
-  h+=medFrenteSvgHTML(letra,fr,d,item);
+  h+=medFrenteSvgHTML(letra,fr,d,item,marca);
   if(c.paredes==='croqui')av.push(P+'As medidas desta parede estão no desenho do Axiordos. Aqui valem a distância do canto esquerdo e a altura digitadas.</p>');
   else if(fr.largura===null)av.push(P+'Parede '+L+' ainda sem medida: o desenho mostra só o que foi marcado.</p>');
   if(fr.altura===null)av.push(P+'Altura ainda não medida.</p>');
   if(fr.itens.some(medFrenteTemFalta))av.push(P+'Tracejado é medida que falta.</p>');
-  if(fr.semMedida.length)av.push('<p class="med-sub small med-frente-sem">Sem medida: '+fr.semMedida.map(function(id){return esc(g.tt[id]?g.tt[id].titulo:id)}).join(', ')+'.</p>');
-  if(d.itens.length&&!item)av.push(P+'Toque num item para ver as medidas dele.</p>');
+  if(fr.semMedida.length)av.push('<p class="med-sub small med-frente-sem">Sem medida: '+fr.semMedida.map(function(id){var t=g.tt[id];return t?'<button class="btn" type="button" data-action="med-frente-abre" data-item="'+esc(id)+'" aria-pressed="'+(id===item?'true':'false')+'">'+esc(t.titulo)+'</button>':esc(id)}).join(' ')+'</p>');
+  if(!item&&!escolha){
+    if(S.canWrite)av.push(P+(d.itens.length?'Toque num item para ver as medidas dele, ou num lugar vazio para marcar um ponto.':'Toque no desenho para marcar um ponto.')+'</p>');
+    else if(d.itens.length)av.push(P+'Toque num item para ver as medidas dele.</p>');
+  }
   return h+av.join('')+medFrentePontosSemHTML(c);
 }
 // o SVG da parede de frente (contrato F1b, ponto 5): contorno, medidas, itens e siglas, nessa ordem
-function medFrenteSvgHTML(letra,fr,d,item){
+function medFrenteSvgHTML(letra,fr,d,item,marca){
   var mo=d.moldura,xe=medFr1(mo.x),xd=medFr1(mo.x+mo.w),yt=medFr1(mo.y),yp=medFr1(mo.y+mo.h),s='',sg='',n=d.itens.length;
   s+='<rect class="med-f-parede" x="'+xe+'" y="'+yt+'" width="'+mo.w+'" height="'+mo.h+'"/>';
   s+='<line class="med-f-borda" x1="'+xe+'" y1="'+yp+'" x2="'+xd+'" y2="'+yp+'"/>';
@@ -8222,7 +8254,10 @@ function medFrenteSvgHTML(letra,fr,d,item){
   d.itens.filter(function(it){return it.forma==='ret'}).sort(function(a,b){return ((b.falta?1:0)-(a.falta?1:0))||((b.w*b.h)-(a.w*a.h))||(a.id<b.id?-1:(a.id>b.id?1:0))}).forEach(function(it){s+=medFrenteItemHTML(it,item)});
   [['linhaV','linhaH'],['ponto']].forEach(function(gr){d.itens.forEach(function(it){if(gr.indexOf(it.forma)>=0)s+=medFrenteItemHTML(it,item)})});
   d.itens.forEach(function(it){var t=it.sigla;if(t.risco)sg+='<line class="med-f-risco" x1="'+t.risco.x1+'" y1="'+t.risco.y1+'" x2="'+t.risco.x2+'" y2="'+t.risco.y2+'"/>';sg+='<text class="med-f-sigla'+(it.passa?' passa':'')+'" x="'+t.x+'" y="'+t.y+'" data-frente-sigla="'+esc(it.id)+'">'+esc(t.texto)+'</text>'});
-  return '<svg class="med-frente-svg" id="med-frente-svg" data-action="med-frente-toque" viewBox="0 0 360 '+d.altura+'" role="img" aria-label="Parede '+esc(letra)+' de frente, '+(n===0?'sem itens':'com '+n+(n===1?' item':' itens'))+'">'+s+sg+'</svg>';
+  // a marca do toque: só da tela, depois dos itens e antes das siglas (contrato F3a, ponto 5)
+  var mk='';
+  if(marca&&marca.letra===letra){var mx=medFr1(mo.x+marca.fx*mo.w),my=medFr1(mo.y+marca.fy*mo.h);mk='<g class="med-f-marca" aria-hidden="true"><circle cx="'+mx+'" cy="'+my+'" r="9"/><line x1="'+(mx-6)+'" y1="'+my+'" x2="'+(mx+6)+'" y2="'+my+'"/><line x1="'+mx+'" y1="'+(my-6)+'" x2="'+mx+'" y2="'+(my+6)+'"/></g>'}
+  return '<svg class="med-frente-svg" id="med-frente-svg" data-action="med-frente-toque" viewBox="0 0 360 '+d.altura+'" role="img" aria-label="Parede '+esc(letra)+' de frente, '+(n===0?'sem itens':'com '+n+(n===1?' item':' itens'))+'">'+s+mk+sg+'</svg>';
 }
 function medFr1(v){return Math.round(v*10)/10}
 // um item no desenho: retângulo com as bordas (tracejada quando falta), linha ou ponto (contrato F1b, ponto 5)
@@ -8244,7 +8279,7 @@ function medFrenteAtualiza(){
   var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,el=document.getElementById('med-frente-desenho');
   if(!c||!el||medSemCopia())return;
   var e=medFrenteEstado(c),ap=document.querySelector('#med-frente .med-aba[aria-pressed="true"]'),
-    trocou=(ap?ap.dataset.letra:'')!==e.letra||document.querySelectorAll('#med-frente .med-aba').length!==e.letras.length||!!document.getElementById('med-frente-cartao')!==!!e.item;
+    trocou=(ap?ap.dataset.letra:'')!==e.letra||document.querySelectorAll('#med-frente .med-aba').length!==e.letras.length||!!document.getElementById('med-frente-cartao')!==!!e.item||!!document.getElementById('med-frente-escolha')!==!!e.esc;
   if(trocou){S.med.sujo=true;setTimeout(function(){medEstrutura(false)},0)}
   // B6: a aba ativa é sempre a da letra do desenho que vai ser desenhado
   var abas=document.querySelectorAll('#med-frente .med-aba');
@@ -8254,16 +8289,16 @@ function medFrenteAtualiza(){
   if(pn&&a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&pn.contains(a)&&!el.contains(a))ref=a;
   else if(pn&&el.getBoundingClientRect().bottom<pn.getBoundingClientRect().top){var sec=document.getElementById('med-sec-frente');ref=el.nextElementSibling||(sec?sec.nextElementSibling:null)}
   var antes=ref?ref.getBoundingClientRect().top:0;
-  medSetHTML(el,medFrenteDesenhoHTML(c,e.letra,e.item));
+  medSetHTML(el,medFrenteDesenhoHTML(c,e.letra,e.item,e.esc,e.marca));
   if(ref&&pn){var dif=ref.getBoundingClientRect().top-antes;if(dif)pn.scrollTop+=dif}
 }
 // as três ações da frente: sem cômodo aberto ou com a cópia perdida, não fazem nada (contrato F1b, ponto 7)
 function medFrenteAba(el){
   var m=S.med;if(!m||!m.comodoId||medSemCopia())return;
-  if(!m.frente)m.frente={letra:'',item:''};
+  if(!m.frente)m.frente={letra:'',item:'',esc:null,marca:null};
   var l=el.dataset.letra;
   medGravaAberto();
-  m.frente.letra=l;m.frente.item='';
+  m.frente.letra=l;m.frente.item='';m.frente.esc=null;m.frente.marca=null;
   medEstrutura(true);
   var bs=document.querySelectorAll('#med-frente .med-aba');
   for(var i=0;i<bs.length;i++)if(bs[i].dataset.letra===l){if(bs[i].focus)bs[i].focus({preventScroll:true});break}
@@ -8294,22 +8329,124 @@ function medFrenteToque(e){
   // B1: o toque usa o desenho que está na tela (guardado ao desenhar); se a aba não é a mesma, não faz nada
   var fd=usa?enc.des:m.frenteDes,ap=document.querySelector('#med-frente .med-aba[aria-pressed="true"]');
   if(!fd||!ap||ap.dataset.letra!==fd.letra)return;
-  var ids=medContas.frente.itensNoToque(fd.d,p.x,p.y,p.raio);
-  // o primeiro achado que ainda existe como vão, ponto ou obstáculo (apagado só vale com rascunho)
-  var id=null;
-  for(var i=0;i<ids.length&&!id;i++){var it=c[ids[i]];if(it&&typeof it==='object'&&(it.t==='vao'||it.t==='ponto'||it.t==='obstaculo')&&(it.apagado!==true||medTemRasc(ids[i])))id=ids[i]}
-  if(!id||id===st.item)return;
-  // escolhido antes de medGravaAberto()
+  var mo=fd.d.moldura,ids=medContas.frente.itensNoToque(fd.d,p.x,p.y,p.raio).filter(function(x){return medFrenteOk(c,x)});
+  // a marca é só o lugar tocado, como fração da moldura (0 a 1); o toque não vira medida
+  var marca={letra:fd.letra,fx:mo.w?medFrenteFracao((p.x-mo.x)/mo.w):0,fy:mo.h?medFrenteFracao((p.y-mo.y)/mo.h):0};
+  // nenhum item: fora da moldura por mais que o raio, nada; quem só lê, nada; cômodo cheio, aviso; senão, a escolha do tipo
+  if(!ids.length){
+    if(p.x<mo.x-p.raio||p.x>mo.x+mo.w+p.raio||p.y<mo.y-p.raio||p.y>mo.y+mo.h+p.raio)return;
+    if(!S.canWrite)return;
+    if(medItensVivos(c)>=MED_LIMITE_ITENS){toast('Este cômodo chegou a 200 itens. Crie outro cômodo para continuar.');return}
+    medGravaAberto();
+    m.frente.item='';m.frente.esc={modo:'tipo'};m.frente.marca=marca;
+    medFrenteMostra();
+    return;
+  }
+  // dois ou mais: lista curta
+  if(ids.length>1){
+    medGravaAberto();
+    m.frente.item='';m.frente.esc={modo:'lista',ids:ids};m.frente.marca=marca;
+    medFrenteMostra();
+    return;
+  }
+  // um: abre o item (se já está aberto, nada)
+  if(ids[0]===st.item)return;
   medGravaAberto();
-  m.frente.item=id;
+  m.frente.item=ids[0];m.frente.esc=null;m.frente.marca=null;
+  medFrenteMostra();
+}
+// ---------- escolha do ponto, lista curta e marca (contrato F3a): o toque só mostra onde se marcou; a medida é a que se digita ----------
+function medFrenteFracao(v){return v<0?0:v>1?1:v}
+// o item que pode ser aberto na frente: vão, ponto ou obstáculo com parede (apagado só com rascunho)
+function medFrenteOk(c,id){
+  var it=c[id]&&typeof c[id]==='object'?c[id]:null;
+  if(!it||!(it.t==='vao'||it.t==='ponto'||it.t==='obstaculo'))return false;
+  return it.apagado===true?medTemRasc(id):!!it.parede;
+}
+// depois de mudar a escolha, o item ou a marca: redesenha, leva o desenho à vista e põe o foco no cartão ou na escolha, sem rolar
+function medFrenteMostra(){
   medEstrutura(true);
   var dv=document.getElementById('med-frente-desenho');if(dv&&dv.scrollIntoView)dv.scrollIntoView({block:'start'});
-  var cd=document.getElementById('med-frente-cartao');if(cd&&cd.focus)cd.focus({preventScroll:true});
+  var fo=document.getElementById('med-frente-cartao')||document.getElementById('med-frente-escolha');if(fo&&fo.focus)fo.focus({preventScroll:true});
+  if(S.med)S.med.frenteTroca=Date.now();
+}
+// toque duplo (contrato F3, ponto 1): o clique que vem logo depois daquele dedo (até 1 s do pointerdown) e cai nos 400 ms depois da troca da escolha ou do cartão é o segundo toque.
+// Vale só para o clique desse dedo: teclado (detail 0) e leitor de tela não são barrados, nem o Enter depois de um toque.
+function medFrenteCedo(e){
+  if(e&&e.detail===0)return false;
+  var m=S.med;if(!m||!m.frenteTroca)return false;
+  return medToqueIni>=m.frenteTroca&&medToqueIni<m.frenteTroca+400&&Date.now()-medToqueIni<1000;
+}
+// a escolha no lugar do cartão: o tipo do ponto novo, ou a lista curta do que o toque pegou
+function medFrenteEscolhaHTML(c,escolha){
+  var h;
+  if(escolha.modo==='tipo'){
+    h='<p><b id="med-frente-escolha-t">Marcar ponto na parede '+esc(S.med.frente.letra)+'.</b> O que é?</p>'+
+      '<div class="med-frente-opcs">'+MED_TIPOS_PONTO.map(function(o){return '<button class="btn" type="button" data-action="med-frente-tipo" data-tipo="'+esc(o[0])+'">'+esc(o[1])+'</button>'}).join('')+'</div>'+
+      '<div class="med-acoes"><button class="btn" type="button" data-action="med-frente-cancela">Cancelar</button></div>'+
+      '<p class="small muted">O lugar tocado é só uma marca. As medidas você digita no cartão.</p>';
+  }else{
+    var tt=medFrenteTitulos(c);
+    h='<p><b id="med-frente-escolha-t">O que você quer abrir?</b></p><div class="med-frente-opcs">'+escolha.ids.filter(function(id){return tt[id]}).map(function(id){return '<button class="btn" type="button" data-action="med-frente-abre" data-item="'+esc(id)+'">'+esc(tt[id].titulo)+'</button>'}).join('')+'</div>'+
+      (S.canWrite&&medItensVivos(c)<MED_LIMITE_ITENS?'<div class="med-acoes"><button class="btn" type="button" data-action="med-frente-novo">Marcar ponto novo</button></div>':'')+
+      '<div class="med-acoes"><button class="btn" type="button" data-action="med-frente-cancela">Cancelar</button></div>';
+  }
+  return '<div id="med-frente-escolha" role="group" aria-labelledby="med-frente-escolha-t" tabindex="-1">'+h+'</div>';
+}
+// ações da escolha, do cartão novo e da lista: sem cômodo ou com a cópia perdida, não fazem nada
+function medFrenteTipo(tipo){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!m||!c||medSemCopia())return;
+  var f=m.frente;
+  if(!f||!f.esc||f.esc.modo!=='tipo'||!S.canWrite)return;
+  if(medItensVivos(c)>=MED_LIMITE_ITENS){toast('Este cômodo chegou a 200 itens. Crie outro cômodo para continuar.');return}
+  if(!MED_TIPOS_PONTO.some(function(o){return o[0]===tipo}))return;
+  if(!db){toast('Armazenamento indisponível nesta visualização.');return}
+  var cid=m.comodoId,id=medNovoId(c),k=medLista('ponto'),obj={},pr;
+  m.tipos=m.tipos||{};m.tipos[id]=tipo;
+  medLinhas('ponto');m[k].push(id);
+  // uma gravação só: tipo, parede e a revisão vista (0)
+  obj[id]={t:'ponto',tipo:tipo,parede:f.letra,revVista:0};
+  try{pr=Promise.resolve(db.collection('medicoes').doc(cid).update(obj))}catch(e){pr=Promise.reject(e)}
+  f.item=id;f.esc=null;
+  medFrenteMostra();
+  pr.then(null,function(e){
+    var titulo=medRotulo(MED_TIPOS_PONTO,tipo)||tipo;
+    if(S.med!==m||m.comodoId!==cid){toast(titulo+': não foi gravado.',true);return}
+    if(!medTemRasc(id)){
+      m[k]=(m[k]||[]).filter(function(x){return x!==id});
+      if(m.tipos)delete m.tipos[id];
+      if(m.frente&&m.frente.item===id)m.frente.item='';
+    }
+    toast(erro(e)||'Não foi possível salvar. Tente de novo.');
+    m.sujo=true;medEstrutura(false);
+  });
+}
+function medFrenteNovo(){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!m||!c||medSemCopia()||!m.frente||!S.canWrite||medItensVivos(c)>=MED_LIMITE_ITENS)return;
+  m.frente.esc={modo:'tipo'};
+  medFrenteMostra();
+}
+function medFrenteAbre(id){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!m||!c||medSemCopia()||!m.frente)return;
+  if(!medFrenteOk(c,id)){toast('Este item mudou. Confira de novo.');m.frente.esc=null;medEstrutura(true);return}
+  medGravaAberto();
+  m.frente.item=id;m.frente.esc=null;m.frente.marca=null;
+  medFrenteMostra();
+}
+function medFrenteCancela(){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null;
+  if(!m||!c||medSemCopia()||!m.frente)return;
+  m.frente.esc=null;m.frente.marca=null;
+  medEstrutura(true);
+  var ab=document.querySelector('#med-frente .med-aba[aria-pressed="true"]');if(ab&&ab.focus)ab.focus({preventScroll:true});
 }
 function medFrenteFecha(){
   var m=S.med;if(!m||!m.comodoId||medSemCopia())return;
   medGravaAberto();
-  if(m.frente)m.frente.item='';
+  if(m.frente){m.frente.item='';m.frente.esc=null;m.frente.marca=null}
   medEstrutura(true);
   var s=document.getElementById('med-sec-frente');if(s&&s.scrollIntoView)s.scrollIntoView({block:'start'});
   // B8: depois do redesenho e da rolagem, o foco fica na aba ativa
@@ -8691,6 +8828,8 @@ function medContasAtualiza(){
   medFrenteAtualiza();
   var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,el=$('#ficha-med');
   if(!c||!el||!document.getElementById('med-contas'))return;
+  // o canto direito muda sozinho; a largura de cada parede sai uma vez (contrato F3a, ponto 8)
+  var cant={};el.querySelectorAll('.med-canto-dir').forEach(function(p){var t=medCantoDirTxt(c,p.getAttribute('data-item'),cant);if(p.textContent!==t)p.textContent=t});
   var conf=medConferencia(c);
   medSetHTML(document.getElementById('med-contas'),medConfHTML(conf.linhas.concat(conf.esquadro,conf.avisos)));
   el.querySelectorAll('.med-conf-cartao').forEach(function(x){medSetHTML(x,medConfHTML(conf.porItem[x.getAttribute('data-conf')]||[]))});
@@ -9444,8 +9583,8 @@ function medGravaCampo(el){
     m.sujo=true;setTimeout(function(){medEstrutura(false)},0);medFaixaSelo();
   });
 }
-document.addEventListener('pointerdown',function(e){medFrenteEncosta(e);if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med')){clearTimeout(medSoltaT);medToque=true}});
-var medSoltaT=0;
+document.addEventListener('pointerdown',function(e){medToqueIni=Date.now();medFrenteEncosta(e);if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med')){clearTimeout(medSoltaT);medToque=true}});
+var medSoltaT=0,medToqueIni=0;
 function medSolta(){clearTimeout(medSoltaT);medSoltaT=setTimeout(function(){medToque=false;medEstrutura(false);medContasAtualiza()},350)}
 document.addEventListener('pointerup',function(){if(medToque)medSolta()});
 document.addEventListener('pointercancel',function(e){var t=e.target;if(medEhSelFoto(t)&&document.activeElement!==t)delete t.dataset.rev;if(medToque)medSolta()});

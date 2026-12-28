@@ -89,4 +89,6 @@ module.exports = [
     texto: 'Na ficha de medição, cada parede aparece de frente, com portas, janelas, vigas e pontos no lugar medido. Toque num item para abrir as medidas dele. O que falta medir aparece tracejado.' },
   { id: 36, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: registros de água e de gás',
     texto: 'Nos pontos da ficha de medição, agora dá para marcar Registro de água e Registro de gás, com a parede, a distância e a altura.' },
+  { id: 37, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: marque o ponto tocando na parede',
+    texto: 'Na parede vista de frente, toque num lugar vazio, escolha o que é (água, tomada, gás e outros) e digite as medidas no cartão que abre. O toque só mostra onde você marcou: a medida continua sendo a que você digita.' },
 ];
