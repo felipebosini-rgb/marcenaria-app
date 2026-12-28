@@ -125,7 +125,7 @@ Medida e foto feitas sem internet ficam na fila do aparelho (`web/shim.js`) até
 
 ## Conferência na tela e a cópia das contas
 
-A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mínima, esquadro pelas diagonais, fresta de canto e os avisos de trecho, de diagonal e de conflito. Quem conta é o servidor. A tela guarda uma cópia do trecho de `servidor/medicao.js` entre `@@MEDICAO-INICIO@@` e `@@MEDICAO-FIM@@`, dentro de `medContas` em `web/index.html`, byte a byte. A cópia nasce no servidor: quando mudar lá, copie para cá. `tools/teste-medicao.js` compara as duas (C1: o trecho é igual; C2: as duas dão o mesmo resultado em vários cômodos de exemplo).
+A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mínima, esquadro pelas diagonais, fresta de canto e os avisos de trecho, de diagonal e de conflito. Quem conta é o servidor. A tela guarda uma cópia do trecho de `servidor/medicao.js` entre `@@MEDICAO-INICIO@@` e `@@MEDICAO-FIM@@`, dentro de `medContas` em `web/partes/medicao-contas.js`, byte a byte. A cópia nasce no servidor: quando mudar lá, copie para cá. `tools/teste-medicao.js` compara as duas (C1: o trecho é igual; C2: as duas dão o mesmo resultado em vários cômodos de exemplo).
 
 - O botão do topo, "N avisos de conferência", conta só diagonal que não fecha e trechos que não somam. Conflito entre dois celulares e o acabamento de paredes e piso são texto comum e não contam.
 - Com medidas de parede ou diagonal por salvar, a escolha "Onde estão as medidas das paredes?" fica travada até a pessoa resolver.
@@ -146,7 +146,7 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - O ponto nasce com tipo e parede numa gravação só. Se o toque pega mais de um item, abre uma lista curta.
 - A marca do toque é só da tela: some ao trocar de aba ou ao fechar. "Quanto sobra até o canto direito" é só leitura.
 - A tira "Sem medida" abre o cartão do item; com 200 itens no cômodo, o toque só avisa. Toque que começa até 400 ms depois de a escolha ou o cartão abrir não vale (é o segundo toque de um toque duplo). Isso vale também para os botões da tubulação (Cima, Baixo, Esquerda e Direita).
-- A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR16) e `tools/teste-medicao-elevacao-tela.js`.
+- A conta fica em `medContas.frente` (`web/partes/medicao-contas.js`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR16) e `tools/teste-medicao-elevacao-tela.js`.
 - **Ficha completa e impressão (F7):** a ficha completa e a impressão mostram, para cada parede com vão, ponto ou obstáculo, o desenho de frente, com portas, janelas, pontos, obstáculos e a faixa da tubulação. Os desenhos saem antes da primeira tabela e não respondem ao toque. A tabela de Pontos ganhou a coluna Tubulação, com o caminho por extenso ("Sobe 500, vai 800 para a direita, sobe até o teto. Curvas: a 1600 do piso e a 1400 do canto esquerdo."). Na impressão, o desenho sai em preto e branco, com até 120 mm de largura, e não é partido entre páginas. A faixa de 10 unidades do desenho (de 360) vira 3,3 mm no papel.
 
 ## Tubulação (`cano`)
