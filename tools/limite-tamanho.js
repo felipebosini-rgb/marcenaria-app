@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Limite de tamanho de arquivo e de função em servidor/, nuvem/ e web/ (contrato 6, rodada 2).
+// Limite de tamanho de arquivo e de função em servidor/, nuvem/ e web/.
 // Arquivo com mais de 800 linhas e função com mais de 200 linhas precisam estar em
 // tools/limites-tamanho.txt, com um teto. O teto só pode descer.
 //
