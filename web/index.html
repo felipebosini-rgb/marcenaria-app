@@ -8255,7 +8255,7 @@ function medFrenteAtualiza(){
   else if(pn&&el.getBoundingClientRect().bottom<pn.getBoundingClientRect().top){var sec=document.getElementById('med-sec-frente');ref=el.nextElementSibling||(sec?sec.nextElementSibling:null)}
   var antes=ref?ref.getBoundingClientRect().top:0;
   medSetHTML(el,medFrenteDesenhoHTML(c,e.letra,e.item));
-  if(ref&&pn)pn.scrollTop+=ref.getBoundingClientRect().top-antes;
+  if(ref&&pn){var dif=ref.getBoundingClientRect().top-antes;if(dif)pn.scrollTop+=dif}
 }
 // as três ações da frente: sem cômodo aberto ou com a cópia perdida, não fazem nada (contrato F1b, ponto 7)
 function medFrenteAba(el){
@@ -8268,15 +8268,33 @@ function medFrenteAba(el){
   var bs=document.querySelectorAll('#med-frente .med-aba');
   for(var i=0;i<bs.length;i++)if(bs[i].dataset.letra===l){if(bs[i].focus)bs[i].focus({preventScroll:true});break}
 }
+// x, y e raio do toque em unidades do desenho (largura 360), a partir da tela (contrato F1f, ponto 1)
+function medFrentePosicao(e){
+  var svg=document.getElementById('med-frente-svg');if(!svg)return null;
+  var r=svg.getBoundingClientRect();if(!r.width)return null;
+  var k=360/r.width;
+  return {x:(e.clientX-r.left)*k,y:(e.clientY-r.top)*k,raio:22*k};
+}
+// no pointerdown sobre o desenho guarda onde o dedo encostou e o desenho que estava na tela (contrato F1f, ponto 1)
+function medFrenteEncosta(e){
+  var m=S.med;if(!m)return;
+  m.frenteEnc=null;
+  if(!e.target||!e.target.closest||!e.target.closest('#med-frente-svg')||!m.frenteDes)return;
+  var p=medFrentePosicao(e);if(!p)return;
+  m.frenteEnc={x:p.x,y:p.y,raio:p.raio,des:m.frenteDes,t:Date.now()};
+}
 function medFrenteToque(e){
   var m=S.med;if(!m||!m.comodoId||medSemCopia())return;
   var c=medComodo(m.comodoId),svg=document.getElementById('med-frente-svg');
   if(!c||!svg)return;
   var st=medFrenteEstado(c),r=svg.getBoundingClientRect();if(!r.width)return;
+  // F1f, ponto 1: se o dedo desceu no desenho há menos de 3 s, vale o lugar e o desenho de então (medFrenteEncosta)
+  var enc=m.frenteEnc;m.frenteEnc=null;
+  var usa=!!enc&&Date.now()-enc.t<3000,p=usa?enc:medFrentePosicao(e);if(!p)return;
   // B1: o toque usa o desenho que está na tela (guardado ao desenhar); se a aba não é a mesma, não faz nada
-  var fd=m.frenteDes,ap=document.querySelector('#med-frente .med-aba[aria-pressed="true"]');
+  var fd=usa?enc.des:m.frenteDes,ap=document.querySelector('#med-frente .med-aba[aria-pressed="true"]');
   if(!fd||!ap||ap.dataset.letra!==fd.letra)return;
-  var k=360/r.width,x=(e.clientX-r.left)*k,y=(e.clientY-r.top)*k,ids=medContas.frente.itensNoToque(fd.d,x,y,22*k);
+  var ids=medContas.frente.itensNoToque(fd.d,p.x,p.y,p.raio);
   // o primeiro achado que ainda existe como vão, ponto ou obstáculo (apagado só vale com rascunho)
   var id=null;
   for(var i=0;i<ids.length&&!id;i++){var it=c[ids[i]];if(it&&typeof it==='object'&&(it.t==='vao'||it.t==='ponto'||it.t==='obstaculo')&&(it.apagado!==true||medTemRasc(ids[i])))id=ids[i]}
@@ -9426,7 +9444,7 @@ function medGravaCampo(el){
     m.sujo=true;setTimeout(function(){medEstrutura(false)},0);medFaixaSelo();
   });
 }
-document.addEventListener('pointerdown',function(e){if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med')){clearTimeout(medSoltaT);medToque=true}});
+document.addEventListener('pointerdown',function(e){medFrenteEncosta(e);if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med')){clearTimeout(medSoltaT);medToque=true}});
 var medSoltaT=0;
 function medSolta(){clearTimeout(medSoltaT);medSoltaT=setTimeout(function(){medToque=false;medEstrutura(false);medContasAtualiza()},350)}
 document.addEventListener('pointerup',function(){if(medToque)medSolta()});

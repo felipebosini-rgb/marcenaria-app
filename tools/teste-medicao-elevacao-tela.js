@@ -490,7 +490,7 @@ const E10 = async () => {
     }
   }
   if (!achou) {
-    A.ok('E10 demonstração sem item em parede: desenho aparece (cartão só de leitura NÃO conferido)', desenhos > 0, 'desenhos: ' + desenhos + ' de ' + n + ' cômodos');
+    A.ok('E10 demonstração sem item em parede e sem semente: cartão só de leitura NÃO conferido', false, 'desenhos: ' + desenhos + ' de ' + n + ' cômodos');
   } else {
     await tocaItem(p, achou);
     const aberto = await A.espera(() => cartaoAberto(p), ESPERA);
@@ -568,6 +568,51 @@ const E13 = (tag, larg, alt) => async () => {
   semErro(ana, 'E13' + tag);
 };
 
+// ----- E13 (a2): em outro cômodo, a viga incompleta vem antes da janela completa no SVG -----
+const E13a2 = (tag, larg, alt) => async () => {
+  const nome = 'E13 Ordem' + tag;
+  const pid = A.projetoDaVez();
+  await A.semeiaComodo(nome, pid, {}, base({
+    i_viga0001: { t: 'obstaculo', desc: 'Viga', parede: 'A', dist: 1500, largura: 200 },
+    i_janel001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 1000, largura: 2000, peitoril: 500, altura: 1500 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // a viga sem altura do piso falta medida: vai por baixo, então o g dela vem antes do g da janela completa
+  const ordem = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-svg g[data-frente-item]')).map((g) => g.dataset.frenteItem));
+  A.ok('E13' + tag + ' a2) viga incompleta vem antes da janela completa no SVG', ordem.indexOf('i_viga0001') >= 0 && ordem.indexOf('i_viga0001') < ordem.indexOf('i_janel001'), JSON.stringify(ordem));
+  semErro(ana, 'E13' + tag + ' a2');
+};
+
+// ----- E13 (c): campo com "3,52" (inválido) em foco acima do desenho não desloca o toque -----
+const E13c = (tag, larg, alt) => async () => {
+  const nome = 'E13 Campo' + tag;
+  const pid = A.projetoDaVez();
+  await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 1760, altura: 1100 },
+    i_janel001: { t: 'vao', tipo: 'janela', parede: 'A', dist: 1360, largura: 800, peitoril: 1300, altura: 900 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // sem a âncora de rolagem do Chrome (o Safari do iPhone não a usa): com ela o desenho não sai do lugar e o caso não prova nada
+  await p.addStyleTag({ content: '*{overflow-anchor:none!important}' });
+  // a altura do cômodo fica com "3,52" em foco, sem Enter nem saída: a mensagem de erro empurra o desenho para baixo
+  await p.fill('#med-i_altu0001-comp', '3,52');
+  // rola o desenho para a vista (não tira o foco) e toca o centro do círculo, onde ele está agora
+  await p.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+  const foco0 = await focoEm(p);
+  const c = await centroCirculo(p, 'i_agua0001');
+  const preparo = foco0 === 'med-i_altu0001-comp' && !!c;
+  if (c) await p.touchscreen.tap(c.x, c.y);
+  const abriu = await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_agua0001-dist')), ESPERA);
+  A.ok('E13' + tag + ' c) com "3,52" em foco acima do desenho, o toque no círculo abre o ponto', preparo && abriu, JSON.stringify({ foco0, c, abriu }));
+  semErro(ana, 'E13' + tag + ' c');
+};
+
 // ----- E14: aparência das abas, dos pontos e das siglas -----
 const E14 = (tag, larg, alt) => async () => {
   const nome = 'E14 Aparencia' + tag;
@@ -605,7 +650,7 @@ const E14 = (tag, larg, alt) => async () => {
 };
 
 // ----- E15: a página não pula quando o desenho muda de altura -----
-const E15 = (tag, larg, alt) => async () => {
+const E15 = (tag, larg, alt, semAncora) => async () => {
   const nome = 'E15 Pagina' + tag;
   const pid = A.projetoDaVez();
   const cid = await A.semeiaComodo(nome, pid, {}, Object.assign(A.itensTodos(), {
@@ -617,7 +662,7 @@ const E15 = (tag, larg, alt) => async () => {
   await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
   // o Chrome compensa sozinho a mudança de altura do desenho (âncora de rolagem, overflow-anchor); o Safari do iPhone não.
   // Para medir a compensação do próprio código (pn.scrollTop), desliga a âncora do Chrome nesta página.
-  await p.addStyleTag({ content: '*{overflow-anchor:none!important}' });
+  if (!semAncora) await p.addStyleTag({ content: '*{overflow-anchor:none!important}' });
   // foco num campo da lista de Pontos (abaixo do desenho), com texto digitado sem Enter
   await p.fill('#med-i_agua0001-dist', '65');
   const medir = () => p.evaluate(() => {
@@ -685,6 +730,11 @@ const E16 = (tag, larg, alt) => async () => {
   await A.sleep(500);
   const fichaC = await p.evaluate(() => !!document.querySelector('#ficha-med .med-ov'));
   A.ok('E16' + tag + ' c) Beto remove com campo do cartão em foco: o texto fica; depois do Tab a ficha segue aberta', !!removeuC && focoC.foco === 'med-i_agua0002-dist' && focoC.valor === '65' && fichaC, JSON.stringify({ removeuC, focoC, fichaC }));
+  // onde o texto ficou depois do Tab: na lista, com 65, ou no servidor com dist 65 (conferência exata)
+  const campoTab = await p.evaluate(() => { const c = document.getElementById('med-i_agua0002-dist'); return c ? c.value : null; });
+  const servTab = await A.doc(cid, (x) => !!x.i_agua0002 && x.i_agua0002.dist === 65, 3000);
+  console.log('   E16 evidência c, depois do Tab: campo na lista = ' + JSON.stringify(campoTab) + '; servidor com dist 65 = ' + !!servTab);
+  A.ok('E16' + tag + ' c) depois do Tab o 65 está no campo da lista e no servidor (dist 65)', campoTab === '65' && !!servTab, JSON.stringify({ campoTab, servidor: !!servTab }));
   semErro(ana, 'E16' + tag);
 };
 
@@ -814,6 +864,36 @@ const E19 = (tag, larg, alt) => async () => {
   semErro(ana, 'E19' + tag);
 };
 
+// ----- E20: o desenho não troca debaixo do dedo -----
+// com o dedo parado no desenho, a conta espera o toque acabar: o Beto grava no ponto e o círculo fica onde estava até soltar
+const E20 = (tag, larg, alt) => async () => {
+  const nome = 'E20 Dedo' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await p.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+  // parte vazia do desenho: 90% da largura e metade da altura do SVG (o ponto está a 600 do canto)
+  const ponto = await p.evaluate(() => { const r = document.getElementById('med-frente-svg').getBoundingClientRect(); return { x: r.left + r.width * 0.9, y: r.top + r.height * 0.5 }; });
+  const vazio = await p.evaluate((q) => { const e = document.elementFromPoint(q.x, q.y); return !!e && !e.closest('[data-frente-item]'); }, ponto);
+  await p.mouse.move(ponto.x, ponto.y);
+  await p.mouse.down();
+  // o Beto grava 1500 no ponto enquanto o dedo está parado
+  await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 1500, altura: 1100 });
+  const servidor = await A.doc(cid, (x) => !!x.i_agua0001 && x.i_agua0001.dist === 1500, 8000);
+  await A.sleep(7000);
+  const m = await molduraDe(p), c = await centroCirculo(p, 'i_agua0001');
+  const preso = !!m && !!c && Math.abs(c.x - xDeMm(m, 600, 3520)) <= TOL;
+  await p.mouse.up();
+  const solto = await esperaCirculoX(p, 'i_agua0001', 1500, 3520);
+  A.ok('E20' + tag + ' dedo parado: o círculo fica em 600 (até 2 px) com o 1500 do Beto no servidor, e vai a 1500 ao soltar', !!vazio && !!servidor && preso && solto, JSON.stringify({ vazio, servidor: !!servidor, preso, solto }));
+  semErro(ana, 'E20' + tag);
+};
+
 (async () => {
   try {
     if (!A.temPlaywright()) await A.termina(true);
@@ -836,6 +916,10 @@ const E19 = (tag, larg, alt) => async () => {
     await A.bloco('E17 rascunho com valor inválido não some', E17('', 402, 714));
     await A.bloco('E18 um id só na ficha', E18('', 402, 714));
     await A.bloco('E19 muitos itens nas quatro paredes', E19('', 402, 714));
+    await A.bloco('E13 a2) viga incompleta antes da janela completa, em outro cômodo', E13a2('', 402, 714));
+    await A.bloco('E13 c) campo com 3,52 em foco acima do desenho não desloca o toque', E13c('', 402, 714));
+    await A.bloco('E15 a página não pula, sem a âncora do Chrome, em outro cômodo e aparelho', E15('-b', 375, 667, true));
+    await A.bloco('E20 o desenho não troca debaixo do dedo', E20('', 402, 714));
     await A.bloco('E12 repete E1, E2 e E5 em 375 x 667', async () => {
       await E1('-375', 375, 667)();
       await E2('-375', 375, 667)();

@@ -141,7 +141,7 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - "Passa da parede?" é só visual: não entra na conferência.
 - No croqui, o desenho não usa a medida de parede guardada: valem a distância do canto esquerdo e a altura digitadas.
 - Toque num item para abrir o cartão dele embaixo do desenho. Há um cartão só por item: na lista, ele vira uma frase.
-- A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR12) e `tools/teste-medicao-elevacao-tela.js`.
+- A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR15) e `tools/teste-medicao-elevacao-tela.js`.
 
 ## A ficha completa e a impressão
 

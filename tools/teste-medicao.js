@@ -1827,6 +1827,17 @@ ok('M5-5: diagonal com conflito só conta na forma quatro com paredes na ficha; 
     const p2 = dentroDe(pequena, 0.2, 0.2);
     assert.ok(!naSigla(des2, p2), 'o toque cai numa sigla: escolha outro ponto');
     assert.deepStrictEqual(itensNoToque(des2, p2.x, p2.y, 22), ['i_va0003', 'i_va0002']);
+    // viga incompleta (sem altura do piso, 200 de largura) e janela completa: a viga tem o id antes; dentro das duas e fora das siglas dá [janela, viga]
+    const d3 = naA({
+      i_ob0001: { t: 'obstaculo', desc: 'Viga', parede: 'A', dist: 1500, largura: 200 },
+      i_va0004: { t: 'vao', tipo: 'janela', parede: 'A', dist: 1000, largura: 2000, peitoril: 500, altura: 1500 },
+    });
+    const des3 = desenhoDaFrente(paredeDeFrente(d3, 'A'), {});
+    // o desenho é normalizado (largura 360): o ponto sai dos próprios itens, dentro dos dois e fora das siglas
+    const v3 = ache(des3, 'i_ob0001'), j3 = ache(des3, 'i_va0004');
+    const p3 = [[0.5, 0.5], [0.5, 0.3], [0.5, 0.7]].map(([fx, fy]) => ({ x: v3.x + v3.w * fx, y: j3.y + j3.h * fy })).find((q) => !naSigla(des3, q));
+    assert.ok(p3, 'nenhum ponto dentro das duas fora das siglas');
+    assert.deepStrictEqual(itensNoToque(des3, p3.x, p3.y, 22), ['i_va0004', 'i_ob0001']);
   });
 
   ok('FR15 siglas pelo mapa: id no mapa vale o texto dele; sem id vale siglaDoItem; falta altura e passa da parede somam o aviso', () => {
