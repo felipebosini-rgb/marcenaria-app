@@ -1823,7 +1823,7 @@ const E34 = (tag, larg, alt) => async () => {
     } else {
       ok = !!painel && !!forma && forma.ls.length === 1 && forma.ls[0].passa && forma.txt.indexOf('passa da parede?') >= 0;
     }
-    A.ok('E34' + tag + ' ' + c.k + ' (' + c.cano + '): linha escrita "' + c.frase + '", faixa certa e sem botão "Faz curva"', ok && bts.indexOf('Faz curva') < 0,
+    A.ok('E34' + tag + ' ' + c.k + ' (' + c.cano + '): linha escrita "' + c.frase + '", faixa certa e com botão "Faz curva"', ok && bts.indexOf('Faz curva') >= 0,
       JSON.stringify({ painel: painel ? painel.texto.slice(0, 200) : null, forma, mol: m, faz: bts.indexOf('Faz curva') >= 0 }));
     semErro(ana, 'E34' + tag + ' ' + c.k);
     await ana.ctx.close();
@@ -2242,6 +2242,845 @@ const E47 = (tag, larg, alt) => async () => {
   semErro(ana, 'E47' + tag);
 };
 
+// ----- F6b: "Faz curva" (E50 a E55; contrato f6b.md) -----
+// seletores do painel da tubulação (F6, medCanoCamHTML): Faz curva, Tirar curva e os lados da escolha "vira para"
+const btCurva = (id, lado) => '.med-cano[data-item="' + id + '"] [data-action="med-cano-curva"][data-lado="' + lado + '"]';
+const btTira = (id, lado) => '.med-cano[data-item="' + id + '"] [data-action="med-cano-tira"][data-lado="' + lado + '"]';
+const btVira = (id, lado, vira) => '.med-cano[data-item="' + id + '"] [data-action="med-cano-vira"][data-lado="' + lado + '"][data-vira="' + vira + '"]';
+// o campo de medida de um trecho (id do campo: med-<item>-cano-<lado>-<i>)
+const campoSel = (id, lado, i) => '#med-' + id + '-cano-' + lado + '-' + i;
+// textos dos botões "vira para" abertos neste ponto ([] se a escolha está fechada)
+const viraAbertos = (page, id) => page.evaluate((i) => Array.from(document.querySelectorAll('.med-cano[data-item="' + i + '"] [data-action="med-cano-vira"]')).map((b) => b.textContent.trim()), id);
+// valor que o painel guarda (data-valor) e valor mostrado num campo de trecho
+const valorDoPainel = (page, id) => page.evaluate((i) => { const c = document.querySelector('.med-cano[data-item="' + i + '"]'); return c ? c.dataset.valor : null; }, id);
+const campoValor = (page, sel) => page.evaluate((s) => { const e = document.querySelector(s); return e ? e.value : null; }, sel);
+// mensagem ao lado de um campo de trecho ('' se não há)
+const erroDoCampo = (page, sel) => page.evaluate((s) => { const e = document.querySelector(s); const t = e && e.closest('.med-cano-trecho'); const m = t && t.querySelector('.med-erro'); return m ? m.textContent.trim() : ''; }, sel);
+const faltaSalvar = (page) => page.evaluate(() => (document.body.innerText || '').indexOf('Falta salvar') >= 0);
+const sairSemSalvar = async (page) => (await botoesTodos(page)).indexOf('Sair sem salvar') >= 0;
+// monta um cômodo com um ponto de água fria (parede A, 600/1100) e a tubulação dada (null: sem tubulação), e abre o cartão pelo desenho
+async function abreCano(nome, cano, larg, alt) {
+  const item = { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 };
+  if (cano) item.cano = cano;
+  const cid = await A.semeiaComodo(nome, A.projetoDaVez(), {}, base({ i_agua0001: item }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  await tocaItem(p, 'i_agua0001');
+  await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+  return { cid, ana, p };
+}
+
+// ----- E50: cinco toques e dois números (Cima, Faz curva, Direita, 500, Faz curva, Cima, 800 + Enter) -----
+const E50 = (tag, larg, alt) => async () => {
+  const nome = 'E50 Cinco toques' + tag;
+  const { cid, ana, p } = await abreCano(nome, null, larg, alt);
+  // conta só os toques do dedo; preencher o campo e o Enter não são toques
+  const cont = { n: 0 };
+  const toca = async (sel) => { cont.n++; return tocaBotao(p, sel); };
+  await toca(btCano('i_agua0001', 'cima'));                    // 1: Cima
+  await toca(btCurva('i_agua0001', 'cima'));                   // 2: Faz curva
+  await toca(btVira('i_agua0001', 'cima', 'direita'));         // 3: Direita
+  await p.waitForSelector(campoSel('i_agua0001', 'cima', 0), { timeout: ESPERA });
+  await p.fill(campoSel('i_agua0001', 'cima', 0), '500');      // sem toque: o foco já está no campo
+  await toca(btCurva('i_agua0001', 'cima'));                   // 4: Faz curva (grava o 500 e abre a escolha)
+  await toca(btVira('i_agua0001', 'cima', 'cima'));            // 5: Cima
+  await p.waitForSelector(campoSel('i_agua0001', 'cima', 1), { timeout: ESPERA });
+  await p.fill(campoSel('i_agua0001', 'cima', 1), '800');
+  await p.press(campoSel('i_agua0001', 'cima', 1), 'Enter');   // tira o foco com Enter (não é toque)
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita:800>cima', 20000);
+  const painel = await esperaPainel(p, 'i_agua0001', (c) => c.texto.indexOf('curva a 1600 mm do piso') >= 0 && c.texto.indexOf('curva a 1400 mm do canto esquerdo') >= 0);
+  await A.sleep(2500);
+  const f = await formaCanos(p);
+  const lay = await A.layout(p);
+  const ops50 = opsCano(cid, 'i_agua0001').map((x) => x.cano);
+  A.ok('E50' + tag + ' gravações do cano, em ordem, nem a mais nem a menos', JSON.stringify(ops50) === JSON.stringify(['cima', 'cima:?>direita', 'cima:500>direita', 'cima:500>direita:?>cima', 'cima:500>direita:800>cima']), JSON.stringify(ops50));
+  A.ok('E50' + tag + ' exatamente 5 toques e o servidor recebe cima:500>direita:800>cima', cont.n === 5 && !!g, JSON.stringify({ toques: cont.n, servidor: g ? g.i_agua0001.cano : null }));
+  A.ok('E50' + tag + ' painel com "curva a 1600 mm do piso" e "curva a 1400 mm do canto esquerdo"', !!painel, JSON.stringify(painel ? painel.texto.slice(0, 400) : null));
+  const rotulos = await p.evaluate((i) => Array.from(document.querySelectorAll('.med-cano[data-item="' + i + '"] .med-cano-trecho label')).map((l) => l.textContent.trim()), 'i_agua0001');
+  A.ok('E50' + tag + ' rótulos pelo trecho: "Sobe (mm)" e "Vai para a direita (mm)", nessa ordem', JSON.stringify(rotulos) === JSON.stringify(['Sobe (mm)', 'Vai para a direita (mm)']), JSON.stringify(rotulos));
+  // F6f, 1: os botões não encostam (8 px ou mais), e o grupo "vira para" aberto também não
+  await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+  await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+  const espacos = await p.evaluate((i) => {
+    const gap = (a, b) => Math.max(b.left - a.right, b.top - a.bottom);
+    const pa = document.querySelector('.med-cano[data-item="' + i + '"]');
+    const acoes = Array.from(pa.querySelectorAll('.med-cano-acoes .btn'));
+    const curva = pa.querySelector('[data-action="med-cano-curva"]').getBoundingClientRect();
+    const vira = pa.querySelector('.med-cano-vira');
+    return { entre: acoes.length > 1 ? gap(acoes[0].getBoundingClientRect(), acoes[1].getBoundingClientRect()) : null, vira: vira ? gap(curva, vira.getBoundingClientRect()) : null };
+  }, 'i_agua0001');
+  await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+  A.ok('E50' + tag + ' "Faz curva" e "Tirar curva" a 8 px ou mais, e "vira para" aberto a 8 px ou mais de "Faz curva"', espacos.entre !== null && espacos.entre >= 8 && espacos.vira !== null && espacos.vira >= 8, JSON.stringify(espacos));
+  A.ok('E50' + tag + ' desenho com uma tubulação de 4 vértices', !!f && f.pl.length === 1 && f.pl[0].pontos === 4, JSON.stringify(f ? f.pl : null));
+  A.ok('E50' + tag + ' sem rolagem lateral em ' + larg + ' px', lay.folga <= 0, JSON.stringify(lay));
+  semErro(ana, 'E50' + tag);
+  await ana.ctx.close();
+};
+
+// ----- E51: um toque só: o 500 em foco é gravado e a escolha abre no mesmo toque -----
+const E51 = (tag, larg, alt) => async () => {
+  const nome = 'E51 Um toque so' + tag;
+  const { cid, ana, p } = await abreCano(nome, 'cima:?>direita', larg, alt);
+  await A.sleep(450); // o cartão abriu; a trava do toque duplo (400 ms) passa antes de digitar
+  await p.waitForSelector(campoSel('i_agua0001', 'cima', 0), { timeout: ESPERA });
+  const nOps51 = opsCano(cid, 'i_agua0001').length;
+  await p.fill(campoSel('i_agua0001', 'cima', 0), '500');      // 500 em foco, ainda não gravado
+  await p.tap(btCurva('i_agua0001', 'cima'));                  // UM toque em Faz curva
+  await A.sleep(700);
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita', 15000);
+  const aberta = await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+  const vira = await viraAbertos(p, 'i_agua0001');
+  const ops51 = opsCano(cid, 'i_agua0001').slice(nOps51).map((x) => x.cano);
+  A.ok('E51' + tag + ' uma gravação só, do 500: ' + JSON.stringify(ops51), JSON.stringify(ops51) === JSON.stringify(['cima:500>direita']), JSON.stringify(ops51));
+  A.ok('E51' + tag + ' um toque: servidor "cima:500>direita" e a escolha aberta com só Cima e Baixo', !!g && aberta && JSON.stringify(vira) === JSON.stringify(['Cima', 'Baixo']),
+    JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, vira }));
+  semErro(ana, 'E51' + tag);
+  await ana.ctx.close();
+};
+
+// ----- E52: nada antes do lado: Faz curva abre só Esquerda e Direita; sem gravação; tocar de novo fecha -----
+const E52 = (tag, larg, alt) => async () => {
+  const nome = 'E52 Nada antes do lado' + tag;
+  const { cid, ana, p } = await abreCano(nome, 'cima', larg, alt);
+  const n0 = opsCano(cid, 'i_agua0001').length;
+  await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+  const abriu = await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+  const vira = await viraAbertos(p, 'i_agua0001');
+  await A.sleep(2500);
+  const n1 = opsCano(cid, 'i_agua0001').length;
+  const srv1 = await canoServidor(cid, 'i_agua0001');
+  A.ok('E52' + tag + ' Faz curva: só Esquerda e Direita, e 2,5 s sem gravação nova', abriu && JSON.stringify(vira) === JSON.stringify(['Esquerda', 'Direita']) && n1 === n0 && srv1 === 'cima',
+    JSON.stringify({ vira, gravacoesAntes: n0, gravacoesDepois: n1, servidor: srv1 }));
+  // tocar de novo em Faz curva fecha a escolha
+  await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+  const fechou = await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 0, ESPERA);
+  A.ok('E52' + tag + ' tocar de novo em Faz curva fecha a escolha', fechou, JSON.stringify(await viraAbertos(p, 'i_agua0001')));
+  // escolher Direita sem digitar: cima:?>direita e "curva: medida?" no desenho
+  await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+  await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+  await tocaBotao(p, btVira('i_agua0001', 'cima', 'direita'));
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:?>direita', 15000);
+  const falta = await A.espera(async () => { const f = await formaCanos(p); return !!f && f.txt.indexOf('curva: medida?') >= 0; }, ESPERA);
+  A.ok('E52' + tag + ' Direita sem digitar: servidor "cima:?>direita" e "curva: medida?" no desenho', !!g && falta, JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, falta }));
+  semErro(ana, 'E52' + tag);
+  await ana.ctx.close();
+};
+
+// a ficha de medição está fechada quando o elemento sumiu ou ficou vazio/escondido
+const fichaFechada = (page) => page.evaluate(() => { const f = document.getElementById('ficha-med'); return !f || !f.innerHTML.trim() || f.hidden || getComputedStyle(f).display === 'none'; });
+
+// ----- E53: rascunho de trecho (valor que não serve) não some; Tirar curva, desligar e Remover o limpam -----
+// a conta da curva do campo de trecho: visível? e o texto (F6e, conta escondida com valor que não serve)
+const contaDoTrecho = (page, sel) => page.evaluate((s) => { const c = document.querySelector(s); const t = c && c.closest('.med-cano-trecho'); const k = t && t.querySelector('.med-cano-conta'); return k ? { vis: k.getClientRects().length > 0, txt: k.textContent.trim() } : null; }, sel);
+const E53 = (tag, larg, alt) => async () => {
+  const campo = campoSel('i_agua0001', 'cima', 0);
+  const FALTA = 'Falta salvar: Tubulação, trecho 1 (Cima)';
+  // a) 0 e 100001 não gravam (mensagem e faixa); voltar a 500 limpa o rascunho (o valor é o de antes); apagar grava "?"; 500 grava
+  {
+    const { cid, ana, p } = await abreCano('E53 a Rascunho' + tag, 'cima:500>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    await digita(p, campo, '0', 'Enter');
+    await A.sleep(2500);
+    const contaZero = await contaDoTrecho(p, campo);
+    A.ok('E53a 0 com Enter: a conta "curva a ..." não aparece enquanto o valor não serve', !!contaZero && contaZero.vis === false, JSON.stringify(contaZero));
+    const falta0 = await esperaTexto(p, FALTA, 3000);
+    const erro0 = await erroDoCampo(p, campo);
+    await tocaBotao(p, '[data-action="med-fechar"]');
+    await A.sleep(400);
+    const aberta0 = await p.evaluate(() => !!document.querySelector('#ficha-med .med-cano-mm'));
+    const sair0 = await sairSemSalvar(p);
+    const srv0 = await canoServidor(cid, 'i_agua0001');
+    A.ok('E53a 0: nada gravado (servidor "cima:500>direita"), mensagem ao lado, faixa "' + FALTA + '" e "Sair sem salvar"', srv0 === 'cima:500>direita' && falta0 && erro0 !== '' && aberta0 && sair0,
+      JSON.stringify({ srv0, falta0, erro0, aberta0, sair0 }));
+    await digita(p, campo, '100001', 'Enter');
+    await A.sleep(2500);
+    const erro1 = await erroDoCampo(p, campo);
+    const srv1 = await canoServidor(cid, 'i_agua0001');
+    A.ok('E53a 100001: nada gravado, com mensagem ao lado', srv1 === 'cima:500>direita' && erro1 !== '', JSON.stringify({ srv1, erro1 }));
+    await digita(p, campo, '500', 'Enter');
+    await A.sleep(2500);
+    const contaVolta = await A.espera(async () => { const r = await contaDoTrecho(p, campo); return !!r && r.vis && r.txt.indexOf('curva a 1600 mm do piso') >= 0; }, 5000);
+    A.ok('E53a voltar a 500 e sair: "curva a 1600 mm do piso" volta a aparecer', contaVolta, JSON.stringify(await contaDoTrecho(p, campo)));
+    const falta2 = await faltaSalvar(p);
+    const erro2 = await erroDoCampo(p, campo);
+    const sair2 = await sairSemSalvar(p);
+    const srv2 = await canoServidor(cid, 'i_agua0001');
+    A.ok('E53a voltar a 500: rascunho limpo (sem "Falta salvar", sem mensagem, sem "Sair sem salvar") e servidor segue "cima:500>direita"', !falta2 && erro2 === '' && !sair2 && srv2 === 'cima:500>direita',
+      JSON.stringify({ falta2, erro2, sair2, srv2 }));
+    await digita(p, campo, '', 'Enter');
+    const g0 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:?>direita', 15000);
+    A.ok('E53a apagar o número grava "?": servidor "cima:?>direita"', !!g0, JSON.stringify(g0 && g0.i_agua0001 ? g0.i_agua0001.cano : null));
+    await A.sleep(2500);
+    await digita(p, campo, '500', 'Enter');
+    const g1 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita', 15000);
+    A.ok('E53a 500 depois de "?" grava: servidor "cima:500>direita"', !!g1, JSON.stringify(g1 && g1.i_agua0001 ? g1.i_agua0001.cano : null));
+    if (await p.locator('#ficha-med [data-action="med-fechar"]').count()) await tocaBotao(p, '#ficha-med [data-action="med-fechar"]');
+    A.ok('E53a Fechar depois de limpar o rascunho: a ficha fecha', await A.espera(() => fichaFechada(p), ESPERA), '');
+    semErro(ana, 'E53a' + tag);
+    await ana.ctx.close();
+  }
+  // b) Tirar curva com rascunho: o rascunho some e o servidor fica "cima"
+  {
+    const { cid, ana, p } = await abreCano('E53 b Tirar' + tag, 'cima:500>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    await digita(p, campo, '0', 'Enter');
+    await esperaTexto(p, FALTA, 3000);
+    await tocaBotao(p, btTira('i_agua0001', 'cima'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima', 15000);
+    await A.sleep(2500);
+    const falta = await faltaSalvar(p);
+    const sair = await sairSemSalvar(p);
+    A.ok('E53b Tirar curva com rascunho: servidor "cima", sem "Falta salvar" nem "Sair sem salvar"', !!g && !falta && !sair, JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, falta, sair }));
+    if (await p.locator('#ficha-med [data-action="med-fechar"]').count()) await tocaBotao(p, '#ficha-med [data-action="med-fechar"]');
+    A.ok('E53b Fechar depois de limpar o rascunho: a ficha fecha', await A.espera(() => fichaFechada(p), ESPERA), '');
+    semErro(ana, 'E53b' + tag);
+    await ana.ctx.close();
+  }
+  // e) rascunho inválido e o colega grava: o painel espera; voltar ao valor de antes e sair mostra o do colega (F6c, 2)
+  {
+    const { cid, ana, p } = await abreCano('E53 e Colega' + tag, 'cima:500>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    await digita(p, campo, '0', 'Enter');
+    await esperaTexto(p, FALTA, 3000);
+    await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:900>esquerda' });
+    await A.sleep(2500);
+    const esperou = (await valorDoPainel(p, 'i_agua0001')) === 'cima:500>direita';
+    await digita(p, campo, '500', 'Enter');
+    const painel = await A.espera(async () => (await valorDoPainel(p, 'i_agua0001')) === 'cima:900>esquerda', ESPERA);
+    await A.sleep(1500);
+    const srv = await canoServidor(cid, 'i_agua0001');
+    const erro = await erroDoCampo(p, '#med-i_agua0001-cano-cima-0');
+    A.ok('E53e colega grava com rascunho: o painel espera ("cima:500>direita"); voltar a 500 e sair mostra o do colega ("cima:900>esquerda"), sem mensagem, e o servidor segue o do colega',
+      esperou && painel && srv === 'cima:900>esquerda' && erro === '', JSON.stringify({ esperou, painel, srv, erro }));
+    semErro(ana, 'E53e' + tag);
+    await ana.ctx.close();
+  }
+  // c) desligar Cima com rascunho (confirmado): pergunta, tira o caminho e o rascunho some
+  {
+    const { cid, ana, p } = await abreCano('E53 c Desligar' + tag, 'cima:500>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    const msgs = [];
+    p.removeAllListeners('dialog'); p.on('dialog', (d) => { msgs.push(d.message()); try { d.accept(); } catch (e) { msgs.push('erro ao aceitar: ' + e.message); } });
+    await digita(p, campo, '0', 'Enter');
+    await esperaTexto(p, FALTA, 3000);
+    await tocaBotao(p, btCano('i_agua0001', 'cima'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && !d.i_agua0001.cano, 15000);
+    await A.sleep(2500);
+    const falta = await faltaSalvar(p);
+    A.ok('E53c desligar Cima com rascunho (confirmado): pergunta "Tirar o caminho com 1 curva?", sem tubulação no servidor, sem "Falta salvar"', msgs[0] === 'Tirar o caminho com 1 curva?' && !!g && !falta,
+      JSON.stringify({ msgs, servidor: g ? g.i_agua0001.cano : null, falta }));
+    semErro(ana, 'E53c' + tag);
+    await ana.ctx.close();
+  }
+  // d) Remover com rascunho: o ponto sai e a ficha fecha sem "Sair sem salvar"
+  {
+    const { cid, ana, p } = await abreCano('E53 d Remover' + tag, 'cima:500>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    await digita(p, campo, '0', 'Enter');
+    await esperaTexto(p, FALTA, 3000);
+    await removeItem(p, 'i_agua0001');
+    const g = await A.doc(cid, (d) => !d.i_agua0001 || d.i_agua0001.apagado === true, 15000);
+    await A.sleep(2500);
+    const falta = await faltaSalvar(p);
+    const sair = await sairSemSalvar(p);
+    A.ok('E53d Remover com rascunho: o ponto sai do servidor, sem "Falta salvar" nem "Sair sem salvar"', !!g && !falta && !sair, JSON.stringify({ apagou: !!g, falta, sair }));
+    if (await p.locator('#ficha-med [data-action="med-fechar"]').count()) await tocaBotao(p, '#ficha-med [data-action="med-fechar"]');
+    A.ok('E53d Fechar depois de limpar o rascunho: a ficha fecha', await A.espera(() => fichaFechada(p), ESPERA), '');
+    semErro(ana, 'E53d' + tag);
+    await ana.ctx.close();
+  }
+};
+
+// ----- E54: a curva do colega não some da tela enquanto alguém digita -----
+const E54 = (tag, larg, alt) => async () => {
+  const campo = campoSel('i_agua0001', 'cima', 0);
+  const beto = { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:900>esquerda' };
+  // a) ninguém digitando: o painel passa a mostrar 900 e "vai para a esquerda"
+  {
+    const { cid, ana, p } = await abreCano('E54 a Sem digitar' + tag, 'cima:500>direita', larg, alt);
+    await escreveBeto(cid, 'i_agua0001', beto);
+    const painel = await esperaPainel(p, 'i_agua0001', (c) => c.texto.indexOf('vai para a esquerda') >= 0 && c.texto.indexOf('900') >= 0);
+    A.ok('E54a sem ninguém digitando: o painel passa a mostrar 900 e "vai para a esquerda"', !!painel, JSON.stringify(painel ? painel.texto.slice(0, 300) : null));
+    semErro(ana, 'E54a' + tag);
+    await ana.ctx.close();
+  }
+  // b) 500 em foco: o painel não muda por 4 s; corrigir para 600 e sair grava com a revisão antiga e abre o conflito
+  {
+    const { cid, ana, p } = await abreCano('E54 b Foco no 500' + tag, 'cima:500>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    await p.focus(campo);
+    await escreveBeto(cid, 'i_agua0001', beto);
+    await A.sleep(4000);
+    const valor = await valorDoPainel(p, 'i_agua0001');
+    const cp = await canoDoPainel(p, 'i_agua0001');
+    const campoV = await campoValor(p, campo);
+    const foco = await focoEm(p);
+    A.ok('E54b com 500 em foco, por 4 s: o painel não muda e o campo segue com 500', valor === 'cima:500>direita' && !!cp && cp.texto.indexOf('vai para a esquerda') < 0 && campoV === '500' && foco === campo.slice(1),
+      JSON.stringify({ valor, campo: campoV, foco }));
+    await p.fill(campo, '600');
+    await p.press(campo, 'Enter');
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:600>direita', 20000);
+    const antes = await antesCano(cid, 'i_agua0001');
+    const conf = await A.espera(() => conflitoCano(p), 10000);
+    A.ok('E54b corrige para 600 e sai: servidor "cima:600>direita", "antes" com "cima:900>esquerda" e conflito na tela', !!g && antes.indexOf('cima:900>esquerda') >= 0 && conf,
+      JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, antes, conflito: conf }));
+    semErro(ana, 'E54b' + tag);
+    await ana.ctx.close();
+  }
+  // c) rascunho inválido (0) e sem foco: o painel espera; o colega grava e a tela não troca
+  {
+    const { cid, ana, p } = await abreCano('E54 c Rascunho' + tag, 'cima:500>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    await p.fill(campo, '0');
+    await p.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+    await A.sleep(1000);
+    const erro = await erroDoCampo(p, campo);
+    const foco0 = await focoEm(p);
+    await escreveBeto(cid, 'i_agua0001', beto);
+    await A.sleep(4000);
+    const valor = await valorDoPainel(p, 'i_agua0001');
+    const cp = await canoDoPainel(p, 'i_agua0001');
+    const campoV = await campoValor(p, campo);
+    const srv = await canoServidor(cid, 'i_agua0001');
+    A.ok('E54c rascunho 0 sem foco: o painel espera (campo segue com 0, painel segue "cima:500>direita") e o servidor tem o do colega',
+      erro !== '' && foco0 !== campo.slice(1) && valor === 'cima:500>direita' && !!cp && cp.texto.indexOf('vai para a esquerda') < 0 && campoV === '0' && srv === 'cima:900>esquerda',
+      JSON.stringify({ erro, foco0, valor, campo: campoV, srv }));
+    semErro(ana, 'E54c' + tag);
+    await ana.ctx.close();
+  }
+};
+
+// ----- E55: Tirar curva e desligar um caminho que tem curva (confirma antes) -----
+const E55 = (tag, larg, alt) => async () => {
+  // a) Tirar curva: uma de cada vez até o caminho reto; sem o botão quando não há curva
+  {
+    const { cid, ana, p } = await abreCano('E55 a Tirar' + tag, 'cima:500>direita:800>cima', larg, alt);
+    await tocaBotao(p, btTira('i_agua0001', 'cima'));
+    const g1 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita', 15000);
+    await tocaBotao(p, btTira('i_agua0001', 'cima'));
+    const g2 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima', 15000);
+    const semBotao = await A.espera(async () => (await p.locator(btTira('i_agua0001', 'cima')).count()) === 0, ESPERA);
+    A.ok('E55a Tirar curva: "cima:500>direita:800>cima" vira "cima:500>direita" e depois "cima"; sem o botão Tirar curva sem curva', !!g1 && !!g2 && semBotao,
+      JSON.stringify({ depoisDe1: !!g1, depoisDe2: !!g2, semBotao }));
+    semErro(ana, 'E55a' + tag);
+    await ana.ctx.close();
+  }
+  // b) desligar Cima com 2 curvas: pergunta; recusar não muda nada; aceitar tira o caminho e deixa o Baixo
+  {
+    const { cid, ana, p } = await abreCano('E55 b Desligar 2' + tag, 'cima:500>direita:800>cima+baixo', larg, alt);
+    const msgs = [];
+    let aceita = false;
+    p.removeAllListeners('dialog'); p.on('dialog', (d) => { msgs.push(d.message()); if (aceita) d.accept(); else d.dismiss(); });
+    await tocaBotao(p, btCano('i_agua0001', 'cima'));
+    await A.sleep(2500);
+    const recusou = (await canoServidor(cid, 'i_agua0001')) === 'cima:500>direita:800>cima+baixo';
+    aceita = true;
+    await tocaBotao(p, btCano('i_agua0001', 'cima'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'baixo', 15000);
+    A.ok('E55b Cima com 2 curvas: pergunta "Tirar o caminho com 2 curvas?"; recusar não muda nada; aceitar deixa "baixo"',
+      msgs[0] === 'Tirar o caminho com 2 curvas?' && recusou && !!g, JSON.stringify({ msgs, recusou, servidor: g ? g.i_agua0001.cano : null }));
+    semErro(ana, 'E55b' + tag);
+    await ana.ctx.close();
+  }
+  // c) desligar Cima com 1 curva: pergunta e, aceitando, o ponto fica sem tubulação
+  {
+    const { cid, ana, p } = await abreCano('E55 c Desligar 1' + tag, 'cima:500>direita', larg, alt);
+    const msgs = [];
+    p.removeAllListeners('dialog'); p.on('dialog', (d) => { msgs.push(d.message()); try { d.accept(); } catch (e) { msgs.push('erro ao aceitar: ' + e.message); } });
+    await tocaBotao(p, btCano('i_agua0001', 'cima'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && !d.i_agua0001.cano, 15000);
+    A.ok('E55c Cima com 1 curva: pergunta "Tirar o caminho com 1 curva?" e aceitar deixa sem tubulação', msgs[0] === 'Tirar o caminho com 1 curva?' && !!g,
+      JSON.stringify({ msgs, servidor: g ? g.i_agua0001.cano : null }));
+    semErro(ana, 'E55c' + tag);
+    await ana.ctx.close();
+  }
+};
+
+// ----- E56: passa da parede; mudar a distância do ponto move a faixa sem gravar o cano -----
+const E56 = (tag, larg, alt) => async () => {
+  const campo = campoSel('i_agua0001', 'cima', 0);
+  // a) 2000 com o ponto a 1100 e teto de 2600: aceito, trecho em âmbar (classe passa) e a frase de passa
+  {
+    const { cid, ana, p } = await abreCano('E56 a Passa' + tag, 'cima:?>direita', larg, alt);
+    await p.waitForSelector(campo, { timeout: ESPERA });
+    await digita(p, campo, '2000', 'Enter');
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:2000>direita', 15000);
+    const frase = 'A curva ficaria a 3100 mm do piso e a parede tem 2600 mm de altura. Confira.';
+    const painel = await esperaPainel(p, 'i_agua0001', (c) => c.texto.indexOf(frase) >= 0);
+    const f = await formaCanos(p);
+    const desenho = !!f && f.ls.length === 1 && f.ls[0].passa && f.txt.indexOf('passa da parede?') >= 0;
+    A.ok('E56a 2000: aceito (servidor "cima:2000>direita") e trecho em âmbar (classe passa) com "passa da parede?"', !!g && desenho, JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, forma: f }));
+    A.ok('E56a painel com "A curva ficaria a 3100 mm do piso e a parede tem 2600 mm de altura. Confira."', !!painel, JSON.stringify(painel ? painel.texto.slice(0, 400) : null));
+    semErro(ana, 'E56a' + tag);
+    await ana.ctx.close();
+  }
+  // b) distância do ponto 600 -> 1000 em "cima:500>direita:800>cima": a faixa anda 400 mm, o painel diz 1800 do canto esquerdo e nenhum cano é gravado
+  {
+    const { cid, ana, p } = await abreCano('E56 b Distancia' + tag, 'cima:500>direita:800>cima', larg, alt);
+    await p.waitForSelector('#med-i_agua0001-dist', { timeout: ESPERA });
+    const mol = await molduraDe(p);
+    const f0 = await formaCanos(p);
+    const n0 = opsCano(cid, 'i_agua0001').length;
+    await digita(p, '#med-i_agua0001-dist', '1000', 'Enter');
+    const d = await A.doc(cid, (x) => x.i_agua0001 && x.i_agua0001.dist === 1000, 15000);
+    const painel = await esperaPainel(p, 'i_agua0001', (c) => c.texto.indexOf('curva a 1800 mm do canto esquerdo') >= 0);
+    await A.sleep(2000);
+    const f1 = await formaCanos(p);
+    const n1 = opsCano(cid, 'i_agua0001').length;
+    const srv = await canoServidor(cid, 'i_agua0001');
+    const dx = f0 && f1 && f0.pl.length && f1.pl.length ? Math.min.apply(null, f1.pl.map((x) => x.left)) - Math.min.apply(null, f0.pl.map((x) => x.left)) : null;
+    const esperadoDx = mol ? (400 / 3520) * mol.width : null;
+    const anda = dx !== null && esperadoDx !== null && Math.abs(dx - esperadoDx) <= TOL;
+    A.ok('E56b distância 600 -> 1000: servidor com dist 1000, painel "curva a 1800 mm do canto esquerdo" e faixa andou 400 mm', !!d && !!painel && anda,
+      JSON.stringify({ dist: !!d, painel: !!painel, dx, esperadoDx }));
+    A.ok('E56b sem gravar o cano: o cano do servidor segue "cima:500>direita:800>cima" e nenhuma gravação de cano nova', srv === 'cima:500>direita:800>cima' && n1 === n0,
+      JSON.stringify({ srv, cano_antes: n0, cano_depois: n1 }));
+    semErro(ana, 'E56b' + tag);
+    await ana.ctx.close();
+  }
+};
+
+// ----- E57: quatro curvas: sem Faz curva, com o limite; ids dos campos únicos e sem data-campo, data-item nem data-tipo -----
+const E57 = (tag, larg, alt) => async () => {
+  const { cid, ana, p } = await abreCano('E57 Limite' + tag, 'cima:100>direita:100>cima:100>direita:100>cima', larg, alt);
+  const cur = await p.evaluate(() => document.querySelectorAll('[data-action="med-cano-curva"]').length);
+  const texto = await p.evaluate(() => { const c = document.querySelector('.med-cano[data-item="i_agua0001"]'); return c ? c.textContent : ''; });
+  const limite = texto.indexOf('Limite de 4 curvas: conte o resto na observação.') >= 0;
+  const ids = await p.evaluate(() => { const els = Array.from(document.querySelectorAll('.med-cano-mm')); return { n: els.length, unicos: new Set(els.map((e) => e.id)).size, com: els.filter((e) => e.hasAttribute('data-campo') || e.hasAttribute('data-item') || e.hasAttribute('data-tipo')).length }; });
+  A.ok('E57 4 curvas: sem "Faz curva" e com "Limite de 4 curvas: conte o resto na observação."', cur === 0 && limite, JSON.stringify({ faz: cur, limite }));
+  A.ok('E57 cada campo de trecho tem id único na página (4 campos) e nenhum tem data-campo, data-item nem data-tipo', ids.n === 4 && ids.unicos === ids.n && ids.com === 0, JSON.stringify(ids));
+  semErro(ana, 'E57' + tag);
+  await ana.ctx.close();
+};
+
+// ----- E58: sem internet, os toques ficam na fila e chegam ao religar; demonstração só leitura, com as curvas escritas -----
+const E58 = (tag, larg, alt) => async () => {
+  const campo1 = campoSel('i_agua0001', 'cima', 1);
+  // a) os toques do E50 com a internet cortada
+  {
+    const { cid, ana, p } = await abreCano('E58 a Sem internet' + tag, null, larg, alt);
+    A.M.ctl.cortado = true;
+    try {
+      await tocaBotao(p, btCano('i_agua0001', 'cima'));
+      await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+      await tocaBotao(p, btVira('i_agua0001', 'cima', 'direita'));
+      await p.waitForSelector(campoSel('i_agua0001', 'cima', 0), { timeout: ESPERA });
+      await p.fill(campoSel('i_agua0001', 'cima', 0), '500');
+      await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+      await tocaBotao(p, btVira('i_agua0001', 'cima', 'cima'));
+      await p.waitForSelector(campo1, { timeout: ESPERA });
+      await p.fill(campo1, '800');
+      await p.press(campo1, 'Enter');
+      await A.sleep(2000);
+      const sem = await canoServidor(cid, 'i_agua0001');
+      const txtOff = await p.evaluate(() => { const c = document.querySelector('.med-cano[data-item="i_agua0001"]'); return c ? c.textContent : ''; });
+      const formaOff = await formaCanos(p);
+      A.ok('E58a sem internet: painel "sobe 500, vai 800 para a direita, sobe até o teto" e desenho com 4 vértices', txtOff.indexOf('sobe 500, vai 800 para a direita, sobe até o teto') >= 0 && !!formaOff && formaOff.pl.length === 1 && formaOff.pl[0].pontos === 4, JSON.stringify({ painel: txtOff.slice(0, 200), pl: formaOff ? formaOff.pl.map((x) => x.pontos) : null }));
+      A.ok('E58a sem internet: a tela mostra o caminho e o servidor ainda não tem o valor final', sem !== 'cima:500>direita:800>cima', JSON.stringify({ servidor: sem }));
+    } finally {
+      A.M.ctl.cortado = false;
+    }
+    const chegou = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita:800>cima', 60000);
+    A.ok('E58a religar: o servidor recebe "cima:500>direita:800>cima" (valor final) em até 60 s', !!chegou, JSON.stringify(chegou && chegou.i_agua0001 ? chegou.i_agua0001.cano : null));
+    semErro(ana, 'E58a' + tag);
+    await ana.ctx.close();
+  }
+  // b) demonstração: as curvas escritas aparecem, sem campo nem botão
+  {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-f6b-'));
+    const pagina = A.preparaPagina(tmp, true);
+    const pd = await A.abreDemo(pagina);
+    const erros = [];
+    pd.on('pageerror', (e) => erros.push(e.message));
+    await abreFichaDemoQualquer(pd);
+    await fechaFichaDemo(pd);
+    const nomeDemo = await pd.evaluate(() => {
+      const S = window.__estado();
+      const c = (S.medicoes || []).find((x) => x && typeof x === 'object' && !x.excluido);
+      if (!c) return null;
+      if (!Object.keys(c).some((k) => c[k] && c[k].t === 'parede' && c[k].rot === 'A')) c.i_parede_a = { t: 'parede', rot: 'A', comp: 3000 };
+      c.i_dup0001 = { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 500, altura: 300, cano: 'cima:500>direita:800>cima' };
+      return c.nome || '';
+    });
+    if (nomeDemo === null) throw new Error('demonstração sem cômodo para semear');
+    await abreFichaDemoQualquer(pd);
+    await pd.locator('#ficha-med .med-comodo', { hasText: nomeDemo }).first().tap({ timeout: ESPERA });
+    await pd.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+    await tocaItem(pd, 'i_dup0001');
+    const painel = await esperaPainel(pd, 'i_dup0001', (x) => x.texto.indexOf('vai 800 para a direita') >= 0);
+    const n = await pd.evaluate(() => ({ campos: document.querySelectorAll('.med-cano-mm').length, curva: document.querySelectorAll('[data-action="med-cano-curva"]').length, lado: document.querySelectorAll('[data-action="med-cano-lado"]').length }));
+    A.ok('E58b demonstração: curvas escritas ("vai 800 para a direita") e sem campo nem botão', !!painel && n.campos === 0 && n.curva === 0 && n.lado === 0, JSON.stringify({ texto: painel ? painel.texto.slice(0, 200) : null, n }));
+    A.ok('E58b sem erro de página na demonstração', erros.length === 0, erros.join(' | '));
+    await pd.context().close();
+  }
+};
+
+const toastTxt = (page) => page.evaluate(() => { const x = document.getElementById('toast'); return x ? x.textContent : ''; });
+// ----- E60 (F6d, partes a a i): painel com rascunho segura o que mostrava; foco; Tab; clique sem foco -----
+const btLado = (id, lado) => '.med-cano[data-item="' + id + '"] [data-action="med-cano-lado"][data-lado="' + lado + '"]';
+const focoAtual = (page) => page.evaluate(() => { const a = document.activeElement; return a ? { id: a.id || '', tag: a.tagName, action: a.getAttribute('data-action') || '', vira: a.getAttribute('data-vira') || '', lado: a.getAttribute('data-lado') || '' } : null; });
+const ariaLado = (page, id, lado) => page.evaluate((s) => { const b = document.querySelector(s); return b ? b.getAttribute('aria-pressed') : null; }, btLado(id, lado));
+const seloTexto = (page) => page.evaluate(() => (document.getElementById('med-selo') || {}).textContent || '');
+const E60 = (tag, larg, alt) => async () => {
+  // a) ficha conferida; o colega grava; o painel segue o que mostrava; corrigir e sair mostra o conflito
+  {
+    const { cid, ana, p } = await abreCano('E60 a Conferida' + tag, 'cima:500>direita', larg, alt);
+    // conferir: "Vi a mudança" só se a janela mostrar mudanças; depois "Marcar como conferida" (medConfMudouAtualiza)
+    await p.click('#med-conferir [data-action="med-conferir"]', { timeout: 15000 });
+    await p.waitForSelector('#modal #med-conf-form', { timeout: 15000 });
+    await A.espera(async () => (await p.locator('#modal #med-conf-vi:not([disabled]), #modal #med-conf-ok:not([disabled])').count()) > 0, 15000);
+    if ((await p.locator('#modal #med-conf-vi:visible:not([disabled])').count()) > 0) { await p.click('#modal #med-conf-vi'); await A.sleep(800); }
+    await p.click('#modal #med-conf-ok', { timeout: 15000 });
+    await A.espera(async () => (await seloTexto(p)).indexOf('Não conferida') < 0 && (await seloTexto(p)).indexOf('conferida') >= 0, 15000);
+    await p.waitForSelector(campoSel('i_agua0001', 'cima', 0), { timeout: ESPERA });
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '60,5');
+    await p.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    await A.sleep(1000);
+    await A.escreveSemVer(cid, 'i_agua0001', { cano: 'cima:900>esquerda' }, A.M.cookieBeto);
+    const naoConf = await A.espera(async () => (await seloTexto(p)).indexOf('Não conferida') >= 0, 15000);
+    await A.sleep(1500);
+    const painel0 = await valorDoPainel(p, 'i_agua0001');
+    const campo0 = await campoValor(p, campoSel('i_agua0001', 'cima', 0));
+    A.ok('E60a Beto grava com rascunho: ficha "Não conferida", painel segue "cima:500>direita" e o campo segue "60,5"', naoConf && painel0 === 'cima:500>direita' && campo0 === '60,5', JSON.stringify({ naoConf, painel0, campo0 }));
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '600');
+    await p.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:600>direita', 15000);
+    const conf = await A.espera(() => conflitoCano(p), 15000);
+    const dados = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+    const antes = (dados && dados.i_agua0001 && Array.isArray(dados.i_agua0001.antes) ? dados.i_agua0001.antes : []).filter((l) => l && l.campo === 'cano').map((l) => l.valor);
+    A.ok('E60a corrigir para 600 e sair: servidor "cima:600>direita", "antes" com "cima:900>esquerda" e conflito na tela', !!g && antes.indexOf('cima:900>esquerda') >= 0 && !!conf,
+      JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, antes, conf }));
+    semErro(ana, 'E60a' + tag);
+    await ana.ctx.close();
+  }
+  // b) sem tirar o foco (iPhone): o campo em foco grava com o clique no botão Baixo; o Faz curva também
+  {
+    const { cid, ana, p } = await abreCano('E60 b Sem foco' + tag, 'cima:500>direita', larg, alt);
+    const nOpsB = opsCano(cid, 'i_agua0001').length;
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '600');
+    await p.evaluate((s) => document.querySelector(s).click(), btLado('i_agua0001', 'baixo'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:600>direita+baixo', 15000);
+    const pres = await A.espera(async () => (await ariaLado(p, 'i_agua0001', 'baixo')) === 'true', 1000);
+    const opsB = opsCano(cid, 'i_agua0001').slice(nOpsB).map((x) => x.cano);
+    A.ok('E60b uma gravação do 600 e uma do lado: ' + JSON.stringify(opsB), JSON.stringify(opsB) === JSON.stringify(['cima:600>direita', 'cima:600>direita+baixo']), JSON.stringify(opsB));
+    A.ok('E60b clique em Baixo sem tirar o foco: servidor "cima:600>direita+baixo" e Baixo com aria-pressed true em 1 s', !!g && pres, JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, pres }));
+    semErro(ana, 'E60b' + tag);
+    await ana.ctx.close();
+  }
+  {
+    const { cid, ana, p } = await abreCano('E60 b2 Faz curva' + tag, 'cima:500>direita', larg, alt);
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '600');
+    await p.evaluate((s) => document.querySelector(s).click(), btCurva('i_agua0001', 'cima'));
+    const aberta = await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:600>direita', 15000);
+    A.ok('E60b2 Faz curva com clique sem foco: a escolha abre e o servidor tem o 600', aberta && !!g, JSON.stringify({ aberta, servidor: g ? g.i_agua0001.cano : null }));
+    semErro(ana, 'E60b2' + tag);
+    await ana.ctx.close();
+  }
+  // c) rascunho em outro caminho: o "0" de Cima fica; o toque em Baixo tira só o Baixo
+  {
+    const { cid, ana, p } = await abreCano('E60 c Outro caminho' + tag, 'cima:500>direita+baixo', larg, alt);
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '0');
+    await tocaBotao(p, btLado('i_agua0001', 'baixo'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita', 15000);
+    const desligou = await A.espera(async () => (await ariaLado(p, 'i_agua0001', 'baixo')) === 'false' && (await p.locator('.med-cano[data-item="i_agua0001"] .med-cano-cam[data-lado="baixo"]').count()) === 0, ESPERA);
+    const zero = await campoValor(p, campoSel('i_agua0001', 'cima', 0));
+    A.ok('E60c rascunho em Cima e toque em Baixo: servidor "cima:500>direita", Baixo apagado e "0" ainda no campo de Cima', !!g && desligou && zero === '0', JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, desligou, zero }));
+    semErro(ana, 'E60c' + tag);
+    await ana.ctx.close();
+  }
+  // d) Enter e Tab: 600 no 1º trecho vai ao 2º campo; Tab do campo comum cai no botão Cima (nunca no body)
+  {
+    const { cid, ana, p } = await abreCano('E60 d Enter' + tag, 'cima:500>direita:800>cima', larg, alt);
+    await A.sleep(450); // o cartão abriu; a trava do toque duplo passa antes de digitar (F6f, 8)
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '600');
+    await p.press(campoSel('i_agua0001', 'cima', 0), 'Enter');
+    await A.sleep(1200);
+    const f1 = await focoAtual(p);
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:600>direita:800>cima', 15000);
+    A.ok('E60d Enter: servidor "cima:600>direita:800>cima" e foco no campo cima-1', !!g && !!f1 && f1.id === 'med-i_agua0001-cano-cima-1', JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, f1 }));
+    semErro(ana, 'E60d' + tag);
+    await ana.ctx.close();
+  }
+  {
+    const { cid, ana, p } = await abreCano('E60 d Tab' + tag, 'cima:500>direita:800>cima', larg, alt);
+    await A.sleep(450); // o cartão abriu; a trava do toque duplo passa antes de digitar (F6f, 8)
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '600');
+    await p.press(campoSel('i_agua0001', 'cima', 0), 'Tab');
+    await A.sleep(1200);
+    const f2 = await focoAtual(p);
+    A.ok('E60d Tab: foco no campo cima-1', !!f2 && f2.id === 'med-i_agua0001-cano-cima-1', JSON.stringify(f2));
+    semErro(ana, 'E60d Tab' + tag);
+    await ana.ctx.close();
+  }
+  {
+    const { cid, ana, p } = await abreCano('E60 d Altura' + tag, 'cima', larg, alt);
+    await A.sleep(450); // o cartão abriu; a trava do toque duplo passa antes de digitar (F6f, 8)
+    await p.fill('#med-i_agua0001-altura', '600');
+    await p.press('#med-i_agua0001-altura', 'Tab');
+    await A.sleep(1200);
+    const f3 = await focoAtual(p);
+    A.ok('E60d Tab da altura: foco no botão Cima (nunca no body)', !!f3 && f3.tag !== 'BODY' && f3.action === 'med-cano-lado' && f3.lado === 'cima', JSON.stringify(f3));
+    semErro(ana, 'E60d Altura' + tag);
+    await ana.ctx.close();
+  }
+  // e) escolha aberta com foco em Direita; a observação muda (a revisão sobe, o cano não); o foco segue em Direita
+  {
+    const { cid, ana, p } = await abreCano('E60 e Segundo lado' + tag, 'cima', larg, alt);
+    await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+    await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+    await p.focus(btVira('i_agua0001', 'cima', 'direita'));
+    await A.escreveSemVer(cid, 'i_agua0001', { obs: 'Teste do segundo lado' }, A.M.cookieBeto);
+    await A.sleep(4000);
+    const f = await focoAtual(p);
+    const abertas = (await viraAbertos(p, 'i_agua0001')).length;
+    A.ok('E60e observação do colega: foco segue em Direita e a escolha continua aberta', !!f && f.vira === 'direita' && abertas === 2, JSON.stringify({ f, abertas }));
+    semErro(ana, 'E60e' + tag);
+    await ana.ctx.close();
+  }
+  // g) rascunho "0" em Cima e a Parede some (Beto grava parede:null): o aviso cita o trecho e o 0; "Falta salvar" some; Fechar fecha
+  {
+    const nomeG = 'E60 g Sem parede' + tag;
+    const { cid, ana, p } = await abreCano(nomeG, 'cima:500>direita', larg, alt);
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '0');
+    await p.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    await esperaTexto(p, 'Falta salvar: Tubulação, trecho 1 (Cima)', 3000);
+    await A.escreveSemVer(cid, 'i_agua0001', { parede: null }, A.M.cookieBeto);
+    const aviso = await A.espera(async () => (await toastTxt(p)).indexOf('Tubulação, trecho 1 (Cima): "0" não foi gravado.') >= 0, 8000);
+    const semFalta = await A.espera(async () => !(await faltaSalvar(p)), 6000);
+    await tocaBotao(p, '[data-action="med-fechar"]');
+    const fechou = await A.espera(async () => (await p.evaluate(() => document.getElementById('ficha-med').innerHTML.length)) === 0, 6000);
+    A.ok('E60g rascunho "0" e a Parede some: aviso "Tubulação, trecho 1 (Cima): \"0\" não foi gravado.", sem "Falta salvar" e Fechar fecha a ficha',
+      aviso && semFalta && fechou, JSON.stringify({ aviso, semFalta, fechou }));
+    semErro(ana, 'E60g' + tag);
+    await ana.ctx.close();
+  }
+  // h) conflito no cano com rascunho: "Voltar para a opção 2" avisa o "0", o painel mostra a opção 2 e não sobra "0" no campo
+  {
+    const nomeH = 'E60 h Conflito' + tag;
+    const { cid, ana, p } = await abreCano(nomeH, 'cima:500>direita:800>cima', larg, alt);
+    cortaLeitura(true);
+    try {
+      await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima:500>direita:900>cima' });
+      await A.sleep(800);
+      await p.fill(campoSel('i_agua0001', 'cima', 0), '0');
+      await p.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+      await esperaTexto(p, 'Falta salvar: Tubulação, trecho 1 (Cima)', 3000);
+      await p.fill(campoSel('i_agua0001', 'cima', 1), '700');
+      await p.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+      await A.sleep(800);
+      cortaLeitura(false); // a leitura volta: o conflito chega pela cópia (como no E32)
+      const conf = await A.espera(() => conflitoCano(p), 15000);
+      const opcao2 = await A.espera(async () => (await botoesTodos(p)).indexOf('Voltar para a opção 2') >= 0, 8000);
+      await tocaBotao(p, 'button:has-text("Voltar para a opção 2")');
+      const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita:900>cima', 15000);
+      const aviso = await A.espera(async () => (await toastTxt(p)).indexOf('Tubulação, trecho 1 (Cima): "0" não foi gravado.') >= 0, 8000);
+      await A.sleep(1000);
+      const campo0 = await campoValor(p, campoSel('i_agua0001', 'cima', 0));
+      const sobra = await faltaSalvar(p);
+      A.ok('E60h conflito com rascunho: "Voltar para a opção 2" grava "cima:500>direita:900>cima", avisa o "0", o campo volta a 500 e some "Falta salvar"',
+        !!conf && opcao2 && !!g && aviso && campo0 === '500' && !sobra, JSON.stringify({ conf, opcao2, servidor: g ? g.i_agua0001.cano : null, aviso, campo0, sobra }));
+    } finally {
+      cortaLeitura(false);
+    }
+    semErro(ana, 'E60h' + tag);
+    await ana.ctx.close();
+  }
+  // f) cômodo apagado de vez com 800 digitado e em foco: o aviso cita o trecho e o 800 (como o D2 de teste-medicao-tela)
+  {
+    const nomeF = 'E60 f Apagado' + tag;
+    const { cid, ana, p } = await abreCano(nomeF, 'cima:?>direita', larg, alt);
+    await p.fill(campoSel('i_agua0001', 'cima', 0), '800');
+    // o cômodo sai da cópia pelo servidor (o harness não expõe o estado da página fora da demonstração)
+    cortaLeitura(true);
+    let apagouDeVez = false;
+    try {
+      const rOp = await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: cid, data: { excluido: true } }, { cookie: A.M.cookieBeto, 'x-op': A.chaveOp() });
+      if (rOp.s !== 200) throw new Error('marcar excluído recusado: ' + rOp.s + ' ' + JSON.stringify(rOp.j).slice(0, 200));
+      // Ana apaga de vez pela mesma rota da tela (/api/medicao/apagar), com a versão que o servidor tem agora
+      const docF = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+      const rAp = await A.pedido(A.M.PSERV, 'POST', '/api/medicao/apagar', { chave: A.chaveOp(), id: cid, v: docF ? docF.v : undefined }, { cookie: A.M.cookie });
+      if (rAp.s !== 200) throw new Error('apagar de vez recusado: ' + rAp.s + ' ' + JSON.stringify(rAp.j).slice(0, 200));
+      apagouDeVez = (await A.lerDoc(A.M.PSERV, A.M.cookie, cid)) === null;
+    } finally {
+      cortaLeitura(false);
+    }
+    A.ok('E60f o servidor apagou o cômodo de vez (lerDoc nulo)', apagouDeVez, '');
+    const aviso = await A.espera(async () => { const x = await toastTxt(p); return /Este cômodo foi apagado\./.test(x) && x.indexOf('Tubulação, trecho 1 (Cima): "800" não foi gravado.') >= 0; }, 8000);
+    A.ok('E60f cômodo apagado de vez com 800 em foco: "Este cômodo foi apagado." e o aviso cita "Tubulação, trecho 1 (Cima)" e "800"', aviso, JSON.stringify(await toastTxt(p)));
+    // F6f, 2: sem cômodo na ficha não há "sessão vencida": nada guardado para o aviso de volta
+    const perdido = await p.evaluate(() => { try { return sessionStorage.getItem('kl_med_perdido') || ''; } catch (e) { return ''; } });
+    A.ok('E60f2 sem aviso de sessão vencida: sessionStorage kl_med_perdido vazio ou ausente', perdido === '', JSON.stringify(perdido));
+    semErro(ana, 'E60f' + tag);
+    await ana.ctx.close();
+  }
+  // i) Fechar e voltar para a lista com a escolha aberta; o mesmo ponto volta com a escolha fechada (F6d, 9)
+  {
+    const nomeI = 'E60 i Voltar' + tag;
+    const { cid, ana, p } = await abreCano(nomeI, 'cima', larg, alt);
+    await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+    await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+    await tocaBotao(p, '[data-action="med-frente-fechar"]');
+    await A.sleep(800);
+    await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+    await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+    await tocaItem(p, 'i_agua0001');
+    await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+    const n = (await viraAbertos(p, 'i_agua0001')).length;
+    A.ok('E60i fechar o desenho e reabrir o mesmo ponto: escolha fechada', n === 0, JSON.stringify({ n }));
+    semErro(ana, 'E60i' + tag);
+    await ana.ctx.close();
+  }
+  // F6f, 9: abre a escolha, abre outro ponto no desenho e volta: a escolha do primeiro está fechada
+  {
+    const nomeI2 = 'E60 i2 Outro ponto' + tag;
+    const cid = await A.semeiaComodo(nomeI2, A.projetoDaVez(), {}, base({
+      i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: 'cima' },
+      i_agua0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 1500, altura: 1100 },
+    }));
+    const ana = await aparelhoTela(larg, alt);
+    const p = ana.page;
+    await A.abreComodo(p, nomeI2);
+    await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+    await tocaItem(p, 'i_agua0001');
+    await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+    await tocaBotao(p, btCurva('i_agua0001', 'cima'));
+    await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+    await tocaItem(p, 'i_agua0002');
+    await p.waitForSelector(btCano('i_agua0002', 'cima'), { timeout: ESPERA });
+    await tocaItem(p, 'i_agua0001');
+    await p.waitForSelector(btCano('i_agua0001', 'cima'), { timeout: ESPERA });
+    const n2 = (await viraAbertos(p, 'i_agua0001')).length;
+    A.ok('E60i2 outro ponto no desenho e volta ao primeiro: escolha fechada', n2 === 0, JSON.stringify({ n2 }));
+    semErro(ana, 'E60i2' + tag);
+    await ana.ctx.close();
+  }
+  // j) "Tirar curva" e desligar Cima com "0" ou 600 em foco, clique sem mover o foco (F6f, 3): sem "Falta salvar", e o botão seguinte responde
+  for (const caso of [
+    { k: 'Tirar 0', acao: 'tira', valor: '0' },
+    { k: 'Tirar 600', acao: 'tira', valor: '600' },
+    { k: 'Desligar 0', acao: 'desliga', valor: '0' },
+    { k: 'Desligar 600', acao: 'desliga', valor: '600' },
+  ]) {
+    const nomeJ = 'E60 j ' + caso.k + tag;
+    const { cid, ana, p } = await abreCano(nomeJ, 'cima:500>direita', larg, alt);
+    await A.sleep(450);
+    p.removeAllListeners('dialog');
+    p.on('dialog', (d) => { try { d.accept(); } catch (e) { /* o confirm de desligar é aceito */ } });
+    await p.fill(campoSel('i_agua0001', 'cima', 0), caso.valor);
+    if (caso.acao === 'tira') {
+      await p.evaluate((s) => document.querySelector(s).click(), btTira('i_agua0001', 'cima'));
+      const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima', 15000);
+      await A.sleep(1500);
+      const falta = await faltaSalvar(p);
+      await p.evaluate((s) => document.querySelector(s).click(), btCurva('i_agua0001', 'cima'));
+      const responde = await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+      A.ok('E60j ' + caso.k + ': servidor "cima", sem "Falta salvar" e "Faz curva" responde', !!g && !falta && responde, JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, falta, responde }));
+    } else {
+      await p.evaluate((s) => document.querySelector(s).click(), btLado('i_agua0001', 'cima'));
+      const g = await A.doc(cid, (d) => d.i_agua0001 && !d.i_agua0001.cano, 15000);
+      await A.sleep(1500);
+      const falta = await faltaSalvar(p);
+      await p.evaluate((s) => document.querySelector(s).click(), btLado('i_agua0001', 'cima'));
+      const g2 = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima', 15000);
+      A.ok('E60j ' + caso.k + ': servidor sem "cano", sem "Falta salvar" e ligar Cima responde', !!g && !falta && !!g2, JSON.stringify({ apagou: !!g, falta, ligou: !!g2 }));
+    }
+    semErro(ana, 'E60j ' + caso.k + tag);
+    await ana.ctx.close();
+  }
+};
+
+// ----- E59: Enter em "Faz curva" leva o foco ao primeiro lado; Enter no lado leva ao campo; o foco nunca vai ao body -----
+const E59 = (tag, larg, alt) => async () => {
+  const { cid, ana, p } = await abreCano('E59 Foco' + tag, 'cima', larg, alt);
+  const alvo = () => p.evaluate(() => { const a = document.activeElement; return a ? { id: a.id || '', action: a.getAttribute('data-action') || '', vira: a.getAttribute('data-vira') || '', tag: a.tagName } : null; });
+  const passos = [];
+  await p.focus(btCurva('i_agua0001', 'cima'));
+  await p.keyboard.press('Enter');
+  await A.espera(async () => (await viraAbertos(p, 'i_agua0001')).length === 2, ESPERA);
+  const a1 = await alvo();
+  passos.push(a1);
+  await p.keyboard.press('Enter');
+  await A.sleep(1500);
+  const a2 = await alvo();
+  passos.push(a2);
+  const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:?>esquerda', 15000);
+  const nuncaBody = passos.every((a) => a && a.tag !== 'BODY');
+  A.ok('E59 Enter em "Faz curva": foco vai ao primeiro lado da escolha (Esquerda)', !!a1 && a1.action === 'med-cano-vira' && a1.vira === 'esquerda', JSON.stringify(a1));
+  A.ok('E59 Enter no lado: servidor "cima:?>esquerda" e foco no campo do trecho que ficou sem medida', !!g && !!a2 && a2.id === campoSel('i_agua0001', 'cima', 0).slice(1), JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, foco: a2 }));
+  A.ok('E59 o foco nunca vai para o body', nuncaBody, JSON.stringify(passos));
+  semErro(ana, 'E59' + tag);
+  await ana.ctx.close();
+};
+
+// ----- E61: rascunhos em outros trechos (cima:500>direita:800>cima+baixo:300>esquerda; f6e, 6) -----
+const E61 = (tag, larg, alt) => async () => {
+  const CANO61 = 'cima:500>direita:800>cima+baixo:300>esquerda';
+  const BETO61 = 'cima:900>direita:800>cima+baixo:300>esquerda';
+  const c0 = campoSel('i_agua0001', 'cima', 0);
+  const c1 = campoSel('i_agua0001', 'cima', 1);
+  const b0 = campoSel('i_agua0001', 'baixo', 0);
+  // a) rascunho no trecho 2 de Cima (índice 1); Beto muda o trecho 1: o painel espera e o texto segue no trecho 2; corrigir abre o conflito
+  {
+    const { cid, ana, p } = await abreCano('E61 a Trecho 2' + tag, CANO61, larg, alt);
+    await p.waitForSelector(c1, { timeout: ESPERA });
+    await digita(p, c1, '0', 'Enter');
+    const faltaT2 = await esperaTexto(p, 'Falta salvar: Tubulação, trecho 2 (Cima)', 3000);
+    await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100, cano: BETO61 });
+    await A.sleep(4000);
+    const valor = await valorDoPainel(p, 'i_agua0001');
+    const campoV = await campoValor(p, c1);
+    const esperou = valor === CANO61 && campoV === '0';
+    await p.fill(c1, '600');
+    await p.press(c1, 'Enter');
+    const conf = await A.espera(() => conflitoCano(p), 10000);
+    const antes = await antesCano(cid, 'i_agua0001');
+    A.ok('E61a rascunho no trecho 2 de Cima: "Falta salvar: Tubulação, trecho 2 (Cima)"; o painel espera (campo segue com 0); corrigir abre o conflito com o do colega',
+      faltaT2 && esperou && conf && antes.indexOf(BETO61) >= 0, JSON.stringify({ faltaT2, valor, campo: campoV, conflito: conf, antes }));
+    semErro(ana, 'E61a' + tag);
+    await ana.ctx.close();
+  }
+  // b) rascunhos nos trechos 1 e 2 de Cima; Tirar curva em Cima tira a última curva: o trecho 2 perde o rascunho e o trecho 1 fica
+  {
+    const { cid, ana, p } = await abreCano('E61 b Tirar' + tag, CANO61, larg, alt);
+    await p.waitForSelector(c0, { timeout: ESPERA });
+    await digita(p, c0, '0', 'Enter');
+    await digita(p, c1, '0', 'Enter');
+    await esperaTexto(p, 'Tubulação, trecho 2 (Cima)', 3000);
+    await tocaBotao(p, btTira('i_agua0001', 'cima'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita+baixo:300>esquerda', 15000);
+    await A.sleep(2500);
+    const v0 = await campoValor(p, c0);
+    const e0 = await erroDoCampo(p, c0);
+    const txt = await textoTodo(p);
+    const existeC1 = await p.evaluate((s) => !!document.querySelector(s), c1);
+    A.ok('E61b Tirar curva em Cima: servidor "cima:500>direita+baixo:300>esquerda"; o rascunho do trecho 1 fica e o do trecho 2 some',
+      !!g && v0 === '0' && e0 !== '' && !existeC1 && txt.indexOf('Tubulação, trecho 1 (Cima)') >= 0 && txt.indexOf('Tubulação, trecho 2 (Cima)') < 0,
+      JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, v0, e0, existeC1 }));
+    semErro(ana, 'E61b' + tag);
+    await ana.ctx.close();
+  }
+  // c) rascunho em Baixo não some ao tirar a curva de Cima
+  {
+    const { cid, ana, p } = await abreCano('E61 c Baixo' + tag, CANO61, larg, alt);
+    await p.waitForSelector(b0, { timeout: ESPERA });
+    await digita(p, b0, '0', 'Enter');
+    await esperaTexto(p, 'Tubulação, trecho 1 (Baixo)', 3000);
+    await tocaBotao(p, btTira('i_agua0001', 'cima'));
+    const g = await A.doc(cid, (d) => d.i_agua0001 && d.i_agua0001.cano === 'cima:500>direita+baixo:300>esquerda', 15000);
+    await A.sleep(2500);
+    const vB = await campoValor(p, b0);
+    const eB = await erroDoCampo(p, b0);
+    const txt = await textoTodo(p);
+    A.ok('E61c rascunho em Baixo não some ao tirar curva de Cima: servidor certo; o campo de Baixo segue com 0 e a faixa cita Baixo',
+      !!g && vB === '0' && eB !== '' && txt.indexOf('Tubulação, trecho 1 (Baixo)') >= 0, JSON.stringify({ servidor: g ? g.i_agua0001.cano : null, vB, eB }));
+    semErro(ana, 'E61c' + tag);
+    await ana.ctx.close();
+  }
+};
+
 (async () => {
   try {
     if (!A.temPlaywright()) await A.termina(true);
@@ -2297,6 +3136,19 @@ const E47 = (tag, larg, alt) => async () => {
     await A.bloco('E45 desligar com a cópia antiga', E45('', 402, 714));
     await A.bloco('E46 foco no botão da tubulação', E46('', 402, 714));
     await A.bloco('E47 janela de conferir mostra não informado virou sobe até o teto', E47('', 402, 714));
+    await A.bloco('E50 cinco toques e dois números', E50('', 402, 714));
+    await A.bloco('E50 em 320 px, sem rolagem lateral', E50('-320', 320, 640));
+    await A.bloco('E51 um toque em Faz curva com o número ainda no campo', E51('', 402, 714));
+    await A.bloco('E52 nada antes do lado', E52('', 402, 714));
+    await A.bloco('E53 rascunho com valor inválido', E53('', 402, 714));
+    await A.bloco('E54 a curva do colega não some', E54('', 402, 714));
+    await A.bloco('E55 tirar curva e desligar caminho com curva', E55('', 402, 714));
+    await A.bloco('E56 passa da parede e mudar a distância', E56('', 402, 714));
+    await A.bloco('E57 limite de 4 curvas e ids', E57('', 402, 714));
+    await A.bloco('E58 sem internet e demonstração só leitura', E58('', 402, 714));
+    await A.bloco('E59 Enter em Faz curva e foco', E59('', 402, 714));
+    await A.bloco('E60 revisão do Faz curva (a a i)', E60('', 402, 714));
+    await A.bloco('E61 rascunhos em outros trechos', E61('', 402, 714));
     await A.bloco('E12 repete E1, E2, E5, E21, E22, E30 e E31 em 375 x 667', async () => {
       await E1('-375', 375, 667)();
       await E2('-375', 375, 667)();
@@ -2305,6 +3157,8 @@ const E47 = (tag, larg, alt) => async () => {
       await E22('-375', 375, 667)();
       await E30('-375', 375, 667)();
       await E31('-375', 375, 667)();
+      await E50('-375', 375, 667)();
+      await E51('-375', 375, 667)();
     });
   } catch (e) {
     A.falhaExecucao(e.message);
