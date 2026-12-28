@@ -3,13 +3,12 @@
 // sem rede. Uso: node tools/teste-lista-compras.js
 'use strict';
 const assert = require('assert');
-const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { calcular, sanear, montar, semDinheiro } = require('../servidor/custo-previsto');
 
 const RAIZ = path.join(__dirname, '..');
-const html = fs.readFileSync(path.join(RAIZ, 'web', 'index.html'), 'utf8');
+const html = require('../servidor/tela').ler(path.join(RAIZ, 'web', 'index.html'));
 const ini = html.indexOf('/*@@LISTA-INICIO@@'), fim = html.indexOf('/*@@LISTA-FIM@@*/');
 if (ini < 0 || fim < ini) { console.error('FALHOU: marcadores da lista não achados em web/index.html'); process.exit(1); }
 

@@ -16,7 +16,7 @@ const AGORA = '2026-12-23T12:00:00.000Z';
 const ID1 = 'cp0123456789abcdef', ID2 = 'cpfedcba9876543210';
 
 // ---- a conta da tela, carregada do próprio web/index.html ----
-const html = fs.readFileSync(path.join(RAIZ, 'web', 'index.html'), 'utf8');
+const html = require('../servidor/tela').ler(path.join(RAIZ, 'web', 'index.html'));
 const ini = html.indexOf('/*@@CUSTO-INICIO@@'), fim = html.indexOf('/*@@CUSTO-FIM@@*/');
 const linhaAreaChapa = /^function areaChapa\(m\)\{.*\}$/m.exec(html);
 if (ini < 0 || fim < ini || !linhaAreaChapa) { console.error('FALHOU: marcadores do custo ou areaChapa não achados em web/index.html'); process.exit(1); }

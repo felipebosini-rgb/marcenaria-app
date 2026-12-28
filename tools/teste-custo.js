@@ -2,12 +2,11 @@
 // navegador: leitura do CSV do OpenCutList com ambiente, mão de obra, rateio em centavos, composição do preço que fecha
 // centavo a centavo e custo por ambiente. Uso: node tools/teste-custo.js
 'use strict';
-const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
+const html = require('../servidor/tela').ler(path.join(__dirname, '..', 'web', 'index.html'));
 const i = html.indexOf('/*@@CUSTO-INICIO@@'), j = html.indexOf('/*@@CUSTO-FIM@@*/');
 if (i < 0 || j < i) { console.error('FALHOU: marcadores do custo não achados em web/index.html'); process.exit(1); }
 

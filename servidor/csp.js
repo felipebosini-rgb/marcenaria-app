@@ -5,6 +5,7 @@
 // Estilo fica com 'unsafe-inline' porque a tela usa muito style="" nos elementos. Script nunca leva 'unsafe-inline' nem 'unsafe-eval'.
 const crypto = require('crypto');
 const fs = require('fs');
+const tela = require('./tela');
 
 // hash de cada <script> sem src da página, no formato que a CSP pede ('sha256-<base64>')
 function hashes(html) {
@@ -41,16 +42,22 @@ function politica(html) {
   ].join('; ');
 }
 
-// guarda a política por arquivo; se o arquivo mudou (tamanho ou data), recalcula
-const guardadas = new Map();
-function politicaDoArquivo(arq) {
-  // a data e o tamanho são lidos antes do conteúdo: se o arquivo mudar depois, a próxima chamada vê a diferença
-  const st = fs.statSync(arq);
-  const antes = guardadas.get(arq);
-  if (antes && antes.mtimeMs === st.mtimeMs && antes.size === st.size) return antes.politica;
-  const pol = politica(fs.readFileSync(arq, 'utf8'));
-  guardadas.set(arq, { mtimeMs: st.mtimeMs, size: st.size, politica: pol });
-  return pol;
+// a cópia guardada vale enquanto o arquivo e todas as partes dele tiverem a mesma data e o mesmo tamanho
+function igual(a) {
+  try { const st = fs.statSync(a.arq); return st.mtimeMs === a.mtimeMs && st.size === a.size; } catch (e) { return false; } // sumiu: monta de novo
 }
 
-module.exports = { hashes, politica, politicaDoArquivo };
+// a página montada (tela.js) e a política dela, sempre do mesmo texto: hash de um texto com página de outro bloquearia o script
+const guardadas = new Map();
+function paginaDoArquivo(arq) {
+  const antes = guardadas.get(arq);
+  if (antes && antes.arquivos.every(igual)) return antes.pagina;
+  guardadas.delete(arq); // se a montagem falhar agora, a cópia velha não volta depois
+  const { texto, arquivos } = tela.montar(arq);
+  const pagina = { corpo: Buffer.from(texto, 'utf8'), politica: politica(texto) };
+  guardadas.set(arq, { arquivos, pagina });
+  return pagina;
+}
+function politicaDoArquivo(arq) { return paginaDoArquivo(arq).politica; }
+
+module.exports = { hashes, politica, paginaDoArquivo, politicaDoArquivo };
