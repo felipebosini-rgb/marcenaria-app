@@ -6987,7 +6987,7 @@ function contasDaMedicao(doc, tolerancia) {
 // ---------------- a parede de frente: o desenho da parede vista de frente (contrato f1a) ----------------
 const SIGLA_ALTURA = 14;   // altura da caixa da sigla, em unidades do desenho
 const SIMBOLO_PONTO = 14;  // o símbolo do ponto é um quadrado deste lado
-const SIGLAS_PONTO = { agua_fria: 'AF', agua_quente: 'AQ', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
+const SIGLAS_PONTO = { agua_fria: 'AF', agua_quente: 'AQ', registro_agua: 'RA', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', registro_gas: 'RG', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
 const SIGLAS_VAO = { porta: 'P', janela: 'J', vao: 'V' };
 const CANTOS_DA_PAREDE = {
   A: { esq: { canto: 1, parede: 'D' }, dir: { canto: 2, parede: 'B' } },
@@ -7355,7 +7355,7 @@ function medAvulso(t){return t==='vao'||t==='ponto'||t==='obstaculo'}
 var MED_SUGESTOES_OBST=['Viga','Pilar','Rebaixo','Quadro de luz','Rodapé'];
 // listas de escolha de vão e ponto (valores iguais aos de servidor/medicao.js, ENUM_TIPO e ABRE)
 var MED_TIPOS_VAO=[['porta','Porta'],['janela','Janela'],['vao','Vão livre']];
-var MED_TIPOS_PONTO=[['agua_fria','Água fria'],['agua_quente','Água quente'],['esgoto','Esgoto'],['tomada','Tomada'],['interruptor','Interruptor'],['gas','Gás'],['ar_condicionado','Ar-condicionado'],['luz','Luz'],['outro','Outro']];
+var MED_TIPOS_PONTO=[['agua_fria','Água fria'],['agua_quente','Água quente'],['registro_agua','Registro de água'],['esgoto','Esgoto'],['tomada','Tomada'],['interruptor','Interruptor'],['gas','Gás'],['registro_gas','Registro de gás'],['ar_condicionado','Ar-condicionado'],['luz','Luz'],['outro','Outro']];
 var MED_ABRE=[['','Não informado'],['esquerda','Esquerda'],['direita','Direita'],['correr','De correr'],['outro','Outro']];
 // "Mais medidas" do vão: estes campos (o tipo só abre com rascunho)
 var MED_MAIS_VAO=['tipo','abre','guarnicao'];

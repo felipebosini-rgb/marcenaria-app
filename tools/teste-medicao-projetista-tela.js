@@ -499,7 +499,7 @@ const quatroParedes = { i_parede_a: { t: 'parede', rot: 'A', comp: 3520 }, i_par
       A.ok('Q2 impressão: só a folha aparece (o resto da tela fica oculto)', JSON.stringify(visiveis) === '["folha-lista"]', JSON.stringify(visiveis));
     });
 
-    // um projeto novo, só deste teste: os Projeto Teste 1 a 3 já têm cômodos de outros blocos no mesmo processo
+    // um projeto novo, só deste teste: os Projeto Teste 1 a 5 já têm cômodos de outros blocos no mesmo processo
     const novoProjeto = async (nome) => {
       const id = 'pj' + Math.random().toString(36).slice(2, 10);
       const r = await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'set', coll: 'projetos', id, data: { nome, clienteId: A.CLIENTE, status: 'orcamento' } }, { cookie: A.M.cookie, 'x-op': A.chaveOp() });

@@ -48,6 +48,7 @@ Corpo sempre com `chave` (formato de chave de operação) e `id` (letras, númer
 
 - Todas as medidas são em **milímetros inteiros** (1 a 100000). Zero só nos campos em que faz sentido (distância até a parede, peitoril, ralo no piso).
 - Texto, decimal, negativo ou valor fora desses limites é recusado com erro 422 dizendo o campo.
+- Tipos de ponto (`servidor/medicao.js`, `ENUM_TIPO.ponto`, com a mesma lista e as siglas espelhadas na tela): água fria, água quente, **registro de água** (RA), esgoto, tomada, interruptor, gás, **registro de gás** (RG), ar-condicionado, luz e outro. Os dois registros nunca saem do servidor, mesmo que a tela seja desfeita: sem eles, a gravação é recusada (422 `tipo`) e a medida vai para "Não aceitos". Para desfazer, reverta só a tela.
 - Parede tem três comprimentos: a 1 m do piso, junto ao piso e junto ao teto. O vão mínimo é o menor dos três.
 
 ## Por que medir as duas diagonais
@@ -141,7 +142,7 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - "Passa da parede?" é só visual: não entra na conferência.
 - No croqui, o desenho não usa a medida de parede guardada: valem a distância do canto esquerdo e a altura digitadas.
 - Toque num item para abrir o cartão dele embaixo do desenho. Há um cartão só por item: na lista, ele vira uma frase.
-- A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR15) e `tools/teste-medicao-elevacao-tela.js`.
+- A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR16) e `tools/teste-medicao-elevacao-tela.js`.
 
 ## A ficha completa e a impressão
 

@@ -1,6 +1,6 @@
 // Testes de tela das "Paredes de frente" da ficha de medição (contrato F1c, sobre o F1b). Apoio: tools/apoio-medicao-tela.js.
 // Portas: servidor 23460 a 23499, repassador 23500 a 23539. Precisa do Playwright: sem ele, diz NÃO EXECUTADO e sai com 0.
-// Uso: node tools/teste-medicao-elevacao-tela.js   (SO=E1,E2 roda só esses blocos; E12 repete E1, E2 e E5 em 375 x 667)
+// Uso: node tools/teste-medicao-elevacao-tela.js   (SO=E1,E2 roda só esses blocos; E12 repete E1, E2, E5 e E21 em 375 x 667)
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -864,6 +864,68 @@ const E19 = (tag, larg, alt) => async () => {
   semErro(ana, 'E19' + tag);
 };
 
+// ----- E21: registro de água e de gás (contrato f2) -----
+const E21 = (tag, larg, alt) => async () => {
+  const nome = 'E21 Registros' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_regagu01: { t: 'ponto', tipo: 'registro_agua', parede: 'A', dist: 600, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  await A.abreComodo(ana.page, nome);
+  await ana.page.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const m = await molduraDe(ana.page);
+  const siglaDe = (id) => ana.page.evaluate((i) => {
+    const t = document.querySelector('#med-frente-svg [data-frente-sigla="' + i + '"]');
+    return t ? t.textContent.trim() : null;
+  }, id);
+  const titulo = (txt) => ana.page.locator('#ficha-med .med-parede h4', { hasText: txt }).count();
+  A.ok('E21' + tag + ' registro de água semeado: título "Registro de água 1" e sigla RA1', (await titulo('Registro de água 1')) === 1 && (await siglaDe('i_regagu01')) === 'RA1',
+    JSON.stringify({ sigla: await siglaDe('i_regagu01') }));
+  // registro de gás novo pela tela: + Ponto, tipo, parede A, 600 e 1100
+  const id = await A.novoPonto(ana.page);
+  await ana.page.selectOption(A.sel(id, 'tipo'), 'registro_gas');
+  await ana.page.selectOption(A.sel(id, 'parede'), 'A');
+  await A.digita(ana.page, A.sel(id, 'dist'), '600');
+  await A.digita(ana.page, A.sel(id, 'altura'), '1100');
+  const gravou = await A.doc(cid, (d) => d[id] && d[id].tipo === 'registro_gas' && d[id].parede === 'A' && d[id].dist === 600 && d[id].altura === 1100);
+  await ana.page.waitForFunction((i) => !!document.querySelector('#med-frente-svg [data-frente-sigla="' + i + '"]'), id, { timeout: 15000 }).catch(() => {});
+  const c = await centroCirculo(ana.page, id);
+  A.ok('E21' + tag + ' registro de gás novo: gravado no servidor com tipo, parede A, 600 e 1100', !!gravou, JSON.stringify(gravou));
+  A.ok('E21' + tag + ' registro de gás: título "Registro de gás 1", sigla RG1 e círculo em 600/3520 da parede', (await titulo('Registro de gás 1')) === 1 &&
+    (await siglaDe(id)) === 'RG1' && !!m && !!c && Math.abs(c.x - xDeMm(m, 600, 3520)) <= TOL, JSON.stringify({ sigla: await siglaDe(id), c }));
+  semErro(ana, 'E21' + tag);
+  // tela antiga: a página sem o registro de água na lista de tipos (tirado de MED_TIPOS_PONTO por rota do documento)
+  await ana.page.route('**/*', async (rota) => {
+    if (rota.request().resourceType() !== 'document') return rota.continue();
+    const resp = await rota.fetch();
+    const original = await resp.text();
+    const corpo = original.replace("['registro_agua','Registro de água'],", '').replace("registro_agua: 'RA', ", '').replace("registro_gas: 'RG', ", '');
+    A.ok('E21' + tag + ' tela antiga: a rota tirou o registro de água da lista e as siglas RA e RG de SIGLAS_PONTO',
+      corpo !== original && corpo.indexOf("registro_agua: 'RA'") < 0 && corpo.indexOf("registro_gas: 'RG'") < 0);
+    // o servidor manda Content-Security-Policy com o hash do script embutido; ao mudar o HTML o hash muda e o
+    // navegador bloqueia o script (console: "Executing inline script violates ... Content Security Policy").
+    // Por isso o cabeçalho de CSP sai da resposta desta rota, junto com os que não valem para o corpo novo.
+    const cabecalhos = Object.assign({}, resp.headers());
+    delete cabecalhos['content-security-policy'];
+    delete cabecalhos['content-length'];
+    delete cabecalhos['content-encoding'];
+    return rota.fulfill({ status: resp.status(), headers: cabecalhos, body: corpo });
+  });
+  // o service worker guarda a página: sai dele para a rota do documento valer
+  await ana.page.evaluate(() => navigator.serviceWorker.getRegistrations().then((rs) => Promise.all(rs.map((r) => r.unregister()))));
+  await ana.page.reload({ waitUntil: 'networkidle' });
+  await A.abreComodo(ana.page, nome);
+  await ana.page.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  A.ok('E21' + tag + ' tela antiga: o registro sem tipo na lista aparece com o nome cru no título', (await titulo('registro_agua 1')) === 1,
+    'título cru não achado');
+  A.ok('E21' + tag + ' tela antiga: sem a sigla na lista, o desenho mostra ?1', (await siglaDe('i_regagu01')) === '?1', JSON.stringify({ sigla: await siglaDe('i_regagu01') }));
+  await A.digita(ana.page, A.sel('i_regagu01', 'altura'), '1300');
+  const salvou = await A.doc(cid, (d) => d.i_regagu01 && d.i_regagu01.tipo === 'registro_agua' && d.i_regagu01.altura === 1300);
+  A.ok('E21' + tag + ' tela antiga: mudar só a altura grava com tipo registro_agua e altura 1300', !!salvou, JSON.stringify(salvou));
+  semErro(ana, 'E21' + tag + ' antiga');
+};
+
 // ----- E20: o desenho não troca debaixo do dedo -----
 // com o dedo parado no desenho, a conta espera o toque acabar: o Beto grava no ponto e o círculo fica onde estava até soltar
 const E20 = (tag, larg, alt) => async () => {
@@ -920,10 +982,12 @@ const E20 = (tag, larg, alt) => async () => {
     await A.bloco('E13 c) campo com 3,52 em foco acima do desenho não desloca o toque', E13c('', 402, 714));
     await A.bloco('E15 a página não pula, sem a âncora do Chrome, em outro cômodo e aparelho', E15('-b', 375, 667, true));
     await A.bloco('E20 o desenho não troca debaixo do dedo', E20('', 402, 714));
-    await A.bloco('E12 repete E1, E2 e E5 em 375 x 667', async () => {
+    await A.bloco('E21 registros de água e de gás pela tela, e tela antiga', E21('', 402, 714));
+    await A.bloco('E12 repete E1, E2, E5 e E21 em 375 x 667', async () => {
       await E1('-375', 375, 667)();
       await E2('-375', 375, 667)();
       await E5('-375', 375, 667)();
+      await E21('-375', 375, 667)();
     });
   } catch (e) {
     A.falhaExecucao(e.message);
