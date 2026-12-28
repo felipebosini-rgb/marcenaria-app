@@ -601,6 +601,34 @@ a.btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .med-esq-svg .med-esq-rect{fill:var(--surface-2);stroke:var(--ink-2);stroke-width:2}
 .med-esq-svg .med-esq-diag{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4 3}
 .med-esq-svg text{fill:var(--ink);font-size:11px;font-weight:600;text-anchor:middle;dominant-baseline:middle}
+
+.med-abas{display:flex;gap:6px;overflow-x:auto;margin:0 0 8px}
+.med-abas .med-aba{min-width:44px;min-height:44px;flex:0 0 auto}
+.med-aba[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.med-frente-svg{display:block;width:100%;max-width:480px;height:auto;cursor:pointer;touch-action:manipulation}
+.med-frente-svg .med-f-parede{fill:var(--surface-2);stroke:none}
+.med-frente-svg .med-f-borda{fill:none;stroke:var(--ink-2);stroke-width:2}
+.med-frente-svg .med-f-ret{fill:var(--surface);stroke:none}
+.med-frente-svg .med-f-lado{stroke:var(--ink);stroke-width:1.5}
+.med-frente-svg .falta{stroke-dasharray:5 4}
+.med-frente-svg .med-f-ponto{fill:var(--accent);stroke:none}
+.med-frente-svg .med-f-agua_fria .med-f-ponto{fill:#2F7BD0}
+.med-frente-svg .med-f-agua_quente .med-f-ponto{fill:#D0452F}
+.med-frente-svg .med-f-item.passa .med-f-ponto{fill:var(--warn)}
+.med-frente-svg .med-f-risco{stroke:var(--ink-2);stroke-width:1}
+.med-frente-svg .med-f-sigla{fill:var(--ink);font-size:11px;font-weight:600;text-anchor:middle;dominant-baseline:middle;paint-order:stroke;stroke:var(--surface-2);stroke-width:3}
+.med-frente-svg .med-f-sigla.passa{fill:var(--warn)}
+.med-frente-svg .med-f-cota{fill:var(--ink-2);font-size:11px;text-anchor:middle;dominant-baseline:middle}
+.med-frente-svg .passa .med-f-lado{stroke:var(--warn)}
+.med-frente-svg .aberto .med-f-lado{stroke-width:3}
+.med-frente-svg .aberto .med-f-ponto{stroke:var(--ink);stroke-width:3}
+#med-frente-cartao{outline:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px}
+.med-frente-cantos{display:flex;gap:12px;align-items:center;margin:0 0 10px}
+.med-frente-cantos .med-sub{flex:1 1 0;min-width:0;margin:0}
+.med-mini-svg{flex:0 0 auto;width:64px;height:64px}
+.med-mini-svg .med-mini-rect{fill:var(--surface-2);stroke:var(--ink-2);stroke-width:2}
+.med-mini-svg .med-mini-lado{stroke:var(--accent);stroke-width:5}
+.med-mini-svg text{fill:var(--ink);font-size:9px;font-weight:600;text-anchor:middle;dominant-baseline:middle}
 .med-sug-sel{display:block;width:100%;min-height:44px;margin-top:0;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:inherit}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* celular: a página não rola de lado (tabelas, agenda e cronograma rolam dentro do próprio quadro) e os campos têm
@@ -1586,6 +1614,9 @@ async function act(a,el,e){
     case 'med-conferir':medAbreConferir();break;case 'med-conf-vi':medConfVi();break;case 'med-desfazer':medAbreDesfazer();break;
     case 'med-contas':{var sc=document.getElementById('med-sec-contas');if(sc&&sc.scrollIntoView)sc.scrollIntoView({block:'start'});var h3=sc&&sc.querySelector('h3');if(h3&&h3.focus)h3.focus({preventScroll:true});break}
     case 'med-parede-mais':medNovaParede();break;
+    case 'med-frente-aba':medFrenteAba(el);break;
+    case 'med-frente-toque':medFrenteToque(e);break;
+    case 'med-frente-fechar':medFrenteFecha();break;
     case 'med-altura-mais':medNovaLinha('altura');break;
     case 'med-nota-mais':medNovaLinha('nota');break;
     case 'med-obstaculo-mais':medNovaLinha('obstaculo');break;
@@ -6952,7 +6983,361 @@ function contasDaMedicao(doc, tolerancia) {
   }
   return { paredes, alturaMinima, esquadro, avisos };
 }
+
+// ---------------- a parede de frente: o desenho da parede vista de frente (contrato f1a) ----------------
+const SIGLA_ALTURA = 14;   // altura da caixa da sigla, em unidades do desenho
+const SIMBOLO_PONTO = 14;  // o símbolo do ponto é um quadrado deste lado
+const SIGLAS_PONTO = { agua_fria: 'AF', agua_quente: 'AQ', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
+const SIGLAS_VAO = { porta: 'P', janela: 'J', vao: 'V' };
+const CANTOS_DA_PAREDE = {
+  A: { esq: { canto: 1, parede: 'D' }, dir: { canto: 2, parede: 'B' } },
+  B: { esq: { canto: 2, parede: 'A' }, dir: { canto: 3, parede: 'C' } },
+  C: { esq: { canto: 3, parede: 'B' }, dir: { canto: 4, parede: 'D' } },
+  D: { esq: { canto: 4, parede: 'C' }, dir: { canto: 1, parede: 'A' } },
+};
+const ehNumero = (v) => typeof v === 'number' && Number.isFinite(v);
+const temChavePropria = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const ehPosicionavel = (it) => it.t === 'vao' || it.t === 'ponto' || it.t === 'obstaculo';
+const ordemDaFrente = (a, b) => (a.x - b.x) || (a.y - b.y) || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0));
+
+// sigla do item (AF, T, P, J, V, OB...); '?' para tipo que não conhece
+function siglaDoItem(it) {
+  if (!it || typeof it !== 'object') return '?';
+  if (it.t === 'obstaculo') return 'OB';
+  if (it.t === 'vao') {
+    if (it.tipo === undefined || it.tipo === null || it.tipo === '') return 'V';
+    return temChavePropria(SIGLAS_VAO, it.tipo) ? SIGLAS_VAO[it.tipo] : '?';
+  }
+  if (it.t === 'ponto') return temChavePropria(SIGLAS_PONTO, it.tipo) ? SIGLAS_PONTO[it.tipo] : '?';
+  return '?';
+}
+
+// letras de parede: as oferecidas mais as que os vãos, pontos e obstáculos vivos usam (A a H, sem repetir)
+function letrasDeFrente(doc, oferecidas) {
+  const letras = new Set();
+  const valida = (l) => typeof l === 'string' && /^[A-H]$/.test(l);
+  for (const l of Array.isArray(oferecidas) ? oferecidas : []) if (valida(l)) letras.add(l);
+  for (const it of Object.values(itensVivos(doc))) if (ehPosicionavel(it) && valida(it.parede)) letras.add(it.parede);
+  return [...letras].sort();
+}
+
+// os dois cantos de uma parede (só no quadrilátero, paredes A a D)
+function cantosDaParede(doc, letra) {
+  if (!doc || doc.forma !== 'quatro' || !temChavePropria(CANTOS_DA_PAREDE, letra)) return null;
+  const c = CANTOS_DA_PAREDE[letra];
+  return { esq: Object.assign({}, c.esq), dir: Object.assign({}, c.dir) };
+}
+
+// quanto sobra até o canto direito (mm); passa quando a distância é maior que a parede
+function doCantoDireito(dist, largura) {
+  if (!ehNumero(dist) || !ehNumero(largura)) return null;
+  if (dist > largura) return { mm: null, passa: true };
+  return { mm: largura - dist, passa: false };
+}
+
+// posição de um vão, ponto ou obstáculo na parede (mm); null quando não há medida para desenhar (semMedida)
+function posicaoDoItem(it, w, h) {
+  if (it.t === 'ponto') {
+    const temD = ehNumero(it.dist), temA = ehNumero(it.altura);
+    if (temD && temA) return { forma: 'ponto', x1: it.dist, x2: it.dist, y1: it.altura, y2: it.altura, falta: '', bordas: null };
+    if (temD) return { forma: 'linhaV', x1: it.dist, x2: it.dist, y1: 0, y2: h, falta: 'altura', bordas: null };
+    if (temA) return { forma: 'linhaH', x1: 0, x2: w, y1: it.altura, y2: it.altura, falta: 'distância', bordas: null };
+    return null;
+  }
+  if (!ehNumero(it.dist)) return null;
+  if (!ehNumero(it.largura)) return { forma: 'linhaV', x1: it.dist, x2: it.dist, y1: 0, y2: h, falta: 'largura', bordas: null };
+  const x1 = it.dist, x2 = it.dist + it.largura;
+  const cheia = { esq: true, dir: true, base: true, topo: true };
+  const semTopo = { esq: true, dir: true, base: true, topo: false };
+  const semNada = { esq: false, dir: false, base: false, topo: false };
+  if (it.t === 'vao' && it.tipo === 'porta') {
+    const base = ehNumero(it.peitoril) ? it.peitoril : 0;
+    if (ehNumero(it.altura)) return { forma: 'ret', x1, x2, y1: base, y2: base + it.altura, falta: '', bordas: cheia };
+    return { forma: 'ret', x1, x2, y1: base, y2: h, falta: 'altura', bordas: semTopo };
+  }
+  // janela, vão livre, vão sem tipo e obstáculo: o de baixo é o peitoril (ou a altura do piso, no obstáculo)
+  const ehObs = it.t === 'obstaculo';
+  const fundo = ehObs ? it.alturaPiso : it.peitoril;
+  if (!ehNumero(fundo)) return { forma: 'ret', x1, x2, y1: 0, y2: h, falta: ehObs ? 'altura do piso' : 'peitoril', bordas: semNada };
+  if (!ehNumero(it.altura)) return { forma: 'ret', x1, x2, y1: fundo, y2: h, falta: 'altura', bordas: semTopo };
+  return { forma: 'ret', x1, x2, y1: fundo, y2: fundo + it.altura, falta: '', bordas: cheia };
+}
+
+// a parede (mm): largura, altura, desenho da moldura e os itens com a sua forma; semMedida são os que não entram
+function paredeDeFrente(doc, letra) {
+  const vivos = itensVivos(doc);
+  const chaves = Object.keys(vivos);
+  const parede = vivos['i_parede_' + String(letra).toLowerCase()];
+  let largura = null;
+  if (doc.paredes !== 'croqui' && parede) {
+    if (ehNumero(parede.comp)) largura = parede.comp;
+    else if (ehNumero(parede.compBaixo)) largura = parede.compBaixo;
+    else if (ehNumero(parede.compAlto)) largura = parede.compAlto;
+  }
+  const alturas = chaves.filter((k) => vivos[k].t === 'altura' && ehNumero(vivos[k].comp)).map((k) => vivos[k].comp);
+  const altura = alturas.length ? Math.min(...alturas) : null;
+  const daParede = chaves.filter((k) => ehPosicionavel(vivos[k]) && vivos[k].parede === letra);
+  let maiorX = 0, maiorY = 0;
+  for (const k of daParede) {
+    const it = vivos[k];
+    if (ehNumero(it.dist)) {
+      maiorX = Math.max(maiorX, it.dist);
+      if (ehNumero(it.largura)) maiorX = Math.max(maiorX, it.dist + it.largura);
+    }
+    if (it.t === 'ponto' && ehNumero(it.altura)) maiorY = Math.max(maiorY, it.altura);
+    if (it.t === 'vao') maiorY = Math.max(maiorY, (ehNumero(it.peitoril) ? it.peitoril : 0) + (ehNumero(it.altura) ? it.altura : 0));
+    if (it.t === 'obstaculo') maiorY = Math.max(maiorY, (ehNumero(it.alturaPiso) ? it.alturaPiso : 0) + (ehNumero(it.altura) ? it.altura : 0));
+  }
+  const w = largura !== null ? largura : Math.max(3000, maiorX + 300);
+  const h = altura !== null ? altura : Math.max(2600, maiorY + 300);
+  const itens = [];
+  const semMedida = [];
+  for (const k of daParede) {
+    const it = vivos[k];
+    const p = posicaoDoItem(it, w, h);
+    if (!p) { semMedida.push(k); continue; }
+    const passa = (largura !== null && (p.x1 > w || p.x2 > w)) || (altura !== null && (p.y1 > h || p.y2 > h));
+    itens.push({
+      id: k, t: it.t, tipo: typeof it.tipo === 'string' ? it.tipo : '', forma: p.forma,
+      x1: Math.min(p.x1, w), x2: Math.min(p.x2, w), y1: Math.min(p.y1, h), y2: Math.min(p.y2, h),
+      falta: p.falta, passa, bordas: p.bordas,
+    });
+  }
+  return { letra, largura, altura, w, h, itens, semMedida };
+}
+
+// caixa centrada em (cx, cy)
+function caixaDe(cx, cy, w, h) { return { l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 }; }
+// duas caixas se tocam quando estão a menos de 1 uma da outra nos dois eixos
+function caixasSeTocam(p, q) {
+  return Math.max(p.l - q.r, q.l - p.r) < 1 && Math.max(p.t - q.b, q.t - p.b) < 1;
+}
+// a caixa cabe inteira entre x 2 e 358 e entre y 2 e (altura do desenho - 2)
+function caixaCabe(c, H) { return c.l >= 2 && c.r <= 358 && c.t >= 2 && c.b <= H - 2; }
+function caixaLivre(c, ocupado, H) { return caixaCabe(c, H) && !ocupado.some((o) => caixasSeTocam(c, o)); }
+// empurra o centro para a caixa de largura w caber entre 2 e 358
+function empurra(cx, w) { return Math.min(Math.max(cx, 2 + w / 2), 358 - w / 2); }
+// risco: da âncora até a borda da sigla mais perto (a de baixo se a sigla está acima)
+function riscoDaSigla(ax, ay, cx, cy) {
+  const borda = cy < ay ? cy + SIGLA_ALTURA / 2 : cy - SIGLA_ALTURA / 2;
+  return { x1: ax, y1: ay, x2: cx, y2: borda };
+}
+function alocaSigla(l, cx, cy, comRisco, ocupado) {
+  l.sigla.x = cx;
+  l.sigla.y = cy;
+  l.sigla.risco = comRisco ? riscoDaSigla(l.x, l.y, cx, cy) : null;
+  ocupado.push(caixaDe(cx, cy, l.sigla.w, SIGLA_ALTURA));
+}
+
+// uma sigla sozinha: a primeira posição livre na ordem do contrato
+function posicionaUm(l, ocupado, H) {
+  const sw = l.sigla.w;
+  const cx = empurra(l.x, sw);
+  const tentativas = [
+    [cx, l.y - 16, false], [cx, l.y + 16, false],
+    [l.x + 9 + sw / 2, l.y, false], [l.x - 9 - sw / 2, l.y, false],
+  ];
+  for (let j = 0; j < 60; j++) {
+    const cy = l.y - 31 - 15 * j;
+    if (!caixaCabe(caixaDe(cx, cy, sw, SIGLA_ALTURA), H)) break;
+    tentativas.push([cx, cy, true]);
+  }
+  for (let j = 0; j < 60; j++) {
+    const cy = l.y + 31 + 15 * j;
+    if (!caixaCabe(caixaDe(cx, cy, sw, SIGLA_ALTURA), H)) break;
+    tentativas.push([cx, cy, true]);
+  }
+  for (const [x, y, comRisco] of tentativas) {
+    if (caixaLivre(caixaDe(x, y, sw, SIGLA_ALTURA), ocupado, H)) { alocaSigla(l, x, y, comRisco, ocupado); return; }
+  }
+  // nenhuma livre: a de cima, empurrada para caber, sem risco
+  alocaSigla(l, cx, Math.max(9, Math.min(l.y - 16, H - 9)), false, ocupado);
+}
+
+// siglas de um grupo (âncoras a menos de 24 umas das outras): fileiras, acima ou abaixo do grupo
+function posicionaVarias(grupo, ocupado, H) {
+  const ws = grupo.map((l) => l.sigla.w);
+  const fileiras = [];
+  let atual = [], larg = 0;
+  grupo.forEach((l, i) => {
+    const nova = atual.length ? larg + 4 + ws[i] : ws[i];
+    if (atual.length && nova > 340) { fileiras.push(atual); atual = [i]; larg = ws[i]; }
+    else { atual.push(i); larg = nova; }
+  });
+  fileiras.push(atual);
+  const minY = Math.min(...grupo.map((l) => l.y));
+  const maxY = Math.max(...grupo.map((l) => l.y));
+  const mediaX = grupo.reduce((s, l) => s + l.x, 0) / grupo.length;
+  // centro de cada sigla quando a fileira r fica na altura ys[r]
+  const posicoes = (ys) => {
+    const out = [];
+    fileiras.forEach((idx, r) => {
+      const W = idx.reduce((s, i) => s + ws[i], 0) + 4 * (idx.length - 1);
+      let x = empurra(mediaX, W) - W / 2;
+      for (const i of idx) { out[i] = { cx: x + ws[i] / 2, cy: ys[r] }; x += ws[i] + 4; }
+    });
+    return out;
+  };
+  const acima = (k) => fileiras.map((_, r) => minY - 24 - 15 * k - 16 * r);
+  const abaixo = (k) => fileiras.map((_, r) => maxY + 24 + 15 * k + 16 * r);
+  const livres = (ys) => {
+    const pos = posicoes(ys);
+    return pos.every((p, i) => caixaLivre(caixaDe(p.cx, p.cy, ws[i], SIGLA_ALTURA), ocupado, H)) ? pos : null;
+  };
+  let escolhido = null;
+  for (let k = 0; !escolhido && k < 60; k++) {
+    const ys = acima(k);
+    if (Math.min(...ys) - SIGLA_ALTURA / 2 < 2) break;
+    escolhido = livres(ys);
+  }
+  for (let k = 0; !escolhido && k < 60; k++) {
+    const ys = abaixo(k);
+    if (Math.max(...ys) + SIGLA_ALTURA / 2 > H - 2) break;
+    escolhido = livres(ys);
+  }
+  if (!escolhido) escolhido = posicoes(acima(0).map((y) => Math.max(9, y)));
+  escolhido.forEach((p, i) => alocaSigla(grupo[i], p.cx, p.cy, true, ocupado));
+}
+
+// sigla de retângulo (vão ou obstáculo): no centro, sem risco; se não couber, em cima ou embaixo
+function posicionaRet(l, ocupado, H, mx) {
+  const sw = l.sigla.w;
+  const cx = empurra(l.x + l.w / 2, sw);
+  // o mesmo centro, mas nunca mais à esquerda que a borda da parede: retângulo junto ao canto esquerdo
+  const cx2 = empurra(Math.max(cx, mx + sw / 2), sw);
+  const yc = l.y + l.h / 2;
+  const deslocados = [];
+  for (let j = 1; j < 60 && 15 * j <= l.h / 2; j++) deslocados.push(yc - 15 * j, yc + 15 * j);
+  deslocados.push(l.y - 9, l.y + l.h + 9);
+  const tentativas = [[cx, yc], [cx2, yc]];
+  for (const cy of deslocados) tentativas.push([cx, cy]);
+  for (const cy of deslocados) tentativas.push([cx2, cy]);
+  for (const [x, y] of tentativas) {
+    if (caixaLivre(caixaDe(x, y, sw, SIGLA_ALTURA), ocupado, H)) { alocaSigla(l, x, y, false, ocupado); return; }
+  }
+  alocaSigla(l, cx, yc, false, ocupado);
+}
+
+// o desenho da parede: posições em unidades do desenho (largura 360) e as siglas, sem uma por cima da outra
+function desenhoDaFrente(frente, siglas) {
+  const mapa = siglas || {};
+  const escala = Math.min(316 / frente.w, 240 / frente.h);
+  const mw = frente.w * escala, mh = frente.h * escala;
+  const mx = 28 + (316 - mw) / 2, my = 46;
+  const X = (mm) => mx + mm * escala;
+  const Y = (mm) => my + mh - mm * escala;
+  const H = my + mh + 26;
+  const linhas = frente.itens.map((it) => {
+    let x, y, w, h, x1, y1, x2, y2;
+    if (it.forma === 'ponto') {
+      x = X(it.x1); y = Y(it.y1); w = 0; h = 0;
+      x1 = x; y1 = y; x2 = x; y2 = y;
+    } else if (it.forma === 'ret') {
+      const esq = X(it.x1), dir = X(it.x2), topo = Y(it.y2), fundo = Y(it.y1);
+      w = Math.max(3, dir - esq); h = Math.max(3, fundo - topo);
+      x = esq; y = topo;
+      if (x + w > mx + mw) x = mx + mw - w;
+      if (y + h > my + mh) y = my + mh - h;
+      x1 = x; y1 = y; x2 = x + w; y2 = y + h;
+    } else {
+      x1 = X(it.x1); y1 = Y(it.y1); x2 = X(it.x2); y2 = Y(it.y2);
+      x = (x1 + x2) / 2; y = (y1 + y2) / 2; w = 0; h = 0;
+    }
+    const textoBase = temChavePropria(mapa, it.id) && typeof mapa[it.id] === 'string' ? mapa[it.id] : siglaDoItem(it);
+    let texto = textoBase;
+    if (it.passa) texto += ' passa da parede?';
+    else if (it.falta) texto += ' ' + it.falta + '?';
+    return {
+      id: it.id, t: it.t, tipo: it.tipo, forma: it.forma, falta: it.falta, passa: it.passa, bordas: it.bordas,
+      x, y, w, h, x1, y1, x2, y2,
+      sigla: { texto, x: 0, y: 0, w: texto.length * 6.4 + 6, h: SIGLA_ALTURA, risco: null },
+    };
+  });
+  // o ocupado começa com o símbolo de cada ponto
+  const ocupado = [];
+  for (const l of linhas) if (l.forma === 'ponto') ocupado.push(caixaDe(l.x, l.y, SIMBOLO_PONTO, SIMBOLO_PONTO));
+  // as duas cotas que a tela escreve (medida da parede) também ocupam lugar
+  if (frente.largura !== null) {
+    const texto = frente.largura + ' mm';
+    ocupado.push(caixaDe(mx + mw / 2, my + mh + 16, texto.length * 6.4 + 6, SIGLA_ALTURA));
+  }
+  if (frente.altura !== null) {
+    const texto = frente.altura + ' mm';
+    ocupado.push(caixaDe(mx - 10, my + mh / 2, SIGLA_ALTURA, texto.length * 6.4 + 6));
+  }
+  // primeiro as siglas que não são retângulo, em grupos de âncoras a menos de 24
+  const porAncora = linhas.filter((l) => l.forma !== 'ret').sort(ordemDaFrente);
+  const visto = new Set();
+  for (const a of porAncora) {
+    if (visto.has(a.id)) continue;
+    visto.add(a.id);
+    const grupo = [a];
+    for (let i = 0; i < grupo.length; i++) {
+      for (const b of porAncora) {
+        if (!visto.has(b.id) && Math.hypot(grupo[i].x - b.x, grupo[i].y - b.y) < 24) { visto.add(b.id); grupo.push(b); }
+      }
+    }
+    grupo.sort(ordemDaFrente);
+    if (grupo.length === 1) posicionaUm(grupo[0], ocupado, H);
+    else posicionaVarias(grupo, ocupado, H);
+  }
+  // depois os retângulos, sem risco
+  for (const l of linhas) if (l.forma === 'ret') posicionaRet(l, ocupado, H, mx);
+  const r = arred1;
+  return {
+    largura: 360,
+    altura: r(H),
+    escala,
+    moldura: { x: r(mx), y: r(my), w: r(mw), h: r(mh) },
+    itens: linhas.map((l) => {
+      const s = l.sigla;
+      return {
+        id: l.id, t: l.t, tipo: l.tipo, forma: l.forma, falta: l.falta, passa: l.passa,
+        bordas: l.bordas ? Object.assign({}, l.bordas) : null,
+        x: r(l.x), y: r(l.y), w: r(l.w), h: r(l.h),
+        x1: r(l.x1), y1: r(l.y1), x2: r(l.x2), y2: r(l.y2),
+        sigla: {
+          texto: s.texto, x: r(s.x), y: r(s.y), w: r(s.w), h: r(s.h),
+          risco: s.risco ? { x1: r(s.risco.x1), y1: r(s.risco.y1), x2: r(s.risco.x2), y2: r(s.risco.y2) } : null,
+        },
+      };
+    }),
+  };
+}
+
+// distância de um ponto do toque até o item do desenho
+function distanciaAoItem(it, x, y) {
+  if (it.forma === 'ret') {
+    const esq = Math.min(it.x1, it.x2), dir = Math.max(it.x1, it.x2);
+    const topo = Math.min(it.y1, it.y2), fundo = Math.max(it.y1, it.y2);
+    return Math.hypot(Math.max(esq - x, 0, x - dir), Math.max(topo - y, 0, y - fundo));
+  }
+  if (it.forma === 'ponto') return Math.hypot(x - it.x, y - it.y);
+  const dx = it.x2 - it.x1, dy = it.y2 - it.y1;
+  const comp2 = dx * dx + dy * dy;
+  const k = comp2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - it.x1) * dx + (y - it.y1) * dy) / comp2));
+  return Math.hypot(x - (it.x1 + k * dx), y - (it.y1 + k * dy));
+}
+
+// ids dos itens perto do toque: primeiro os tocados na sigla, depois os que não são retângulo, por último os retângulos
+function itensNoToque(desenho, x, y, raio) {
+  const achados = [];
+  for (const it of desenho.itens) {
+    const s = it.sigla;
+    const toca = x >= s.x - s.w / 2 && x <= s.x + s.w / 2 && y >= s.y - s.h / 2 && y <= s.y + s.h / 2;
+    const d = distanciaAoItem(it, x, y);
+    if (!toca && !(d <= raio)) continue;
+    const turma = toca ? 0 : (it.forma === 'ret' ? 2 : 1);
+    // dentro de um retângulo, o que está completo vem antes do que falta medida, e o menor antes do maior
+    const falta = it.forma === 'ret' && it.falta ? 1 : 0;
+    const area = it.forma === 'ret' ? it.w * it.h : 0;
+    achados.push({ id: it.id, turma, d, falta, area });
+  }
+  achados.sort((a, b) => (a.turma - b.turma) || (a.d - b.d) || (a.falta - b.falta) || (a.area - b.area) || (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
+  return achados.map((a) => a.id);
+}
 /*@@MEDICAO-FIM@@*/
+contasDaMedicao.frente={siglaDoItem,letrasDeFrente,cantosDaParede,doCantoDireito,paredeDeFrente,desenhoDaFrente,itensNoToque};
 return contasDaMedicao})();
 
 /* ---------- medição da obra ---------- */
@@ -7102,6 +7487,7 @@ function medHTML(){
       '<section class="med-sec" id="med-sec-paredes"><h3>Paredes</h3><div id="med-paredes">'+medParedesHTML(c)+'</div></section>'+
       (medDiagonaisMostra(c)?'<section class="med-sec" id="med-sec-diagonais"><h3>Diagonais</h3><div id="med-diagonais">'+medDiagonaisHTML()+'</div></section>':'')+
       '<section class="med-sec" id="med-sec-alturas"><h3>Altura do piso ao teto</h3><div id="med-alturas">'+medAlturasHTML(c)+'</div></section>'+
+      '<section class="med-sec" id="med-sec-frente"><h3>Paredes de frente</h3><div id="med-frente">'+medFrenteHTML(c)+'</div></section>'+
       '<section class="med-sec" id="med-sec-vaos"><h3>Portas e janelas</h3><div id="med-vaos">'+medVaosHTML(c)+'</div></section>'+
       '<section class="med-sec" id="med-sec-pontos"><h3>Pontos</h3><div id="med-pontos">'+(medLinhasTela(c,'ponto').length?'<p class="med-sub small muted">Esquerda e direita são de quem olha a parede de dentro do cômodo.</p>':'')+medPontosHTML(c)+'</div></section>'+
       '<section class="med-sec" id="med-sec-obstaculos"><h3>Vigas, pilares e outros</h3><div id="med-obstaculos">'+(medLinhasTela(c,'obstaculo').length?'<p class="med-sub small muted">Esquerda e direita são de quem olha a parede de dentro do cômodo.</p>':'')+medObstaculosHTML(c)+'</div></section>'+
@@ -7266,6 +7652,7 @@ function medEstrutura(forca){
   el.querySelectorAll('select[data-item]').forEach(function(s){medSelPoe(s,s.getAttribute('data-valor')||'',s.getAttribute('data-mostra'))}); // escolha: o valor entra depois de desenhado
   var pn=el.querySelector('.panel');if(pn)pn.scrollTop=rolou; // o redesenho comum mantém a rolagem
   var fx1=el.querySelector('.med-fotos');if(fx1){fx1.scrollLeft=S.med.irFoto?fx1.scrollWidth:rolouX;S.med.irFoto=false} // a faixa de fotos mantém a rolagem; foto guardada leva à nova
+  var fila=el.querySelector('.med-abas'),abAt=el.querySelector('.med-abas .med-aba[aria-pressed="true"]');if(fila&&abAt)fila.scrollLeft=Math.max(0,abAt.offsetLeft-fila.offsetLeft-fila.clientLeft); // a aba ativa fica à vista na fila (sem mexer na rolagem do painel)
   S.med.sig=medAssinatura();S.med.sujo=false;
   medContasAtualiza();
 }
@@ -7342,11 +7729,11 @@ function medAvisaPerdido(){
   if(txt)toastJunta(txt,true);
 }
 // estado que vale só para uma visita ao cômodo (paredes acrescentadas, "mais medidas", avisos aceitos, rascunho)
-function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={};m.rasc={};m.sairAte=0;m.descarta=false;m.alt=null;m.nota=null;m.fotos=null;m.vao=null;m.ponto=null;m.obstaculo=null;m.tipos={};m.novas=[];m.irFoto=false}
+function medNovaVisita(){var m=S.med;if(!m)return;m.extra=[];m.mais={};m.certo={};m.rasc={};m.sairAte=0;m.descarta=false;m.alt=null;m.nota=null;m.fotos=null;m.vao=null;m.ponto=null;m.obstaculo=null;m.tipos={};m.novas=[];m.irFoto=false;m.frente=null}
 function medAbre(pid){
   permsCarregar(); // o apagar de vez precisa de S.admin: carrega as permissões uma vez (contrato M5, E7, F1)
   if(S.med)medFecha();
-  S.med={projetoId:pid,comodoId:null,abertaEm:new Date().toISOString(),sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[],vistos:{},tipos:{}};
+  S.med={projetoId:pid,comodoId:null,abertaEm:new Date().toISOString(),sig:'',sujo:false,relogio:setInterval(medRele,2000),rasc:{},extra:[],mais:{},certo:{},sairAte:0,descarta:false,novas:[],vistos:{},tipos:{},frente:{letra:'A',item:''}};
   medEstrutura(true);
   lockScroll();
 }
@@ -7654,7 +8041,7 @@ function medDiagonaisHTML(){
 }
 // vigas, pilares e outros: a lista do cômodo; o botão some no limite de itens
 function medObstaculosHTML(c){
-  var ids=medLinhas('obstaculo').filter(function(id){return S.canWrite||medIdsDo(c,'obstaculo').indexOf(id)>=0}),h=ids.map(function(id,i){return medObstaculoHTML(c,id,i+1)}).join('');
+  var ab=medFrenteEstado(c).item,ids=medLinhas('obstaculo').filter(function(id){return S.canWrite||medIdsDo(c,'obstaculo').indexOf(id)>=0}),h=ids.map(function(id,i){return ab===id?medNoDesenhoHTML('Obstáculo '+(i+1)):medObstaculoHTML(c,id,i+1)}).join('');
   if(!ids.length)h+='<p class="med-vazio">Nenhuma viga ou pilar ainda.</p>';
   if(S.canWrite&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn" type="button" data-action="med-obstaculo-mais">+ Obstáculo</button></div>';
   return h;
@@ -7678,8 +8065,8 @@ function medTituloVao(tp,n){return (medRotulo(MED_TIPOS_VAO,tp)||'Vão livre')+'
 function medTituloPonto(tp,n){if(!tp)return 'Ponto novo';if(tp==='outro')return 'Outro ponto '+n;return (medRotulo(MED_TIPOS_PONTO,tp)||tp)+' '+n}
 // portas, janelas e vãos livres: o tipo vem do botão e aparece em "Mais medidas" (ou por rascunho)
 function medVaosHTML(c){
-  var ids=medLinhas('vao').filter(function(id){return S.canWrite||medIdsDo(c,'vao').indexOf(id)>=0}),num=medNumeroNoTipo(ids),
-    h='<p class="med-sub small muted">Esquerda e direita são de quem olha a parede de dentro do cômodo.</p>'+ids.map(function(id){return medVaoHTML(c,id,num[id])}).join('');
+  var ab=medFrenteEstado(c).item,ids=medLinhas('vao').filter(function(id){return S.canWrite||medIdsDo(c,'vao').indexOf(id)>=0}),num=medNumeroNoTipo(ids),
+    h='<p class="med-sub small muted">Esquerda e direita são de quem olha a parede de dentro do cômodo.</p>'+ids.map(function(id){return ab===id?medNoDesenhoHTML(medTituloVao(medTipoDe(id),num[id])):medVaoHTML(c,id,num[id])}).join('');
   if(!ids.length)h+='<p class="med-vazio">Nenhuma porta ou janela ainda.</p>';
   if(S.canWrite&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions">'+[['porta','+ Porta'],['janela','+ Janela'],['vao','+ Vão livre']].map(function(b){return '<button class="btn" type="button" data-action="med-vao-mais" data-tipo="'+b[0]+'">'+b[1]+'</button>'}).join('')+'</div>';
   return h;
@@ -7701,8 +8088,8 @@ function medVaoHTML(c,id,n){
 }
 // pontos: o primeiro campo é o tipo; os outros só aparecem depois de escolhido (o item nasce com a escolha)
 function medPontosHTML(c){
-  var ids=medLinhas('ponto').filter(function(id){return S.canWrite||medIdsDo(c,'ponto').indexOf(id)>=0}),num=medNumeroNoTipo(ids),
-    h=ids.map(function(id){return medPontoHTML(c,id,num[id])}).join('');
+  var ab=medFrenteEstado(c).item,ids=medLinhas('ponto').filter(function(id){return S.canWrite||medIdsDo(c,'ponto').indexOf(id)>=0}),num=medNumeroNoTipo(ids),
+    h=ids.map(function(id){return ab===id?medNoDesenhoHTML(medTituloPonto(medTipoDe(id),num[id])):medPontoHTML(c,id,num[id])}).join('');
   if(!ids.length)h+='<p class="med-vazio">Nenhum ponto ainda.</p>';
   if(S.canWrite&&medItensVivos(c)<MED_LIMITE_ITENS)h+='<div class="card-actions"><button class="btn" type="button" data-action="med-ponto-mais">+ Ponto</button></div>';
   return h;
@@ -7741,6 +8128,194 @@ var MED_CONF_NOMES={vao:{dist:'distância do canto esquerdo',largura:'largura',r
   parede:{compBaixo:'junto ao piso',compAlto:'junto ao teto',obs:'observação'},altura:{onde:'onde'},foto:{legenda:'legenda'}};
 // linhas da tela do cômodo aberto, na ordem dos cartões (mesmo filtro de medVaosHTML e companhia)
 function medLinhasTela(c,t){return medLinhas(t).filter(function(id){return S.canWrite||medIdsDo(c,t).indexOf(id)>=0})}
+
+// ---------- paredes de frente (contrato F1b): o desenho sai dos campos que já existem; nada novo é gravado ----------
+// estado da seção: a aba (letra) e o item aberto no cartão; acerta o que não existe mais (pode rodar mais de uma vez)
+function medFrenteEstado(c){
+  var m=S.med;
+  if(!m.frente)m.frente={letra:'',item:''};
+  var f=m.frente,letras=medContas.frente.letrasDeFrente(c,medOpcoesParede(c).map(function(o){return o[0]}).filter(function(x){return x!==''})),
+    it=f.item?c[f.item]:null,tipo=!!it&&typeof it==='object'&&(it.t==='vao'||it.t==='ponto'||it.t==='obstaculo'),
+    ok=tipo&&(it.apagado===true?medTemRasc(f.item):!!it.parede);
+  if(f.item&&!ok)f.item='';
+  if(f.item&&it.apagado!==true&&it.parede!==f.letra)f.letra=it.parede;
+  if(letras.indexOf(f.letra)<0){f.letra=letras[0]||'';f.item=''}
+  return {letras:letras,letra:f.letra,item:f.item};
+}
+// títulos, siglas e números dos vãos, pontos e obstáculos da tela (mesma numeração dos cartões)
+function medFrenteTitulos(c){
+  var out={},nv=medLinhasTela(c,'vao'),np=medLinhasTela(c,'ponto'),no=medLinhasTela(c,'obstaculo'),nnv=medNumeroNoTipo(nv),nnp=medNumeroNoTipo(np);
+  nv.forEach(function(id){var tp=medTipoDe(id),n=nnv[id];out[id]={titulo:medTituloVao(tp,n),sigla:medContas.frente.siglaDoItem({t:'vao',tipo:tp})+n,n:n}});
+  np.forEach(function(id){var tp=medTipoDe(id),n=nnp[id];out[id]={titulo:medTituloPonto(tp,n),sigla:medContas.frente.siglaDoItem({t:'ponto',tipo:tp})+n,n:n}});
+  no.forEach(function(id,i){out[id]={titulo:'Obstáculo '+(i+1),sigla:medContas.frente.siglaDoItem({t:'obstaculo',tipo:medTipoDe(id)})+(i+1),n:i+1}});
+  return out;
+}
+// a parede de frente, o desenho dela e os títulos (o desenho recebe o mapa id → sigla)
+function medFrenteDesenho(c,letra){
+  var tt=medFrenteTitulos(c),sg={},fr=medContas.frente.paredeDeFrente(c,letra);
+  Object.keys(tt).forEach(function(k){sg[k]=tt[k].sigla});
+  return {fr:fr,d:medContas.frente.desenhoDaFrente(fr,sg),tt:tt};
+}
+// seção "Paredes de frente": abas, desenho e o cartão do item aberto
+function medFrenteHTML(c){
+  var e=medFrenteEstado(c);
+  if(!e.letras.length)return '<p class="med-vazio">Acrescente uma parede para ver o desenho.</p>'+medFrentePontosSemHTML(c);
+  var h='<div class="med-abas" role="group" aria-label="Paredes">'+e.letras.map(function(l){return '<button class="btn sm med-aba" type="button" data-action="med-frente-aba" data-letra="'+esc(l)+'" aria-pressed="'+(l===e.letra?'true':'false')+'" aria-label="Parede '+esc(l)+'">'+esc(l)+'</button>'}).join('')+'</div>'+
+    '<div id="med-frente-desenho">'+medFrenteDesenhoHTML(c,e.letra,e.item)+'</div>';
+  // B7: o botão de fechar vem antes do cartão, para a mensagem de erro de um campo não empurrar o botão
+  if(e.item)h+='<div id="med-frente-cartao" tabindex="-1"><div class="med-acoes"><button class="btn" type="button" data-action="med-frente-fechar">Fechar e voltar para a lista</button></div>'+medFrenteCartaoHTML(c,e.item)+'</div>';
+  return h;
+}
+// o cartão do item aberto: o mesmo HTML da lista, com o mesmo número
+function medFrenteCartaoHTML(c,id){
+  var t=medFrenteTitulos(c)[id];if(!t)return '';
+  if(c[id].t==='vao')return medVaoHTML(c,id,t.n);
+  if(c[id].t==='ponto')return medPontoHTML(c,id,t.n);
+  return medObstaculoHTML(c,id,t.n);
+}
+// no lugar do cartão aberto, na lista: uma frase (um cartão só por item)
+function medNoDesenhoHTML(titulo){return '<p class="med-no-desenho small muted">'+esc(titulo)+': aberto no desenho da parede '+esc(S.med.frente.letra)+'.</p>'}
+// pontos vivos sem parede, no cômodo inteiro (contrato F1b, ponto 4)
+function medFrentePontosSemHTML(c){
+  var n=medIdsDo(c,'ponto').filter(function(id){return !c[id].parede}).length;
+  return n?'<p class="med-sub small muted">'+(n===1?'1 ponto sem parede':n+' pontos sem parede')+': veja em Pontos.</p>':'';
+}
+// tem falta (medida que falta) em algum lado do item
+function medFrenteTemFalta(it){var b=it.bordas;return !!it.falta||(!!b&&Object.keys(b).some(function(k){return b[k]===false}))}
+// o miniesquema das paredes, com o lado da letra pedida em traço grosso (contrato F1b, ponto 5)
+function medEsquemaMini(letra){
+  var lado={A:[16,16,48,16],B:[48,16,48,48],C:[16,48,48,48],D:[16,16,16,48]}[letra]||[0,0,0,0];
+  return '<svg class="med-mini-svg" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><rect class="med-mini-rect" x="16" y="16" width="32" height="32"/>'+
+    '<line class="med-mini-lado" x1="'+lado[0]+'" y1="'+lado[1]+'" x2="'+lado[2]+'" y2="'+lado[3]+'"/>'+
+    '<text x="32" y="8">A</text><text x="56" y="32">B</text><text x="32" y="56">C</text><text x="8" y="32">D</text></svg>';
+}
+// cantos, desenho, avisos e a frase dos pontos sem parede (contrato F1b, ponto 4)
+function medFrenteDesenhoHTML(c,letra,item){
+  var g=medFrenteDesenho(c,letra),fr=g.fr,d=g.d,cantos=medContas.frente.cantosDaParede(c,letra),L=esc(letra),h='',av=[],P='<p class="med-sub small muted">';
+  // o desenho que está na tela: o toque usa este, não refaz (B1)
+  if(S.med)S.med.frenteDes={letra:letra,d:d};
+  if(cantos)h+='<div class="med-frente-cantos">'+medEsquemaMini(letra)+P+'Parede '+L+', de quem olha de dentro. À esquerda: canto '+cantos.esq.canto+', parede '+esc(cantos.esq.parede)+'. À direita: canto '+cantos.dir.canto+', parede '+esc(cantos.dir.parede)+'.</p></div>';
+  else h+=P+'Parede '+L+': canto esquerdo e canto direito, de quem olha de dentro.</p>';
+  h+=medFrenteSvgHTML(letra,fr,d,item);
+  if(c.paredes==='croqui')av.push(P+'As medidas desta parede estão no desenho do Axiordos. Aqui valem a distância do canto esquerdo e a altura digitadas.</p>');
+  else if(fr.largura===null)av.push(P+'Parede '+L+' ainda sem medida: o desenho mostra só o que foi marcado.</p>');
+  if(fr.altura===null)av.push(P+'Altura ainda não medida.</p>');
+  if(fr.itens.some(medFrenteTemFalta))av.push(P+'Tracejado é medida que falta.</p>');
+  if(fr.semMedida.length)av.push('<p class="med-sub small med-frente-sem">Sem medida: '+fr.semMedida.map(function(id){return esc(g.tt[id]?g.tt[id].titulo:id)}).join(', ')+'.</p>');
+  if(d.itens.length&&!item)av.push(P+'Toque num item para ver as medidas dele.</p>');
+  return h+av.join('')+medFrentePontosSemHTML(c);
+}
+// o SVG da parede de frente (contrato F1b, ponto 5): contorno, medidas, itens e siglas, nessa ordem
+function medFrenteSvgHTML(letra,fr,d,item){
+  var mo=d.moldura,xe=medFr1(mo.x),xd=medFr1(mo.x+mo.w),yt=medFr1(mo.y),yp=medFr1(mo.y+mo.h),s='',sg='',n=d.itens.length;
+  s+='<rect class="med-f-parede" x="'+xe+'" y="'+yt+'" width="'+mo.w+'" height="'+mo.h+'"/>';
+  s+='<line class="med-f-borda" x1="'+xe+'" y1="'+yp+'" x2="'+xd+'" y2="'+yp+'"/>';
+  s+='<line class="med-f-borda" x1="'+xe+'" y1="'+yp+'" x2="'+xe+'" y2="'+yt+'"/>';
+  s+='<line class="med-f-borda'+(fr.altura===null?' falta':'')+'" x1="'+xe+'" y1="'+yt+'" x2="'+xd+'" y2="'+yt+'"/>';
+  if(fr.largura===null){
+    var zz=[];for(var k=0;k<=12;k++)zz.push((k===0||k===12?xd:(k%2?xd-4:xd+4))+','+medFr1(yt+k*mo.h/12));
+    s+='<polyline class="med-f-borda" points="'+zz.join(' ')+'"/>';
+  }else s+='<line class="med-f-borda" x1="'+xd+'" y1="'+yp+'" x2="'+xd+'" y2="'+yt+'"/>';
+  if(fr.largura!==null)s+='<text class="med-f-cota" x="'+medFr1(xe+mo.w/2)+'" y="'+medFr1(yp+16)+'">'+esc(fr.largura)+' mm</text>';
+  if(fr.altura!==null){var cx=medFr1(xe-10),cy=medFr1(yt+mo.h/2);s+='<text class="med-f-cota" x="'+cx+'" y="'+cy+'" transform="rotate(-90 '+cx+' '+cy+')">'+esc(fr.altura)+' mm</text>'}
+  // retângulos: os que faltam medida vão por baixo; dentro de cada grupo, o maior por baixo; empate pelo id (d.itens fica como está)
+  d.itens.filter(function(it){return it.forma==='ret'}).sort(function(a,b){return ((b.falta?1:0)-(a.falta?1:0))||((b.w*b.h)-(a.w*a.h))||(a.id<b.id?-1:(a.id>b.id?1:0))}).forEach(function(it){s+=medFrenteItemHTML(it,item)});
+  [['linhaV','linhaH'],['ponto']].forEach(function(gr){d.itens.forEach(function(it){if(gr.indexOf(it.forma)>=0)s+=medFrenteItemHTML(it,item)})});
+  d.itens.forEach(function(it){var t=it.sigla;if(t.risco)sg+='<line class="med-f-risco" x1="'+t.risco.x1+'" y1="'+t.risco.y1+'" x2="'+t.risco.x2+'" y2="'+t.risco.y2+'"/>';sg+='<text class="med-f-sigla'+(it.passa?' passa':'')+'" x="'+t.x+'" y="'+t.y+'" data-frente-sigla="'+esc(it.id)+'">'+esc(t.texto)+'</text>'});
+  return '<svg class="med-frente-svg" id="med-frente-svg" data-action="med-frente-toque" viewBox="0 0 360 '+d.altura+'" role="img" aria-label="Parede '+esc(letra)+' de frente, '+(n===0?'sem itens':'com '+n+(n===1?' item':' itens'))+'">'+s+sg+'</svg>';
+}
+function medFr1(v){return Math.round(v*10)/10}
+// um item no desenho: retângulo com as bordas (tracejada quando falta), linha ou ponto (contrato F1b, ponto 5)
+function medFrenteItemHTML(it,aberto){
+  var cl=String(it.tipo||it.t||''),b=it.bordas||{},g;
+  if(!/^[a-z_]+$/.test(cl))cl='outro';
+  g='<g class="med-f-item med-f-'+cl+(it.passa?' passa':'')+(it.id===aberto?' aberto':'')+'" data-frente-item="'+esc(it.id)+'">';
+  if(it.forma==='ret')g+='<rect class="med-f-ret" x="'+it.x+'" y="'+it.y+'" width="'+it.w+'" height="'+it.h+'"/>'+
+    '<line class="med-f-lado'+(b.topo===false?' falta':'')+'" x1="'+it.x1+'" y1="'+it.y1+'" x2="'+it.x2+'" y2="'+it.y1+'"/>'+
+    '<line class="med-f-lado'+(b.base===false?' falta':'')+'" x1="'+it.x1+'" y1="'+it.y2+'" x2="'+it.x2+'" y2="'+it.y2+'"/>'+
+    '<line class="med-f-lado'+(b.esq===false?' falta':'')+'" x1="'+it.x1+'" y1="'+it.y1+'" x2="'+it.x1+'" y2="'+it.y2+'"/>'+
+    '<line class="med-f-lado'+(b.dir===false?' falta':'')+'" x1="'+it.x2+'" y1="'+it.y1+'" x2="'+it.x2+'" y2="'+it.y2+'"/>';
+  else if(it.forma==='ponto')g+='<circle class="med-f-ponto" cx="'+it.x+'" cy="'+it.y+'" r="5"/>';
+  else g+='<line class="med-f-lado falta" x1="'+it.x1+'" y1="'+it.y1+'" x2="'+it.x2+'" y2="'+it.y2+'"/>';
+  return g+'</g>';
+}
+// troca o desenho sozinho (contrato F1b, ponto 8); se a aba, o número de abas ou o cartão mudou, marca a ficha como suja: o redesenho da ficha espera o foco e o toque acabarem (medEstrutura(false)), e o desenho sai já
+function medFrenteAtualiza(){
+  var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,el=document.getElementById('med-frente-desenho');
+  if(!c||!el||medSemCopia())return;
+  var e=medFrenteEstado(c),ap=document.querySelector('#med-frente .med-aba[aria-pressed="true"]'),
+    trocou=(ap?ap.dataset.letra:'')!==e.letra||document.querySelectorAll('#med-frente .med-aba').length!==e.letras.length||!!document.getElementById('med-frente-cartao')!==!!e.item;
+  if(trocou){S.med.sujo=true;setTimeout(function(){medEstrutura(false)},0)}
+  // B6: a aba ativa é sempre a da letra do desenho que vai ser desenhado
+  var abas=document.querySelectorAll('#med-frente .med-aba');
+  for(var i=0;i<abas.length;i++)abas[i].setAttribute('aria-pressed',abas[i].dataset.letra===e.letra?'true':'false');
+  // B5: a página não pula quando o desenho muda de altura: a referência é o campo em foco, ou o que vem depois do desenho (se o desenho está fora da vista, para cima)
+  var pn=el.closest('.panel'),a=document.activeElement,ref=null;
+  if(pn&&a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&pn.contains(a)&&!el.contains(a))ref=a;
+  else if(pn&&el.getBoundingClientRect().bottom<pn.getBoundingClientRect().top){var sec=document.getElementById('med-sec-frente');ref=el.nextElementSibling||(sec?sec.nextElementSibling:null)}
+  var antes=ref?ref.getBoundingClientRect().top:0;
+  medSetHTML(el,medFrenteDesenhoHTML(c,e.letra,e.item));
+  if(ref&&pn){var dif=ref.getBoundingClientRect().top-antes;if(dif)pn.scrollTop+=dif}
+}
+// as três ações da frente: sem cômodo aberto ou com a cópia perdida, não fazem nada (contrato F1b, ponto 7)
+function medFrenteAba(el){
+  var m=S.med;if(!m||!m.comodoId||medSemCopia())return;
+  if(!m.frente)m.frente={letra:'',item:''};
+  var l=el.dataset.letra;
+  medGravaAberto();
+  m.frente.letra=l;m.frente.item='';
+  medEstrutura(true);
+  var bs=document.querySelectorAll('#med-frente .med-aba');
+  for(var i=0;i<bs.length;i++)if(bs[i].dataset.letra===l){if(bs[i].focus)bs[i].focus({preventScroll:true});break}
+}
+// x, y e raio do toque em unidades do desenho (largura 360), a partir da tela (contrato F1f, ponto 1)
+function medFrentePosicao(e){
+  var svg=document.getElementById('med-frente-svg');if(!svg)return null;
+  var r=svg.getBoundingClientRect();if(!r.width)return null;
+  var k=360/r.width;
+  return {x:(e.clientX-r.left)*k,y:(e.clientY-r.top)*k,raio:22*k};
+}
+// no pointerdown sobre o desenho guarda onde o dedo encostou e o desenho que estava na tela (contrato F1f, ponto 1)
+function medFrenteEncosta(e){
+  var m=S.med;if(!m)return;
+  m.frenteEnc=null;
+  if(!e.target||!e.target.closest||!e.target.closest('#med-frente-svg')||!m.frenteDes)return;
+  var p=medFrentePosicao(e);if(!p)return;
+  m.frenteEnc={x:p.x,y:p.y,raio:p.raio,des:m.frenteDes,t:Date.now()};
+}
+function medFrenteToque(e){
+  var m=S.med;if(!m||!m.comodoId||medSemCopia())return;
+  var c=medComodo(m.comodoId),svg=document.getElementById('med-frente-svg');
+  if(!c||!svg)return;
+  var st=medFrenteEstado(c),r=svg.getBoundingClientRect();if(!r.width)return;
+  // F1f, ponto 1: se o dedo desceu no desenho há menos de 3 s, vale o lugar e o desenho de então (medFrenteEncosta)
+  var enc=m.frenteEnc;m.frenteEnc=null;
+  var usa=!!enc&&Date.now()-enc.t<3000,p=usa?enc:medFrentePosicao(e);if(!p)return;
+  // B1: o toque usa o desenho que está na tela (guardado ao desenhar); se a aba não é a mesma, não faz nada
+  var fd=usa?enc.des:m.frenteDes,ap=document.querySelector('#med-frente .med-aba[aria-pressed="true"]');
+  if(!fd||!ap||ap.dataset.letra!==fd.letra)return;
+  var ids=medContas.frente.itensNoToque(fd.d,p.x,p.y,p.raio);
+  // o primeiro achado que ainda existe como vão, ponto ou obstáculo (apagado só vale com rascunho)
+  var id=null;
+  for(var i=0;i<ids.length&&!id;i++){var it=c[ids[i]];if(it&&typeof it==='object'&&(it.t==='vao'||it.t==='ponto'||it.t==='obstaculo')&&(it.apagado!==true||medTemRasc(ids[i])))id=ids[i]}
+  if(!id||id===st.item)return;
+  // escolhido antes de medGravaAberto()
+  medGravaAberto();
+  m.frente.item=id;
+  medEstrutura(true);
+  var dv=document.getElementById('med-frente-desenho');if(dv&&dv.scrollIntoView)dv.scrollIntoView({block:'start'});
+  var cd=document.getElementById('med-frente-cartao');if(cd&&cd.focus)cd.focus({preventScroll:true});
+}
+function medFrenteFecha(){
+  var m=S.med;if(!m||!m.comodoId||medSemCopia())return;
+  medGravaAberto();
+  if(m.frente)m.frente.item='';
+  medEstrutura(true);
+  var s=document.getElementById('med-sec-frente');if(s&&s.scrollIntoView)s.scrollIntoView({block:'start'});
+  // B8: depois do redesenho e da rolagem, o foco fica na aba ativa
+  var ab=document.querySelector('#med-frente .med-aba[aria-pressed="true"]');if(ab&&ab.focus)ab.focus({preventScroll:true});
+}
+
 // título do cartão, sem a parede: "Janela 1", "Parede B", "Altura 2", "Diagonal 1-3"
 // ficha inteira (contrato M5, E4a): janela só de leitura com todos os cômodos do projeto; sem fotos e sem "Abrir cômodo" (são da E4b)
 function medOrdena(lista){return lista.slice().sort(function(x,y){return (Number(x.ordem)||0)-(Number(y.ordem)||0)||String(x.nome||'').localeCompare(String(y.nome||''),'pt-BR')})}
@@ -8113,6 +8688,7 @@ function medConfHTML(lista){return lista.map(function(x){
 function medSetHTML(el,html){if(!el||el.getAttribute('data-sig')===html)return;el.setAttribute('data-sig',html);el.innerHTML=html}
 // troca só o texto: o bloco, os avisos dos cartões e das diagonais, e a linha do topo. Nunca redesenha a ficha nem tira o foco
 function medContasAtualiza(){
+  medFrenteAtualiza();
   var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,el=$('#ficha-med');
   if(!c||!el||!document.getElementById('med-contas'))return;
   var conf=medConferencia(c);
@@ -8695,7 +9271,14 @@ document.addEventListener('change',function(e){if(medEhSelFoto(e.target))medFoto
 document.addEventListener('change',function(e){var el=e.target;if(el&&el.tagName==='SELECT'&&el.dataset&&el.dataset.item&&el.closest&&el.closest('#ficha-med')){
   // primeira escolha do tipo do ponto: o ponto nasce, a ficha mostra os campos e o foco volta ao mesmo select, não a Parede (contrato M4a, ajustes, ponto 6)
   var primeira=el.dataset.campo==='tipo'&&el.dataset.t==='ponto'&&!medTipoDe(el.dataset.item)&&el.value!=='';
+  // B6: a escolha da parede no cartão da frente troca o desenho; o foco volta ao mesmo select, ou à aba ativa se ele sumiu
+  var frenteCartao=el.dataset.campo==='parede'&&!!el.closest('#med-frente-cartao');
   medGravaCampo(el);
+  if(frenteCartao&&S.med&&medComodo(S.med.comodoId)&&!medSemCopia()){
+    medEstrutura(true);
+    var fz=document.getElementById(el.id),foco=fz&&fz.closest('#med-frente-cartao')?fz:document.querySelector('#med-frente .med-aba[aria-pressed="true"]');
+    if(foco&&foco.focus)foco.focus({preventScroll:true});
+  }
   if(primeira&&S.med&&medComodo(S.med.comodoId)&&!medSemCopia()){medEstrutura(true);var fp=document.getElementById(el.id);if(fp)fp.focus()}
   if(medToque)medSolta()}});
 window.addEventListener('kl-conexao',medTentaFotos);
@@ -8861,7 +9444,7 @@ function medGravaCampo(el){
     m.sujo=true;setTimeout(function(){medEstrutura(false)},0);medFaixaSelo();
   });
 }
-document.addEventListener('pointerdown',function(e){if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med')){clearTimeout(medSoltaT);medToque=true}});
+document.addEventListener('pointerdown',function(e){medFrenteEncosta(e);if(S.med&&e.target&&e.target.closest&&e.target.closest('#ficha-med')){clearTimeout(medSoltaT);medToque=true}});
 var medSoltaT=0;
 function medSolta(){clearTimeout(medSoltaT);medSoltaT=setTimeout(function(){medToque=false;medEstrutura(false);medContasAtualiza()},350)}
 document.addEventListener('pointerup',function(){if(medToque)medSolta()});
@@ -8905,6 +9488,9 @@ document.addEventListener('keydown',function(e){
 // próximo campo de medida VISÍVEL depois de el, na ordem da tela: atravessa cartões e seções, e não para em escolha nem em texto
 function medProximoCampo(el){
   var lista=Array.prototype.slice.call(document.querySelectorAll('#ficha-med input[data-tipo="medida"][data-item]:not([readonly])')).filter(function(x){return x.getClientRects().length>0});
+  // B8: dentro do cartão da frente, a lista só tem os campos do cartão (no último, Enter tira o foco)
+  var cartao=el.closest?el.closest('#med-frente-cartao'):null;
+  if(cartao)lista=lista.filter(function(x){return cartao.contains(x)});
   return lista.filter(function(x){return !!(el.compareDocumentPosition(x)&Node.DOCUMENT_POSITION_FOLLOWING)})[0]||null;
 }
 // o seletor nativo pode engolir o pointerup: o focusout da escolha também solta o toque (contrato M4a, ponto 3)
