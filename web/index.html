@@ -8127,9 +8127,9 @@ function medFrenteEstado(c){
 // títulos, siglas e números dos vãos, pontos e obstáculos da tela (mesma numeração dos cartões)
 function medFrenteTitulos(c){
   var out={},nv=medLinhasTela(c,'vao'),np=medLinhasTela(c,'ponto'),no=medLinhasTela(c,'obstaculo'),nnv=medNumeroNoTipo(nv),nnp=medNumeroNoTipo(np);
-  nv.forEach(function(id){var tp=medTipoDe(id),n=nnv[id];out[id]={titulo:medTituloVao(tp,n),sigla:siglaDoItem({t:'vao',tipo:tp})+n,n:n}});
-  np.forEach(function(id){var tp=medTipoDe(id),n=nnp[id];out[id]={titulo:medTituloPonto(tp,n),sigla:siglaDoItem({t:'ponto',tipo:tp})+n,n:n}});
-  no.forEach(function(id,i){out[id]={titulo:'Obstáculo '+(i+1),sigla:siglaDoItem({t:'obstaculo',tipo:medTipoDe(id)})+(i+1),n:i+1}});
+  nv.forEach(function(id){var tp=medTipoDe(id),n=nnv[id];out[id]={titulo:medTituloVao(tp,n),sigla:medContas.frente.siglaDoItem({t:'vao',tipo:tp})+n,n:n}});
+  np.forEach(function(id){var tp=medTipoDe(id),n=nnp[id];out[id]={titulo:medTituloPonto(tp,n),sigla:medContas.frente.siglaDoItem({t:'ponto',tipo:tp})+n,n:n}});
+  no.forEach(function(id,i){out[id]={titulo:'Obstáculo '+(i+1),sigla:medContas.frente.siglaDoItem({t:'obstaculo',tipo:medTipoDe(id)})+(i+1),n:i+1}});
   return out;
 }
 // a parede de frente, o desenho dela e os títulos (o desenho recebe o mapa id → sigla)
@@ -8216,13 +8216,13 @@ function medFrenteItemHTML(it,aberto){
   else g+='<line class="med-f-lado falta" x1="'+it.x1+'" y1="'+it.y1+'" x2="'+it.x2+'" y2="'+it.y2+'"/>';
   return g+'</g>';
 }
-// troca o desenho sozinho; se a aba, o número de abas ou o cartão mudou, refaz a seção (contrato F1b, ponto 8)
+// troca o desenho sozinho (contrato F1b, ponto 8); se a aba, o número de abas ou o cartão mudou, marca a ficha como suja: o redesenho da ficha espera o foco e o toque acabarem (medEstrutura(false)), e o desenho sai já
 function medFrenteAtualiza(){
   var m=S.med,c=m&&m.comodoId?medComodo(m.comodoId):null,el=document.getElementById('med-frente-desenho');
   if(!c||!el)return;
   var e=medFrenteEstado(c),ap=document.querySelector('#med-frente .med-aba[aria-pressed="true"]'),
     trocou=(ap?ap.dataset.letra:'')!==e.letra||document.querySelectorAll('#med-frente .med-aba').length!==e.letras.length||!!document.getElementById('med-frente-cartao')!==!!e.item;
-  if(trocou){medEstrutura(true);return}
+  if(trocou){S.med.sujo=true;setTimeout(function(){medEstrutura(false)},0)}
   medSetHTML(el,medFrenteDesenhoHTML(c,e.letra,e.item));
 }
 // as três ações da frente: sem cômodo aberto ou com a cópia perdida, não fazem nada (contrato F1b, ponto 7)
