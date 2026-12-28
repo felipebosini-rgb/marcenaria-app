@@ -61,6 +61,27 @@ const cartaoAberto = (page) => page.evaluate(() => !!document.getElementById('me
 const textoFrente = (page) => page.evaluate(() => { const e = document.getElementById('med-frente'); return e ? e.textContent : ''; });
 const abas = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#med-frente .med-aba')).map((b) => b.textContent.trim()));
 const abaAtiva = (page) => page.evaluate(() => { const b = document.querySelector('#med-frente .med-aba[aria-pressed="true"]'); return b ? b.dataset.letra : null; });
+// toca numa aba da frente e espera ela ficar ativa (o desenho e a conferência são os da aba)
+async function vaiAba(page, letra) {
+  await page.tap('#med-frente .med-aba[data-letra="' + letra + '"]');
+  await A.espera(async () => (await abaAtiva(page)) === letra, ESPERA);
+}
+// a letra da parede do desenho na tela (o aria-label do SVG começa com "Parede X de frente")
+const paredeDoSvg = (page) => page.evaluate(() => { const s = document.getElementById('med-frente-svg'); const m = /^Parede ([A-H]) /.exec(s ? s.getAttribute('aria-label') || '' : ''); return m ? m[1] : null; });
+// escrita normal do Beto, com a revisão que o servidor tem agora do item (como no E6): não é escrita sem versão
+async function escreveBeto(cid, id, dados) {
+  const antes = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+  const rev = antes && antes[id] ? (antes[id].rev || 0) : 0;
+  const r = await A.pedido(A.M.PSERV, 'POST', '/api/op', { op: 'update', coll: 'medicoes', id: cid, data: { [id]: Object.assign({}, dados, { revVista: rev }) } }, { cookie: A.M.cookieBeto, 'x-op': A.chaveOp() });
+  if (r.s !== 200) throw new Error('escrita do Beto recusada: ' + r.s + ' ' + JSON.stringify(r.j).slice(0, 300));
+}
+// a memória da página (S) marca o item como apagado; null se a página não expõe S
+// a tela já não desenha o item (um item apagado não aparece no desenho da parede)
+const apagadoNaTela = (page, cid, id) => page.evaluate((i) => document.querySelectorAll('#med-frente-svg g[data-frente-item="' + i + '"]').length === 0, id);
+// a mensagem de erro do campo de distância de um item ('' se não há)
+const campoErro = (page, id) => page.evaluate((i) => { const c = document.getElementById('med-' + i + '-dist'); const cc = c && c.closest('.med-campo'); const e = cc && cc.querySelector('.med-erro'); return e ? e.textContent.trim() : ''; }, id);
+const focoEm = (page) => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
+const valorDe = (page, id) => page.evaluate((s) => { const e = document.getElementById(s); return e ? e.value : null; }, id);
 // toque no item do desenho, como o dedo faz (rola o desenho para a vista antes)
 async function tocaItem(page, id) {
   await page.locator('#med-frente-svg').scrollIntoViewIfNeeded();
@@ -191,10 +212,11 @@ const E3 = (tag, larg, alt) => async () => {
   const desenhados = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-svg g[data-frente-item]')).map((g) => g.dataset.frenteItem));
   console.log('   E3 evidência: itens desenhados no SVG: ' + JSON.stringify(desenhados) + '; sem medida: ' + JSON.stringify(await p.evaluate(() => { const e = document.querySelector('#med-frente .med-frente-sem'); return e ? e.textContent : null; })));
   const casos = [
-    ['i_janel001', 'largura?'], ['i_janel002', 'peitoril?'], ['i_porta001', 'altura?'],
-    ['i_viga0001', 'altura do piso?'], ['i_pont0001', 'altura?'], ['i_pont0002', 'distância?'],
+    ['i_janel001', 'largura?', 'A'], ['i_janel002', 'peitoril?', 'B'], ['i_porta001', 'altura?', 'C'],
+    ['i_viga0001', 'altura do piso?', 'D'], ['i_pont0001', 'altura?', 'A'], ['i_pont0002', 'distância?', 'D'],
   ];
-  for (const [id, texto] of casos) {
+  for (const [id, texto, letra] of casos) {
+    await vaiAba(p, letra);
     const r = await p.evaluate((i) => {
       const s = document.querySelector('[data-frente-sigla="' + i + '"]');
       const g = document.querySelector('#med-frente-svg g[data-frente-item="' + i + '"]');
@@ -202,6 +224,7 @@ const E3 = (tag, larg, alt) => async () => {
     }, id);
     A.ok('E3' + tag + ' ' + id + ': sigla traz "' + texto + '" e o item tem .falta', !!r.sigla && r.sigla.indexOf(texto) >= 0 && r.falta > 0, JSON.stringify(r));
   }
+  await vaiAba(p, 'B'); // o i_janel003 está na parede B
   const sem = await p.evaluate(() => { const e = document.querySelector('#med-frente .med-frente-sem'); return e ? e.textContent : ''; });
   const noDesenho = await p.locator('#med-frente-svg g[data-frente-item="i_janel003"]').count();
   A.ok('E3' + tag + ' vão só com resto e largura: em "Sem medida: ..." e fora do SVG', sem.indexOf('Sem medida:') >= 0 && /Janela/.test(sem) && noDesenho === 0, JSON.stringify({ sem, noDesenho }));
@@ -447,6 +470,26 @@ const E10 = async () => {
     if (ids.length) achou = ids[0];
   }
   if (!achou) {
+    // semente: um ponto com parede A no primeiro cômodo da demonstração, só na memória desta página (web/ não muda)
+    await fechaFichaDemo(p);
+    const nomeSemente = await p.evaluate(() => {
+      const S = window.__estado();
+      const c = (S.medicoes || []).find((x) => x && typeof x === 'object' && !x.excluido);
+      if (!c) return null;
+      if (!Object.keys(c).some((k) => c[k] && c[k].t === 'parede' && c[k].rot === 'A')) c.i_parede_a = { t: 'parede', rot: 'A', comp: 3000 };
+      c.i_semente1 = { t: 'ponto', tipo: 'tomada', parede: 'A', dist: 500, altura: 300 };
+      return c.nome || '';
+    });
+    if (nomeSemente !== null) {
+      await abreFichaDemoQualquer(p);
+      await p.locator('#ficha-med .med-comodo', { hasText: nomeSemente }).first().tap({ timeout: ESPERA });
+      await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+      const idsSemente = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-svg [data-frente-item]')).map((g) => g.dataset.frenteItem));
+      console.log('   E10 semente: itens no desenho depois da semente: ' + JSON.stringify(idsSemente));
+      if (idsSemente.indexOf('i_semente1') >= 0) achou = 'i_semente1';
+    }
+  }
+  if (!achou) {
     A.ok('E10 demonstração sem item em parede: desenho aparece (cartão só de leitura NÃO conferido)', desenhos > 0, 'desenhos: ' + desenhos + ' de ' + n + ' cômodos');
   } else {
     await tocaItem(p, achou);
@@ -482,6 +525,295 @@ const E11 = () => async () => {
   }
 };
 
+// ----- E13: o toque vale para o que se vê -----
+const E13 = (tag, larg, alt) => async () => {
+  const nome = 'E13 Toque' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_aporta01:{ t: 'vao', tipo: 'porta', parede: 'A', dist: 1000, largura: 800, altura: 2100 },
+    i_viga0001: { t: 'obstaculo', desc: 'Viga', parede: 'A', dist: 0, largura: 3000 },
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 2000, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // (a) a viga (sem altura do piso, 3000 de largura) vem antes da porta no SVG: a porta fica por cima
+  const ordem = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-svg g[data-frente-item]')).map((g) => g.dataset.frenteItem));
+  A.ok('E13' + tag + ' a) a viga vem antes da porta no SVG', ordem.indexOf('i_viga0001') >= 0 && ordem.indexOf('i_viga0001') < ordem.indexOf('i_aporta01'), JSON.stringify(ordem));
+  await p.locator('#med-frente-svg').scrollIntoViewIfNeeded();
+  // ponto de toque: centro da largura da porta, a 1/4 da altura dela (de cima), e fora da sigla
+  const alvo = await p.evaluate(() => {
+    const r = document.querySelector('#med-frente-svg g[data-frente-item="i_aporta01"] rect.med-f-ret');
+    if (!r) return null;
+    const b = r.getBoundingClientRect();
+    const x = b.left + b.width / 2, y = b.top + b.height / 4;
+    const dentroSigla = Array.from(document.querySelectorAll('#med-frente-svg [data-frente-sigla]')).some((t) => { const s = t.getBoundingClientRect(); return x >= s.left && x <= s.right && y >= s.top && y <= s.bottom; });
+    return { x: x, y: y, dentroSigla: dentroSigla };
+  });
+  const preparo = !!alvo && !alvo.dentroSigla;
+  if (alvo) await p.touchscreen.tap(alvo.x, alvo.y);
+  const abriu = await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_aporta01-largura')), ESPERA);
+  const deViga = await p.evaluate(() => !!document.querySelector('#med-frente-cartao [id^="med-i_viga0001-"]'));
+  A.ok('E13' + tag + ' a) toque no corpo da porta (1/4 da altura, fora da sigla) abre a porta, não a viga', preparo && abriu && !deViga, JSON.stringify({ alvo, abriu, deViga }));
+  // (b) cancela o cartão, põe 900 na largura da porta sem Enter e toca o ponto: abre o ponto e grava os 900
+  await p.tap('[data-action="med-frente-fechar"]');
+  await A.espera(async () => !(await cartaoAberto(p)), ESPERA);
+  await p.fill('#med-i_aporta01-largura', '900');
+  const focoB = await focoEm(p);
+  await tocaItem(p, 'i_agua0001');
+  const abriuB = await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_agua0001-dist')), ESPERA);
+  const gravouB = await A.doc(cid, (x) => !!x.i_aporta01 && x.i_aporta01.largura === 900);
+  A.ok('E13' + tag + ' b) campo da lista com 900 não gravado: o toque no desenho abre o ponto e grava 900', focoB === 'med-i_aporta01-largura' && abriuB && !!gravouB, JSON.stringify({ focoB, abriuB, gravou: !!gravouB }));
+  semErro(ana, 'E13' + tag);
+};
+
+// ----- E14: aparência das abas, dos pontos e das siglas -----
+const E14 = (tag, larg, alt) => async () => {
+  const nome = 'E14 Aparencia' + tag;
+  const pid = A.projetoDaVez();
+  await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 1000, altura: 1100 },
+    i_agua0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 3600, altura: 1100 },
+    i_agua0003: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 300 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente .med-aba', { timeout: ESPERA });
+  // (a) cada aba com 44 px ou mais de largura e de altura
+  const tamanhos = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente .med-aba')).map((b) => { const r = b.getBoundingClientRect(); return { l: b.dataset.letra, w: r.width, h: r.height }; }));
+  A.ok('E14' + tag + ' a) cada aba tem 44 px ou mais de largura e de altura', tamanhos.length === 4 && tamanhos.every((t) => t.w >= 44 && t.h >= 44), JSON.stringify(tamanhos));
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // (b) ponto a 3600 numa parede de 3520: cor diferente da do ponto dentro e igual à da sigla dele
+  const cor = (sel) => p.evaluate((s) => { const e = document.querySelector(s); return e ? getComputedStyle(e).fill : null; }, sel);
+  const dentro = await cor('#med-frente-svg g[data-frente-item="i_agua0001"] circle');
+  const fora = await cor('#med-frente-svg g[data-frente-item="i_agua0002"] circle');
+  const siglaFora = await cor('[data-frente-sigla="i_agua0002"]');
+  A.ok('E14' + tag + ' b) ponto a 3600 (passa da parede): cor diferente do ponto dentro e igual à cor da sigla dele', !!dentro && !!fora && !!siglaFora && fora !== dentro && fora === siglaFora, JSON.stringify({ dentro, fora, siglaFora }));
+  // (c) ponto a 300 sem altura: a sigla não cruza nenhuma cota
+  const sigla = await p.evaluate(() => {
+    const s = document.querySelector('[data-frente-sigla="i_agua0003"]');
+    if (!s) return null;
+    const a = s.getBoundingClientRect();
+    const cotas = Array.from(document.querySelectorAll('#med-frente-svg .med-f-cota'));
+    const cruz = cotas.filter((c) => { const b = c.getBoundingClientRect(); return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).length;
+    return { cotas: cotas.length, cruz: cruz };
+  });
+  A.ok('E14' + tag + ' c) ponto a 300 sem altura: a sigla não cruza nenhum .med-f-cota', !!sigla && sigla.cotas > 0 && sigla.cruz === 0, JSON.stringify(sigla));
+  semErro(ana, 'E14' + tag);
+};
+
+// ----- E15: a página não pula quando o desenho muda de altura -----
+const E15 = (tag, larg, alt) => async () => {
+  const nome = 'E15 Pagina' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, Object.assign(A.itensTodos(), {
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // o Chrome compensa sozinho a mudança de altura do desenho (âncora de rolagem, overflow-anchor); o Safari do iPhone não.
+  // Para medir a compensação do próprio código (pn.scrollTop), desliga a âncora do Chrome nesta página.
+  await p.addStyleTag({ content: '*{overflow-anchor:none!important}' });
+  // foco num campo da lista de Pontos (abaixo do desenho), com texto digitado sem Enter
+  await p.fill('#med-i_agua0001-dist', '65');
+  const medir = () => p.evaluate(() => {
+    const c = document.getElementById('med-i_agua0001-dist');
+    const d = document.getElementById('med-frente-desenho');
+    const rc = c ? c.getBoundingClientRect() : null, rd = d ? d.getBoundingClientRect() : null;
+    return { top: rc ? rc.top : null, altDesenho: rd ? rd.height : null, abaixoDoDesenho: !!rc && !!rd ? rc.top - rd.bottom : null, foco: document.activeElement ? document.activeElement.id : '', valor: c ? c.value : null };
+  });
+  const antes = await medir();
+  const fraseAntes = await p.evaluate(() => { const d = document.getElementById('med-frente-desenho'); return !!d && d.textContent.indexOf('Tracejado é medida que falta.') >= 0; });
+  // o Beto tira a altura do ponto (primeiro ponto sem altura): nasce a frase "Tracejado é medida que falta."
+  // o servidor mescla campo a campo: para tirar a altura, manda altura: null (campo limpo)
+  await A.escreveSemVer(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: null }, A.M.cookieBeto);
+  const docE15 = await A.doc(cid, (x) => !!x.i_agua0001 && x.i_agua0001.dist === 600 && x.i_agua0001.altura == null, 8000);
+  console.log('   E15 evidência: i_agua0001 no servidor depois do Beto: ' + JSON.stringify(docE15 && docE15.i_agua0001 ? { dist: docE15.i_agua0001.dist, altura: docE15.i_agua0001.altura, rev: docE15.i_agua0001.rev } : null));
+  const apareceu = await A.espera(async () => (await textoFrente(p)).indexOf('Tracejado é medida que falta.') >= 0, ESPERA);
+  await A.sleep(300);
+  const depois = await medir();
+  const movimento = antes.top !== null && depois.top !== null ? Math.abs(depois.top - antes.top) : null;
+  A.ok('E15' + tag + ' o campo parado não sai do lugar (até 2 px) quando o desenho muda de altura; foco e texto continuam', !fraseAntes && apareceu && antes.abaixoDoDesenho > 100 && movimento !== null && movimento <= 2 && depois.altDesenho !== antes.altDesenho && depois.foco === 'med-i_agua0001-dist' && depois.valor === '65', JSON.stringify({ fraseAntes, apareceu, antes, depois, movimento }));
+  semErro(ana, 'E15' + tag);
+};
+
+// ----- E16: aba, desenho e cartão da mesma parede -----
+const E16 = (tag, larg, alt) => async () => {
+  const nome = 'E16 Mesma' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+    i_agua0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 750, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  // (a) o select da parede no cartão: de A para B, a aba e o desenho vão para B; o foco fica no select
+  await tocaItem(p, 'i_agua0001');
+  await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_agua0001-parede')), ESPERA);
+  await p.selectOption('#med-i_agua0001-parede', 'B');
+  const trocouA = await A.espera(async () => (await abaAtiva(p)) === 'B' && (await paredeDoSvg(p)) === 'B', ESPERA);
+  const focoA = await p.evaluate(() => { const a = document.activeElement; return { id: a ? a.id : '', noCartao: !!a && !!a.closest('#med-frente-cartao') }; });
+  A.ok('E16' + tag + ' a) select do cartão de A para B: aba e desenho em B, foco no select dentro do cartão', trocouA && focoA.id === 'med-i_agua0001-parede' && focoA.noCartao, JSON.stringify({ trocouA, focoA, aba: await abaAtiva(p), desenho: await paredeDoSvg(p) }));
+  // (b) cartão aberto, campo em foco com texto; o Beto leva o item para C: aba e desenho vão para C juntos
+  await p.fill('#med-i_agua0001-dist', '65');
+  // corrida de teste: a troca de parede da Ana (B) precisa chegar ao servidor antes da escrita do Beto (C); senão a da Ana vence
+  await A.doc(cid, (x) => !!x.i_agua0001 && x.i_agua0001.parede === 'B', 10000);
+  await escreveBeto(cid, 'i_agua0001', { t: 'ponto', tipo: 'agua_fria', parede: 'C', dist: 600, altura: 1100 });
+  const docB = await A.doc(cid, (x) => !!x.i_agua0001 && x.i_agua0001.parede === 'C', 8000);
+  console.log('   E16 evidência b: i_agua0001 no servidor depois do Beto: ' + JSON.stringify(docB && docB.i_agua0001 ? { parede: docB.i_agua0001.parede, rev: docB.i_agua0001.rev, antes: docB.i_agua0001.antes ? docB.i_agua0001.antes.length : 0 } : null));
+  const trocouB = await A.espera(async () => (await abaAtiva(p)) === 'C' && (await paredeDoSvg(p)) === 'C', ESPERA);
+  const campoB = await p.evaluate(() => { const c = document.getElementById('med-i_agua0001-dist'); return { foco: document.activeElement ? document.activeElement.id : '', valor: c ? c.value : null }; });
+  A.ok('E16' + tag + ' b) Beto leva o item a C com campo em foco: aba e desenho em C, foco e texto continuam', trocouB && campoB.foco === 'med-i_agua0001-dist' && campoB.valor === '65', JSON.stringify({ trocouB, campoB, aba: await abaAtiva(p), desenho: await paredeDoSvg(p) }));
+  // (c) cartão de i_agua0002 aberto, campo em foco com texto; o Beto remove o item; depois do Tab a tela segue
+  await vaiAba(p, 'A');
+  await tocaItem(p, 'i_agua0002');
+  await A.espera(() => p.evaluate(() => !!document.querySelector('#med-frente-cartao #med-i_agua0002-dist')), ESPERA);
+  await p.fill('#med-i_agua0002-dist', '65');
+  await escreveBeto(cid, 'i_agua0002', { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 750, altura: 1100, apagado: true });
+  const docC = await A.doc(cid, (x) => !!x.i_agua0002 && x.i_agua0002.apagado === true, 8000);
+  console.log('   E16 evidência c: i_agua0002 no servidor depois do Beto: ' + JSON.stringify(docC && docC.i_agua0002 ? { apagado: docC.i_agua0002.apagado, rev: docC.i_agua0002.rev } : null));
+  const removeuC = await A.espera(() => apagadoNaTela(p, cid, 'i_agua0002'), ESPERA);
+  await A.sleep(800);
+  const focoC = await p.evaluate(() => { const a = document.activeElement; const c = document.getElementById('med-i_agua0002-dist'); return { foco: a ? a.id : '', valor: c ? c.value : null }; });
+  await p.keyboard.press('Tab');
+  await A.sleep(500);
+  const fichaC = await p.evaluate(() => !!document.querySelector('#ficha-med .med-ov'));
+  A.ok('E16' + tag + ' c) Beto remove com campo do cartão em foco: o texto fica; depois do Tab a ficha segue aberta', !!removeuC && focoC.foco === 'med-i_agua0002-dist' && focoC.valor === '65' && fichaC, JSON.stringify({ removeuC, focoC, fichaC }));
+  semErro(ana, 'E16' + tag);
+};
+
+// ----- E17: rascunho com valor inválido não some ao trocar de aba ou de item -----
+const E17 = (tag, larg, alt) => async () => {
+  const nome = 'E17 Rascunho' + tag;
+  const pid = A.projetoDaVez();
+  const cid = await A.semeiaComodo(nome, pid, {}, base({
+    i_agua0001: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 600, altura: 1100 },
+    i_agua0002: { t: 'ponto', tipo: 'agua_fria', parede: 'A', dist: 750, altura: 1100 },
+  }));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const cartao = (id) => A.espera(() => p.evaluate((i) => !!document.querySelector('#med-frente-cartao #med-' + i + '-dist'), id), ESPERA);
+  await tocaItem(p, 'i_agua0001');
+  await cartao('i_agua0001');
+  await digita(p, '#med-i_agua0001-dist', 'abc', 'Tab');
+  const erro0 = await A.espera(async () => (await campoErro(p, 'i_agua0001')).length > 0, 5000);
+  // outra aba, volta e reabre o item
+  await vaiAba(p, 'B');
+  await vaiAba(p, 'A');
+  await tocaItem(p, 'i_agua0001');
+  await cartao('i_agua0001');
+  const v1 = await valorDe(p, 'med-i_agua0001-dist');
+  const e1 = await campoErro(p, 'i_agua0001');
+  // outro item pelo desenho, depois volta ao primeiro
+  await tocaItem(p, 'i_agua0002');
+  await cartao('i_agua0002');
+  await tocaItem(p, 'i_agua0001');
+  await cartao('i_agua0001');
+  const v2 = await valorDe(p, 'med-i_agua0001-dist');
+  const e2 = await campoErro(p, 'i_agua0001');
+  // nada foi mandado ao servidor com o abc
+  const enviado = A.M.ctl.ops.some((s) => { try { const o = JSON.parse(s); return o.id === cid && !!o.data && Object.keys(o.data).some((k) => !!o.data[k] && o.data[k].dist === 'abc'); } catch (e) { return false; } });
+  const d = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+  const noServidor = d && d.i_agua0001 ? d.i_agua0001.dist : null;
+  A.ok('E17' + tag + ' abc com erro: sobrevive a outra aba e a outro item, e nada vai ao servidor', !!erro0 && v1 === 'abc' && e1.length > 0 && v2 === 'abc' && e2.length > 0 && !enviado && noServidor === 600, JSON.stringify({ erro0, v1, e1, v2, e2, enviado, noServidor }));
+  semErro(ana, 'E17' + tag);
+};
+
+// ----- E18: um id só na ficha, e o Enter fica no cartão -----
+const E18 = (tag, larg, alt) => async () => {
+  const nome = 'E18 Umid' + tag;
+  const pid = A.projetoDaVez();
+  await A.semeiaComodo(nome, pid, {}, A.itensTodos());
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const casos = [['i_porta001', 'A'], ['i_viga0001', 'D'], ['i_tomada01', 'C']];
+  for (const [id, letra] of casos) {
+    await vaiAba(p, letra);
+    await tocaItem(p, id);
+    const abriu = await A.espera(() => p.evaluate((i) => !!document.querySelector('#med-frente-cartao [id^="med-' + i + '-"]'), id), ESPERA);
+    const repetidos = await p.evaluate(() => { const cont = {}; Array.from(document.querySelectorAll('#ficha-med [id]')).forEach((e) => { cont[e.id] = (cont[e.id] || 0) + 1; }); return Object.keys(cont).filter((k) => cont[k] > 1); });
+    // campos de medida do cartão, na ordem da tela (data-tipo="medida", sem readonly)
+    const medidas = await p.evaluate(() => Array.from(document.querySelectorAll('#med-frente-cartao input[data-tipo="medida"]:not([readonly])')).map((e) => e.id));
+    const ultimo = medidas.length ? medidas[medidas.length - 1] : null;
+    // antes do último, Enter vai ao próximo campo de medida (a viga tem mais de um)
+    let proximo = null;
+    if (medidas.length > 1 && id === 'i_viga0001') {
+      await p.focus('#' + medidas[0]);
+      await p.press('#' + medidas[0], 'Enter');
+      await A.sleep(600);
+      proximo = await focoEm(p);
+    }
+    // Enter no último campo: o foco não pode ficar num campo fora do cartão (pode ficar no body)
+    let dentro = true, foco = '';
+    if (ultimo) {
+      await p.focus('#' + ultimo);
+      await p.press('#' + ultimo, 'Enter');
+      await A.sleep(600);
+      const f = await p.evaluate(() => { const a = document.activeElement; const c = document.getElementById('med-frente-cartao'); const campo = !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName); return { id: a ? (a.id || a.tagName) : '', foraDoCampo: campo && !(!!c && c.contains(a)) }; });
+      foco = f.id;
+      dentro = !f.foraDoCampo;
+    }
+    const passouProximo = proximo === null || proximo === medidas[1];
+    A.ok('E18' + tag + ' ' + id + ': abre pelo desenho, nenhum id repetido, Enter no campo de medida não leva o foco a campo fora do cartão', abriu && !!ultimo && repetidos.length === 0 && dentro && passouProximo, JSON.stringify({ abriu, ultimo, repetidos, foco, dentro, proximo, medidas }));
+  }
+  semErro(ana, 'E18' + tag);
+};
+
+// ----- E19: muitos itens (200, o limite da tela) espalhados nas quatro paredes -----
+const E19 = (tag, larg, alt) => async () => {
+  const nome = 'E19 Muitos' + tag;
+  const pid = A.projetoDaVez();
+  const comp = { A: 3520, B: 2610, C: 3520, D: 2600 };
+  const itens = base();
+  const pontos = 200 - Object.keys(itens).length; // 4 paredes e a altura somam 5: 195 pontos, 200 itens
+  for (let k = 0; k < pontos; k++) {
+    const letra = 'ABCD'[k % 4];
+    itens['i_agua' + String(k).padStart(4, '0')] ={ t: 'ponto', tipo: 'agua_fria', parede: letra, dist: 100 + ((k * 37) % (comp[letra] - 200)), altura: 1100 };
+  }
+  const cid = await A.semeiaComodo(nome, pid, {}, itens);
+  const d0 = await A.lerDoc(A.M.PSERV, A.M.cookie, cid);
+  const contados = d0 ? Object.keys(d0).filter((k) => k.indexOf('i_') === 0).length : -1;
+  const faltam = Object.keys(itens).filter((k) => !(d0 && d0[k]));
+  console.log('   E19 evidência: chaves no servidor: ' + (d0 ? Object.keys(d0).length : -1) + '; itens enviados sem reflexo no servidor: ' + faltam.length + ' ' + JSON.stringify(faltam.slice(0, 5)));
+  const ana = await aparelhoTela(larg, alt);
+  const p = ana.page;
+  await A.abreComodo(p, nome);
+  await p.waitForSelector('#med-frente-svg', { timeout: ESPERA });
+  const aviso = await p.evaluate(() => { const f = document.getElementById('ficha-med'); return !!f && f.textContent.indexOf('chegou a 200 itens') >= 0; });
+  // toque em outra aba: o tempo de page.evaluate até o SVG novo da parede pedida aparecer
+  const medidas = [];
+  for (const letra of ['C', 'B', 'D']) {
+    const ms = await p.evaluate((l) => new Promise((res) => {
+      const alvo = document.querySelector('#med-frente .med-aba[data-letra="' + l + '"]');
+      if (!alvo) { res(-1); return; }
+      const antes = document.getElementById('med-frente-svg');
+      const t0 = performance.now();
+      alvo.click();
+      const checa = () => {
+        const s = document.getElementById('med-frente-svg');
+        if (s && s !== antes && (s.getAttribute('aria-label') || '').indexOf('Parede ' + l + ' ') === 0) { res(performance.now() - t0); return; }
+        if (performance.now() - t0 > 5000) { res(-1); return; }
+        setTimeout(checa, 0);
+      };
+      checa();
+    }), letra);
+    medidas.push({ aba: letra, ms: Math.round(ms) });
+    console.log('   E19 tempo medido, toque na aba ' + letra + ' até o SVG novo: ' + Math.round(ms) + ' ms');
+  }
+  A.ok('E19' + tag + ' 200 itens nas quatro paredes: ficha abre, aviso de 200 itens, e cada toque em outra aba leva menos de 1000 ms', contados === 200 && aviso && medidas.every((m) => m.ms >= 0 && m.ms < 1000), JSON.stringify({ contados, aviso, medidas }));
+  semErro(ana, 'E19' + tag);
+};
+
 (async () => {
   try {
     if (!A.temPlaywright()) await A.termina(true);
@@ -497,6 +829,13 @@ const E11 = () => async () => {
     await A.bloco('E9 faltas do cômodo e ponto fora da parede', E9('', 402, 714));
     await A.bloco('E10 só leitura na demonstração', E10);
     await A.bloco('E11 largura do painel em 320, 375 e 402 px', E11());
+    await A.bloco('E13 o toque vale para o que se vê', E13('', 402, 714));
+    await A.bloco('E14 aparência das abas, dos pontos e das siglas', E14('', 402, 714));
+    await A.bloco('E15 a página não pula quando o desenho muda', E15('', 402, 714));
+    await A.bloco('E16 aba, desenho e cartão da mesma parede', E16('', 402, 714));
+    await A.bloco('E17 rascunho com valor inválido não some', E17('', 402, 714));
+    await A.bloco('E18 um id só na ficha', E18('', 402, 714));
+    await A.bloco('E19 muitos itens nas quatro paredes', E19('', 402, 714));
     await A.bloco('E12 repete E1, E2 e E5 em 375 x 667', async () => {
       await E1('-375', 375, 667)();
       await E2('-375', 375, 667)();
