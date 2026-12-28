@@ -238,25 +238,62 @@ function tamanhoNaBase(raiz, sha, chave, cache) {
 // Devolve Map chave -> teto. Linha malformada, teto não numérico ou não positivo, chave repetida: erro com o número da linha.
 function lerLista(caminho) {
   if (!fs.existsSync(caminho)) throw new ErroDeUso(`a lista ${LISTA} não existe; crie com --criar`);
-  const texto = decodificar(fs.readFileSync(caminho), LISTA);
+  return lerListaTexto(decodificar(fs.readFileSync(caminho), LISTA), LISTA);
+}
+
+// Lê o texto de uma lista. rotulo aparece nas mensagens: a do disco, ou a da base.
+function lerListaTexto(texto, rotulo) {
   const tetos = new Map();
   texto.split('\n').forEach((linha, indice) => {
     const numero = indice + 1;
     if (linha === '' || linha.startsWith('#')) return;
     const partes = linha.split('\t');
     if (partes.length !== 2 || partes[1] === '') {
-      throw new ErroDeUso(`${LISTA}, linha ${numero}: linha malformada, esperado 'teto<TAB>chave'`);
+      throw new ErroDeUso(`${rotulo}, linha ${numero}: linha malformada, esperado 'teto<TAB>chave'`);
     }
     const [tetoTexto, chave] = partes;
     if (!RE_NUMERO.test(tetoTexto)) {
-      throw new ErroDeUso(`${LISTA}, linha ${numero}: teto malformado: '${tetoTexto}'`);
+      throw new ErroDeUso(`${rotulo}, linha ${numero}: teto malformado: '${tetoTexto}'`);
     }
     const teto = Number(tetoTexto);
-    if (teto <= 0) throw new ErroDeUso(`${LISTA}, linha ${numero}: número não positivo: ${teto}`);
-    if (tetos.has(chave)) throw new ErroDeUso(`${LISTA}, linha ${numero}: chave repetida: ${chave}`);
+    if (teto <= 0) throw new ErroDeUso(`${rotulo}, linha ${numero}: número não positivo: ${teto}`);
+    if (tetos.has(chave)) throw new ErroDeUso(`${rotulo}, linha ${numero}: chave repetida: ${chave}`);
     tetos.set(chave, teto);
   });
   return tetos;
+}
+
+// Mesmo nome, sem contar a pasta: função com a mesma função, arquivo com o mesmo nome de arquivo.
+function mesmoNome(a, b) {
+  const fnA = a.includes('::');
+  if (fnA !== b.includes('::')) return false;
+  if (fnA) return a.slice(a.indexOf('::') + 2) === b.slice(b.indexOf('::') + 2);
+  return path.posix.basename(a) === path.posix.basename(b);
+}
+
+// Compara a lista com a lista da base. Teto que subiu: aviso. Item novo: aviso, salvo troca de caminho
+// (mesmo nome e teto igual ou menor que um item que saiu). Se a lista não existe na base, não diz nada.
+function avisosDaListaNaBase(raiz, sha, tetos) {
+  const r = spawnSync('git', ['-C', raiz, 'show', `${sha}:${LISTA}`], { encoding: 'buffer' });
+  if (r.status !== 0) return [];
+  const rotulo = `${LISTA} na base`;
+  const antigos = lerListaTexto(decodificar(r.stdout, rotulo), rotulo);
+  const saiu = [...antigos.keys()].filter((chave) => !tetos.has(chave));
+  const avisos = [];
+  for (const [chave, teto] of tetos) {
+    if (antigos.has(chave)) {
+      const antes = antigos.get(chave);
+      if (teto > antes) avisos.push(`aviso: ${chave}: teto subiu de ${antes} para ${teto}: precisa do ok do Felipe`);
+      continue;
+    }
+    const troca = saiu.some((antiga) => mesmoNome(antiga, chave) && teto <= antigos.get(antiga));
+    if (!troca) {
+      avisos.push(
+        `aviso: ${chave}: item novo na lista (teto ${teto}): só vale para o que mudou de lugar com o mesmo número; senão, precisa do ok do Felipe`,
+      );
+    }
+  }
+  return avisos;
 }
 
 function escreverLista(caminho, tetos) {
@@ -291,11 +328,14 @@ function conferir(raiz, base = null, semBase = null) {
       const teto = tetos.get(chave);
       if (jaEstavaAcima(antes, tamanho)) {
         avisos.push(`aviso: ${chave}: já estava acima do teto antes deste ramo (${antes} na base, ${tamanho} agora)`);
+      } else if (antes !== null) {
+        erros.push(`erro: ${chave}: ${antes} na base, ${tamanho} agora, teto ${teto}, passou ${tamanho - teto} do teto`);
       } else {
         erros.push(`erro: ${chave}: tamanho ${tamanho}, teto ${teto}, passou ${tamanho - teto} do teto`);
       }
     }
   }
+  if (sha !== null) avisos.push(...avisosDaListaNaBase(raiz, sha, tetos));
   for (const chave of [...tetos.keys()].sort()) {
     const teto = tetos.get(chave);
     if (!itens.has(chave)) {
@@ -309,6 +349,9 @@ function conferir(raiz, base = null, semBase = null) {
     } else if (teto > tetoDe(tamanho)) {
       avisos.push(`aviso: ${chave}: encolheu (teto ${teto}, tamanho ${tamanho}); aperte com --apertar ${chave}`);
     }
+  }
+  if (gitSaida(raiz, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) !== null) {
+    erros.push('Há uma junção sem commit: faça o commit dela antes de conferir.');
   }
   return { erros, avisos, conferidos: itens.size, naLista: tetos.size };
 }

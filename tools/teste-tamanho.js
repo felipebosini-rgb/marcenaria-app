@@ -353,7 +353,7 @@ function cenarioDeBase() {
   const conf = L.conferir(dir);
   confere(
     'cresceu acima do teto em relação à base: erro com quanto passou; novo acima do limite fora da lista: erro',
-    temErro(conf, 'erro: servidor/a.js: tamanho 1100, teto 1035, passou 65 do teto') && temErro(conf, 'erro: servidor/novo.js: tamanho 900, passou 100 do limite de 800 (fora da lista)'),
+    temErro(conf, 'erro: servidor/a.js: 900 na base, 1100 agora, teto 1035, passou 65 do teto') && temErro(conf, 'erro: servidor/novo.js: tamanho 900, passou 100 do limite de 800 (fora da lista)'),
     conf.erros,
   );
   confere('sem --base, a base é o merge-base com origin/main e a saída diz qual', temAviso(conf, '(merge-base com origin/main)'), conf.avisos);
@@ -387,6 +387,110 @@ function cenarioDeBase() {
 {
   const saida = silencio(() => L.principal(['--criar', '--base', 'main'], repo({ 'servidor/a.js': linhas(10) }, {})));
   confere('--base com --criar é erro (só vale para conferir)', saida.retorno === 1 && saida.err.some((e) => e.includes('só valem para conferir')), saida.err);
+}
+
+// ---------- Lista na base e junção sem commit ----------
+
+// Base com a lista (chave -> teto) e os arquivos; depois o disco muda. Devolve o diretório.
+function baseComLista(arquivos, tetos) {
+  const dir = repo(arquivos, tetos);
+  const base = commit(dir, 'base');
+  spawnSync('git', ['-C', dir, 'update-ref', 'refs/remotes/origin/main', base]);
+  return dir;
+}
+{
+  const dir = baseComLista({ 'servidor/a.js': linhas(900) }, { 'servidor/a.js': 1035 });
+  L.escreverLista(path.join(dir, L.LISTA), new Map([['servidor/a.js', 1100]]));
+  const conf = L.conferir(dir);
+  confere('teto que subiu em relação à base: aviso, não erro', conf.erros.length === 0 && temAviso(conf, 'servidor/a.js: teto subiu de 1035 para 1100: precisa do ok do Felipe'), conf);
+}
+{
+  const dir = baseComLista({ 'servidor/a.js': linhas(900), 'servidor/c.js': linhas(100) }, { 'servidor/a.js': 1035 });
+  L.escreverLista(path.join(dir, L.LISTA), new Map([['servidor/a.js', 1035], ['servidor/c.js', 900]]));
+  const conf = L.conferir(dir);
+  confere(
+    'item novo na lista, sem troca de caminho: aviso',
+    temAviso(conf, 'servidor/c.js: item novo na lista (teto 900): só vale para o que mudou de lugar com o mesmo número; senão, precisa do ok do Felipe'),
+    conf.avisos,
+  );
+}
+{
+  // Troca de caminho: velho.js sai da lista e novo/velho.js entra com teto igual ou menor e mesmo nome de arquivo.
+  const dir = baseComLista({ 'servidor/velho.js': linhas(700) }, { 'servidor/velho.js': 900 });
+  spawnSync('git', ['-C', dir, 'rm', '-q', 'servidor/velho.js']);
+  escreve(dir, 'servidor/novo/velho.js', linhas(700));
+  spawnSync('git', ['-C', dir, 'add', 'servidor/novo/velho.js']);
+  L.escreverLista(path.join(dir, L.LISTA), new Map([['servidor/novo/velho.js', 900]]));
+  const conf = L.conferir(dir);
+  confere('troca de caminho com o mesmo nome e teto igual: sem aviso de item novo', !temAviso(conf, 'item novo'), conf.avisos);
+}
+{
+  // Troca com teto maior: não é troca, tem aviso.
+  const dir = baseComLista({ 'servidor/velho.js': linhas(700) }, { 'servidor/velho.js': 900 });
+  spawnSync('git', ['-C', dir, 'rm', '-q', 'servidor/velho.js']);
+  escreve(dir, 'servidor/novo/velho.js', linhas(700));
+  spawnSync('git', ['-C', dir, 'add', 'servidor/novo/velho.js']);
+  L.escreverLista(path.join(dir, L.LISTA), new Map([['servidor/novo/velho.js', 1000]]));
+  const conf = L.conferir(dir);
+  confere('troca com teto maior que o do item que saiu: aviso de item novo', temAviso(conf, 'servidor/novo/velho.js: item novo na lista (teto 1000)'), conf.avisos);
+}
+{
+  // Função com o mesmo nome em outro arquivo: troca de caminho; nome diferente: aviso.
+  const dir = baseComLista({ 'servidor/f.js': linhas(10) }, { 'servidor/a.js::grande': 300 });
+  escreve(dir, 'servidor/b.js', funcao('grande', 250));
+  spawnSync('git', ['-C', dir, 'add', 'servidor/b.js']);
+  L.escreverLista(path.join(dir, L.LISTA), new Map([['servidor/b.js::grande', 250]]));
+  const conf = L.conferir(dir);
+  confere('função com o mesmo nome em outro arquivo e teto menor: troca de caminho, sem aviso', !temAviso(conf, 'item novo'), conf.avisos);
+}
+{
+  const dir = baseComLista({ 'servidor/f.js': linhas(10) }, { 'servidor/velho.js': 900 });
+  escreve(dir, 'servidor/outro.js', linhas(100));
+  spawnSync('git', ['-C', dir, 'add', 'servidor/outro.js']);
+  L.escreverLista(path.join(dir, L.LISTA), new Map([['servidor/outro.js', 900]]));
+  const conf = L.conferir(dir);
+  confere('item novo com nome diferente do que saiu: aviso', temAviso(conf, 'servidor/outro.js: item novo na lista (teto 900)'), conf.avisos);
+}
+{
+  // A lista não existe na base (este ramo a cria): nada disso é dito.
+  const dir = repo({ 'servidor/a.js': linhas(10), 'servidor/c.js': linhas(900) }, undefined);
+  commit(dir, 'base sem lista');
+  spawnSync('git', ['-C', dir, 'update-ref', 'refs/remotes/origin/main', spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()]);
+  L.escreverLista(path.join(dir, L.LISTA), new Map([['servidor/c.js', 900]]));
+  const conf = L.conferir(dir);
+  confere('lista que não existe na base: não diz nada sobre itens novos', conf.erros.length === 0 && !temAviso(conf, 'item novo') && !temAviso(conf, 'teto subiu'), conf.avisos);
+}
+{
+  // Erro de teto com base mostra o tamanho da base.
+  const dir = baseComLista({ 'servidor/a.js': linhas(1900) }, { 'servidor/a.js': 1800 });
+  escreve(dir, 'servidor/a.js', linhas(1901));
+  const conf = L.conferir(dir);
+  confere(
+    'item acima do teto com base mostra "1900 na base, 1901 agora, teto 1800"',
+    temErro(conf, 'erro: servidor/a.js: 1900 na base, 1901 agora, teto 1800, passou 101 do teto'),
+    conf.erros,
+  );
+}
+{
+  // Sem base (lista sem commit), o erro de teto fica como antes.
+  const dir = repo({ 'servidor/a.js': linhas(1901) }, { 'servidor/a.js': 1800 });
+  const conf = L.conferir(dir);
+  confere('sem base, o erro de teto não mostra a base', temErro(conf, 'erro: servidor/a.js: tamanho 1901, teto 1800, passou 101 do teto'), conf.erros);
+}
+{
+  const dir = repo({ 'servidor/a.js': linhas(10) }, {});
+  commit(dir, 'base');
+  const sha = spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  fs.writeFileSync(path.join(dir, '.git', 'MERGE_HEAD'), sha + '\n');
+  const conf = L.conferir(dir);
+  confere(
+    'junção sem commit: a conferência diz para fazer o commit, no fim dos erros',
+    conf.erros.length > 0 && conf.erros[conf.erros.length - 1] === 'Há uma junção sem commit: faça o commit dela antes de conferir.',
+    conf.erros,
+  );
+  fs.rmSync(path.join(dir, '.git', 'MERGE_HEAD'));
+  const sem = L.conferir(dir);
+  confere('sem junção em curso, a mensagem não aparece', !sem.erros.some((e) => e.includes('junção sem commit')), sem.erros);
 }
 
 // ---------- Repositório de verdade ----------
