@@ -45,6 +45,7 @@ jobs:
           node tools/teste-backup-troca-destino.js servidor
           node tools/teste-campo-pwa.js servidor
           node tools/teste-csp.js
+          node tools/teste-tela.js
           node tools/teste-emissao-api.js servidor
           (cd servidor/fiscal && npm test)
           node tools/teste-assinatura.js

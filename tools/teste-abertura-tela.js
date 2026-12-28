@@ -17,7 +17,7 @@ try { playwright = require('playwright'); } catch (e) { console.log('NÃO EXECUT
 const RAIZ = path.join(__dirname, '..');
 const PRINTS = process.env.KL_PRINTS || '';
 const VIDEO = process.env.KL_VIDEO || '';
-const TEM_LOGO_PADRAO = fs.readFileSync(path.join(RAIZ, 'web/index.html'), 'utf8').includes('LOGO_PADRAO');
+const TEM_LOGO_PADRAO = require('../servidor/tela').ler(path.join(RAIZ, 'web/index.html')).includes('LOGO_PADRAO');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let falhas = 0;
 const ok = (n, c, x) => { if (!c) falhas++; console.log((c ? 'PASSOU ' : 'FALHOU ') + n + (!c && x ? ' → ' + String(x).slice(0, 400) : '')); };

@@ -3,8 +3,9 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const tela = require('../servidor/tela');
 const raiz = path.join(__dirname, '..');
-let h = fs.readFileSync(path.join(raiz, 'web/index.html'), 'utf8');
+let h = tela.ler(path.join(raiz, 'web/index.html'));
 const shim = fs.readFileSync(path.join(raiz, 'web/demo-shim.js'), 'utf8');
 const troca = (de, para) => { if (!h.includes(de)) throw new Error('não achei: ' + de); h = h.replace(de, para); };
 
