@@ -1,8 +1,8 @@
 // Confere a tela: o script tem sintaxe válida e toda função chamada (modal…, sub…, view…) existe.
 // Pega o tipo de erro que apagou modalProjeto/modalAprovar/modalConcluir sem ninguém perceber.
 'use strict';
-const fs = require('fs');
-const html = fs.readFileSync(process.argv[2] || 'web/index.html', 'utf8');
+const tela = require('../servidor/tela');
+const html = tela.ler(process.argv[2] || 'web/index.html');
 const m = html.match(/<script>\n([\s\S]*?)<\/script>/);
 if (!m) { console.error('FALHOU: script principal não encontrado'); process.exit(1); }
 const js = m[1];
