@@ -38,7 +38,8 @@ const ZERO_OK = new Set(['dist', 'peitoril', 'resto', 'guarnicao', 'alturaPiso']
 const TEXTOS = { legenda: 200, onde: 200, obs: 200, desc: 200, texto: 1000 };
 const ENUM_TIPO = {
   vao: ['porta', 'janela', 'vao'],
-  ponto: ['agua_fria', 'agua_quente', 'esgoto', 'tomada', 'interruptor', 'gas', 'ar_condicionado', 'luz', 'outro'],
+  // registro_agua e registro_gas não saem daqui, nem se a tela for desfeita (docs/MEDICAO.md)
+  ponto: ['agua_fria', 'agua_quente', 'registro_agua', 'esgoto', 'tomada', 'interruptor', 'gas', 'registro_gas', 'ar_condicionado', 'luz', 'outro'],
 };
 const ABRE = ['esquerda', 'direita', 'correr', 'outro'];
 const RE_ITEM = /^i_[a-z0-9]{8}$/;
@@ -423,7 +424,7 @@ function contasDaMedicao(doc, tolerancia) {
 // ---------------- a parede de frente: o desenho da parede vista de frente (contrato f1a) ----------------
 const SIGLA_ALTURA = 14;   // altura da caixa da sigla, em unidades do desenho
 const SIMBOLO_PONTO = 14;  // o símbolo do ponto é um quadrado deste lado
-const SIGLAS_PONTO = { agua_fria: 'AF', agua_quente: 'AQ', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
+const SIGLAS_PONTO = { agua_fria: 'AF', agua_quente: 'AQ', registro_agua: 'RA', esgoto: 'ESG', tomada: 'T', interruptor: 'S', gas: 'GAS', registro_gas: 'RG', ar_condicionado: 'AC', luz: 'L', outro: 'O' };
 const SIGLAS_VAO = { porta: 'P', janela: 'J', vao: 'V' };
 const CANTOS_DA_PAREDE = {
   A: { esq: { canto: 1, parede: 'D' }, dir: { canto: 2, parede: 'B' } },

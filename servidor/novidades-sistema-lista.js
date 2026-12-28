@@ -87,4 +87,6 @@ module.exports = [
     texto: 'Reforçamos a proteção das senhas e da entrada no sistema. No sistema na nuvem, depois desta atualização, você entra com usuário e senha mais uma vez, e depois tudo segue como antes.' },
   { id: 35, data: '2026-12-26', para: 'escritorio', titulo: 'Medição: a parede vista de frente',
     texto: 'Na ficha de medição, cada parede aparece de frente, com portas, janelas, vigas e pontos no lugar medido. Toque num item para abrir as medidas dele. O que falta medir aparece tracejado.' },
+  { id: 36, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: registros de água e de gás',
+    texto: 'Nos pontos da ficha de medição, agora dá para marcar Registro de água e Registro de gás, com a parede, a distância e a altura.' },
 ];

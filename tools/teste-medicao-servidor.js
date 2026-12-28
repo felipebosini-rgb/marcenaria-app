@@ -380,6 +380,23 @@ async function principal() {
     confere('tamanho: o cômodo de exemplo grava e fica abaixo de 20 KB', rt.s === 200 && kb < 20, rt.t.slice(0, 200) + ' ' + kb.toFixed(1) + ' KB');
   });
 
+  await roda('registros de água e de gás: aceitos e voltam iguais; registro_luz recusado; ponto gas antigo continua gas', async () => {
+    const ponto = (tipo) => ({ t: 'ponto', tipo, parede: 'A', dist: 600, altura: 1100 });
+    const igual = (d, tipo) => !!d && !!d.i_reg00001 && d.i_reg00001.tipo === tipo && d.i_reg00001.parede === 'A' &&
+      d.i_reg00001.dist === 600 && d.i_reg00001.altura === 1100;
+    const ra = await opM(s, mid(11), 'set', comodo('p1', 'Registros', { i_reg00001: ponto('registro_agua') }), chave());
+    const rg = await opM(s, mid(12), 'set', comodo('p1', 'Registros', { i_reg00001: ponto('registro_gas') }), chave());
+    confere('registro de água: 200 e volta com tipo, parede A, dist 600 e altura 1100', ra.s === 200 && igual(await docM(s, mid(11)), 'registro_agua'), ra.t.slice(0, 200));
+    confere('registro de gás: 200 e volta com tipo, parede A, dist 600 e altura 1100', rg.s === 200 && igual(await docM(s, mid(12)), 'registro_gas'), rg.t.slice(0, 200));
+    const rl = await opM(s, mid(13), 'set', comodo('p1', 'Registros', { i_reg00001: ponto('registro_luz') }), chave());
+    confere('registro_luz (tipo que não existe) continua recusado com 422', rl.s === 422 && rl.j && rl.j.erro === 'tipo', rl.t.slice(0, 200));
+    const gas = await opM(s, mid(14), 'set', comodo('p1', 'Registros', { i_gas00001: { t: 'ponto', tipo: 'gas', parede: 'A', dist: 600 } }), chave());
+    const rv = await opM(s, mid(14), 'update', await itemVisto(s, mid(14), 'i_gas00001', { altura: 1100 }), chave());
+    const dg = await docM(s, mid(14));
+    confere('ponto gas antigo recebe só a altura e continua gas', gas.s === 200 && rv.s === 200 && !!dg && dg.i_gas00001.tipo === 'gas' && dg.i_gas00001.altura === 1100,
+      gas.t.slice(0, 120) + ' ' + rv.t.slice(0, 200));
+  });
+
   await desliga(s);
 }
 
