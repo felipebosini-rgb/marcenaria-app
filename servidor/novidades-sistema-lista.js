@@ -85,4 +85,6 @@ module.exports = [
     texto: 'Sem internet, dá para usar o sistema em mais de uma aba no mesmo aparelho. O que você fez em uma não apaga o que ficou guardado na outra, e o que uma aba fechada deixou sobe pela que ficou aberta.' },
   { id: 34, data: '2026-12-26', para: 'escritorio', titulo: 'Entrada no sistema mais protegida',
     texto: 'Reforçamos a proteção das senhas e da entrada no sistema. No sistema na nuvem, depois desta atualização, você entra com usuário e senha mais uma vez, e depois tudo segue como antes.' },
+  { id: 35, data: '2026-12-26', para: 'escritorio', titulo: 'Medição: a parede vista de frente',
+    texto: 'Na ficha de medição, cada parede aparece de frente, com portas, janelas, vigas e pontos no lugar medido. Toque num item para abrir as medidas dele. O que falta medir aparece tracejado.' },
 ];

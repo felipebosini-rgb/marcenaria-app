@@ -133,6 +133,16 @@ A ficha mostra as contas que o servidor faz: vão mínimo por parede, altura mí
 - Quando a diagonal não fecha, a tela não mostra o desvio de esquadro nem a fresta.
 - A tolerância (`config/geral.medicaoTolerancia`, padrão 5 mm, de 1 a 30) muda em **Configurações**, no bloco **Medição da obra**, no campo **Tolerância das contas (mm)**. O campo só aceita número inteiro de 1 a 30; outro valor não é gravado e a tela avisa. Quem muda os módulos em Configurações também muda a tolerância: não cria permissão nova. Mudar a tolerância não desfaz ficha já conferida, e a ficha conferida com 10 continua conferida quando a tolerância volta a 5. Esse bloco não aparece no celular da obra.
 
+## Paredes de frente
+
+- A ficha mostra cada parede de frente, com portas, janelas, vãos livres, pontos e vigas no lugar medido. O desenho sai dos campos que já existem: nada novo é gravado.
+- Esquerda e direita são de quem olha a parede de dentro do cômodo. O esquema pequeno ao lado mostra qual parede é.
+- Tracejado é medida que falta.
+- "Passa da parede?" é só visual: não entra na conferência.
+- No croqui, o desenho não usa a medida de parede guardada: valem a distância do canto esquerdo e a altura digitadas.
+- Toque num item para abrir o cartão dele embaixo do desenho. Há um cartão só por item: na lista, ele vira uma frase.
+- A conta fica em `medContas.frente` (`web/index.html`, cópia do trecho de `servidor/medicao.js`). Os testes são `tools/teste-medicao.js` (FR1 a FR12) e `tools/teste-medicao-elevacao-tela.js`.
+
 ## A ficha completa e a impressão
 
 A **ficha completa** mostra o projeto inteiro de uma vez, só para leitura, para o projetista ver ao lado do desenho do Axiordos. Abre pelo botão **Ver ficha completa**, na lista de cômodos da medição, ou pelo **Abrir ficha** do quadro da medição, que fica em **Arquivos do projeto**. A janela se chama "Ficha de medição" e traz o projeto e o cliente.
