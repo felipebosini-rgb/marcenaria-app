@@ -713,7 +713,7 @@ ok('2027 · código próprio da operação: só da lista, com a fonte (5 a 300 l
       assert.strictEqual(r2.problemas.filter((e) => /^Operação "Venda de móveis": o CFOP 5949 não é de venda/.test(e)).length, 1, r2.problemas.join(' | '));
     });
     ok('F6 · 10: as mensagens do servidor apontam para a seção nova da ficha ("Operações fiscais e impostos"), nada de "→ Impostos"/"→ Operações"', () => {
-      const fontes = ['servidor/emissor.js', 'servidor/fiscal-regras.js', 'web/index.html'].map((f) => fs.readFileSync(path.join(RAIZ, f), 'utf8')).join('\n');
+      const fontes = ['servidor/emissor.js', 'servidor/fiscal-regras.js', 'web/index.html'].map((f) => (f.endsWith('.html') ? require('../servidor/tela').ler(path.join(RAIZ, f)) : fs.readFileSync(path.join(RAIZ, f), 'utf8'))).join('\n');
       assert.ok(!/Nota fiscal eletrônica → (Impostos|Operações)(?! fiscais)/.test(fontes), (fontes.match(/.{60}Nota fiscal eletrônica → (Impostos|Operações)(?! fiscais).{20}/) || [''])[0]);
       const r = emissor.rascunho(comCliente({}, (f) => { f.linhas = [Object.assign({}, f.linhas[0], { fim: '2020-12-31' })]; }), 'p2', {});
       assert.ok(r.problemas.some((e) => /Confira as datas em Configurações → Nota fiscal eletrônica → Operações fiscais e impostos/.test(e)), r.problemas.join(' | '));

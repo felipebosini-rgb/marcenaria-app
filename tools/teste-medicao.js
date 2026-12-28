@@ -1365,7 +1365,7 @@ ok('2ª rodada 7: legenda atrasada em foto apagada: a foto continua apagada', ()
 });
 
 // ---------- M4b: a cópia da conta na tela (C1 e C2, contrato M4b, ponto 15) ----------
-const htmlTela = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
+const htmlTela = require('../servidor/tela').ler(path.join(__dirname, '..', 'web', 'index.html'));
 const srvTrecho = fs.readFileSync(path.join(__dirname, '..', 'servidor', 'medicao.js'), 'utf8');
 const MARC_INI = '/*@@MEDICAO-INICIO@@*/', MARC_FIM = '/*@@MEDICAO-FIM@@*/';
 // cômodos para a comparação: exemplos fixos e 40 sorteados com semente fixa (a mesma em todo teste)

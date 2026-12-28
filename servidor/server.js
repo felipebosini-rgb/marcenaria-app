@@ -673,7 +673,9 @@ const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.fr
 // versão das telas servidas (§13.7): muda quando o programa é atualizado; a tela aberta recarrega sozinha
 const VERSAO_TELA = (() => {
   const h = crypto.createHash('sha256');
-  for (const f of ['index.html', 'shim.js']) { try { h.update(fs.readFileSync(path.join(WEB, f))); } catch (e) { /* sem a tela */ } }
+  // da página montada (tela.js). Parte que falta não impede o servidor de ligar: vai para o log, e só a página dá 500
+  try { h.update(require('./tela').ler(path.join(WEB, 'index.html'))); } catch (e) { if (!e.code) console.error('Tela não montada na partida: ' + e.message); /* com code: sem a tela */ }
+  try { h.update(fs.readFileSync(path.join(WEB, 'shim.js'))); } catch (e) { /* sem a tela */ }
   return h.digest('hex').slice(0, 12);
 })();
 
@@ -2170,8 +2172,10 @@ const server = http.createServer(async (req, res) => {
       const cab = { 'Content-Type': TIPOS[path.extname(arq).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
       // a tela (.html) sai com a política de conteúdo: sem ela, um texto malicioso na tela pode rodar script (csp.js).
       // Se não der para montar a política, a tela não é enviada.
+      // A página e a política vêm da mesma montagem (tela.js), nunca uma de cada leitura.
+      let pagina = null;
       if (path.extname(arq).toLowerCase() === '.html') {
-        try { cab['Content-Security-Policy'] = csp.politicaDoArquivo(arq); } catch (e) {
+        try { pagina = csp.paginaDoArquivo(arq); cab['Content-Security-Policy'] = pagina.politica; } catch (e) {
           console.error('Política de conteúdo da tela não montada: ' + (e && e.message ? e.message : e));
           return json(res, 500, { erro: 'politica', mensagem: 'Não consegui montar a proteção da tela. A tela não foi enviada.' });
         }
@@ -2189,6 +2193,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       res.writeHead(200, cab);
+      if (pagina) return res.end(pagina.corpo);
       return fs.createReadStream(arq).pipe(res);
     }
     res.writeHead(405); res.end();

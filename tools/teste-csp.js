@@ -123,7 +123,7 @@ after(() => {
 });
 
 test('servidor: / e /index.html trazem a política, com os hashes da tela de verdade', async () => {
-  const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
+  const html = require('../servidor/tela').ler(path.join(WEB, 'index.html'));
   // conferência independente: os <script> sem atributos de web/index.html, por regex simples
   const hashesDaTela = [...new Set([...html.matchAll(/<script>([\s\S]*?)<\/script[^>]*>/gi)].map((m) => sha(m[1].replace(/\r\n?/g, '\n'))))];
   assert.ok(hashesDaTela.length >= 1);

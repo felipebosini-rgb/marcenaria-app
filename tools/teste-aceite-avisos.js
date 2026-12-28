@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
+const html = require('../servidor/tela').ler(path.join(__dirname, '..', 'web', 'index.html'));
 const i = html.indexOf('/*@@ACEITE-INICIO@@'), j = html.indexOf('/*@@ACEITE-FIM@@*/');
 if (i < 0 || j < i) { console.error('FALHOU: marcadores da aprovação não achados em web/index.html'); process.exit(1); }
 

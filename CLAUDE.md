@@ -19,7 +19,7 @@ Nunca apague, ignore ou afrouxe um teste para ele passar.
 
 ## Onde fica cada coisa
 
-- `web/index.html`: a tela inteira num arquivo só. `web/shim.js`: grava no servidor e guarda a fila sem internet. `web/sw.js`: só guarda a tela, nunca dados.
+- `web/index.html`: a tela. Um trecho pode ficar em `web/partes/`, no lugar da linha `/*@@PARTE nome@@*/`; o servidor monta a página inteira (`servidor/tela.js`), e teste ou ferramenta lê por `tela.ler`, nunca do disco. `web/shim.js`: grava no servidor e guarda a fila sem internet. `web/sw.js`: só guarda a tela, nunca dados.
 - `servidor/server.js`: rotas e gravação. Um arquivo por assunto ao lado dele (`financeiro.js`, `cobranca.js`, `notas.js`, `emissao-api.js`, `whatsapp/`).
 - `servidor/fiscal/`: motor fiscal em TypeScript. `nuvem/`: Docker e Caddy. `docs/`: planos e regras; leia o do assunto antes de mexer.
 

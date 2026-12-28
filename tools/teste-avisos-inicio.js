@@ -41,7 +41,7 @@ const MSG_VENCIDO = (nome, dia) => 'Certificado digital "' + nome + '" venceu em
 // as declarações de coluna 1 destes nomes, na ordem do arquivo (se um nome repete, leva as duas)
 const NOMES = ['pad', 'toISO', 'parseISO', 'fmtDate', 'diasEntre', 'avisosInicio', 'avisosServidor', 'avisosDoServidor', 'avisosToast', 'toastJunta', 'viewInicio'];
 function codigoDaTela() {
-  const html = fs.readFileSync(path.join(RAIZ, 'web', 'index.html'), 'utf8');
+  const html = require('../servidor/tela').ler(path.join(RAIZ, 'web', 'index.html'));
   const m = html.match(/<script>\n([\s\S]*?)<\/script>/);
   if (!m) throw new Error('script principal não encontrado');
   const linhas = m[1].split('\n');
@@ -247,7 +247,7 @@ function testeTrava() {
   const real = spawnSync(process.execPath, [path.join(RAIZ, 'tools', 'checar-tela.js'), path.join(RAIZ, 'web', 'index.html')], { encoding: 'utf8' });
   confere('trava: web/index.html de verdade passa (nenhum nome repetido)', real.status === 0, real.stderr || real.stdout);
   // a volta de Configurações zera a consulta: o aviso que mudou lá aparece no Início sem esperar o minuto
-  const html = fs.readFileSync(path.join(RAIZ, 'web', 'index.html'), 'utf8');
+  const html = require('../servidor/tela').ler(path.join(RAIZ, 'web', 'index.html'));
   confere('voltar de Configurações relê os avisos', /function viewConfig\(\)\{\s*S\.avSrvEm=0;/.test(html));
 }
 
