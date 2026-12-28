@@ -33,6 +33,7 @@ const custoPrevisto = require('./custo-previsto');
 const aceite = require('./aceite');
 const medicao = require('./medicao');
 const csp = require('./csp');
+const tela = require('./tela');
 const whatsappMod = require('./whatsapp');
 // módulos vendidos à parte: o fornecedor liga no .env da instalação (KLISTOCCH_MODULOS=atendente). Ver servidor/modulos.js.
 // porteiro: os módulos vêm da entrada (sem entrada válida, a lista fica vazia e o processo sai logo abaixo)
@@ -673,8 +674,12 @@ const assinaturaRecorte = (perms) => crypto.createHash('sha256').update(Array.fr
 // versão das telas servidas (§13.7): muda quando o programa é atualizado; a tela aberta recarrega sozinha
 const VERSAO_TELA = (() => {
   const h = crypto.createHash('sha256');
-  // da página montada (tela.js). Parte que falta não impede o servidor de ligar: vai para o log, e só a página dá 500
-  try { h.update(require('./tela').ler(path.join(WEB, 'index.html'))); } catch (e) { if (!e.code) console.error('Tela não montada na partida: ' + e.message); /* com code: sem a tela */ }
+  // da página montada (tela.js). Parte que falta não impede o servidor de ligar: vai para o log, só a página dá 500, e a versão
+  // fica vazia, que a tela já aberta ignora (com outro valor ela recarregaria e cairia no 500)
+  try { h.update(tela.ler(path.join(WEB, 'index.html'))); } catch (e) {
+    if (!e.code) { console.error('Tela não montada na partida: ' + e.message); return ''; }
+    /* com code: sem a tela */
+  }
   try { h.update(fs.readFileSync(path.join(WEB, 'shim.js'))); } catch (e) { /* sem a tela */ }
   return h.digest('hex').slice(0, 12);
 })();

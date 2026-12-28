@@ -2,7 +2,6 @@
 // navegador: leitura do CSV do OpenCutList com ambiente, mão de obra, rateio em centavos, composição do preço que fecha
 // centavo a centavo e custo por ambiente. Uso: node tools/teste-custo.js
 'use strict';
-const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');

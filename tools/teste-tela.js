@@ -122,6 +122,67 @@ test('ida e volta: trecho da tela de verdade numa parte, montado, dá a página 
   }
 });
 
+// ---------- ninguém fica de fora da montagem ----------
+
+// arquivos de <web>/partes que o <web>/index.html não cita
+function partesEsquecidas(web) {
+  const pasta = path.join(web, 'partes');
+  if (!fs.existsSync(pasta)) return [];
+  const usadas = new Set(tela.montar(path.join(web, 'index.html')).arquivos.map((a) => a.arq));
+  return fs.readdirSync(pasta, { recursive: true }).filter((f) => { const p = path.join(pasta, f); return fs.statSync(p).isFile() && !usadas.has(p); });
+}
+function conferePartes(web) {
+  const esquecidas = partesEsquecidas(web);
+  assert.ok(!esquecidas.length, 'arquivo em web/partes/ que o index.html não cita: ' + esquecidas.join(', '));
+}
+
+test('partes: todo arquivo de web/partes/ entra na página', () => {
+  conferePartes(path.dirname(TELA_REAL));
+});
+
+test('partes: a conferência acusa, pelo nome, o arquivo esquecido', () => {
+  const web = path.dirname(monta('/*@@PARTE um@@*/\n', { um: 'a();\n' }));
+  conferePartes(web);
+  fs.writeFileSync(path.join(web, 'partes', 'esquecida.js'), 'b();\n');
+  assert.throws(() => conferePartes(web), /não cita: esquecida\.js$/);
+  conferePartes(temp()); // sem a pasta partes/ não há o que conferir
+});
+
+// linhas de .js da pasta que leem o index.html da pasta web direto do disco, sem a montagem. Só vê caminho e leitura na mesma
+// linha; index.html fora de uma pasta web (página inventada num teste) não conta.
+const LEITURA = /readFileSync/;
+const TELA_NO_DISCO = /\bweb['"`]?\s*[,/]\s*['"`]?index\.html/i;
+function leiturasDiretas(pasta) {
+  const achadas = [];
+  for (const f of fs.readdirSync(pasta, { recursive: true }).filter((n) => n.endsWith('.js'))) {
+    fs.readFileSync(path.join(pasta, f), 'utf8').split('\n').forEach((l, i) => { if (LEITURA.test(l) && TELA_NO_DISCO.test(l)) achadas.push(f + ':' + (i + 1)); });
+  }
+  return achadas;
+}
+
+test('ferramentas: nenhum .js de tools/ lê o index.html direto do disco', () => {
+  const achadas = leiturasDiretas(__dirname);
+  assert.ok(!achadas.length, 'leia a tela por servidor/tela.js (tela.ler), não do disco: ' + achadas.join(', '));
+});
+
+test('ferramentas: a conferência acusa a leitura direta, e só ela', () => {
+  const d = temp();
+  const le = 'const h = fs.' + 'readFileSync(';
+  const direta = [
+    "path.join(RAIZ, 'web', 'index.html'), 'utf8');",
+    "path.join(raiz, 'web/index.html'), 'utf8');",
+    "path.join(WEB, 'index.html'));",
+    "process.argv[2] || 'web/index.html', 'utf8');",
+  ];
+  direta.forEach((resto, i) => fs.writeFileSync(path.join(d, 'direta' + i + '.js'), '// teste\n' + le + resto + '\n'));
+  fs.writeFileSync(path.join(d, 'certa.js'), [
+    "const h = tela.ler(path.join(RAIZ, 'web', 'index.html'));",
+    le + "path.join(RAIZ, 'web', 'shim.js'), 'utf8');",
+    le + "path.join(temporaria, 'index.html'), 'utf8');",
+  ].join('\n'));
+  assert.deepStrictEqual(leiturasDiretas(d).sort(), direta.map((_, i) => 'direta' + i + '.js:2'));
+});
+
 // ---------- cópia guardada (csp.js) ----------
 
 test('paginaDoArquivo: guarda enquanto nada muda; trocar ou apagar só a parte invalida; erro não fica guardado', () => {
@@ -261,12 +322,15 @@ test('servidor: página inteira com a política dela; trocar, apagar e devolver 
   await desliga(s);
 });
 
-test('servidor: liga com a parte ausente desde a partida (API 200, página 500, nome no log)', async () => {
+test('servidor: liga com a parte ausente desde a partida (API 200, versão vazia, página 500, nome no log)', async () => {
   const c = copiaDoPrograma();
   fs.rmSync(c.arqParte);
   const s = await liga(c.raiz);
   await noLog(s, /Tela não montada na partida: .*"trecho".*não existe/);
-  assert.strictEqual((await pegar(s, '/api/ping')).status, 200);
+  const ping = await pegar(s, '/api/ping');
+  assert.strictEqual(ping.status, 200);
+  // versão vazia: a tela já aberta ignora (web/shim.js) e não recarrega para cair na página 500
+  assert.strictEqual(JSON.parse(ping.corpo).versao, '');
   confereErro(await pegar(s, '/'));
   await noLog(s, /Política de conteúdo da tela não montada: .*"trecho".*não existe/);
   await desliga(s);

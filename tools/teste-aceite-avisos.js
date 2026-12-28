@@ -2,7 +2,6 @@
 // rodado fora do navegador: a linha de cada situação da tabela, o selo, o banner do desenho, o valor e as versões paralelas.
 // Uso: node tools/teste-aceite-avisos.js  (conferir também com TZ=America/Sao_Paulo e TZ=UTC)
 'use strict';
-const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');

@@ -3,7 +3,6 @@
 // sem rede. Uso: node tools/teste-lista-compras.js
 'use strict';
 const assert = require('assert');
-const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { calcular, sanear, montar, semDinheiro } = require('../servidor/custo-previsto');
