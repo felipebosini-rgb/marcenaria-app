@@ -74,6 +74,7 @@ jobs:
           node tools/teste-empresa.js servidor
           node tools/teste-segmento.js
           node tools/teste-permissoes-usuario.js
+          node tools/teste-colecoes.js
           node tools/teste-whatsapp-base.js
           node tools/teste-whatsapp-atendente.js
           node tools/teste-whatsapp-questionario.js
@@ -97,6 +98,7 @@ jobs:
           node tools/teste-rotinas.js
           node tools/teste-segredo-conversao.js
           node tools/teste-regressao-servidor-notas.js
+          node --test .github/avisar-main.teste.js
 
   nuvem:
     runs-on: ubuntu-24.04-arm
