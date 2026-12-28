@@ -93,4 +93,6 @@ module.exports = [
     texto: 'Na parede vista de frente, toque num lugar vazio, escolha o que é (água, tomada, gás e outros) e digite as medidas no cartão que abre. O toque só mostra onde você marcou: a medida continua sendo a que você digita.' },
   { id: 38, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: por onde a tubulação passa',
     texto: 'No cartão do ponto, toque em Cima, Baixo, Esquerda ou Direita para marcar por onde a tubulação passa. A parede de frente mostra a faixa. Sem faixa não quer dizer que está livre.' },
+  { id: 39, data: '2026-12-28', para: 'escritorio', titulo: 'Medição: tubulação com curva',
+    texto: 'Se a tubulação faz curva, toque em Faz curva, escolha o lado e digite a medida até a curva. A parede de frente mostra o caminho e a ficha diz onde cada curva fica.' },
 ];
