@@ -5,8 +5,8 @@
  * Puro: recebe as coleções por uma função (cols()) e as permissões como Set (acesso.js PERMISSOES).
  *
  * Para cada coleção, a regra devolve, dadas as permissões: true (vê tudo como está), false (não vê a coleção) ou uma
- * função doc → doc recortado | null (não vê este documento). Coleção sem regra: vê tudo.
- * Hoje valem contasPagar, notas, projetos, chavesOp, contatosWhatsapp e conversas; as coleções da fase 2 já ficam com a regra pronta.
+ * função doc → doc recortado | null (não vê este documento). Coleção sem regra: ninguém vê (nasce fechada e o teste tools/teste-colecoes.js falha).
+ * Toda coleção de COLS do servidor tem regra escrita aqui, mesmo que seja true; as da fase 2 já ficam com a regra pronta.
  */
 const { semDinheiro } = require('./custo-previsto');
 const sem = (d, campos) => { const o = Object.assign({}, d); for (const k of campos) delete o[k]; return o; };
@@ -33,6 +33,14 @@ function notaSemPreco(d) {
 function criar(cols, modulo) {
   const atendente = () => !modulo || modulo('atendente');
   const REGRAS = {
+    // já era assim (todos os perfis do escritório veem); ficou escrito em 28/12/2026 para a decisão ser visível.
+    // Se é para restringir alguma, quem decide é o Felipe.
+    clientes: () => true,
+    ocorrencias: () => true,
+    config: () => true,
+    materiais: () => true,
+    notasFiscais: () => true,
+    compromissos: () => true,
     // chave de operação → resposta guardada: nunca sai do servidor
     chavesOp: () => false,
     // até qual novidade do sistema cada pessoa já viu: só o servidor usa
@@ -74,7 +82,8 @@ function criar(cols, modulo) {
     // (colsCampo em server.js), e a regra fica escrita aqui para a decisão ser visível e testada.
     medicoes: () => true,
   };
-  const regraVista = (perms, coll) => { const r = REGRAS[coll]; return r ? r(perms) : true; };
+  // coleção sem regra própria (inclusive nomes herdados, como constructor e toString) não é vista por ninguém
+  const regraVista = (perms, coll) => (Object.prototype.hasOwnProperty.call(REGRAS, coll) ? REGRAS[coll](perms) : false);
   const colVisivel = (perms, coll) => regraVista(perms, coll) !== false;
   // o documento como este perfil o vê, ou null (não vê)
   function vista(perms, coll, doc) {
