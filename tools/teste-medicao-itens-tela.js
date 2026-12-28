@@ -434,7 +434,9 @@ async function I7() {
   await espera(() => A.page.evaluate(() => !!window.KlNet && KlNet.naFila && KlNet.naFila() >= 1), 15000);
   await espera(() => B.page.evaluate(() => !!window.KlNet && KlNet.naFila && KlNet.naFila() >= 1), 15000);
   M.ctl.cortado = false; await A.ctx.setOffline(false); await B.ctx.setOffline(false);
-  const d2 = await doc(cid, (x) => x[id] && (x[id].largura === 900 || x[id].largura === 950) && (x[id].antes || []).some((l) => l.campo === 'largura'), 30000);
+  // espera as DUAS gravações: entre uma e outra, o antes só tem o 1000 da primeira rodada
+  const temAntes = (x, v) => (x[id].antes || []).some((l) => l.campo === 'largura' && l.valor === v);
+  const d2 = await doc(cid, (x) => x[id] && ((x[id].largura === 900 && temAntes(x, 950)) || (x[id].largura === 950 && temAntes(x, 900))), 30000);
   const vale = d2 ? d2[id].largura : null, outro = d2 ? (d2[id].antes || []).filter((l) => l.campo === 'largura').map((l) => l.valor) : [];
   ok('I7 os dois mudam a largura sem rede: um vale e o outro vai para antes', !!d2 && outro.length >= 1 && ((vale === 900 && outro.indexOf(950) >= 0) || (vale === 950 && outro.indexOf(900) >= 0)), JSON.stringify(d2 && d2[id]));
 }
