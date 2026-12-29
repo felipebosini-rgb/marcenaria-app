@@ -1,6 +1,7 @@
 // Custo previsto fechado, parte A (servidor/custo-previsto.js): conta em centavos, conferência do que a pessoa viu,
-// documento e parte sem dinheiro, e paridade com a conta da tela (web/index.html, entre /*@@CUSTO-INICIO@@ e
-// /*@@CUSTO-FIM@@*/, mais a função areaChapa). Sem disco e sem rede: a rota e o servidor ligado são a parte B.
+// documento e parte sem dinheiro, e paridade com a conta da tela (web/partes/custo-contas.js, entre
+// /*@@CUSTO-INICIO@@ e /*@@CUSTO-FIM@@*/, mais a função areaChapa, do web/index.html). Sem disco e sem rede: a rota
+// e o servidor ligado são a parte B.
 // Uso: node tools/teste-custo-previsto.js
 'use strict';
 const assert = require('assert');
@@ -15,7 +16,7 @@ const HOJE = '2026-12-23';
 const AGORA = '2026-12-23T12:00:00.000Z';
 const ID1 = 'cp0123456789abcdef', ID2 = 'cpfedcba9876543210';
 
-// ---- a conta da tela, carregada do próprio web/index.html ----
+// ---- a conta da tela, carregada da página montada (web/index.html com web/partes/custo-contas.js) ----
 const html = require('../servidor/tela').ler(path.join(RAIZ, 'web', 'index.html'));
 const ini = html.indexOf('/*@@CUSTO-INICIO@@'), fim = html.indexOf('/*@@CUSTO-FIM@@*/');
 const linhaAreaChapa = /^function areaChapa\(m\)\{.*\}$/m.exec(html);

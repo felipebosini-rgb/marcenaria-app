@@ -329,7 +329,7 @@ ok('informações complementares (D26): obrigatórios primeiro, texto do Simples
   ok('F5 duplicar operação mantém as regras (ids novos) e a herdada copiada vira própria da pasta', () => {
     const v1 = L({ id: 'v1', operacaoId: 'venda', nome: 'Venda PR' }), v2 = L({ id: 'v2', operacaoId: 'venda', nome: 'Revenda 101', uf: 'PR', destino: 'contribuinte', csosn: '101', creditoAliq: 2.56 });
     const ant = { linhas: [herd, v1, v2], operacoes: { venda: opV } };
-    // o que a tela faz em "Duplicar operação" (fcAcao em web/index.html): operação nova, não padrão, com cópia das regras próprias
+    // o que a tela faz em "Duplicar operação" (fcAcao em web/partes/fiscal-config.js): operação nova, não padrão, com cópia das regras próprias
     const dup = Object.assign({}, opV, { id: 'opdup', nome: 'Venda de móveis (cópia)', padrao: false });
     const copias = [v1, v2].map((l, i) => Object.assign({}, l, { id: 'lc' + i, operacaoId: 'opdup' }));
     const t = tab([herd, v1, v2].concat(copias), [opV, dup]);
