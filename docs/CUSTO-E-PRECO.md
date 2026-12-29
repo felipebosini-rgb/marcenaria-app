@@ -1,6 +1,6 @@
 # Custo do móvel e preço sugerido
 
-Tela: botão **Custo** no cartão do projeto (permissão `proj.custo`). Cálculo em `web/index.html`, no trecho entre
+Tela: botão **Custo** no cartão do projeto (permissão `proj.custo`). Cálculo em `web/partes/custo-contas.js`, no trecho entre
 `/*@@CUSTO-INICIO@@` e `/*@@CUSTO-FIM@@*/` (testado fora do navegador por `tools/teste-custo.js`); parâmetros da
 empresa em `servidor/financeiro.js` (`precificacao`), gravados em `cfg.fiscal.precificacao` por `emissor.salvar`.
 
@@ -214,7 +214,7 @@ Lista do que comprar para um projeto, tirada do custo previsto fechado. Serve pa
 ### Testes
 - `tools/teste-lista-compras.js`: testa a conta sem navegador. Está no job `servidor` de `.github/workflows/testes.yml`.
 - `tools/teste-lista-compras-tela.js`: testa a janela, o texto, o link, a impressão e a permissão no navegador. Precisa do Playwright. Sem ele, escreve NÃO EXECUTADO e sai com 0, então leia a saída. Não está no job.
-- A conta fica entre `/*@@LISTA-INICIO@@*/` e `/*@@LISTA-FIM@@*/` em `web/index.html`, para o teste extrair. Mudou esse bloco, rode o teste sem navegador.
+- A conta fica entre `/*@@LISTA-INICIO@@*/` e `/*@@LISTA-FIM@@*/` em `web/partes/lista-compras.js`, para o teste extrair. Mudou esse bloco, rode o teste sem navegador.
 
 ### Limitações conhecidas
 - Trocar o agrupamento, a caixa de preços ou o trecho refaz o texto, e o que foi editado à mão se perde (a tela pergunta antes).
